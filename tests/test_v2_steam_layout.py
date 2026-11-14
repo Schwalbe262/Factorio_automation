@@ -12,6 +12,7 @@ from factorio_agent.steam_layout import (
     adjacent_layouts,
     canonical_point,
     fluid_conflicts,
+    next_bank_tiles,
     overlaps,
     plant_frame,
     rank_variants,
@@ -133,6 +134,21 @@ class AdjacentBankTests(unittest.TestCase):
         feed = feed_from_east(frame)
         layouts = adjacent_layouts(plant_frame(power), power, power["entities"] + feed["entities"])
         self.assertEqual([x["side"] for x in layouts], [-1])
+
+    def test_next_bank_tiles_hold_the_free_end_only(self):
+        # Inlet along the row (the live maps: the pump line takes the western end).
+        frame, power = plant(4, entry="east", inlet="west")
+        slot = next_bank_tiles(power)
+        east = next(x for x in adjacent_layouts(plant_frame(power), power, power["entities"]) if x["side"] == 1)
+        self.assertEqual(
+            slot, set().union(*(tiles(v["entities"]) for v in east["variants"])) - tiles(power["entities"])
+        )
+        self.assertFalse(slot & tiles(power["entities"]))
+        # The coal feed of the live maps runs through it; that is what other planners now avoid.
+        self.assertTrue(slot & tiles(feed_from_east(frame)["entities"]))
+        self.assertEqual(
+            next_bank_tiles({"entities": [entity("boiler", 1.5, 1, 0), entity("boiler", 6.5, 1, 0)]}), set()
+        )
 
     def test_pipe_touching_an_engine_is_a_fluid_conflict(self):
         frame, power = plant(0)

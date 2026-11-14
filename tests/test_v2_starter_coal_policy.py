@@ -134,6 +134,43 @@ class StarterCoalPolicyTests(unittest.TestCase):
         self.assertNotIn("entities", result)
         self.assertEqual(result["failures"][0]["stage"], "route")
 
+    def template_power(self):
+        """A first plant built from steam_bank with its pump line along the row (the live maps)."""
+        from factorio_agent.core.factory_templates import build_template
+        from factorio_agent.steam_layout import world_point
+
+        anchor = {"x": 30.5, "y": 20.5}
+        bank = build_template("steam_bank", anchor=anchor, rotation=0, coal_entry="east")
+        frame = {"rotation": 0, "anchor": anchor}
+        pipes = [entity("pipe", *world_point(frame, x, 1)) for x in range(-13, -4)]
+        return _plan(bank["entities"] + pipes, bank["ports"], template="starter_power")
+
+    def test_feed_route_keeps_off_the_next_steam_bank_slot_and_falls_back(self):
+        # steam_expansion failed on every map that tried it: the plant's own coal feed ran through
+        # the free end of the row (steam_layout.next_bank_tiles). The feed now routes around it,
+        # and crosses it only when no route around exists.
+        from factorio_agent.steam_layout import next_bank_tiles
+
+        power = self.template_power()
+        slot = {(x + 0.5, y + 0.5) for x, y in next_bank_tiles(power)}
+        self.assertTrue(slot)
+
+        def held(call):
+            return {(e["position"]["x"], e["position"]["y"]) for e in call.args[5] if e["name"] == "wooden-chest"}
+
+        for outcomes, calls in (([self.route()], 1), ([{"ok": False, "reason": "no_route"}, self.route()], 2)):
+            builder = self.builder()
+            with (
+                patch("factorio_agent.planning.preflight", return_value={"ok": True, "clear_obstacles": []}),
+                patch("factorio_agent.transport.plan_connection", side_effect=outcomes) as route,
+            ):
+                result = builder._choose_coal_plan(power)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(route.call_count, calls)
+            self.assertTrue(held(route.call_args_list[0]) & slot)
+            if calls == 2:
+                self.assertFalse(held(route.call_args_list[1]) & slot)
+
     def test_impossible_routes_stop_at_explicit_attempt_budget_with_recent_failures(self):
         builder = self.builder(list(range(1, 21)))
         builder.coal_sites.return_value = [{"x": 10 * i, "y": 0} for i in range(20)]

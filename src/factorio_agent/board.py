@@ -581,11 +581,35 @@ def starter_keepouts(root, obs, *, exclude=()) -> dict:
             areas.append([area[0][0], area[0][1], area[1][0], area[1][1]])
     pending = {k: v for k, v in pending_starter_cells(root, obs).items() if k not in exclude}
     tiles = planned_unbuilt_hardware(_Footprints(), obs, dict(blocks, **pending))
-    keys = sorted({f"{math.floor(x)},{math.floor(y)}" for x, y in tiles})
+    keys = {f"{math.floor(x)},{math.floor(y)}" for x, y in tiles}
+    if "steam_expansion" not in exclude:
+        keys |= {f"{x},{y}" for x, y in steam_slot_tiles(root, obs)}
+    keys = sorted(keys)
     upgrade = coal_upgrade_area(root, obs) if "power_coal_feed" not in exclude else None
     if upgrade is not None:
         areas.append(upgrade)
     return {"areas": areas, "tiles": keys}
+
+
+def steam_slot_tiles(root, obs) -> set:
+    """Integer tiles of the first plant's next steam bank slot (``steam_layout.next_bank_tiles``), or empty.
+
+    Read from the builder's saved ``power_plan`` until a steam expansion state exists (then the
+    slot is built or decided). The adjacent bank failed on every map that tried it: one end
+    held the offshore pump, the other the plant's own coal feed (s2-1114, ``steam_expansion``).
+    """
+    if root is None or (Path(root) / "steam-expansion.json").exists():
+        return set()
+    state = _read_json(Path(root) / "factory-builder.json")
+    power = state.get("power_plan") if state.get("world_id") == obs.get("world_id") else None
+    if not isinstance(power, dict):
+        return set()
+    from .steam_layout import next_bank_tiles
+
+    try:
+        return next_bank_tiles(power)
+    except (KeyError, TypeError, ValueError):
+        return set()
 
 
 def coal_upgrade_area(root, obs):
