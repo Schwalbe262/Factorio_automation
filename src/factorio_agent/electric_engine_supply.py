@@ -46,7 +46,7 @@ def buffers(line):
     )
 
 
-def supply(rows, obs, state=None):
+def supply(rows, obs, state=None, *, feed_iron=None):
     if state is None:
         state = rows.state(PRODUCT)
         if state.get("phase") != "verified":
@@ -148,4 +148,27 @@ def supply(rows, obs, state=None):
                     ],
                     reason="collect spare machine-produced circuits for the lubricant-side row",
                 )
+            if (
+                feed_iron
+                and obs.get("research") == "rocket-silo"
+                and state.get("phase") == "verified"
+                and src.get("key") == CIRCUIT + "__belt"
+            ):
+                # Only after no surplus circuit batch could be collected. Feed one
+                # commissioned assembler with cable but no iron on this exact line.
+                for spec in src["line"]["entities"]:
+                    if spec.get("recipe") != CIRCUIT:
+                        continue
+                    machine = find(spec)
+                    inv = machine.get("inventory") or {}
+                    if (
+                        machine.get("recipe") == CIRCUIT
+                        and machine.get("unit_number")
+                        and machine.get("products_finished", 0) > 0
+                        and machine.get("electric_network_connected")
+                        and machine.get("status_name") == "item_ingredient_shortage"
+                        and set(inv) == {"copper-cable"}
+                        and inv["copper-cable"] >= 3
+                    ):
+                        return feed_iron(machine)
     return None

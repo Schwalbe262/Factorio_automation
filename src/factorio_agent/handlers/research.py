@@ -324,7 +324,11 @@ def research_step(ex, obs, parameters):
         delivery = (
             _engine_iron(ex, obs)
             or _circuit_iron(ex, obs)
-            or engine_supply(ex.production_rows, obs)
+            or engine_supply(
+                ex.production_rows,
+                obs,
+                feed_iron=lambda e: _batch_iron(ex, obs, e, "feed the electric engine circuit supplier"),
+            )
             or concrete_supply(ex, obs)
         )
         if delivery:

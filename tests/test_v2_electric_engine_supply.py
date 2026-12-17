@@ -49,6 +49,38 @@ class ElectricSupply(unittest.TestCase):
         self.assertEqual((take["type"], take["item"], take["count"]), ("take_many", CIRCUIT, 30))
         validate_take_many(take)
 
+    def test_starved_electric_engine_circuits_request_iron_only_after_surplus_runs_out(self):
+        self.obs["research"] = "rocket-silo"
+        for e in self.obs["entities"]:
+            if e["position"] == self.feeds[ENGINE]["chest"]["position"]:
+                e["inventory"] = {ENGINE: 30}
+        src = self.states[CIRCUIT + "__belt"]
+        src["key"] = CIRCUIT + "__belt"
+        spec = dict(entity("assembling-machine-1", 20.5, 21.5), recipe=CIRCUIT)
+        src["line"]["entities"].append(spec)
+        machine = dict(
+            spec,
+            unit_number=17,
+            electric_network_connected=True,
+            status_name="item_ingredient_shortage",
+            inventory={"copper-cable": 9},
+            products_finished=1,
+        )
+        self.obs["entities"].append(machine)
+
+        def decide():
+            return supply(self.rows, self.obs, feed_iron=lambda e: e)
+
+        self.assertEqual(decide()["type"], "take_many")
+        for e in self.obs["entities"]:
+            e.pop("belt_inventory", None)
+        self.assertIs(decide(), machine)
+        machine["inventory"]["iron-plate"] = 1
+        self.assertIsNone(decide())
+        del machine["inventory"]["iron-plate"]
+        src["world_id"] = "different"
+        self.assertIsNone(decide())
+
     def test_downstream_circuits_only_when_launch_processing_units_are_stocked(self):
         producer = self.states[CIRCUIT + "__belt"]["line"]
         belts, producer["entities"] = producer["entities"], []
