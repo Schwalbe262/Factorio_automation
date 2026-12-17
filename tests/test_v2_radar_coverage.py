@@ -150,6 +150,17 @@ class CoverTests(unittest.TestCase):
         sites = remote_sites(obs, [(0, 4)], 3, set())
         self.assertIn({"x": 0.5, "y": 32.5}, [s["position"] for s in sites])
 
+    def test_isolated_outpost_can_use_a_long_paid_pole_bridge(self):
+        from factorio_agent.radar_coverage import remote_sites
+
+        pole = dict(entity("small-electric-pole", 15.5, 15.5), electric_network_id=2)
+        obs = {"entities": [pole]}
+        for target in ((-6, 0), (0, 6), (6, -6)):
+            sites = remote_sites(obs, [target], 3, set())
+            self.assertTrue(sites)
+            self.assertTrue(all(target in s["chunks"] and s["power_distance"] > 12 for s in sites))
+        self.assertFalse(remote_sites(obs, [(9, 0)], 3, set()))
+
     def test_candidates_need_two_real_service_disks_and_avoid_producer_growth_and_exits(self):
         posts = [dict(unit_number=1, position={"x": 0, "y": 0}), dict(unit_number=2, position={"x": 10, "y": 0})]
         obs = {"entities": [dict(entity("small-electric-pole", 5.5, -8.5), electric_network_id=2)]}

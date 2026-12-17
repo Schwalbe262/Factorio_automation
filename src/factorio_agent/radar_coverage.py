@@ -181,6 +181,23 @@ def select_radar_cover(chunks, candidates, *, maximum=MAX_NEW_RADARS):
     return chosen, sorted(missing)
 
 
+def _outward_offsets(pole, targets, radius):
+    """Sample the nearest edge of radar reach for isolated unpowered outposts."""
+    px, py = chunk_at(pole)
+    directions = set()
+    for tx, ty in targets:
+        dx, dy = tx - px, ty - py
+        distance = max(abs(dx), abs(dy)) - radius
+        if 2 <= distance <= 4:
+            directions.add(((dx > radius) - (dx < -radius), (dy > radius) - (dy < -radius), distance))
+    for sx, sy, distance in sorted(directions):
+        reach = range(32 * (distance - 1) + 8, min(128, 32 * distance + 24) + 1, 8)
+        lateral = range(-48, 49, 8)
+        for i in reach if sx else lateral:
+            for j in reach if sy else lateral:
+                yield (sx * i if sx else i, sy * j if sy else j)
+
+
 def remote_sites(obs, chunks, radius, hard):
     """Sample beside powered corridors, including gaps between two distant defended sites."""
     targets = set(chunks)
@@ -207,6 +224,7 @@ def remote_sites(obs, chunks, radius, hard):
             (-6, 12),
             (6, -12),
             (-6, -12),
+            *_outward_offsets(e, targets, radius),
         ):
             pos = {"x": x + dx, "y": y + dy}
             gain = radar_chunks(pos, radius) & targets
