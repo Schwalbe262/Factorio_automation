@@ -181,7 +181,7 @@ def feed_circuit_machine(src, find, feed_iron):
 
 def processing_iron(ex, obs):
     """Supply the verified green circuit port if processing units run short for launch."""
-    from .handlers.research import _batch_iron
+    from .handlers.research import _batch_iron, _circuit_iron
 
     rows = getattr(ex, "production_rows", None)
     if not rows or getattr(ex, "reserve_mine_iron", False) is True:
@@ -218,6 +218,8 @@ def processing_iron(ex, obs):
     for machine in machines:
         if machine["inventory"].get("advanced-circuit", 0) < 2 and machine["inventory"].get(CIRCUIT, 0) >= 20:
             action = _red_surplus(ex, obs, pu, machine)
+            if not action and obs.get("technologies", {}).get("rocket-silo"):
+                action = _circuit_iron(ex, obs, launch=True)
             if action:
                 return action
     # Refill before a long belt empties. Two minutes of input at the verified
@@ -267,7 +269,9 @@ def _red_surplus(ex, obs, pu, machine):
     ]
     total = sum(e["belt_inventory"][item] for e in belts)
     chosen = sorted(belts, key=lambda e: -e["belt_inventory"][item])[:MAX_SOURCES]
-    count = min(30, total - 150, sum(e["belt_inventory"][item] for e in chosen))
+    # After silo research leave two delivery loads on the science feed.
+    reserve = 60 if obs.get("technologies", {}).get("rocket-silo") else 150
+    count = min(30, total - reserve, sum(e["belt_inventory"][item] for e in chosen))
     if count < COLLECT_BATCH:
         return None
     return dict(

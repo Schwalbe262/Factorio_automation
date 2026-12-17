@@ -139,6 +139,14 @@ class ElectricSupply(unittest.TestCase):
             line=dict(tail=dict(chest=chest), entities=[machine]),
         )
         self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        from unittest.mock import patch
+
+        machine["inventory"][CIRCUIT] = 20
+        self.obs["technologies"] = {"rocket-silo": True}
+        with patch("factorio_agent.handlers.research._circuit_iron", return_value={"type": "take"}) as red:
+            self.assertEqual(processing_iron(ex, self.obs), {"type": "take"})
+            red.assert_called_once_with(ex, self.obs, launch=True)
+        machine["inventory"][CIRCUIT] = 8
         machine["status_name"] = "working"
         self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
         pu = self.states["processing-unit"]
@@ -180,6 +188,10 @@ class ElectricSupply(unittest.TestCase):
         action = _red_surplus(ex, self.obs, pu, target)
         validate_take_many(action)
         self.assertEqual(action["count"], 18)
+        self.obs["technologies"] = {"rocket-silo": True}
+        self.assertEqual(_red_surplus(ex, self.obs, pu, target)["count"], 30)
+        blue["bindings"] = {_key(e): e["unit_number"] for e in belts[:9]}
+        self.assertEqual(_red_surplus(ex, self.obs, pu, target)["count"], 12)
         blue["bindings"].clear()
         self.assertIsNone(_red_surplus(ex, self.obs, pu, target))
         self.obs["inventory"][item] = 18
