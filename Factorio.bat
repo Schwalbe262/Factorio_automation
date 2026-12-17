@@ -70,6 +70,7 @@ pause
 goto menu
 
 :print_menu
+(
 echo 이 창을 닫아도 게임과 AI는 계속 실행됩니다.
 echo Factorio 자동화
 echo.
@@ -79,10 +80,11 @@ echo [3] 새 맵 생성 / 현재 월드 저장 + 백업 후 전환
 echo [4] GUI 열기
 echo [5] 상태 보기
 echo [6] 로그 보기
-echo [7] automation_config.json 편집 / 메모장
+echo [7] automation_config.json / Notepad
 echo [8] 저장 + 전체 종료
 echo [0] 메뉴만 닫기 / 게임 실행 상태 유지
 echo.
+)
 exit /b 0
 
 :help

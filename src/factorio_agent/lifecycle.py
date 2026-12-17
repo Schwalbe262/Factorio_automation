@@ -566,6 +566,12 @@ class Lifecycle:
     def gui(self):
         with RunLock(self.base / "lifecycle.lock"):
             root = self._root()
+            # Showing an owned window needs no actor reconnect or simulation writer lock.
+            if self._owned(root, "server") and (client := self._owned(root, "client")):
+                shown = set_client_visibility(runtime.configuration(root), visible=True)
+                if shown.get("status") != "ready":
+                    raise RuntimeError("owned GUI could not be shown: " + str(shown.get("reason")))
+                return dict(status="ready", runtime=str(root), client_pid=client["pid"], visible=True)
             self._ensure_server(root)
             result = self._client(root, visible=True, explicit_show=True)
             self._select(root)

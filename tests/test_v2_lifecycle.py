@@ -257,6 +257,18 @@ class LifecycleTests(unittest.TestCase):
             self.control.gui()
             show.assert_called_once()
 
+    def test_gui_shows_owned_client_without_reconnecting_while_writer_is_busy(self):
+        self.launch()
+        with (
+            patch("factorio_agent.lifecycle.runtime.connect_player", side_effect=AssertionError("writer busy")),
+            patch("factorio_agent.lifecycle.set_client_visibility", return_value={"status": "ready"}) as show,
+        ):
+            self.assertEqual(self.control.gui()["client_pid"], 11)
+            show.assert_called_once()
+            show.return_value = {"status": "running", "reason": "client_window_not_ready"}
+            with self.assertRaisesRegex(RuntimeError, "client_window_not_ready"):
+                self.control.gui()
+
     def test_start_after_stop_clears_only_its_acknowledged_markers_and_owned_pause(self):
         self.launch()
         self.control.stop(timeout=2)
@@ -652,6 +664,8 @@ class BatchMenuTests(unittest.TestCase):
             self.assertIn("Usage: Factorio.bat [--help]", result.stdout)
             self.assertIn("게임을 시작하지 않습니다", result.stdout)
             self.assertIn("[0] 메뉴만 닫기", result.stdout)
+            self.assertIn("[7] automation_config.json", result.stdout)
+            self.assertIn("[8] 저장 + 전체 종료", result.stdout)
             self.assertEqual([p.name for p in root.iterdir()], ["Factorio.bat"])
 
     @unittest.skipUnless(os.name == "nt", "Windows batch execution")
