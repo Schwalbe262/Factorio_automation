@@ -494,6 +494,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
 
     preferred = (anchor[0] + 6, anchor[1] - h // 2)
+    assisted = False
     if (
         product == "concrete"
         and board
@@ -507,6 +508,15 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
             return []
         bx, by = xy(feed["source"])
         preferred = (bx - 11, by - 68)
+    elif product == "electric-engine-unit" and board and getattr(game, "backend", None) == "assisted":
+        if not all(
+            k in board["blocks"] for k in ("production_row_engine-unit", "production_row_electronic-circuit__belt")
+        ):
+            return []
+        engine = resolve(board, product, "engine-unit", owner=owner).get("source")
+        if not engine or sum(abs(v - t) for v, t in zip(xy(engine), anchor)) <= 320:
+            return []
+        assisted = True
     elif len(inputs) > 2:
         blue = (board or {}).get("blocks", {}).get("chemical_science_production", {}).get("reserved_area")
         if (
@@ -531,6 +541,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
                 input_side="",
                 output_side="",
                 output_point=(x + 2 * w, y),
+                assisted_inputs=assisted,
             )
         )
     return blocks
@@ -570,7 +581,22 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             ):
                 failures.append({"allocation": block.name, "reason": "board_reservation_overlap"})
                 continue
-            routed = _routes(game, builder, obs, board, line, owner, product, block, catalog)
+            if getattr(block, "assisted_inputs", False):
+                from .electric_engine_supply import buffers
+
+                routed = buffers(line)
+                if not routed:
+                    continue
+                area = [list(q) for q in line["reserved_area"]]
+                for feed in routed["assisted_inputs"].values():
+                    for axis, value in enumerate(xy(feed["chest"])):
+                        area[0][axis] = min(area[0][axis], value - 0.5)
+                        area[1][axis] = max(area[1][axis], value + 0.5)
+                if any(overlap(area, b["reserved_area"]) for b in board["blocks"].values() if b.get("reserved_area")):
+                    continue
+            else:
+                area = line["reserved_area"]
+                routed = _routes(game, builder, obs, board, line, owner, product, block, catalog)
             if not routed["ok"]:
                 failures.append({"allocation": block.name, **routed})
                 continue
@@ -597,7 +623,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             plan = _plan(
                 entities,
                 line["inputs"] + [line["output"]],
-                reserved_area=line["reserved_area"],
+                reserved_area=area,
                 underground_pairs=[pair for r in routed["routes"] for pair in r.get("underground_pairs", [])]
                 + planned_tap.tap_pairs(routed["taps"]),
                 fluid_underground_pairs=deepcopy(fluid.get("underground_pairs", [])),
@@ -609,6 +635,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
                 recipe=design["spec"]["recipe"],
                 product=product,
             )
+            if routed.get("assisted_inputs"):
+                plan["assisted_inputs"] = routed["assisted_inputs"]
             settle(site, obs["world_id"], owner, block.name)
             return {
                 "ok": True,

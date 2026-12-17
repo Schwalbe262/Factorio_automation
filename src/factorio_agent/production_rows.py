@@ -400,6 +400,8 @@ class ProductionRows:
             adaptive_stacks(self._upcoming_units(obs, state["item"]), stack, native.get("size")),
         )
         slots = min(slots, native.get("size") or slots)
+        if state["plan"].get("assisted_inputs") and stack:
+            slots = min(native["size"], max(slots, math.ceil(200 / stack)))
         if native.get("slots") != slots:
             return {"type": "bar", "name": chest["name"], "position": chest["position"], "slots": slots}
         state["bar_set"] = True
@@ -514,6 +516,12 @@ class ProductionRows:
         bar = self._bar(obs, state)
         if bar is not None:
             return bar
+        if state["plan"].get("assisted_inputs"):
+            from .electric_engine_supply import supply
+
+            delivery = supply(self, obs, state)
+            if delivery:
+                return delivery
         evidence = self.proof(obs, parameters)
         if evidence is None:
             where = "on the output belt" if is_belt_output(state["line"]) else "in the stock chest"
@@ -642,5 +650,7 @@ class ProductionRows:
             "rated_per_minute": line["rated_per_minute"],
             "stock_rate_per_minute": line["stock_rate_per_minute"],
             "bar_slots": line["bar_slots"],
-            "scope": "machine output reached the capped stock chest; nameplate rate is not a measured rate",
+            "scope": "machine output reached capped stock with assisted input deliveries"
+            if state["plan"].get("assisted_inputs")
+            else "machine output reached the capped stock chest; nameplate rate is not a measured rate",
         }

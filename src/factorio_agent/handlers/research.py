@@ -128,6 +128,13 @@ def research_step(ex, obs, parameters):
     carried = supply(ex, obs) or supplement(ex, obs)
     if carried:
         return carried
+    if getattr(ex, "production_rows", None) and obs.get("tick", 0) >= getattr(ex, "next_electric_engine_supply", 0):
+        from ..electric_engine_supply import supply as engine_supply
+
+        ex.next_electric_engine_supply = obs["tick"] + 180
+        delivery = engine_supply(ex.production_rows, obs)
+        if delivery:
+            return delivery
     early, _ = shared_upkeep(ex, obs, "research")
     if early is not None:
         return early
