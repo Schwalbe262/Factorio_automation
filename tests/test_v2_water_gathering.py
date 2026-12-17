@@ -106,6 +106,19 @@ class WaterGatheringTests(unittest.TestCase):
         self.assertTrue(c.prepare(self.obs)["ok"])
         self.assertIn("132.5", self.game.query.call_args_list[0].args[0])
 
+    @patch("factorio_agent.transport.bus_band", return_value=(0, 0, 20, 320))
+    def test_brick_water_searches_outward_from_the_brick_side(self, band):
+        c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="brick-water")
+        self.assertEqual(c.prepare(self.obs)["reason"], "brick_water_requires_brick_and_bus")
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        for x, expected in ((-20, -180), (30, 190)):
+            board["blocks"]["brick_production"] = {"reserved_area": [[x - 4, 10], [x + 4, 20]]}
+            path.write_text(json.dumps(board))
+            self.game.query.reset_mock()
+            self.assertTrue(c.prepare(self.obs)["ok"])
+            self.assertIn(str(expected), self.game.query.call_args_list[0].args[0])
+
     def install(self):
         self.c.state = self.c.prepare(self.obs)
         self.assertTrue(self.c.state["ok"], self.c.state)

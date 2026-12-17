@@ -151,8 +151,18 @@ class WaterGathering:
             if industrial
             else {"x": 0, "y": 0}
         )
-        local_intake = self.source_key == "refinery-water"
-        if local_intake:
+        local_intake = self.source_key in ("refinery-water", "brick-water")
+        if self.source_key == "brick-water":
+            from .transport import bus_band
+
+            brick = board.get("blocks", {}).get("brick_production", {}).get("reserved_area")
+            band = bus_band(self.path.parent, obs["world_id"])
+            if not brick or not band:
+                return {"ok": False, "reason": "brick_water_requires_brick_and_bus"}
+            # Search five chunks out from the brick works, away from the bus.
+            x, y = ((lo + hi) / 2 for lo, hi in zip(*brick))
+            goal = {"x": x + (-160 if x < band[0] else 160), "y": y + 32}
+        elif local_intake:
             crude = registry.get("sources", {}).get("advanced-crude", {})
             if (
                 crude.get("world_id") != obs["world_id"]
