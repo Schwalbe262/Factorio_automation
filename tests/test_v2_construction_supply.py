@@ -36,6 +36,48 @@ class ConstructionSupplyTests(unittest.TestCase):
         }
         self.bootstrap = V2Bootstrap(self.game)
 
+    def test_silo_steel_feeds_only_starved_paid_bank_and_limits_active_furnaces(self):
+        from factorio_agent.silo_steel_supply import supply
+
+        furnace = dict(
+            entity(1, 0, "stone-furnace"),
+            type="furnace",
+            inventory={"coal": 5},
+            products_finished=10,
+            status_name="no_ingredients",
+        )
+        working = [dict(furnace, position={"x": x, "y": 4}, unit_number=x, status_name="working") for x in range(2, 7)]
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            kind="steel",
+            supply_verified=True,
+            raw_per_craft=5,
+            bank=dict(entities=[furnace, *working]),
+        )
+        ex = SimpleNamespace(
+            catalog=SimpleNamespace(fingerprint="c"),
+            bootstrap=Mock(),
+            industrial_operations=SimpleNamespace(planned=lambda *a: SimpleNamespace(state=state)),
+        )
+        obs = dict(world_id="w", research="rocket-silo", inventory={"iron-plate": 50}, entities=[furnace])
+        self.assertEqual(supply(ex, obs)["count"], 50)
+        for changes in (
+            dict(world_id="other"),
+            dict(research="other"),
+            dict(entities=[furnace, *working]),
+            dict(entities=[dict(furnace, inventory={"iron-plate": 1})]),
+            dict(entities=[dict(furnace, inventory={"coal": 1, "steel-plate": 3})]),
+            dict(entities=[dict(furnace, position={"x": 99, "y": 10})]),
+        ):
+            self.assertIsNone(supply(ex, dict(obs, **changes)))
+        obs["inventory"].clear()
+        ex.bootstrap._take_output.return_value = dict(type="take_many", count=10)
+        self.assertIsNone(supply(ex, obs))
+        ex.bootstrap._take_output.return_value = dict(type="take_many", count=50)
+        self.assertEqual(supply(ex, obs)["type"], "take_many")
+
     def test_silo_precollection_needs_backlog_space_and_cooldown(self):
         import json
         import tempfile

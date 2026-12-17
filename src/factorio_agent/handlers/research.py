@@ -294,11 +294,17 @@ def silo_supply_turn(ex, obs):
     """Reserve two turns for collection and delivery before optional refills."""
     if obs.get("research") != "rocket-silo":
         return None
+    from ..silo_steel_supply import supply as steel_feed
+
     turn = getattr(ex, "silo_courier_turn", 0)
     ex.silo_courier_turn = (turn + 1) % 3
     if turn < 2:
         return (
-            _stock_pipe_iron(ex, obs) or _engine_iron(ex, obs) or _circuit_iron(ex, obs) or _stage_silo_steel(ex, obs)
+            _stock_pipe_iron(ex, obs)
+            or _engine_iron(ex, obs)
+            or _circuit_iron(ex, obs)
+            or _stage_silo_steel(ex, obs)
+            or steel_feed(ex, obs)
         )
     return None
 
