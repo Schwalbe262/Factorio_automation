@@ -151,7 +151,42 @@ def advanced_circuit_production_proof(ex, obs, result, parameters):
     return ex.advanced_circuits.proof(obs)
 
 
+def _protect_lost_stock(ex, obs):
+    """Re-establish local coverage before restocking a destroyed launch buffer."""
+    import hashlib
+    import json
+
+    from ..transport import xy
+
+    perimeter = getattr(ex, "perimeter", None)
+    if perimeter is None or obs.get("repair_pending"):
+        return None
+    state = ex.production_rows.state("processing-unit")
+    if (
+        state.get("phase") != "verified"
+        or state.get("item") != "processing-unit"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    line = state["line"]
+    chest = line["tail"].get("chest")
+    machines = [xy(e) for e in line["entities"] if e.get("recipe") == "processing-unit"]
+    if not chest or not machines:
+        return None
+    if any(e["name"] == chest["name"] and xy(e) == xy(chest) for e in obs["entities"]):
+        return None
+    xs, ys = zip(xy(chest), *machines)
+    areas = [[[min(xs) - 8, min(ys) - 8], [max(xs) + 8, max(ys) + 8]]]
+    scope = "launch-stock-" + hashlib.sha256(json.dumps(areas).encode()).hexdigest()[:20]
+    return perimeter.ensure_coverage(obs, scope, areas)
+
+
 def produce_step(ex, obs, parameters):
+    if (parameters or {}).get("item") == "processing-unit":
+        coverage = _protect_lost_stock(ex, obs)
+        if coverage is not None:
+            return coverage
     # Finish paid launch-material rows even when quiet maintenance is continuous.
     if (parameters or {}).get("item") in {
         "electric-engine-unit",

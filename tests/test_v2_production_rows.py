@@ -55,6 +55,25 @@ class FakeSite:
 
 
 class FluidRowTests(unittest.TestCase):
+    def test_destroyed_verified_launch_chest_requests_coverage_before_rebuilding(self):
+        from factorio_agent.handlers.bus_and_industry import produce_step
+
+        chest = dict(name="steel-chest", position=dict(x=20.5, y=-10.5))
+        machine = dict(recipe="processing-unit", position=dict(x=12.5, y=-12.5))
+        line = dict(entities=[machine, chest], tail=dict(chest=chest))
+        state = dict(phase="verified", item="processing-unit", world_id="w", catalog_fingerprint="c", line=line)
+        ex = SimpleNamespace(catalog=SimpleNamespace(fingerprint="c"), perimeter=Mock(), production_rows=Mock())
+        ex.production_rows.state.return_value = state
+        obs = dict(world_id="w", entities=[])
+        params = dict(item="processing-unit")
+        with patch("factorio_agent.handlers.bus_and_industry.growth_turn", return_value=True):
+            self.assertIs(produce_step(ex, obs, params), ex.perimeter.ensure_coverage.return_value)
+            self.assertEqual(ex.perimeter.ensure_coverage.call_args.args[2], [[[4.5, -20.5], [28.5, -2.5]]])
+            ex.production_rows.step.assert_not_called()
+            for other in (dict(obs, entities=[chest]), dict(obs, world_id="other")):
+                produce_step(ex, other, params)
+            ex.perimeter.ensure_coverage.assert_called_once()
+
     def test_blue_advanced_circuit_approach_needs_a_splitter(self):
         from factorio_agent.production_sources import resolve, ROUTE_TAP
 
