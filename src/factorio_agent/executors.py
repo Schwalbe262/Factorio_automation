@@ -1098,6 +1098,11 @@ class StarterExecutors:
             if bridge:
                 return bridge
         if getattr(self, "registered_belt_autodetect", False):
+            from .plant_recovery import restore
+
+            plant = restore(self, obs)
+            if plant:
+                return plant
             belt = self._registered_belt_upkeep(obs, blue_only=True)
             if belt:
                 return belt

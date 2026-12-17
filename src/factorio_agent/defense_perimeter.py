@@ -538,6 +538,26 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 reserved = self._coverage_reservations(obs, areas)
             except ValueError:
                 return False
+            # A radar's service margin can include a pre-existing commissioned
+            # guard. Keep the actual radar hardware and all other reservations.
+            if getattr(self, "path", None):
+                board_path = self.path.parent / "pcb-board.json"
+                if board_path.exists():
+                    board = json.loads(board_path.read_text(encoding="utf-8"))
+                    if (
+                        board.get("world_id") != obs["world_id"]
+                        or board.get("catalog_fingerprint") != self.catalog.fingerprint
+                    ):
+                        return False
+                    for name, plan in board["blocks"].items():
+                        margin = plan.get("reserved_area")
+                        if not name.startswith("radar_coverage_") or margin not in reserved:
+                            continue
+                        reserved.remove(margin)
+                        for e in plan["entities"]:
+                            x, y = e["position"]["x"], e["position"]["y"]
+                            size = 1.5 if e["name"] == "radar" else 0.5
+                            reserved.append([[x - size, y - size], [x + size, y + size]])
             survey = native_candidate_survey(self.game, [spec["position"]], areas, reserved, scope["survey_bounds"])
             return bool(survey.get("ok") and any(p["position"] == spec["position"] for p in survey["candidates"]))
         return False

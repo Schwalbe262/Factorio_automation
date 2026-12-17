@@ -1,0 +1,79 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock
+
+from factorio_agent.plant_recovery import restore
+
+
+class PlantRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        frame = dict(world_id="w", catalog_fingerprint="c")
+        self.spec = dict(name="pipe", position=dict(x=0.5, y=4.5))
+        plan = dict(clearance_world_id="w", entities=[self.spec])
+        gas = dict(**frame, phase="verified", plan=plan, bindings={"pipe:0.5:4.5": 11})
+        port = dict(self.spec, unit_number=11)
+        chem = dict(**frame, products={"plastic-bar": dict(sources={"gas": port}, proof={"source": port})})
+
+        def doc(name, data):
+            path = self.root / name
+            path.write_text(json.dumps(data))
+            return SimpleNamespace(path=path, state=json.loads(path.read_text()))
+
+        self.ex = SimpleNamespace(
+            petroleum=doc("basic-petroleum.json", frame),
+            gas_distribution=doc("gas-distribution.json", gas),
+            chemicals=doc("chemical-production.json", chem),
+            catalog=SimpleNamespace(fingerprint="c"),
+            builder=Mock(),
+        )
+        doc("fluid-sources.json", dict(**frame, sources={"gas": port}))
+        doc("pcb-board.json", dict(**frame, blocks={"gas_distribution": plan}))
+        doc("jobs.json", dict(world_id="w", last_tick=55, jobs={"j": {"world_id": "w"}}))
+        self.obs = dict(world_id="w", tick=56, entities=[dict(self.spec, unit_number=42)])
+
+    def receipt(self, reused):
+        rows = [
+            dict(
+                key="j",
+                tick=55,
+                event="action_intent",
+                action=dict(type="build_many", actions=[dict(self.spec, type="build")]),
+            ),
+            dict(
+                key="j",
+                tick=55,
+                event="action_result",
+                result=dict(results=[dict(ok=True, status="succeeded", unit_number=42, reused=reused)]),
+            ),
+        ]
+        (self.root / "job-events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+
+    def test_only_paid_exact_build_updates_live_ports_but_not_old_proofs(self):
+        self.receipt(True)
+        self.assertEqual(restore(self.ex, self.obs)["reason"], "plant_replacement_paid_receipt_missing")
+        self.receipt(False)
+        self.assertIsNone(restore(self.ex, self.obs))
+        product = self.ex.chemicals.state["products"]["plastic-bar"]
+        self.assertEqual(product["sources"]["gas"]["unit_number"], 42)
+        self.assertEqual(product["proof"]["source"]["unit_number"], 11)
+        registry = json.loads((self.root / "fluid-sources.json").read_text())
+        self.assertEqual(registry["sources"]["gas"]["unit_number"], 42)
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.assertEqual(len(self.ex.gas_distribution.state["plant_repair_history"]), 1)
+
+    def test_missing_pipe_returns_paid_builder_action_only_on_original_board(self):
+        self.obs["entities"] = []
+        self.ex.builder.ensure_plan.return_value = {"type": "build"}
+        self.assertEqual(restore(self.ex, self.obs), {"type": "build"})
+        self.ex.builder.ensure_plan.assert_called_once_with(self.obs, dict(ok=True, entities=[self.spec]))
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        board["blocks"].clear()
+        path.write_text(json.dumps(board))
+        self.assertEqual(restore(self.ex, self.obs)["reason"], "plant_recovery_plan_changed")
