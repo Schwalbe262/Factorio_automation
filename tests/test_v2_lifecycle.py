@@ -249,6 +249,21 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / PAUSE).read_text())["phase"], "paused")
         self.assertTrue(any(q == ("cli", ("checkpoint",)) for q in self.calls))
 
+    def test_gui_preserves_visible_window_and_only_restores_minimized_asynchronously(self):
+        from factorio_agent.core.deterministic_character import _reveal_window
+
+        api = Mock()
+        api.IsIconic.return_value = False
+        api.IsWindowVisible.return_value = True
+        self.assertTrue(_reveal_window(api, 12, False))
+        api.ShowWindowAsync.assert_not_called()
+        api.SetForegroundWindow.assert_not_called()
+        api.IsIconic.side_effect = [True, False]
+        self.assertTrue(_reveal_window(api, 12, True))
+        api.ShowWindowAsync.assert_called_once_with(12, 9)
+        api.SetForegroundWindow.assert_called_once_with(12)
+        api.SetWindowPos.assert_not_called()
+
     def test_restart_leaves_existing_window_alone_until_gui_request(self):
         with patch("factorio_agent.lifecycle.set_client_visibility", return_value={"status": "ready"}) as show:
             self.control.start()

@@ -287,7 +287,7 @@ class Lifecycle:
             raise RuntimeError("client process identity cannot be verified")
         if visible and explicit_show:
             shown = set_client_visibility(runtime.configuration(root), visible=True)
-            if shown.get("status") == "blocked":
+            if shown.get("status") != "ready":
                 raise RuntimeError("owned GUI could not be shown: " + str(shown.get("reason")))
         return result
 

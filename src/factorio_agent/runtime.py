@@ -452,6 +452,40 @@ def game_for(root: Path) -> DeterministicGame:
     return WorldBoundGame(configuration(root), saved["world_id"])
 
 
+def rebind_live_player(root: Path, world: str, inspected: dict) -> bool:
+    """Restore a stale Lua reference only for the same connected player and living unit."""
+    owner = inspected.get("owner") or {}
+    unit = inspected.get("old_unit")
+    index = owner.get("index")
+    if (
+        inspected.get("world_id") != world
+        or inspected.get("classification") != "old_character_still_live"
+        or inspected.get("old_pointer", {}).get("valid") is not False
+        or owner.get("connected") is not True
+        or type(index) is not int
+        or index <= 0
+        or index != inspected.get("pinned_owner_index")
+        or type(unit) is not int
+        or unit <= 0
+        or any((inspected.get(k) or {}).get("unit_number") != unit for k in ("successor", "live_old_character"))
+    ):
+        return False
+    game = game_for(root)
+    if game.expected_world != world:
+        return False
+    with RunLock(root / "writer.lock"):
+        receipt = game.query(f"""
+local p=game.get_player({index})
+if d.detached_actor or d.crafting_player_index~={index} or d.crafting_actor_unit_number~={unit}
+ or not p or not p.connected or p.name~=d.crafting_player_name or (d.actor and d.actor.valid)
+ or not p.character or not p.character.valid or p.character.unit_number~={unit}
+ or p.character.force~=f or p.character.surface~=s then return {{ok=false}} end
+d.actor=p.character
+return {{ok=true,unit=d.actor.unit_number}}
+""")
+    return receipt.get("ok") is True and receipt.get("unit") == unit
+
+
 def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
     """Reconnect only the owned client stranded at Factorio's server-drop dialog."""
     from factorio_agent import actor_client

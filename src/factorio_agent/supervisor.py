@@ -1306,6 +1306,12 @@ class Supervisor:
                 raise ActorDeathPending(actor_client.DEAD_WITHOUT_PLAYER)
             if not inspected.get("recovery_ready"):
                 classification = inspected.get("classification")
+                if classification == "old_character_still_live":
+                    from .runtime import rebind_live_player
+
+                    if rebind_live_player(self.root, self.world, inspected):
+                        self._event("owned_client_rebound", old_unit=inspected["old_unit"])
+                        return
                 if classification == "owner_or_character_unavailable" and not self._stop_requested():
                     from .runtime import reconnect_dropped_player
 

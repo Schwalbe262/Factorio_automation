@@ -472,6 +472,34 @@ class SupervisorDeathTests(unittest.TestCase):
             self.assertTrue(reconnect_dropped_player(root, "w", status))
             show.assert_called_once_with(game.cfg, visible=True, activate=False)
 
+    def test_stale_reference_only_rebinds_connected_same_unit_in_same_world(self):
+        from factorio_agent.runtime import rebind_live_player
+
+        status = dict(
+            classification="old_character_still_live",
+            world_id="w",
+            old_unit=17,
+            owner=dict(index=1, connected=True),
+            pinned_owner_index=1,
+            old_pointer=dict(valid=False),
+            successor=dict(unit_number=17),
+            live_old_character=dict(unit_number=17),
+        )
+        game = Mock(expected_world="w")
+        game.query.return_value = dict(ok=True, unit=17)
+        with patch("factorio_agent.runtime.game_for", return_value=game):
+            for changed in (
+                dict(world_id="other"),
+                dict(successor=dict(unit_number=18)),
+                dict(old_pointer=dict(valid=True)),
+                dict(owner=dict(index=1, connected=False)),
+            ):
+                self.assertFalse(rebind_live_player(self.root, "w", dict(status, **changed)))
+            game.query.assert_not_called()
+            self.assertTrue(rebind_live_player(self.root, "w", status))
+            game.query.return_value = dict(ok=False)
+            self.assertFalse(rebind_live_player(self.root, "w", status))
+
     def test_a_connected_player_is_rebound_to_its_engine_respawned_successor(self):
         self.cli.dead = True
         status = dict(

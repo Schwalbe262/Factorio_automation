@@ -140,22 +140,14 @@ def _show_client_windows(pid: int, creation_time: int, *, activate=True) -> int:
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-    user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-    user32.IsWindowVisible.argtypes = [wintypes.HWND]
-    user32.SetWindowPos.argtypes = [
-        wintypes.HWND,
-        wintypes.HWND,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        ctypes.c_int,
-        wintypes.UINT,
-    ]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    for fn in (user32.SetForegroundWindow, user32.IsWindowVisible, user32.IsIconic, user32.IsHungAppWindow):
+        fn.argtypes = [wintypes.HWND]
+    hung = False
     shown = 0
 
     def visit(hwnd, _):
-        nonlocal shown
+        nonlocal shown, hung
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value != pid or _identity(pid) != creation_time:
@@ -163,17 +155,30 @@ def _show_client_windows(pid: int, creation_time: int, *, activate=True) -> int:
         title = ctypes.create_unicode_buffer(512)
         user32.GetWindowTextW(hwnd, title, len(title))
         if title.value == "Factorio" or title.value.startswith("Factorio:"):
-            user32.ShowWindow(hwnd, 9 if activate else 4)
-            # Keep the current screen position; enlarge the tiny background view.
-            flags = 0x0002 | 0x0004 | 0x0040
-            user32.SetWindowPos(hwnd, None, 0, 0, 1600, 900, flags if activate else flags | 0x0010)
-            if activate:
-                user32.SetForegroundWindow(hwnd)
-            shown += bool(user32.IsWindowVisible(hwnd))
+            if user32.IsHungAppWindow(hwnd):
+                hung = True
+                return True
+            if _reveal_window(user32, hwnd, activate):
+                shown += 1
         return True
 
     user32.EnumWindows(callback_type(visit), 0)
-    return shown
+    return shown or (-1 if hung else 0)
+
+
+def _reveal_window(user32, hwnd, activate):
+    """Avoid cross-thread synchronous resize/restore calls and preserve the user's window placement."""
+    if user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
+        user32.ShowWindowAsync(hwnd, 9 if activate else 4)
+        for _ in range(20):
+            if user32.IsWindowVisible(hwnd) and not user32.IsIconic(hwnd):
+                break
+            time.sleep(0.025)
+        else:
+            return False
+    if activate:
+        user32.SetForegroundWindow(hwnd)
+    return True
 
 
 def set_client_visibility(cfg: Any, *, visible: bool = True, activate: bool = True) -> dict[str, Any]:
@@ -193,6 +198,8 @@ def set_client_visibility(cfg: Any, *, visible: bool = True, activate: bool = Tr
     _atomic_json(root / "client-view.json", {"pid": pid, "creation_time": created, "visible": visible})
     if visible:
         shown = _show_client_windows(pid, created, activate=activate)
+        if shown == -1:
+            return {"status": "blocked", "reason": "client_window_not_responding", "pid": pid}
         if not shown:
             return {"status": "running", "reason": "client_window_not_ready", "pid": pid}
     elif _identity(pid) == created:
@@ -300,7 +307,7 @@ def prepare_client(cfg: Any) -> tuple[list[str], Path]:
         "--force-graphics-preset",
         "very-low",
         "--window-size",
-        "800x600",
+        "1280x720",
         "--port",
         "0",
         "--mp-connect",
