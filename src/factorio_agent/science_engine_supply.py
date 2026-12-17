@@ -36,17 +36,21 @@ def science_gears(ex, obs, feed):
             )
         if available >= 100:
             continue
-        gears = {(e["name"], xy(e)) for e in state["plan"]["entities"] if e.get("recipe") == "iron-gear-wheel"}
+        costs = {"iron-gear-wheel": 2}
+        if attr == "green":
+            costs.update({"inserter": 1, "electronic-circuit": 1, "transport-belt": 1})
+        machines = {(e["name"], xy(e), e["recipe"]) for e in state["plan"]["entities"] if e.get("recipe") in costs}
         for e in obs["entities"]:
+            recipe = e.get("recipe")
             if (
-                e.get("recipe") == "iron-gear-wheel"
-                and (e["name"], xy(e)) in gears
+                recipe in costs
+                and (e["name"], xy(e), recipe) in machines
                 and e.get("unit_number")
                 and e.get("electric_network_connected")
                 and e.get("products_finished")
                 and e.get("status_name") == "item_ingredient_shortage"
-                and e["inventory"].get("iron-plate", 0) < 2
-                and not e["inventory"].get("iron-gear-wheel")
+                and e["inventory"].get("iron-plate", 0) < costs[recipe]
+                and not e["inventory"].get(recipe)
             ):
                 return feed(e)
     return None

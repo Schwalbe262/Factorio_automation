@@ -44,6 +44,24 @@ class EngineSupply(unittest.TestCase):
         self.ex.science.state["world_id"] = "other"
         self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
 
+    def test_logistic_science_can_feed_inserter_after_gears_recover(self):
+        from factorio_agent.science_engine_supply import science_gears
+
+        arm = dict(
+            self.obs["entities"][1],
+            recipe="inserter",
+            inventory={"iron-gear-wheel": 3},
+            status_name="item_ingredient_shortage",
+        )
+        self.ex.green = SimpleNamespace(
+            state=dict(ok=True, world_id="w", catalog_fingerprint="c", phase="verified", plan=dict(entities=[arm]))
+        )
+        self.obs.update(research="rocket-silo", production={"logistic-science-pack": dict(produced=14)})
+        self.obs["entities"].append(arm)
+        self.assertIs(science_gears(self.ex, self.obs, lambda e: e), arm)
+        arm["inventory"]["iron-plate"] = 1
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+
     def setUp(self):
         meta = dict(world_id="w", catalog_fingerprint="c", phase="verified")
         chest = dict(name="steel-chest", position=dict(x=1, y=1))

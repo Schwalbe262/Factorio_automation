@@ -24,6 +24,10 @@ class LabRecovery(unittest.TestCase):
         obs = dict(world_id="w", actor_unit_number=1, tick=2, research="rocket-silo")
         with patch("factorio_agent.handlers.research.shared_upkeep", return_value=(None, None)):
             self.assertEqual(research_step(ex, obs, {})["type"], "recover_mixed_lab_packs")
+            obs["tick"] += 300
+            self.assertIs(research_step(ex, obs, {}), wait)
+            obs["tick"] += 300
+            self.assertEqual(research_step(ex, obs, {})["type"], "recover_mixed_lab_packs")
             wait["reason"] = "other"
             self.assertIs(research_step(ex, obs, {}), wait)
 

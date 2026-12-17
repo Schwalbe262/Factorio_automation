@@ -304,7 +304,7 @@ def silo_supply_turn(ex, obs):
     ex.silo_courier_turn = (turn + 1) % 3
     if turn < 2:
         return (
-            science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restart gears for the lab science feed"))
+            science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restart iron inputs for the lab science feed"))
             or _stock_pipe_iron(ex, obs)
             or _engine_iron(ex, obs)
             or _circuit_iron(ex, obs)
@@ -350,7 +350,11 @@ def research_step(ex, obs, parameters):
     if result.get("status") == "waiting" and str(result.get("reason", "")).endswith(": lab_lane_mixed"):
         from ..lab_lane_recovery import proposal
 
-        return proposal(ex, obs) or result
+        if obs["tick"] >= getattr(ex, "next_lab_recovery", 0):
+            recovery = proposal(ex, obs)
+            if recovery:
+                ex.next_lab_recovery = obs["tick"] + 600
+                return recovery
     return result
 
 
