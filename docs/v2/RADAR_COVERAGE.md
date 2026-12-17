@@ -31,6 +31,11 @@ enemies and hostile worm range. All four service sides need native walking acces
 Power bridges preserve exact source poles/networks, avoid future hardware and
 reserve planned electrical load plus at least20% native offered capacity.
 
+Where there is no anchor, the planner also considers sites near existing
+power poles and previews two distinct perimeter guns. Both must be supplied
+and verified before radar commissioning. Survey timestamps and policy
+metadata can change between previews without invalidating the same posts.
+
 When only one existing armed anchor covers a remote gap, the read-only standard
 DefensePerimeter planner is cloned, excluding just that anchor from selection.
 It must select one distinct additional normal gun, with both guns covering the

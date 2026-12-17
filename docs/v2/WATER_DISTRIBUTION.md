@@ -8,11 +8,11 @@ underground mouths. Preparation and proofs make no gameplay changes.
 
 The controller requires the existing verified `water-gathering.json`, identical
 PCB producer plan/bindings and exact original published `sources.water`. It
-selects the middle owned pipe as an explicitly authorized producer branch,
-then plans a32-tile north header and three empty continuation cells. The old
-pump, three pipes, plan, original east outlet and registry descriptor remain
-unchanged. The new narrow corridor reserves material flow north; its initial
-one-cell producer apron is recorded separately. No mining/resource exemptions
+tries the middle owned pipe, then the last bound pipe, in both directions
+perpendicular to the intake. Each candidate has a 32-tile header and three
+empty continuation cells. The old pump, three pipes, plan, original outlet
+and registry descriptor remain unchanged. The initial one-cell producer
+apron is recorded separately. No mining/resource exemptions
 are applied to pipes or buried spans.
 
 Native survey records every preserved belt identity/direction and reciprocal

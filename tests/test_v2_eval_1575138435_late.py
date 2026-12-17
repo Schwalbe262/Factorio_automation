@@ -131,6 +131,28 @@ class DeadEndBankTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_side_load_after_a_registered_live_tap_on_a_short_trunk(self):
+        import json
+
+        belts = [belt(x, -29.5, 4, i + 1) for i, x in enumerate((41.5, 42.5, 44.5))]
+        tap = dict(belt(43.5, -29, 4, 99), name="splitter")
+        (self.root / "smelting-district.json").write_text(json.dumps({"world_id": "w", "plan": {"entities": belts}}))
+
+        def legal(body):
+            payload, _ = json.JSONDecoder().raw_decode(body.split("helpers.json_to_table(", 1)[1])
+            return {"ok": True, "indices": [1] if json.loads(payload)["targets"] else []}
+
+        self.found.game = SimpleNamespace(query=legal)
+        with (
+            patch("factorio_agent.mine_trunk.tap_passthrough", return_value={(43.5, -29.5): tap}),
+            patch("factorio_agent.mine_trunk.lane_head", return_value=None),
+            patch("factorio_agent.outposts.mining_reservations", return_value=[]),
+        ):
+            obs = {"world_id": "w", "entities": belts + [tap]}
+            self.assertEqual(self.found._trunk_targets(obs, self.trunk)["targets"][0]["target"], belts[-1])
+            obs["entities"] = belts
+            self.assertEqual(self.found._trunk_targets(obs, self.trunk)["targets"], [])
+
     def test_a_ready_bank_whose_port_belt_runs_into_nothing_is_a_dead_end(self):
         obs = dict(OBS, entities=self.entities)
         self.assertEqual(self.found.dead_end_banks(obs, "iron-ore"), [self.dead])

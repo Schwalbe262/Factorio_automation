@@ -1,3 +1,4 @@
+from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
@@ -106,6 +107,37 @@ class WaterHeaderTests(unittest.TestCase):
         self.assertFalse(self.c.path.exists())
         self.builder.ensure_plan.assert_not_called()
 
+    def test_vertical_intake_can_tee_west_past_obstructed_middle_without_moving_outlet(self):
+        from factorio_agent.water_distribution import header_core, valid_header_port
+
+        producer, board, registry, old = self.c._authority(self.obs)
+        pipes = producer["core"]["pipes"]
+        for i, pipe in enumerate(pipes):
+            unit = producer["bindings"][_key(pipe)]
+            pipe["position"] = {"x": -30.5, "y": 89.5 + i}
+            producer["bindings"][_key(pipe)] = unit
+        old["position"] = deepcopy(pipes[-1]["position"])
+        old["facing"] = 8
+        original = deepcopy(old)
+
+        def branch(obs, producer, board, source, assets, tap, facing):
+            if facing == 4 or tap["position"] != original["position"]:
+                return {"ok": False, "reason": "obstructed"}
+            return header_core(tap, 32, set(), 10, facing)
+
+        with (
+            patch.object(self.c, "_authority", return_value=(producer, board, registry, old)),
+            patch.object(self.c, "_branch", side_effect=branch),
+        ):
+            result = self.c.prepare(self.obs)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["ports"][0]["position"], {"x": -62.5, "y": 91.5})
+        self.assertTrue(valid_header_port(pipes, result["ports"][0]))
+        self.assertFalse(valid_header_port(pipes, dict(result["ports"][0], facing=0)))
+        self.assertEqual(result["ports"][0]["facing"], 12)
+        self.assertEqual(result["output_access"][-1]["position"], {"x": -65.5, "y": 91.5})
+        self.assertEqual(old, original)
+
     def test_normal_paid_mouths_no_resources_exemptions_and_three_clear_output_cells(self):
         ready = self.c.prepare(self.obs)
         core = ready["core"]
@@ -163,6 +195,8 @@ class WaterHeaderTests(unittest.TestCase):
 
     def test_owned_producer_apron_coordinates_are_independent_of_json_key_order(self):
         self.c.state = self.c.prepare(self.obs)
+        self.c.state["foreign_assets"] = {}
+        self.c.state["foreign_pipes"] = {}
         self.c.state["core"]["source_apron"] = [
             {"y": p["y"], "x": p["x"]} for p in self.c.state["core"]["source_apron"]
         ]

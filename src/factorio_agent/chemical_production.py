@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 import json
 import math
 from pathlib import Path
@@ -883,6 +883,19 @@ class ChemicalProduction:
         """Site allocation owner of one product's cell (``block_sites``)."""
         return "chemical_production_" + product
 
+    def _dedicated_coal_preview(self, obs, parameters):
+        """If no bus tap fits, try the existing published plastic belt with full source checks."""
+        path = self.path.parent / "material-sources.json"
+        if not path.exists():
+            return {"ok": False}
+        registry = json.loads(path.read_text(encoding="utf-8"))
+        source = registry.get("sources", {}).get(SOURCE_KEYS["coal"])
+        if not source or source.get("kind") == BUS_TAP:
+            return {"ok": False}
+        planner = copy(self)
+        planner.overrides = dict(self.overrides, coal=source)
+        return planner.prepare(obs, parameters)
+
     def _sources(self, obs, product):
         result = {}
         wanted = ["petroleum-gas"] + (["coal"] if product == "plastic-bar" else ["water"])
@@ -1007,17 +1020,13 @@ end;return {ok=true,snapshots=snapshots}"""
                     for k in ("world_id", "catalog_fingerprint", "core", "plan", "bindings", "defense_scope_id")
                 }
             )
-            tap = producer["core"]["pipes"][len(producer["core"]["pipes"]) // 2]
-            expected = dict(
-                kind="fluid",
-                item="water",
-                name="pipe",
-                position={"x": xy(tap)[0], "y": xy(tap)[1] - 32},
-                direction="output",
-                facing=0,
-                fluidbox_index=1,
-            )
-            if frame != p.producer_revision or p.port != expected or producer.get("phase") != "verified":
+            from .water_distribution import valid_header_port
+
+            if (
+                frame != p.producer_revision
+                or not valid_header_port(producer["core"]["pipes"], p.port)
+                or producer.get("phase") != "verified"
+            ):
                 return {"ok": False, "reason": "chemical_prospective_water_producer_changed"}
             ready["sources"]["water"] = dict(p.port, unit_number=0, prospective_unbuilt=True)
         existing = self.state.get("products", {}).get(product)
@@ -1338,6 +1347,16 @@ end;return {ok=true,snapshots=snapshots}"""
             "evidence": evidence,
         }
         coal_failed = [f for f in failures if f.get("stage") in ("coal_route", "coal_tap")]
+        if (
+            coal_failed
+            and product == "plastic-bar"
+            and ready["sources"]["coal"].get("kind") == BUS_TAP
+            and not self.state.get("products", {}).get(product)
+            and self.overrides["coal"] is None
+        ):
+            alternative = self._dedicated_coal_preview(obs, parameters)
+            if alternative.get("ok"):
+                return alternative
         if coal_failed and blocks_at and bus is not None:
             if ready["sources"]["coal"].get("kind") != BUS_TAP:
                 # Sites beside the bus, a coal belt that finds no way to them: the bus band lies between

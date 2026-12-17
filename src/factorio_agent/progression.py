@@ -314,7 +314,7 @@ ROADMAP: tuple[Step, ...] = (
     _research("advanced-circuit"),
     _research("chemical-science-pack"),
     Step("advanced_circuit_production", "advanced_circuit_production", {}, after=("research_advanced_circuit",)),
-    Step("water_distribution", "water_distribution", {}),
+    Step("water_distribution", "water_distribution", {}, after=("research_sulfur_processing",)),
     Step(
         "chemical_production_sulfur",
         "chemical_production",

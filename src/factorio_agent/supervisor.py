@@ -1700,7 +1700,7 @@ class Supervisor:
         return rows[0]
 
     def _resume_known(self, context):
-        """Resume every job the preceding safe stop paused, before any new dispatch.
+        """Offer safe-stop jobs the first available slots, retaining deferred keys.
 
         A saved key whose job is missing, belongs to another world or has an
         unknown action outcome stops the cycle; nothing unrelated replaces it.
@@ -1708,6 +1708,7 @@ class Supervisor:
         if not self.resume_job_keys:
             return False
         jobs = context[1].get("jobs", {})
+        resumed = False
         for key in list(self.resume_job_keys):
             job = jobs.get(key)
             if not job or job.get("world_id") != self.world:
@@ -1715,15 +1716,15 @@ class Supervisor:
             if job.get("pending_action") or job.get("reason") == "action_outcome_unknown_reconcile_required":
                 raise ValueError("saved job requires reviewed unknown-outcome reconciliation")
             if job["status"] == "paused":
-                if self._stop_requested():
-                    return False
-                self.cli.invoke(["resume", "--key", key])
+                if not self._control_command("resume", key):
+                    continue
+                resumed = True
                 self._event("resume_after_safe_start", key=key)
             elif job["status"] not in ACTIVE | TERMINAL:
                 raise ValueError("saved job cannot be safely resumed")
             self.resume_job_keys.remove(key)
             self._save(resume_job_keys=list(self.resume_job_keys))
-        return True
+        return resumed
 
     def _load_autopilot(self):
         """The framework's default next-step planner, or None while it is unavailable."""

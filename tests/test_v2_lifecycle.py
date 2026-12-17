@@ -249,6 +249,14 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / PAUSE).read_text())["phase"], "paused")
         self.assertTrue(any(q == ("cli", ("checkpoint",)) for q in self.calls))
 
+    def test_restart_leaves_existing_window_alone_until_gui_request(self):
+        with patch("factorio_agent.lifecycle.set_client_visibility", return_value={"status": "ready"}) as show:
+            self.control.start()
+            self.control.start()
+            show.assert_not_called()
+            self.control.gui()
+            show.assert_called_once()
+
     def test_start_after_stop_clears_only_its_acknowledged_markers_and_owned_pause(self):
         self.launch()
         self.control.stop(timeout=2)

@@ -274,10 +274,7 @@ class Lifecycle:
             raise RuntimeError("started server identity cannot be verified")
         return read(root / "world-settings.json")["world_id"]
 
-    def _client(self, root, *, visible):
-        existing = self._owned(root, "client")
-        if existing and visible:
-            set_client_visibility(runtime.configuration(root), visible=True)
+    def _client(self, root, *, visible, explicit_show=False):
         result = runtime.connect_player(root)
         if result.get("status") != "ready":
             raise RuntimeError("client/actor connection not ready: " + str(result.get("reason")))
@@ -288,7 +285,7 @@ class Lifecycle:
             return result
         if not self._owned(root, "client"):
             raise RuntimeError("client process identity cannot be verified")
-        if visible:
+        if visible and explicit_show:
             shown = set_client_visibility(runtime.configuration(root), visible=True)
             if shown.get("status") == "blocked":
                 raise RuntimeError("owned GUI could not be shown: " + str(shown.get("reason")))
@@ -570,7 +567,7 @@ class Lifecycle:
         with RunLock(self.base / "lifecycle.lock"):
             root = self._root()
             self._ensure_server(root)
-            result = self._client(root, visible=True)
+            result = self._client(root, visible=True, explicit_show=True)
             self._select(root)
             return dict(status="ready", runtime=str(root), client_pid=result.get("pid"), visible=True)
 

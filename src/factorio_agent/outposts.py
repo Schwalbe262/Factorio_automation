@@ -932,6 +932,11 @@ class MiningOutposts:
                         "position": spec["position"],
                     }
         targets = []
+        if not traced:
+            from .mine_trunk import tap_passthrough
+
+            taps = tap_passthrough(self.path.parent, obs["world_id"], primary)
+            splitters = {xy(e): e for e in obs["entities"] if e["name"] == "splitter"}
         for step in range(min(160, len(traced["entities"])) if traced else 30):
             spec = traced["entities"][step] if traced else None
             if spec and spec["name"] != "transport-belt":
@@ -941,6 +946,13 @@ class MiningOutposts:
                 p = xy(spec)
             target = surface.get(p)
             if target is None:
+                if not traced and p in taps:
+                    tap = taps[p]
+                    live = splitters.get(xy(tap))
+                    if live and live.get("direction") == tap["direction"] == previous and live.get("unit_number"):
+                        dx, dy = VECTORS[previous]
+                        p = (p[0] + dx, p[1] + dy)
+                        continue
                 if traced:
                     return {"ok": False, "reason": "owned_ore_trunk_missing_before_expansion", "position": list(p)}
                 break

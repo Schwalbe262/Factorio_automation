@@ -771,6 +771,17 @@ class ChemicalControllerTests(unittest.TestCase):
             (needs["kind"], needs["reason"], needs["item"], needs["side"]), ("route", ACROSS_BAND, "coal", "right")
         )
 
+    def test_dedicated_coal_preview_does_not_rebind_the_bus_planner(self):
+        self.sources_patch.stop()
+        self.game.query = Mock(return_value={"ok": True, "snapshots": {}})
+        with (
+            patch("factorio_agent.chemical_production._bus_carries", return_value=True),
+            patch.object(type(self.c), "prepare", lambda planner, obs, params: planner._sources(obs, "plastic-bar")),
+        ):
+            got = self.c._dedicated_coal_preview(self.obs, self.params)
+        self.assertEqual(got["sources"]["coal"], self.coal)
+        self.assertIsNone(self.c.overrides["coal"])
+
     def test_the_coal_source_is_the_bus_lane_once_the_bus_carries_coal(self):
         from factorio_agent.chemical_production import BUS_TAP
 

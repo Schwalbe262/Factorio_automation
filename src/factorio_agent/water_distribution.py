@@ -1,4 +1,4 @@
-"""Paid additive north water header; original intake and outlet remain fixed."""
+"""Paid additive transverse water header; original intake and outlet remain fixed."""
 
 from __future__ import annotations
 from copy import deepcopy
@@ -33,11 +33,24 @@ def _producer_revision(s):
     )
 
 
-def header_core(source, length, soft, maximum):
+def valid_header_port(pipes, port):
+    vertical = len({xy(q)[0] for q in pipes}) == 1
+    if port.get("facing") not in ((4, 12) if vertical else (0, 8)):
+        return False
+    return any(
+        port == header_core(tap, 32, set(), 10, port["facing"])["ports"][0]
+        for tap in (pipes[len(pipes) // 2], pipes[-1])
+    )
+
+
+def header_core(source, length, soft, maximum, facing=0):
     if type(length) is not int or not 28 <= length <= 40:
-        raise ValueError("bounded28..40tile north header required")
+        raise ValueError("bounded28..40tile header required")
     x, y = xy(source)
-    path = route_trunks((x, y), (x, y - length), start_direction=0, end_direction=0)
+    dx, dy = VECTORS[facing]
+    end = (x + dx * length, y + dy * length)
+    direction = {0: "north", 4: "east", 8: "south", 12: "west"}[facing]
+    path = route_trunks((x, y), end, start_direction=facing, end_direction=facing)
     result = compile_pipe_crossings(path, set(soft), maximum)
     if not result.get("ok"):
         return result
@@ -46,9 +59,9 @@ def header_core(source, length, soft, maximum):
         kind="fluid",
         item="water",
         name="pipe",
-        position={"x": x, "y": y - length},
+        position={"x": end[0], "y": end[1]},
         direction="output",
-        facing=0,
+        facing=facing,
         fluidbox_index=1,
     )
     return _plan(
@@ -58,12 +71,15 @@ def header_core(source, length, soft, maximum):
         full_path=result["full_path"],
         underground_pairs=result["underground_pairs"],
         maximum_underground_span=maximum,
-        output_access=[entity("pipe", x, y - length - i) for i in (1, 2, 3)],
-        reserved_area=[[x - 0.5, y - length - 2.5], [x + 0.5, y - 1.5]],
-        source_apron=[{"x": x, "y": y - 1}],
-        flow="NORTH",
-        growth="fixed outlet; north consumer corridor",
-        layout_policy="owned-intake-additive-north-water-v1",
+        output_access=[entity("pipe", end[0] + dx * i, end[1] + dy * i) for i in (1, 2, 3)],
+        reserved_area=[
+            [min(v + d * 2, v + d * (length + 2)) - 0.5 for v, d in ((x, dx), (y, dy))],
+            [max(v + d * 2, v + d * (length + 2)) + 0.5 for v, d in ((x, dx), (y, dy))],
+        ],
+        source_apron=[{"x": x + dx, "y": y + dy}],
+        flow=direction.upper(),
+        growth=f"fixed outlet; {direction} consumer corridor",
+        layout_policy=f"owned-intake-additive-{direction}-water-v1",
     )
 
 
@@ -245,99 +261,122 @@ class WaterDistribution:
             if not self.water.proof(obs):
                 return {"ok": False, "reason": "water_header_existing_intake_proof_required"}
             original = [dict(q, unit_number=producer["bindings"][_key(q)]) for q in producer["plan"]["entities"]]
-            tap = deepcopy(producer["core"]["pipes"][len(producer["core"]["pipes"]) // 2])
-            tap["unit_number"] = producer["bindings"][_key(tap)]
-            x, y = xy(tap)
-            points = [{"x": x, "y": y - i} for i in range(1, 36)]
-            survey = self.game.query(
-                "local args=helpers.json_to_table("
-                + _payload(
-                    dict(
-                        world_id=obs["world_id"],
-                        original=original,
-                        path=points,
-                        zones=mining_reservations(self.game, obs["world_id"]),
-                    )
-                )
-                + ");"
-                + SURVEY_LUA
-            )
-            if not survey.get("ok"):
-                return survey
-            soft = {(q["x"], q["y"]) for q in survey.get("soft", [])}
-            if soft:
-                low = min(p[1] for p in soft)
-                high = max(p[1] for p in soft) + 1
-                if high - low + 2 <= survey["maximum_span"]:
-                    soft = {(x, low + i) for i in range(int(high - low) + 1)}
-            core = header_core(tap, 32, soft, survey["maximum_span"])
-            if not core.get("ok"):
-                return core
-            protected = [
-                p["reserved_area"]
-                for name, p in board["blocks"].items()
-                if name != "water_gathering" and p.get("reserved_area")
-            ]
-            protected += [q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area")]
-            if any(overlap(core["reserved_area"], p) for p in protected):
-                return {"ok": False, "reason": "water_header_reserved_corridor_conflict"}
-            future = unbuilt_external_keepouts(self.builder, obs, board["blocks"])
-            if any((q["x"], q["y"]) in future for q in core["full_path"][1:]):
-                return {"ok": False, "reason": "water_header_foreign_future_corridor"}
-            whole = preflight(self.game, self.builder, obs, core["entities"] + core["output_access"])
-            if not whole.get("ok"):
-                return whole
-            # Explicit planning-only descriptor: zero is never a produced source or registry entry.
-            preview_source = ProspectiveWaterSource(
-                obs["world_id"], self.catalog.fingerprint, old, core["ports"][0], _producer_revision(producer)
-            )
-            chemical = ChemicalProduction(self.game, self.builder, self.catalog, self.perimeter)
-            preview = chemical.prepare(obs, {"product": "sulfur"}, _prospective_water=preview_source)
-            if not preview.get("ok"):
-                return {"ok": False, "reason": "water_header_complete_sulfur_preview_required", "evidence": preview}
-            scope = "water-distribution:sulfur"
-            defense = self.perimeter.prepare_coverage(obs, scope, [core["reserved_area"]])
-            if not defense.get("ok"):
-                return {"ok": False, "reason": "water_header_defense_preview_required", "evidence": defense}
-            for pair in core["underground_pairs"]:
-                pair["preserved_pipes"] = deepcopy(survey.get("pipes", []))
-            plan = _plan(
-                core["entities"],
-                core["ports"],
-                reserved_area=core["reserved_area"],
-                defense_scope_id=scope,
-                underground_pairs=core["underground_pairs"],
-                clear_obstacles=whole["clear_obstacles"],
-                clearance_world_id=obs["world_id"],
-            )
-            return dict(
-                ok=True,
-                world_id=obs["world_id"],
-                catalog_fingerprint=self.catalog.fingerprint,
-                phase="build",
-                core=core,
-                plan=plan,
-                producer_revision=_producer_revision(producer),
-                old_source=old,
-                original=original,
-                tap=tap,
-                bindings={},
-                foreign_assets=survey.get("assets", []),
-                foreign_pipes=survey.get("pipes", []),
-                defense_scope_id=scope,
-                defense_preview=defense,
-                consumer_preview=preview,
-                prepared_tick=obs["tick"],
+            # A branch perpendicular to the intake preserves the original
+            # outlet and its forward access, even on a vertical shoreline.
+            pipes = producer["core"]["pipes"]
+            vertical = len({xy(q)[0] for q in pipes}) == 1
+            failures = []
+            for pipe in (pipes[len(pipes) // 2], pipes[-1]):
+                tap = dict(deepcopy(pipe), unit_number=producer["bindings"][_key(pipe)])
+                for facing in (4, 12) if vertical else (0, 8):
+                    candidate = self._branch(obs, producer, board, old, original, tap, facing)
+                    if candidate.get("ok"):
+                        return candidate
+                    if candidate.get("reason") == "water_header_complete_sulfur_preview_required":
+                        if (candidate.get("evidence") or {}).get(
+                            "reason"
+                        ) == "natural_chemical_technology_and_recipes_required":
+                            return candidate
+                    failures.append(candidate)
+            return next(
+                (f for f in failures if f.get("reason") == "water_header_complete_sulfur_preview_required"), failures[0]
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return {"ok": False, "reason": "water_header_context_invalid", "detail": str(exc)}
+
+    def _branch(self, obs, producer, board, old, original, tap, facing):
+        x, y = xy(tap)
+        dx, dy = VECTORS[facing]
+        points = [{"x": x + dx * i, "y": y + dy * i} for i in range(1, 36)]
+        survey = self.game.query(
+            "local args=helpers.json_to_table("
+            + _payload(
+                dict(
+                    world_id=obs["world_id"],
+                    original=original,
+                    path=points,
+                    zones=mining_reservations(self.game, obs["world_id"]),
+                )
+            )
+            + ");"
+            + SURVEY_LUA
+        )
+        if not survey.get("ok"):
+            return survey
+        soft = {(q["x"], q["y"]) for q in survey.get("soft", [])}
+        if soft and facing == 0:
+            low = min(p[1] for p in soft)
+            high = max(p[1] for p in soft) + 1
+            if high - low + 2 <= survey["maximum_span"]:
+                soft = {(x, low + i) for i in range(int(high - low) + 1)}
+        core = header_core(tap, 32, soft, survey["maximum_span"], facing)
+        if not core.get("ok"):
+            return core
+        protected = [
+            p["reserved_area"]
+            for name, p in board["blocks"].items()
+            if name != "water_gathering" and p.get("reserved_area")
+        ]
+        protected += [q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area")]
+        if any(overlap(core["reserved_area"], p) for p in protected):
+            return {"ok": False, "reason": "water_header_reserved_corridor_conflict"}
+        future = unbuilt_external_keepouts(self.builder, obs, board["blocks"])
+        if any((q["x"], q["y"]) in future for q in core["full_path"][1:]):
+            return {"ok": False, "reason": "water_header_foreign_future_corridor"}
+        whole = preflight(self.game, self.builder, obs, core["entities"] + core["output_access"])
+        if not whole.get("ok"):
+            return whole
+        # Explicit planning-only descriptor: zero is never a produced source or registry entry.
+        preview_source = ProspectiveWaterSource(
+            obs["world_id"], self.catalog.fingerprint, old, core["ports"][0], _producer_revision(producer)
+        )
+        chemical = ChemicalProduction(self.game, self.builder, self.catalog, self.perimeter)
+        preview = chemical.prepare(obs, {"product": "sulfur"}, _prospective_water=preview_source)
+        if not preview.get("ok"):
+            return {"ok": False, "reason": "water_header_complete_sulfur_preview_required", "evidence": preview}
+        scope = "water-distribution:sulfur"
+        defense = self.perimeter.prepare_coverage(obs, scope, [core["reserved_area"]])
+        if not defense.get("ok"):
+            return {"ok": False, "reason": "water_header_defense_preview_required", "evidence": defense}
+        for pair in core["underground_pairs"]:
+            pair["preserved_pipes"] = deepcopy(survey.get("pipes", []))
+        plan = _plan(
+            core["entities"],
+            core["ports"],
+            reserved_area=core["reserved_area"],
+            defense_scope_id=scope,
+            underground_pairs=core["underground_pairs"],
+            clear_obstacles=whole["clear_obstacles"],
+            clearance_world_id=obs["world_id"],
+        )
+        return dict(
+            ok=True,
+            world_id=obs["world_id"],
+            catalog_fingerprint=self.catalog.fingerprint,
+            phase="build",
+            core=core,
+            plan=plan,
+            producer_revision=_producer_revision(producer),
+            old_source=old,
+            original=original,
+            tap=tap,
+            bindings={},
+            foreign_assets=survey.get("assets") or [],
+            foreign_pipes=survey.get("pipes") or [],
+            defense_scope_id=scope,
+            defense_preview=defense,
+            consumer_preview=preview,
+            prepared_tick=obs["tick"],
+        )
 
     def _guard(self, obs):
         check = surface_pipe_proof(self.game, obs, self.state["plan"])
         if not check.get("ok"):
             return check
         actual = {(q["name"], *xy(q)): q for q in obs["entities"]}
-        for q in self.state["original"] + self.state["foreign_assets"]:
+        # Factorio encodes an empty Lua table as {} in existing checkpoints.
+        assets = self.state["foreign_assets"]
+        for q in self.state["original"] + ([] if assets == {} else assets):
             live = actual.get((q["name"], *xy(q)))
             if (
                 not live

@@ -6735,3 +6735,6 @@ On seed 2344837350 the rectangular survey rejected 112/112 candidates before pla
 
 ## Part 63a - shared lab sizing and partially exhausted coal
 On 2344837350 a working green assembler absent from the time model made every mixed queue infinite. Using observed non-red rates led to four working labs instead of two. When drill 976 exhausted, native producer rows showed only 967 feeding coal. An exact outlet plus active lane check restored chemistry with active capacity 30/min, never claiming two lanes. Future depletion still needs replacement.
+
+## Part 63b - coal bank blocked by a splitter
+The short trunk search for a standing coal bank stopped before the first eligible side-load. Crossing only ledger taps that match a live splitter and the entering direction found an eight-belt route on 2344837350. Six drills went from waiting for space to working and both expansion belts filled. Unregistered gaps still stop the trace. This does not prove the higher requested mining rate.

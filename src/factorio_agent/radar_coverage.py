@@ -181,6 +181,28 @@ def select_radar_cover(chunks, candidates, *, maximum=MAX_NEW_RADARS):
     return chosen, sorted(missing)
 
 
+def remote_sites(obs, chunks, radius, hard):
+    """Sample beside powered corridors, including gaps between two distant defended sites."""
+    targets = set(chunks)
+    blocked = set(hard)
+    rows = {}
+    for e in obs["entities"]:
+        if e["name"] != "small-electric-pole" or type(e.get("electric_network_id")) is not int:
+            continue
+        x, y = xy(e)
+        for dx, dy in ((6, 0), (-6, 0), (0, 6), (0, -6), (9, 9), (-9, 9), (9, -9), (-9, -9)):
+            pos = {"x": x + dx, "y": y + dy}
+            gain = radar_chunks(pos, radius) & targets
+            if not gain or any((x + dx + i, y + dy + j) in blocked for i in range(-3, 4) for j in range(-3, 4)):
+                continue
+            key = chunk_at(pos)
+            rows.setdefault(key, []).append(
+                dict(position=pos, chunks=sorted(gain), power_distance=math.hypot(dx, dy), remote=True)
+            )
+    groups = sorted(rows.values(), key=lambda group: -len(group[0]["chunks"]))
+    return [group[i] for i in range(8) for group in groups if len(group) > i][:MAX_CANDIDATES]
+
+
 def coverage_candidates(
     obs, board, posts, chunks, radius, *, effective_range=16, hard=(), extra_areas=(), minimum_cover=2
 ):
@@ -306,6 +328,21 @@ return {ok=true,tick=game.tick,world_id=d.world_id,surface_index=s.index,force_i
  radar_visible_chunks=visible,charted_chunks=charted,complete=#x.chunks>0 and visible==#x.chunks,
  scope="current powered normal radar footprint and native visible chunks; charted history alone is not coverage"}
 """
+
+
+def _perimeter_frame(state):
+    """Compare defense decisions independently of routine survey updates."""
+    frame = {k: v for k, v in state.items() if k not in ("posts", "coverage_scopes")}
+    if isinstance(frame.get("adaptive_policy"), dict):
+        policy = dict(frame["adaptive_policy"])
+        for key in ("surveyed_tick", "intent_key", "covered_producer_units", "uncovered_producer_units"):
+            policy.pop(key, None)
+        if isinstance(policy.get("risk"), dict):
+            policy["risk"] = {
+                k: v for k, v in policy["risk"].items() if k not in ("evolution_factor", "producer_count")
+            }
+        frame["adaptive_policy"] = policy
+    return frame
 
 
 class RadarCoverage:
@@ -457,7 +494,10 @@ class RadarCoverage:
         script = RADAR_SITE_LUA.replace(
             'stack.name=="firearm-magazine"', 'stack.name==(q.ammo_item or"firearm-magazine")'
         )
-        if planning_anchor_only:
+        if planning_anchor_only == "remote":
+            # Only a preview. Both guns must be paid for and verified before placement.
+            script = script.replace("if #armed<2 then", "if #armed<0 then")
+        elif planning_anchor_only:
             # This is read-only selection of an existing anchor, never the
             # deployment/proof gate. A distinct second paid gun is still needed.
             script = script.replace("if #armed<2 then", "if #armed<1 then")
@@ -495,11 +535,54 @@ class RadarCoverage:
             )
         )
 
+    def _new_pair(self, game, obs, core, plan, scope_id):
+        original = deepcopy(self.perimeter.state)
+        clone = DefensePerimeter(game, self.perimeter.bootstrap, self.catalog)
+        clone.state = deepcopy(original)
+        reserved = clone._coverage_reservations
+        cells = self.builder._occupied_by_plan(plan["entities"])
+        protected = [[[x - 0.5, y - 0.5], [x + 0.5, y + 0.5]] for x, y in cells]
+        clone._coverage_reservations = lambda observation, areas: reserved(observation, areas) + protected
+        area = core["reserved_area"]
+        posts = []
+        for i in (1, 2):
+            preview = clone.prepare_coverage(obs, scope_id, [area])
+            if not preview.get("ok") or len(preview["new_posts"]) != 1:
+                return {"ok": False, "reason": preview.get("reason", "radar_needs_new_defense_pair")}
+            scope = deepcopy(preview["scope"])
+            post = dict(preview["new_posts"][0], name=f"coverage_{scope_id}_{i}")
+            x, y = xy(post)
+            if any(
+                math.hypot(x - a, y - b) > scope["effective_range"]
+                for a in (area[0][0], area[1][0])
+                for b in (area[0][1], area[1][1])
+            ) or any(math.dist(xy(p), xy(post)) < 3 for p in posts):
+                return {"ok": False, "reason": "radar_coverage_second_distinct_gun_must_cover_whole_core"}
+            posts.append(post)
+            protected.append([[x - 2, y - 2], [x + 2, y + 2]])
+        scope["new_posts"] = [p["name"] for p in posts]
+        scope["covering_posts"] = list(scope["new_posts"])
+        scope["geometry"] = coverage_geometry(scope["cells"], original["posts"] + posts, scope["effective_range"])
+        return dict(
+            ok=True,
+            required=True,
+            scope_id=scope_id,
+            scope=scope,
+            new_posts=posts,
+            base_state=original,
+            base_revision=_hash(original),
+            new_pair=True,
+            plan=_plan([entity("gun-turret", *xy(q)) for q in posts], []),
+            requirements={k: 2 * v for k, v in preview["requirements"].items()},
+        )
+
     def _pair_preview(self, game, obs, core, plan, site, scope_id):
         """Standard RO coverage planner, excluding just one existing anchor."""
         anchors = site.get("covering_posts", [])
         if len(anchors) >= 2:
             return {"ok": True, "required": False}
+        if not anchors and site.get("plan_new_pair"):
+            return self._new_pair(game, obs, core, plan, scope_id)
         if len(anchors) != 1:
             return {"ok": False, "reason": "radar_coverage_one_exact_existing_anchor_required"}
         original = deepcopy(self.perimeter.state)
@@ -623,6 +706,7 @@ class RadarCoverage:
             candidates, error = land(candidates)
             if error:
                 return error
+            remote = False
             fallback = False
             while missing and len(chosen) < MAX_NEW_RADARS and attempts < MAX_FULL_ATTEMPTS:
                 if budget.expired():
@@ -646,6 +730,11 @@ class RadarCoverage:
                     candidates, error = land([dict(q, needs_pair=True) for q in single])
                     if error:
                         return error
+                if not candidates and not remote:
+                    remote = True
+                    candidates, error = land(remote_sites(obs, missing, report["radius_chunks"], cells))
+                    if error:
+                        return error
                 if not candidates:
                     break
                 ranked, _ = select_radar_cover(missing, candidates, maximum=1)
@@ -665,7 +754,12 @@ class RadarCoverage:
                 ) or self.builder._occupied_by_plan(core["entities"]) & self.builder._occupied_by_plan(prior_es):
                     continue
                 site = self._site(
-                    budget.game, obs, board, sources, core, planning_anchor_only=bool(c.get("needs_pair"))
+                    budget.game,
+                    obs,
+                    board,
+                    sources,
+                    core,
+                    planning_anchor_only="remote" if c.get("remote") else bool(c.get("needs_pair")),
                 )
                 if not site.get("ok"):
                     failures.append(dict(stage="site", position=c["position"], reason=site.get("reason")))
@@ -731,6 +825,8 @@ class RadarCoverage:
                 for p in preserved:
                     p["force_index"] = power["force_index"]
                 scope_id = "radar:coverage:" + str(len(previous) + len(chosen) + 1)
+                if c.get("remote"):
+                    site = dict(site, plan_new_pair=True)
                 defense = self._pair_preview(budget.game, obs, core, _plan(es, []), site, scope_id)
                 if not defense.get("ok"):
                     failures.append(dict(stage="second_gun", position=c["position"], reason=defense.get("reason")))
@@ -823,7 +919,32 @@ class RadarCoverage:
     def _reserve(self, obs, board, sources):
         foreign = _hash(dict(board, blocks={k: v for k, v in board["blocks"].items() if not k.startswith(PREFIX)}))
         if self.state.get("foreign_board_revision") and foreign != self.state["foreign_board_revision"]:
-            return {"status": "blocked", "reason": "radar_coverage_foreign_board_changed_before_construction"}
+            # Replan only an unpublished suffix. Never discard a reservation,
+            # paid binding, or pending perimeter transaction after factory growth.
+            rows = self.state["radars"]
+            start = next((i for i, r in enumerate(rows) if r["block"] not in board["blocks"]), len(rows))
+            if start < len(rows):
+                if any(
+                    board["blocks"][r["block"]] != r["plan"] or _key(r["core"]["radar"]) not in r["bindings"]
+                    for r in rows[:start]
+                ):
+                    return {"status": "blocked", "reason": "radar_coverage_existing_build_must_resume"}
+                for row in rows[start:]:
+                    defense = row.get("defense", {})
+                    if (
+                        row["block"] in board["blocks"]
+                        or row.get("bindings")
+                        or defense.get("published")
+                        or defense.get("publication_intent")
+                    ):
+                        return {
+                            "status": "blocked",
+                            "reason": "radar_coverage_foreign_board_changed_before_construction",
+                        }
+                self.state["radars"] = rows[:start]
+                self.state["phase"] = "verified"
+                self._save()
+                return {"status": "waiting", "reason": "radar_coverage_replan_unpublished_sites"}
         changed = False
         for row in self.state["radars"]:
             name = row["block"]
@@ -844,7 +965,7 @@ class RadarCoverage:
             if not old:
                 board["blocks"][name] = deepcopy(plan)
                 changed = True
-        if changed:
+        if changed or self.state.get("foreign_board_revision") not in (None, foreign):
             all_entities = []
             for row in self.state["radars"]:
                 defense = row.get("defense", {})
@@ -855,7 +976,7 @@ class RadarCoverage:
                     sources,
                     row["core"],
                     ignore=row["block"],
-                    planning_anchor_only=bool(defense.get("required")),
+                    planning_anchor_only="remote" if defense.get("new_pair") else bool(defense.get("required")),
                 )
                 if not site.get("ok"):
                     return {
@@ -867,7 +988,9 @@ class RadarCoverage:
             whole = preflight(self.game, self.builder, obs, merge_entities(all_entities))
             if not whole.get("ok"):
                 return dict(whole, status="blocked")
-            _atomic_json(self.path.parent / "pcb-board.json", board)
+            if changed:
+                _atomic_json(self.path.parent / "pcb-board.json", board)
+            self.state["foreign_board_revision"] = foreign
         return None
 
     def _adopt_pair(self, obs, row):
@@ -906,15 +1029,18 @@ class RadarCoverage:
             if (
                 _hash(base) != defense["base_revision"]
                 or disk.get("posts", [])[: len(base["posts"])] != base["posts"]
-                or {k: v for k, v in disk.items() if k not in ("posts", "coverage_scopes")}
-                != {k: v for k, v in base.items() if k not in ("posts", "coverage_scopes")}
+                or _perimeter_frame(disk) != _perimeter_frame(base)
                 or any(scopes.get(k) != v for k, v in old_scopes.items())
                 or set(scopes) - set(old_scopes) != set(scope_specs)
                 or {p["name"] for p in extras} != set(post_specs)
                 or len(extras) != len(post_specs)
                 or any(
-                    {k: v for k, v in p.items() if k not in ("unit_number", "commissioned")}
-                    != {k: v for k, v in post_specs[p["name"]].items() if k != "commissioned"}
+                    {k: v for k, v in p.items() if k not in ("unit_number", "commissioned", "deferred_by_policy")}
+                    != {
+                        k: v
+                        for k, v in post_specs[p["name"]].items()
+                        if k not in ("commissioned", "deferred_by_policy")
+                    }
                     for p in extras
                 )
                 or any(
@@ -1007,21 +1133,22 @@ class RadarCoverage:
                     check = preflight(self.game, self.builder, obs, combined)
                     if not check.get("ok"):
                         return dict(check, status="blocked")
-                    anchor = self.game.query(
-                        READY_POSTS_LUA.replace(
-                            "PAYLOAD", _payload(dict(world_id=obs["world_id"], posts=[defense["anchor"]]))
+                    if not defense.get("new_pair"):
+                        anchor = self.game.query(
+                            READY_POSTS_LUA.replace(
+                                "PAYLOAD", _payload(dict(world_id=obs["world_id"], posts=[defense["anchor"]]))
+                            )
                         )
-                    )
-                    if (
-                        not anchor.get("ok")
-                        or len(anchor.get("posts", [])) != 1
-                        or anchor["posts"][0]["unit_number"] != defense["anchor"]["unit_number"]
-                    ):
-                        return {
-                            "status": "waiting",
-                            "reason": "radar_coverage_restore_exact_original_armed_anchor_first",
-                            "evidence": anchor,
-                        }
+                        if (
+                            not anchor.get("ok")
+                            or len(anchor.get("posts", [])) != 1
+                            or anchor["posts"][0]["unit_number"] != defense["anchor"]["unit_number"]
+                        ):
+                            return {
+                                "status": "waiting",
+                                "reason": "radar_coverage_restore_exact_original_armed_anchor_first",
+                                "evidence": anchor,
+                            }
                     result = self._adopt_pair(obs, row)
                     if result:
                         return result

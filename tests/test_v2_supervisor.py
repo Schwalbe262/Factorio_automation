@@ -759,6 +759,16 @@ class ExecutionTests(Fixture):
         self.assertFalse(self.s.safe_stop()["saved"])
         self.assertFalse(any(c[0] == "checkpoint" for c in self.cli.calls))
 
+    def test_resume_at_capacity_keeps_key_and_allows_active_work(self):
+        self.cli.jobs["old"] = dict(key="old", world_id="w", capability="starter", parameters={}, status="paused")
+        self.s.resume_job_keys = ["old"]
+        context = self.s._snapshot()
+        with patch.object(self.cli, "invoke", side_effect=CLIError("at most 4 jobs may be active")):
+            self.assertFalse(self.s._resume_known(context))
+        self.assertEqual(self.s.resume_job_keys, ["old"])
+        self.assertTrue(self.s._resume_known(context))
+        self.assertEqual(self.s.resume_job_keys, [])
+
     def test_start_resumes_only_exact_previously_safe_paused_job(self):
         self.cli.jobs["old"] = dict(key="old", world_id="w", capability="starter", parameters={}, status="paused")
         path = self.root / STATE_FILE

@@ -444,6 +444,45 @@ class PairAdoptionTests(unittest.TestCase):
         self.assertIsNone(self.p._adopt_pair(self.obs, self.row))
         self.assertEqual(self.perimeter.state["posts"][-1]["unit_number"], 900)
 
+    def test_remote_pair_previews_two_distinct_paid_posts_before_adoption(self):
+        clone = SimpleNamespace(_coverage_reservations=Mock(return_value=[]))
+
+        def preview(x):
+            return dict(
+                ok=True,
+                new_posts=[dict(self.new, position={"x": x, "y": 4})],
+                scope=deepcopy(self.scope),
+                requirements={"gun-turret": 1, "firearm-magazine": 10},
+            )
+
+        site = dict(covering_posts=[], plan_new_pair=True)
+        clone.prepare_coverage = Mock(side_effect=[preview(12), preview(12), preview(12), preview(-4)])
+        with patch("factorio_agent.radar_coverage.DefensePerimeter", return_value=clone):
+            self.assertFalse(self.p._pair_preview(self.game, self.obs, self.core, self.core, site, self.scope_id)["ok"])
+            pair = self.p._pair_preview(self.game, self.obs, self.core, self.core, site, self.scope_id)
+        self.assertEqual(pair["requirements"], {"gun-turret": 2, "firearm-magazine": 20})
+        self.assertEqual(len(set(pair["scope"]["new_posts"])), 2)
+        self.assertEqual(self.perimeter.state, self.base)
+        self.assertEqual(json.loads(self.path.read_text()), self.base)
+
+    def test_radar_pair_preserves_new_survey_and_rejects_changed_guard_decisions(self):
+        from factorio_agent.radar_coverage import _hash
+
+        defense = self.row["defense"]
+        base = defense["base_state"]
+        base["adaptive_policy"] = dict(active_posts=["a"], surveyed_tick=1, risk={"producer_count": 19})
+        defense["base_revision"] = _hash(base)
+        disk = deepcopy(base)
+        policy = disk["adaptive_policy"]
+        policy.update(surveyed_tick=2, intent_key="new", risk={"producer_count": 20})
+        policy["active_posts"] = []
+        self.path.write_text(json.dumps(disk))
+        self.assertEqual(self.p._adopt_pair(self.obs, self.row)["status"], "blocked")
+        policy["active_posts"] = ["a"]
+        self.path.write_text(json.dumps(disk))
+        self.assertIsNone(self.p._adopt_pair(self.obs, self.row))
+        self.assertEqual(json.loads(self.path.read_text())["adaptive_policy"], policy)
+
     def test_unknown_perimeter_change_blocks_adoption_and_spends_nothing(self):
         for mutate in (
             lambda d: d["posts"][0].update(unit_number=99),
@@ -496,7 +535,21 @@ class PairAdoptionTests(unittest.TestCase):
         self.p._adopt_pair.assert_not_called()
         self.builder.ensure_plan.assert_not_called()
 
+    def test_growth_replans_only_unpublished_unpaid_sites(self):
+        self.p.state["foreign_board_revision"] = "old"
+        self.defense["publication_intent"] = {"old_hash": "old"}
+        board = dict(blocks={})
+        self.assertEqual(self.p._reserve(self.obs, board, [])["status"], "blocked")
+        del self.defense["publication_intent"]
+        self.row["bindings"]["pole"] = 4
+        self.assertEqual(self.p._reserve(self.obs, board, [])["status"], "blocked")
+        self.row["bindings"].clear()
+        self.assertEqual(self.p._reserve(self.obs, board, [])["status"], "waiting")
+        self.assertEqual(self.p.state["radars"], [])
+        self.assertEqual(self.p.state["phase"], "verified")
+
     def test_board_reservation_also_waits_for_fresh_combined_native_preflight(self):
+        self.defense["new_pair"] = True
         board = dict(world_id="w", catalog_fingerprint="c", blocks={})
         path = self.root / "pcb-board.json"
         path.write_text(json.dumps(board))
@@ -510,6 +563,7 @@ class PairAdoptionTests(unittest.TestCase):
         ):
             result = self.p._reserve(self.obs, deepcopy(board), [])
         self.assertEqual(result["reason"], "new_entity_over_resource_or_mining_reservation")
+        self.assertEqual(self.p._site.call_args.kwargs["planning_anchor_only"], "remote")
         self.assertEqual(json.loads(path.read_text()), board)
         self.assertFalse(self.p.path.exists())
 

@@ -24,6 +24,8 @@ BAT 창의 X 또는 메뉴 0은 메뉴만 닫습니다. 실행 중인 서버·GU
 | 메뉴 7 | 설정 파일을 메모장으로 편집합니다. 적용 시점은 [설정 문서](AUTOMATION_CONFIG.md)를 참고하세요. |
 | 메뉴 8 / `tools/windows/shutdown.bat` | 안전 정지와 저장을 마친 뒤 검증된 소유 서버/클라이언트를 종료합니다. |
 
+시작과 재시작은 게임 창을 앞으로 가져오지 않습니다. 숨겨진 게임 창을 보려면 메뉴 4를 선택하세요.
+
 `tools\windows\start.bat --no-gui`, `tools\windows\new_map.bat --no-gui`,
 `tools\windows\logs.bat --lines 100`도 지원합니다.
 Python 3.10 이상과 설치된 Factorio가 필요합니다. Luna 연결과 모델 요청은 별도
