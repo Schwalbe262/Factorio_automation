@@ -423,6 +423,13 @@ return {ok=true,segments=out}
 """
 
 
+def _guard_space(builder, core, entities):
+    from .defense_perimeter import tile_rectangles
+
+    occupied = builder._occupied_by_plan(entities + core["output_access"] + core["expansion_keepouts"])
+    return "advanced_petroleum", tile_rectangles(occupied)
+
+
 class AdvancedPetroleum:
     def __init__(self, game, builder, catalog, perimeter, *, site=None):
         self.game, self.builder, self.catalog, self.perimeter = game, builder, catalog, perimeter
@@ -546,9 +553,22 @@ class AdvancedPetroleum:
             crude = sources["sources"]["crude-oil"]["position"]
             water = sources["sources"]["water"]["position"]
             if max(abs(crude[k] - water[k]) for k in ("x", "y")) <= 128:
-                local = block_sites.fluid_sites(
-                    self.site, obs, lambda x, y: advanced_refinery_core(self.catalog, x, y), (crude["x"], crude["y"])
-                )
+
+                def build(x, y):
+                    return advanced_refinery_core(self.catalog, x, y)
+
+                def cost(point):
+                    return sum(
+                        abs(port["position"][k] - sources["sources"][fluid]["position"][k])
+                        for fluid, port in build(*point)["inputs"].items()
+                        for k in ("x", "y")
+                    )
+
+                # Both inputs are on the west edge. Leave a width for the pipe approaches.
+                width = block_sites.footprint(build)[0]
+                near = (crude["x"] + width + width // 2, crude["y"])
+                local = sorted(block_sites.fluid_sites(self.site, obs, build, near), key=cost)
+                local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"])))
                 points = list(dict.fromkeys(local + points))
         if not points:
             return {"ok": False, "reason": "advanced_no_site_allocation", "candidate_failures": []}
@@ -697,7 +717,9 @@ end;return {ok=true}"""
                 failures.append({"stage": "power_capacity", "reason": power_gate.get("reason")})
                 continue
             scope = OWNER + "-" + _digest([obs["world_id"], core["ports"]])[:16]
-            defense = self.perimeter.prepare_coverage(obs, scope, [core["reserved_area"]])
+            defense = self.perimeter.prepare_coverage(
+                obs, scope, [core["reserved_area"]], interior=_guard_space(self.builder, core, es)
+            )
             if not defense.get("ok"):
                 failures.append({"stage": "defense", "reason": defense.get("reason")})
                 continue
@@ -848,7 +870,10 @@ end;return {ok=true}"""
         if not power.get("ok"):
             return {"status": "waiting", "reason": "advanced_waiting_for_reserved_native_power", "evidence": power}
         cover = self.perimeter.ensure_coverage(
-            obs, self.state["defense_scope_id"], [self.state["core"]["reserved_area"]]
+            obs,
+            self.state["defense_scope_id"],
+            [self.state["core"]["reserved_area"]],
+            interior=_guard_space(self.builder, self.state["core"], self.state["plan"]["entities"]),
         )
         if cover is not None:
             return cover

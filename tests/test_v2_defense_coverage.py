@@ -1,4 +1,6 @@
 from copy import deepcopy
+import json
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -10,6 +12,18 @@ from factorio_agent.defense_perimeter import DefensePerimeter
 
 class DefenseCoverageTests(unittest.TestCase):
     AREAS = [[[20, 0], [24, 4]]]
+
+    def test_interior_recheck_keeps_hardware_and_other_scopes_after_publication(self):
+        with TemporaryDirectory() as folder:
+            c = DefensePerimeter.__new__(DefensePerimeter)
+            c.path = Path(folder) / "defense-perimeter.json"
+            c.state = {"coverage_scopes": {"scope": {"areas": self.AREAS}}}
+            board = {"blocks": {"owner": {"reserved_area": self.AREAS[0]}}}
+            (c.path.parent / "pcb-board.json").write_text(json.dumps(board))
+            c._coverage_reservations = Mock(return_value=self.AREAS * 4)
+            hardware = [[[21, 1], [22, 2]]]
+            kept = c._deployment_reservations({}, "scope", self.AREAS, ("owner", hardware))
+            self.assertEqual(kept, self.AREAS + hardware)
 
     def controller(self):
         c = DefensePerimeter.__new__(DefensePerimeter)

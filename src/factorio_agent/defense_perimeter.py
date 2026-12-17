@@ -163,6 +163,12 @@ def protected_factory_areas(game, world_id, catalog_fingerprint, *, runtime_dir=
                 length = max(length, step)
                 break
         cells.update((p["x"] + i * dx, p["y"] + i * dy) for i in range(length + 1))
+    return areas + tile_rectangles(cells)
+
+
+def tile_rectangles(cells):
+    """Compress occupied tile centres into exact keepouts."""
+    areas = []
     rows = {}
     for x, y in cells:
         rows.setdefault(y, set()).add(x)
@@ -782,7 +788,26 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             reserved.extend(deepcopy(scope["areas"]))
         return reserved
 
-    def prepare_coverage(self, obs, scope_id, areas):
+    def _deployment_reservations(self, obs, scope_id, areas, interior):
+        reserved = self._coverage_reservations(obs, areas)
+        if not interior:
+            return reserved
+        # Only replace this scope's own rectangles, including the copies
+        # registered after planning. Other owners' reservations stay in force.
+        owner, keepouts = interior
+        board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
+        registered = board["blocks"].get(owner)
+        prior = self.state.get("coverage_scopes", {}).get(scope_id)
+        if len(areas) != 1 or not keepouts or (registered and registered.get("reserved_area") != areas[0]):
+            raise ValueError("defense_interior_geometry_changed")
+        reserved.remove(areas[0])
+        if registered:
+            reserved.remove(areas[0])
+        if prior and prior["areas"] == areas:
+            reserved.remove(areas[0])
+        return reserved + keepouts
+
+    def prepare_coverage(self, obs, scope_id, areas, *, interior=None):
         """Read-only additive planning; every complete cell fits in one disk."""
         error = self._identity_error(obs)
         if error:
@@ -806,7 +831,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         if not self._proof(report):
             return {"ok": False, "reason": "existing_defense_perimeter_not_healthy", "native": report}
         try:
-            reserved = self._coverage_reservations(obs, areas)
+            reserved = self._deployment_reservations(obs, scope_id, areas, interior)
             radius = self.state["range"] - COVERAGE_MARGIN
             if not 0 < radius <= 128:
                 raise ValueError("native defense range outside bounded survey budget")
@@ -991,7 +1016,7 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
         except (KeyError, TypeError, ValueError, RuntimeError):
             return None
 
-    def ensure_coverage(self, obs, scope_id, areas):
+    def ensure_coverage(self, obs, scope_id, areas, *, interior=None):
         """Ordinary paid deployment gate; None means this scope is ready."""
         error = self._identity_error(obs)
         if error:
@@ -1013,7 +1038,7 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
                 self._save()
             self.coverage_policy_diagnostic = deferred
             return None
-        prepared = self.prepare_coverage(obs, scope_id, areas)
+        prepared = self.prepare_coverage(obs, scope_id, areas, **({"interior": interior} if interior else {}))
         if not self.state and prepared.get("reason") == "initial_defense_perimeter_required":
             action = self.step(obs)
             if action.get("status") == "succeeded":
@@ -1078,7 +1103,7 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
         action = self.step(obs, required_posts=required)
         if action.get("type") == "build":
             try:
-                reserved = self._coverage_reservations(obs, areas)
+                reserved = self._deployment_reservations(obs, scope_id, areas, interior)
             except ValueError as exc:
                 return _result("blocked", str(exc))
             native = native_candidate_survey(self.game, [action["position"]], areas, reserved, scope["survey_bounds"])

@@ -329,6 +329,25 @@ class AdvancedControllerTests(unittest.TestCase):
         self.assertEqual(prepared["sources"], src)
         self.assertFalse(c.path.exists())
 
+    def test_interior_guard_space_preserves_routes_output_access_and_expansion(self):
+        c, _, prepared = self._whole_prepare()
+        self.assertTrue(prepared["ok"])
+        args = c.perimeter.prepare_coverage.call_args
+        core = prepared["core"]
+        self.assertEqual(args.args[2], [core["reserved_area"]])
+        owner, rectangles = args.kwargs["interior"]
+        self.assertEqual(owner, "advanced_petroleum")
+        occupied = c.builder._occupied_by_plan(
+            prepared["plan"]["entities"] + core["output_access"] + core["expansion_keepouts"]
+        )
+        protected = {
+            (x + 0.5, y + 0.5)
+            for (left, top), (right, bottom) in rectangles
+            for x in range(int(left), int(right))
+            for y in range(int(top), int(bottom))
+        }
+        self.assertEqual(protected, occupied)
+
     def install(self, phase="feed"):
         core = advanced_refinery_core(self.catalog, 0.5, 0.5)
         bindings = {_key(q): i + 100 for i, q in enumerate(core["entities"])}
