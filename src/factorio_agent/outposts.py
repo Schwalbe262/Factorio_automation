@@ -754,6 +754,10 @@ class MiningOutposts:
         if built:
             # A standing bank: its nearest targets first (a few belts), never a far one first.
             probes = ranked[:3] + [r for r in probes if r not in ranked[:3]]
+        else:
+            # A bend or another block can seal the far end. Probe just inside it
+            # before discarding this site and surveying another mining bank.
+            probes.extend(row for row in ranked[-4:-1] if row not in probes)
         probes = ([head] if head else []) + probes
         routing = {} if guide is None else {"guide": guide}
         tried = {"routes": 0, "failures": []}

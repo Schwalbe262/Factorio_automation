@@ -162,6 +162,25 @@ class OutpostExpansionTests(unittest.TestCase):
         )
         return primary
 
+    def test_new_bank_probes_inside_the_far_end_when_extremes_and_middle_are_sealed(self):
+        targets = [
+            {"destination": entity("transport-belt", 100.5 + i, 0.5, 4), "target": {"unit_number": i}}
+            for i in range(19)
+        ]
+
+        def route(game, builder, obs, source, destination, reserved):
+            if destination != targets[16]["destination"]:
+                return {"ok": False, "reason": "no_clean_trunk_corridor"}
+            return {"ok": True, "entities": [], "underground_pairs": [], "route_metrics": {"length": 1}}
+
+        with (
+            patch("factorio_agent.outposts.belt_connection", side_effect=route),
+            patch("factorio_agent.outposts.preflight", return_value={"ok": True, "clear_obstacles": []}),
+        ):
+            bank, tried = self.c._route_to_trunk(self.obs, self.new, targets, None)
+        self.assertEqual(bank["consumer_connection"]["target"], targets[16]["target"])
+        self.assertLessEqual(tried["routes"], 6)
+
     def test_bounded_alternate_site_reservations_are_local_and_prepare_is_readonly(self):
         primary = self.connection_fixture()
         before = deepcopy(self.c.state)
