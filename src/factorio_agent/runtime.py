@@ -52,6 +52,10 @@ class WorldBoundGame(DeterministicGame):
 
     @counts_effect
     def act(self, action: dict) -> dict:
+        if action.get("type") == "retire_sweep_listener":
+            from . import sweep_listener
+
+            return self._record_action(action, sweep_listener.execute(self, Path(self.cfg.runtime_dir), action))
         if action.get("type") in (
             "detach_actor",
             "adopt_playerless_actor",
@@ -548,6 +552,9 @@ def connect_player(root: Path) -> dict:
         )
     game = game_for(root)
     with RunLock(root / "writer.lock"):
+        from .sweep_listener import before_connect
+
+        before_connect(root, game)
         deadline = time.monotonic() + 125
         while True:
             result = ensure_crafting_player(game)
