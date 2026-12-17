@@ -373,18 +373,39 @@ class V2Bootstrap(DeterministicBootstrap):
         if item in self._stock_ownership_cache[4]:
             feeds = self._stock_ownership_cache[4][item]
             packed = {}
+            acid_stock = {}
             for e in observation.get("entities", []):
                 p = e.get("position")
                 if e.get("name") != "transport-belt" or not _position(p):
                     continue
                 key = (e["name"], p["x"], p["y"])
-                if key in feeds and (e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}).get(item) == 8:
+                stock = e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}
+                if key in feeds and stock.get(item) == 8:
                     packed.setdefault(feeds[key], set()).add(key)
+                if (
+                    item == "iron-plate"
+                    and observation.get("connecting_remote_iron")
+                    and key in feeds
+                    and set(stock) == {item}
+                    and type(stock[item]) is int
+                    and 0 < stock[item] <= 8
+                ):
+                    acid_stock[key] = stock[item]
             fullest = max(packed.values(), key=len, default=set())
             if item == "iron-plate":
                 # Acid uses a slow iron feed. Leave at least twelve packed tiles for it.
                 if len(fullest) >= 20:
                     borrow.update(sorted(fullest)[:8])
+                elif acid_stock:
+                    # A single loaded lane can hold hundreds of plates but never
+                    # fill a tile. Keep twelve full tiles' worth on the acid feed.
+                    remaining = sum(acid_stock.values()) - 12 * 8
+                    for key in sorted(acid_stock, key=lambda k: -acid_stock[k])[:MAX_SOURCES]:
+                        if remaining >= acid_stock[key]:
+                            borrow.add(key)
+                            remaining -= acid_stock[key]
+                    if sum(acid_stock[k] for k in borrow) < PLATE_BATCH:
+                        borrow.clear()
             elif item == "steel-plate" and observation.get("research") == "rocket-silo" and len(fullest) >= 31:
                 # One 50-plate haul from a backed-up line, with 24 packed tiles left.
                 borrow.update(sorted(fullest)[:7])

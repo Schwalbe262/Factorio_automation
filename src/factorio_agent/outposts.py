@@ -1462,6 +1462,8 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
         coverage = self._construction_coverage(obs, pending)
         if coverage is not None:
             return coverage
+        if resource == "iron-ore" and pending.get("consumer_connection") and pending["plan"].get("other_patch"):
+            obs = dict(obs, connecting_remote_iron=True)
         result = self.builder.ensure_plan(obs, pending["plan"], **({"defer": defer} if defer else {}))
         recovered = self._recover_obstructed_bridge(obs, pending, result, defer)
         if recovered is not None:

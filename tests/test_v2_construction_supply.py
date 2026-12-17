@@ -126,6 +126,30 @@ class ConstructionSupplyTests(unittest.TestCase):
             path.write_text(json.dumps(board))
             self.assertFalse(self.bootstrap._unreserved_stock_observation(obs, "iron-plate")["entities"])
 
+    def test_remote_iron_can_use_single_lane_acid_surplus_only_above_reserve(self):
+        from pathlib import Path
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.game.cfg.runtime_dir = Path(tmp)
+            self.bootstrap.catalog = SimpleNamespace(items={}, fingerprint="c")
+            belts = [entity(i, 4) for i in range(1, 39)]
+            block = {"entities": belts, "ports": [{"direction": "input", "item": "iron-plate"}]}
+            blocks = {"fluid_product_sulfuric-acid": block, "other": {"entities": belts[:1]}}
+            board = {"world_id": "world", "catalog_fingerprint": "c", "blocks": blocks}
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board))
+            obs = dict(world_id="world", entities=belts)
+
+            def released(view):
+                return self.bootstrap._unreserved_stock_observation(view, "iron-plate")["entities"]
+
+            self.assertFalse(released(obs))
+            obs["connecting_remote_iron"] = True
+            self.assertEqual(len(released(obs)), 13)
+            self.assertNotIn(belts[0], released(obs))
+            self.assertFalse(released(dict(obs, entities=belts[:-1])))
+
     def test_iron_to_bound_electronic_circuit_machine_only_when_red_supplier_is_starved(self):
         from factorio_agent.handlers.research import _circuit_iron
 
