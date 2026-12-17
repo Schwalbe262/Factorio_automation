@@ -48,6 +48,28 @@ class BackgroundConstructionTests(unittest.TestCase):
         ex.radar_auto_enabled = True
         return ex
 
+    def test_original_intake_rebuilt_only_after_verified_power_in_this_world(self):
+        ex = self.executor()
+        ex.catalog = SimpleNamespace(fingerprint="cat")
+        pump = dict(name="offshore-pump", position=dict(x=1.5, y=2.5), direction=8)
+        ex.builder.state = dict(
+            world_id="w",
+            catalog_fingerprint="cat",
+            power_verified_once=True,
+            power_plan=dict(entities=[pump, dict(name="boiler", position=dict(x=1, y=4))]),
+        )
+        ex.builder.ensure_plan = Mock(return_value={"type": "build"})
+        jobs = [dict(capability="power", status="succeeded")]
+        obs = dict(world_id="w", entities=[])
+        self.assertIsNone(ex._restore_steam(obs, []))
+        self.assertIsNone(ex._restore_steam(dict(obs, world_id="other"), jobs))
+        self.assertIsNone(ex._restore_steam(dict(obs, entities=[pump]), jobs))
+        ex.builder.state["power_verified_once"] = False
+        self.assertIsNone(ex._restore_steam(obs, jobs))
+        ex.builder.state["power_verified_once"] = True
+        self.assertEqual(ex._restore_steam(obs, jobs), {"type": "build"})
+        ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[pump]))
+
     def test_only_missing_commissioned_steam_on_an_unchanged_board_is_rebuilt(self):
         ex = self.executor()
         ex.catalog = SimpleNamespace(fingerprint="cat")

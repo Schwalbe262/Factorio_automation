@@ -970,10 +970,23 @@ class StarterExecutors:
         stages = [
             j["parameters"] for j in jobs if j.get("capability") == "steam_expansion" and j.get("status") == "succeeded"
         ]
-        if not stages:
+        commissioned = any(j.get("capability") == "power" and j.get("status") == "succeeded" for j in jobs)
+        if not stages and not commissioned:
             return None
         live = {(e["position"]["x"], e["position"]["y"]) for e in obs["entities"]}
         missing = []
+        # Every later bank may share the original intake. The builder owns its
+        # verified plan independently of the expansion blocks on the board.
+        if commissioned:
+            base = self.builder.state
+            if (
+                base.get("world_id") == obs["world_id"]
+                and base.get("catalog_fingerprint") == self.catalog.fingerprint
+                and base.get("power_verified_once") is True
+            ):
+                for e in base.get("power_plan", {}).get("entities", []):
+                    if e["name"] == "offshore-pump" and (e["position"]["x"], e["position"]["y"]) not in live:
+                        missing.append(e)
         for params in stages:
             plant = self._steam_stage(params)
             state = plant.state
