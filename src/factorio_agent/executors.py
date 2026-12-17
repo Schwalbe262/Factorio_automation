@@ -980,6 +980,19 @@ class StarterExecutors:
         """Give unqueued or completed research a turn even during continuous maintenance."""
         from .research_queue import native_queue
 
+        # A drill batch needs several trips. Spending each haul on steel between
+        # trips can exhaust the last iron on the map before a new mine starts.
+        self.reserve_mine_iron = any(
+            jobs[k]["capability"] == "mining_outpost"
+            and (jobs[k].get("parameters") or {}).get("resource") == "iron-ore"
+            for k in order
+        ) and any(
+            not bank.get("ready")
+            and bank.get("consumer_connection")
+            and bank["plan"].get("resource") == "iron-ore"
+            and bank["plan"].get("other_patch")
+            for bank in (getattr(getattr(self, "outposts", None), "state", {}) or {}).get("banks", [])
+        )
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
         if len(owners) != 1 or jobs[owners[0]]["capability"] != "research":
             return None

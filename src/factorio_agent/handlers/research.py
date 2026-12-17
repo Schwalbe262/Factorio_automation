@@ -158,6 +158,8 @@ def _circuit_iron(ex, obs):
 
 
 def _batch_iron(ex, obs, e, reason):
+    if getattr(ex, "reserve_mine_iron", False) is True:
+        return None
     held = obs.get("inventory", {}).get("iron-plate", 0)
     if held < 20:
         collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
@@ -304,7 +306,7 @@ def silo_supply_turn(ex, obs):
             or _engine_iron(ex, obs)
             or _circuit_iron(ex, obs)
             or _stage_silo_steel(ex, obs)
-            or steel_feed(ex, obs)
+            or (None if getattr(ex, "reserve_mine_iron", False) is True else steel_feed(ex, obs))
         )
     return None
 

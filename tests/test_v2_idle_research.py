@@ -244,6 +244,57 @@ class IdleActionTests(unittest.TestCase):
         self.assertEqual(action["type"], "research_queue")
         self.assertEqual(action["technologies"], ["cheap", "drill-tech"])
 
+    def test_reserve_iron_between_hauls_only_for_an_active_remote_iron_bank(self):
+        from types import SimpleNamespace
+        from factorio_agent.handlers.research import _batch_iron
+
+        ex = self.executors
+        obs = self.obs(research="rocket-silo")
+        obs["inventory"] = {"iron-plate": 50}
+        bank = dict(consumer_connection=True, plan=dict(resource="iron-ore", other_patch={"distance": 230}))
+        ex.outposts = SimpleNamespace(state=dict(banks=[bank]))
+        jobs = {"mine": dict(capability="mining_outpost", parameters={"resource": "iron-ore"})}
+        machine = dict(name="stone-furnace", position={"x": 1, "y": 2})
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertIsNone(_batch_iron(ex, obs, machine, "optional"))
+        ex.research_turn(obs, jobs, [])
+        self.assertEqual(_batch_iron(ex, obs, machine, "optional")["count"], 50)
+        bank["ready"] = True
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertFalse(ex.reserve_mine_iron)
+
+    def test_remote_mine_supplies_only_the_belt_provider_it_is_waiting_for(self):
+        from types import SimpleNamespace
+        from factorio_agent.handlers.mining import _supply_mine_belts
+
+        chest = dict(name="iron-chest", position=dict(x=2.5, y=1.5))
+        spec = dict(name="assembling-machine-1", recipe="transport-belt", position=dict(x=4.5, y=2.5))
+        line = dict(entities=[spec], tail=dict(chest=dict(chest, direction=0)))
+        state = dict(world_id="w", catalog_fingerprint="c", item="transport-belt", phase="verified", line=line)
+        ex = SimpleNamespace(
+            reserve_mine_iron=True,
+            production_rows=SimpleNamespace(state=lambda item: state),
+            catalog=SimpleNamespace(fingerprint="c"),
+        )
+        wait = dict(
+            status="waiting", reason="waiting for machine-made transport-belt", evidence=dict(machine=dict(chest=chest))
+        )
+        machine = dict(
+            spec,
+            electric_network_connected=True,
+            unit_number=10,
+            products_finished=2,
+            inventory={},
+            status_name="item_ingredient_shortage",
+        )
+        obs = dict(world_id="w", inventory={"iron-plate": 50}, entities=[machine])
+        self.assertEqual(_supply_mine_belts(ex, obs, wait)["type"], "insert")
+        ex.reserve_mine_iron = False
+        self.assertIs(_supply_mine_belts(ex, obs, wait), wait)
+        ex.reserve_mine_iron = True
+        chest["position"] = dict(x=9, y=9)
+        self.assertIs(_supply_mine_belts(ex, obs, wait), wait)
+
     def test_busy_factory_gives_approved_research_a_bounded_turn(self):
         rows = {
             "build": dict(capability="produce", status="waiting", parameters={}),

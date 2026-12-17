@@ -67,6 +67,61 @@ def validate_trunk_return_feed(parameters):
     validate_parameters(parameters)
 
 
+def _supply_mine_belts(ex, obs, result):
+    """Use mine construction iron at the paid belt row if its feed has dried up."""
+    if (
+        result.get("status") != "waiting"
+        or result.get("reason") != "waiting for machine-made transport-belt"
+        or getattr(ex, "reserve_mine_iron", False) is not True
+    ):
+        return result
+    from ..transport import xy
+
+    state = ex.production_rows.state("transport-belt")
+    chest = state.get("line", {}).get("tail", {}).get("chest") or {}
+    source = result.get("evidence", {}).get("machine", {}).get("chest") or {}
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or state.get("item") != "transport-belt"
+        or not chest
+        or any(chest.get(k) != source.get(k) for k in ("name", "position"))
+    ):
+        return result
+    machines = {
+        (e["name"], xy(e), e["recipe"])
+        for e in state["line"]["entities"]
+        if e.get("recipe") in ("transport-belt", "iron-gear-wheel")
+    }
+    for e in obs["entities"]:
+        recipe = e.get("recipe")
+        if (
+            not recipe
+            or (e["name"], xy(e), recipe) not in machines
+            or not e.get("unit_number")
+            or not e.get("electric_network_connected")
+            or not e.get("products_finished")
+            or e.get("status_name") != "item_ingredient_shortage"
+            or e["inventory"].get("iron-plate", 0) >= (2 if recipe == "iron-gear-wheel" else 1)
+            or e["inventory"].get(recipe)
+        ):
+            continue
+        if obs["inventory"].get("iron-plate", 0) < 50:
+            take = ex.bootstrap._take_output(dict(obs, connecting_remote_iron=True), "iron-plate", 50)
+            return take if take and take.get("type") == "take_many" and take["count"] == 50 else result
+        return dict(
+            type="insert",
+            name=e["name"],
+            position=e["position"],
+            inventory="crafter_input",
+            item="iron-plate",
+            count=50,
+            reason="supply the commissioned belt row for remote iron",
+        )
+    return result
+
+
 def mining_outpost_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "mining_outpost")
     if early is not None:
@@ -74,7 +129,8 @@ def mining_outpost_step(ex, obs, parameters):
     result = ex.builder.ensure_power(obs)
     if result.get("status") != "succeeded":
         return result
-    return ex.outposts.step(obs, parameters or {})
+    result = ex.outposts.step(obs, parameters or {})
+    return _supply_mine_belts(ex, obs, result) if (parameters or {}).get("resource") == "iron-ore" else result
 
 
 def mining_outpost_proof(ex, obs, result, parameters):
