@@ -24,6 +24,45 @@ except ImportError:
     LuaRuntime = None
 
 
+class RefineryScopeTests(unittest.TestCase):
+    def test_legacy_scope_requires_matching_verified_plan_and_bound_output(self):
+        from pathlib import Path
+        import tempfile
+        from factorio_agent.chemical_production import fluid_source_blocks
+
+        plan = {"reserved_area": [[0, 0], [6, 6]]}
+        board = {"world_id": "w", "catalog_fingerprint": "c", "blocks": {"advanced_petroleum": plan}}
+        source = dict(
+            entity("pipe", 0.5, 1.5), world_id="w", defense_scope_id="refinery", item="heavy-oil", unit_number=17
+        )
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            plan=plan,
+            defense_scope_id="refinery",
+            proof={"sources": {"heavy-oil": source}},
+            bindings={_key(source): 17},
+        )
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "advanced-petroleum.json"
+            path.write_text(json.dumps(state))
+            self.assertEqual(fluid_source_blocks(root, board, source), [dict(plan, defense_scope_id="refinery")])
+            self.assertNotIn("defense_scope_id", plan)
+            self.assertEqual(fluid_source_blocks(root, board, dict(source, unit_number=18)), [plan])
+            for change in (
+                dict(phase="feed"),
+                dict(world_id="other"),
+                dict(catalog_fingerprint="other"),
+                dict(plan={}),
+                dict(bindings={}),
+                dict(proof={}),
+                dict(defense_scope_id="other"),
+            ):
+                path.write_text(json.dumps(dict(state, **change)))
+                self.assertEqual(fluid_source_blocks(root, board, source), [plan])
+
+
 class DistributionTests(unittest.TestCase):
     def setUp(self):
         f = gas_fixtures.GasDistributionTests()

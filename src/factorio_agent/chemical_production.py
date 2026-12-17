@@ -284,6 +284,33 @@ def typed_fluid_edges(nodes, pairs, machine, fluidbox, stub):
     return edges
 
 
+def fluid_source_blocks(root, board, source):
+    """Read the missing scope of a legacy refinery only from its matching commissioning proof."""
+    blocks = [b for b in board["blocks"].values() if b.get("reserved_area")]
+    plan = board["blocks"].get("advanced_petroleum")
+    scope = source.get("defense_scope_id")
+    if not plan or "defense_scope_id" in plan or not scope or not board.get("catalog_fingerprint"):
+        return blocks
+    if not source.get("world_id") or source["world_id"] != board.get("world_id"):
+        return blocks
+    try:
+        state = json.loads((Path(root) / "advanced-petroleum.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return blocks
+    if (
+        state.get("phase") == "verified"
+        and state.get("world_id") == board["world_id"]
+        and state.get("catalog_fingerprint") == board["catalog_fingerprint"]
+        and state.get("plan") == plan
+        and state.get("defense_scope_id") == scope
+        and state.get("proof", {}).get("sources", {}).get(source.get("item")) == source
+        and type(source.get("unit_number")) is int
+        and state.get("bindings", {}).get(_key(source)) == source["unit_number"]
+    ):
+        return [dict(b, defense_scope_id=scope) if b is plan else b for b in blocks]
+    return blocks
+
+
 def source_owned_apron(builder, source, blocks, maximum_steps=4):
     """Producer-approved straight exit, never a wholesale reservation exemption."""
     if type(maximum_steps) is not int or not 1 <= maximum_steps <= 4:
@@ -603,7 +630,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     board = json.loads((Path(game.cfg.runtime_dir) / "pcb-board.json").read_text(encoding="utf-8"))
     if board.get("world_id") != obs["world_id"]:
         return {"ok": False, "reason": "chemical_pipe_board_world_changed"}
-    blocks = [p for p in board["blocks"].values() if p.get("reserved_area")]
+    blocks = fluid_source_blocks(game.cfg.runtime_dir, board, source)
     blocks += [
         {"reserved_area": r["area"]} for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")
     ]

@@ -11,7 +11,7 @@ import re
 from factorio_agent.core.deterministic_builder import _plan
 from factorio_agent.core.deterministic_game import DeterministicGame
 from factorio_agent.core.deterministic_state import _atomic_json
-from .chemical_production import _handoff, plan_typed_fluid_connection, source_owned_apron
+from .chemical_production import _handoff, fluid_source_blocks, plan_typed_fluid_connection, source_owned_apron
 from .fluid_handoffs import bound_handoffs
 from .gas_distribution import GasDistribution, GAS_PROOF_LUA, gas_manifold_core, _edges
 from .industrial import PlanningBudget
@@ -148,7 +148,7 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
         board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
         if not self._identity(obs, board):
             return dict(ok=False, reason="fluid_distribution_board_identity_changed")
-        blocks = [b for b in board["blocks"].values() if b.get("reserved_area")]
+        blocks = fluid_source_blocks(self.path.parent, board, source)
         if not any(
             any(
                 all(port.get(k) == source.get(k) for k in ("name", "position", "item", "direction", "facing"))
@@ -171,7 +171,8 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
 
         # Source-relative header (a manifold at its outlet), checked against every unbuilt external plan.
         planned = block_sites.planned_tiles(self.builder, obs, self.path.parent, board, exclude=(self.block_id,))
-        for dx, dy, side in (
+        west = ((-12, -12, -1), (-12, 12, 1), (-24, -24, -1), (-24, 24, 1)) if source["facing"] == 12 else ()
+        for dx, dy, side in west + (
             (8, 0, -1),
             (12, -12, -1),
             (12, 12, 1),

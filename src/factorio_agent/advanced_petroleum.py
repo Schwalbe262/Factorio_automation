@@ -728,6 +728,7 @@ end;return {ok=true}"""
                 es,
                 core["ports"],
                 reserved_area=core["reserved_area"],
+                defense_scope_id=scope,
                 underground_pairs=pairs,
                 preserved_fluid_crossings=[q for r in routes.values() for q in r.get("preserved_fluid_crossings", [])],
                 owned_fluid_crossings=[q for r in routes.values() for q in r.get("owned_fluid_crossings", [])],
