@@ -830,6 +830,20 @@ class MultiJobTests(Fixture):
         self.assertEqual(sorted(q["id"] for q in self.s.work.ready_nodes()), ["n0", "n4"])
         self.assertEqual(self.s.state["active_job_key"], self.requested()[0][2])
 
+    def test_retry_skips_full_survey_when_lane_or_slots_are_occupied(self):
+        self.cli.jobs["stuck"] = job("stuck", "c0", status="blocked", reason="coal_bank_required")
+        self.cli.jobs["busy"] = job("busy", "c0", status="running")
+        self.assertFalse(self.s._auto_retry(self.s._snapshot()))
+        self.cli.jobs["done"] = job("done", "c1", status="succeeded")
+        self.assertFalse(self.s._auto_retry(self.s._snapshot()))
+        del self.cli.jobs["busy"]
+        for key in ("c2", "c3", "c4", "c5"):
+            self.cli.jobs[key] = job(key, key, status="running")
+        self.assertFalse(self.s._auto_retry(self.s._snapshot()))
+        self.assertFalse(any(c[0] == "retry" for c in self.cli.calls))
+        del self.cli.jobs["c5"]
+        self.assertTrue(self.s._auto_retry(self.s._snapshot()))
+
     def test_blocked_job_is_retried_after_another_job_succeeds_and_only_a_few_times(self):
         self.cli.jobs["stuck"] = job("stuck", "c0", status="blocked", reason="coal_bank_required")
         self.cli.jobs["lost"] = job("lost", "c1", status="blocked", reason="action_outcome_unknown_reconcile_required")
@@ -991,6 +1005,8 @@ class MultiJobTests(Fixture):
         # A row blocked long before this supervisor started is re-planned at once.
         self.cli.jobs["old"] = job("old", "produce", status="blocked", reason=reason, blocked_at_tick=0)
         self.game(1)
+        self.assertFalse(self.s._auto_retry(self.s._snapshot()))  # the first row still owns the lane
+        self.cli.jobs["row"]["status"] = "paused"
         self.assertTrue(self.s._auto_retry(self.s._snapshot()))
         self.assertIn(["retry", "--key", "old"], retries())
 

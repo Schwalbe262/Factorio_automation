@@ -1072,6 +1072,9 @@ class LongFleetEndStateTests(LadderFixture):
         for _ in range(len(reasons) + 1):
             self.cli.tick += BACKOFF_MAX_MINUTES * 3600
             self.s._auto_retry(self.s._snapshot())
+            # Complete each admitted retry before the next job can own this lane.
+            for cmd in self.retries():
+                self.cli.jobs[cmd[2]]["status"] = "succeeded"
         self.assertEqual(sorted(c[2] for c in self.retries()), sorted("j" + str(i) for i in range(len(reasons))))
 
 

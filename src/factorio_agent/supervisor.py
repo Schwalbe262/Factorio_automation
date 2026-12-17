@@ -2240,6 +2240,9 @@ class Supervisor:
         self._backoff_spent = False  # at most one backoff retry per cycle (retry storms)
         # Planning failures with needs and a pure planner walk the remedy ladder instead.
         on_ladder, retried = self._remedy_ladder(context)
+        active = [j for j in jobs if j.get("status") in ACTIVE]
+        used = slots_used(active)
+        busy = {admission_lane(j["capability"], j.get("parameters")) for j in active}
         # The longest-waiting backoff first: one retry per cycle must not starve the others.
         backoff = self.__dict__.get("_backoff", {})
         for job in sorted(jobs, key=lambda j: backoff.get(j["key"], {}).get("last", float("-inf"))):
@@ -2264,6 +2267,13 @@ class Supervisor:
                 # The baseline counts other successes for the new reason: start it afresh.
                 seen["successes"] = succeeded
             seen["cleared_by"] = cleared_by and sorted(cleared_by)
+            # A refused retry still costs a full live survey. Keep its success
+            # baseline intact so the retry can run as soon as the lane opens.
+            capability = job["capability"]
+            if admission_lane(capability, job.get("parameters")) in busy:
+                continue
+            if len(used) + slots_added(used, capability) > MAX_ACTIVE_JOBS:
+                continue
             quiet = self.clock() - float(seen.get("first_seen", self.clock())) >= AUTO_RETRY_STALL_SECONDS
             if seen["count"] >= AUTO_RETRY_LIMIT:
                 # Nothing else can run (every job terminal): a re-planning blocker is tried again
