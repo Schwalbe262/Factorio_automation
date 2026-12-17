@@ -1,0 +1,66 @@
+import unittest
+from types import SimpleNamespace
+
+from factorio_agent.lab_lane_recovery import BODY, ITEM, proposal, supply
+
+try:
+    from lupa import LuaRuntime
+except ImportError:
+    LuaRuntime = None
+
+
+class LabRecovery(unittest.TestCase):
+    def test_supply_only_empty_commissioned_labs_in_batches(self):
+        blue = SimpleNamespace(
+            state=dict(phase="verified", world_id="w", catalog_fingerprint="c", commissioning_proof=dict(lab_units=[2]))
+        )
+        ex = SimpleNamespace(
+            normal_research=SimpleNamespace(blue=blue),
+            catalog=SimpleNamespace(fingerprint="c", technologies={"tech": dict(ingredients=[dict(name=ITEM)])}),
+        )
+        obs = dict(
+            world_id="w",
+            inventory={ITEM: 46},
+            research="tech",
+            entities=[dict(name="lab", unit_number=i, position=dict(x=i, y=1), inventory={}) for i in (1, 2)],
+        )
+        action = supply(ex, obs)
+        self.assertEqual((action["position"]["x"], action["count"]), (2, 5))
+        obs["entities"][1]["inventory"][ITEM] = 1
+        self.assertIsNone(supply(ex, obs))
+
+    def test_only_blue_contamination_on_assisted_world(self):
+        failure = dict(reason="lab_lane_mixed", items=["chemical-science-pack"])
+        ex = SimpleNamespace(
+            green=SimpleNamespace(last_proof_failure=failure),
+            game=SimpleNamespace(backend="assisted"),
+            catalog=SimpleNamespace(fingerprint="c"),
+        )
+        obs = dict(world_id="w", actor_unit_number=1, tick=2)
+        self.assertEqual(proposal(ex, obs)["world"], "w")
+        ex.game.backend = "character"
+        self.assertIsNone(proposal(ex, obs))
+        ex.game.backend = "assisted"
+        failure["items"].append("coal")
+        self.assertIsNone(proposal(ex, obs))
+
+    @unittest.skipUnless(LuaRuntime, "optional executable Lua fixture")
+    def test_preflight_conservation_and_replay(self):
+        lua = LuaRuntime()
+        lua.execute("""
+        d={world_id="w"};game={tick=10};x={world="w",actor=1,tick=9,join={unit_number=2,direction=4},belts={{direction=4}}}
+        capacity=0;held=0;stock=4;f={};s={}
+        function failure(r)return {ok=false,reason=r}end
+        inv={get_insertable_count=function()return capacity end,insert=function(q)held=held+q.count;return q.count end}
+        a={valid=true,unit_number=1,force=f,surface=s,get_main_inventory=function()return inv end}
+        line={get_contents=function()return {{name="chemical-science-pack",quality="normal",count=stock}} end,
+        remove_item=function(q)stock=stock-q.count;return q.count end}
+        function target()return {unit_number=2,direction=4,force=f,get_transport_line=function(i)
+        if i==1 and stock>0 then return line else return {get_contents=function()return {}end}end end} end
+        """)
+        self.assertFalse(lua.execute(BODY)["ok"])
+        self.assertEqual(lua.eval("stock"), 4)
+        lua.execute("capacity=10")
+        self.assertEqual(lua.execute(BODY)["moved"], 4)
+        self.assertEqual(lua.eval("held+stock"), 4)
+        self.assertFalse(lua.execute(BODY)["ok"])

@@ -122,6 +122,11 @@ def bootstrap_logistics_record_action(ex, obs, action, receipt, parameters):
 
 
 def research_step(ex, obs, parameters):
+    from ..lab_lane_recovery import supply
+
+    carried = supply(ex, obs)
+    if carried:
+        return carried
     early, _ = shared_upkeep(ex, obs, "research")
     if early is not None:
         return early

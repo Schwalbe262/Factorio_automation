@@ -1297,6 +1297,12 @@ class StarterExecutors:
             if obs.get("technologies", {}).get(name):
                 return self.normal_research.step(obs, parameters)
             plan = self.research_queue_plan(obs, first=name)
+            if name not in plan:
+                from .lab_lane_recovery import proposal
+
+                recovery = proposal(self, obs)
+                if recovery:
+                    return recovery
             if name in plan:
                 action = self.normal_research.step(obs, parameters, plan=plan)
                 if action.get("type") == "research_queue":
