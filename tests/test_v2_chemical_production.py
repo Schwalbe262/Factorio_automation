@@ -1147,6 +1147,27 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
         }
         return self.execute(CHEMICAL_PIPE_SURVEY_LUA.replace("PAYLOAD", _payload(args)))
 
+    def test_own_iron_belt_over_acid_tunnel_requires_exact_binding_and_native_direction(self):
+        self.lua.execute('e.quality={name="normal"}')
+        self.plan.update(
+            layout_policy="fixed-paid-fluid-product-cell-v1",
+            entities=[entity("transport-belt", 93.5, -25.5)],
+            preserved_fluid_crossings=[],
+        )
+
+        def guard(unit):
+            return fluid_crossing_proof(
+                self.game, self.obs, self.plan, owned_bindings={"transport-belt:93.5:-25.5": unit}
+            )
+
+        self.assertFalse(guard(None)["ok"])
+        self.assertFalse(guard(6438)["ok"])
+        self.assertTrue(guard(6439)["ok"])
+        self.lua.execute("e.direction=4")
+        self.assertFalse(guard(6439)["ok"])
+        self.lua.execute("e.direction=0;e.unit_number=6440")
+        self.assertFalse(guard(6439)["ok"])
+
     def test_crude_crossing_needs_matching_live_unit_and_fluid_through_commissioning(self):
         self.lua.execute("""e.name="pipe";e.type="pipe";e.quality={name="normal"}
         e.prototype.fluidbox_prototypes={{}}; contents={["crude-oil"]=50}

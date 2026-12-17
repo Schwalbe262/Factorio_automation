@@ -500,6 +500,14 @@ for _,q in ipairs(args.owned_targets or{})do local e=target(q.position,"pipe")
   owned[e.unit_number]=true
  elseif e then return {ok=false,reason="chemical_unbound_owned_crossing_present"}end
 end
+for _,q in ipairs(args.owned_belts or{})do
+ local e=target(q.position,"transport-belt")
+ if not e or not e.valid or e.force~=f or e.surface~=s or e.quality.name~="normal"
+  or e.unit_number~=q.unit_number or e.direction~=q.direction or e.position.x~=q.position.x or e.position.y~=q.position.y then
+  return {ok=false,reason="chemical_owned_belt_crossing_changed"}
+ end
+ owned[e.unit_number]=true
+end
 for _,q in ipairs(args.assets)do
  local e=target(q.position,q.name);local fresh=crossing_witness(e)
  if not fresh or q.force_index~=f.index or fresh.unit_number~=q.unit_number or fresh.type~=q.type or fresh.direction~=q.direction
@@ -550,8 +558,28 @@ def fluid_crossing_proof(game, obs, plan, *, owned_bindings=None):
     except (KeyError, TypeError, ValueError):
         return {"ok": False, "reason": "chemical_fluid_crossing_pairs_invalid"}
     owned = []
+    owned_belts = []
     actual = {(e["name"], *xy(e)): e for e in obs.get("entities", [])}
     try:
+        # The cell's own iron belt is routed after its pipes. Only an exact
+        # paid binding over the interior of a tunnel may stand at proof time.
+        if plan.get("layout_policy") == "fixed-paid-fluid-product-cell-v1":
+            for spec in plan["entities"]:
+                if spec["name"] != "transport-belt" or xy(spec) not in cells:
+                    continue
+                unit = (owned_bindings or {}).get(_key(spec))
+                live = actual.get(("transport-belt", *xy(spec)))
+                if unit is None and not live:
+                    continue
+                if (
+                    type(unit) is not int
+                    or unit <= 0
+                    or not live
+                    or live["unit_number"] != unit
+                    or live.get("direction") != spec["direction"]
+                ):
+                    return {"ok": False, "reason": "chemical_owned_belt_crossing_changed"}
+                owned_belts.append(dict(position=spec["position"], direction=spec["direction"], unit_number=unit))
         for row in plan.get("owned_fluid_crossings", []):
             q = row["pipe"]
             p = xy(q)
@@ -594,6 +622,7 @@ def fluid_crossing_proof(game, obs, plan, *, owned_bindings=None):
         "cells": [{"x": x, "y": y} for x, y in sorted(cells)],
         "zones": zones,
         "owned_targets": owned,
+        "owned_belts": owned_belts,
     }
     return game.query(CHEMICAL_CROSSING_PROOF_LUA.replace("PAYLOAD", _payload(args)))
 
