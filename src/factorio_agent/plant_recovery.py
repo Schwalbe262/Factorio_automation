@@ -91,6 +91,26 @@ def _publish(path, docs, intent):
     )
 
 
+def _published_rows(root, world, live, expected, published):
+    """Allow only recorded belt releases whose exact replacement splitter stands."""
+    if published == expected:
+        return expected
+    from .bus_lane import ROUTE_TAPS_FILE
+
+    path = root / ROUTE_TAPS_FILE
+    ledger = _read(path) if path.exists() else {}
+    if ledger.get("world_id") != world:
+        return None
+    released = set()
+    for tap in ledger.get("taps", {}).values():
+        spec = tap["splitter"]
+        actual = live.get(_location(spec))
+        if actual and actual["direction"] == spec["direction"]:
+            released.update(("transport-belt", p["x"], p["y"]) for p in tap["remove"])
+    rows = [e for e in expected if _location(e) not in released]
+    return rows if rows == published else None
+
+
 def restore(ex, obs):
     """Called under the executor writer lock after defense and unresolved-action checks."""
     world, cat = obs["world_id"], ex.catalog.fingerprint
@@ -111,6 +131,11 @@ def restore(ex, obs):
         if pending["phase"] == "publishing":
             _publish(path, refs, pending)
     live = {_location(e): e for e in obs["entities"]}
+    occupied = {location[1:] for location in live}
+    for (name, x, y), entity in live.items():
+        if name == "splitter":
+            dx, dy = (0.5, 0) if entity["direction"] in (0, 8) else (0, 0.5)
+            occupied.update(((x - dx, y - dy), (x + dx, y + dy)))
     plants = [
         ("basic_petroleum", ex.petroleum, ex.petroleum.state),
         ("gas_distribution", ex.gas_distribution, ex.gas_distribution.state),
@@ -125,12 +150,13 @@ def restore(ex, obs):
     for block, controller, state in plants:
         if state.get("phase") != "verified" or not _same_frame(state, world, cat):
             continue
+        kinds = ("pipe", "pipe-to-ground", "small-electric-pole")
+        if controller is blue:
+            kinds = ("inserter", "long-handed-inserter", "transport-belt")
+        elif block == "chemical_sulfur":
+            kinds += ("chemical-plant", "fast-inserter", "transport-belt")
+        published = None
         for spec in state["plan"]["entities"]:
-            kinds = (
-                ("inserter", "long-handed-inserter")
-                if controller is blue
-                else ("pipe", "pipe-to-ground", "small-electric-pole")
-            )
             if spec["name"] not in kinds:
                 continue
             old = state["bindings"].get(_key(spec))
@@ -140,13 +166,15 @@ def restore(ex, obs):
             if board is None:
                 board = _read(root / "pcb-board.json")
             plan = board["blocks"].get(block, {})
-            if (
-                not _same_frame(board, world, cat)
-                or plan.get("entities") != state["plan"]["entities"]
-                or plan.get("clearance_world_id") != world
-            ):
+            if published is None:
+                published = _published_rows(root, world, live, state["plan"]["entities"], plan.get("entities"))
+            if not _same_frame(board, world, cat) or published is None or plan.get("clearance_world_id") != world:
                 return {"status": "blocked", "reason": "plant_recovery_plan_changed"}
+            if spec not in published:
+                continue
             if not e:
+                if spec["name"] == "transport-belt" and _location(spec)[1:] in occupied:
+                    continue  # A later crossing or splitter may own the belt tile.
                 missing.append(spec)
             elif type(e.get("unit_number")) is int and (
                 spec["name"] in ("pipe", "small-electric-pole") or e["direction"] == spec["direction"]
@@ -160,6 +188,10 @@ def restore(ex, obs):
         docs = {name: _read(root / name) for name in refs if (root / name).exists()}
         if any(not _same_frame(d, world, cat) or (refs[n] and refs[n].state != d) for n, d in docs.items()):
             return {"status": "blocked", "reason": "plant_replacement_owner_changed"}
+        # Pay for the replacement first. Restore its recipe before accepting the new unit.
+        for _, _, spec, _, _ in changes:
+            if spec.get("recipe") and live[_location(spec)].get("recipe") != spec["recipe"]:
+                return ex.builder.ensure_plan(obs, dict(ok=True, entities=[spec]))
         after = deepcopy(docs)
         replacements = {}
         for name, item, spec, old, new in changes:

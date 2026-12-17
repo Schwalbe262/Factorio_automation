@@ -54,6 +54,60 @@ class PlantRecoveryTests(unittest.TestCase):
         ]
         (self.root / "job-events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 
+    def test_rebuilt_sulfur_plant_needs_paid_receipt_and_recipe_before_rebinding(self):
+        self.spec = dict(name="chemical-plant", position=dict(x=2.5, y=4.5), direction=0, recipe="sulfur")
+        belt = dict(name="transport-belt", position=dict(x=2.5, y=8.5), direction=8)
+        plan = dict(clearance_world_id="w", entities=[self.spec, belt])
+        key = "chemical-plant:2.5:4.5"
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            product="sulfur",
+            plan=plan,
+            bindings={key: 33, "transport-belt:2.5:8.5": 34},
+        )
+        chem = self.ex.chemicals
+        chem.state["products"]["sulfur"] = state
+        chem.path.write_text(json.dumps(chem.state))
+        board = self.root / "pcb-board.json"
+        data = json.loads(board.read_text())
+        data["blocks"]["chemical_sulfur"] = plan
+        board.write_text(json.dumps(data))
+        self.obs["entities"][0]["unit_number"] = 11
+        self.obs["entities"].append(dict(belt, name="underground-belt", unit_number=51))
+        self.ex.builder.ensure_plan.return_value = {"type": "build"}
+        self.assertEqual(restore(self.ex, self.obs), {"type": "build"})
+        self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], [self.spec])
+        self.obs["entities"][-1] = dict(name="splitter", direction=0, position=dict(x=3, y=8.5), unit_number=52)
+        self.assertEqual(restore(self.ex, self.obs), {"type": "build"})
+        self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], [self.spec])
+        self.obs["entities"].append(dict(self.spec, recipe=None, unit_number=42))
+        self.receipt(True)
+        self.assertEqual(restore(self.ex, self.obs)["status"], "blocked")
+        self.receipt(False)
+        self.ex.builder.ensure_plan.return_value = {"type": "recipe"}
+        self.assertEqual(restore(self.ex, self.obs), {"type": "recipe"})
+        self.assertEqual(chem.state["products"]["sulfur"]["bindings"][key], 33)
+        self.obs["entities"][-1]["recipe"] = "sulfur"
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.assertEqual(chem.state["products"]["sulfur"]["bindings"][key], 42)
+
+    def test_only_a_live_recorded_splitter_explains_a_released_belt(self):
+        from factorio_agent.plant_recovery import _published_rows
+        from factorio_agent.bus_lane import ROUTE_TAPS_FILE
+
+        pos = dict(x=1.5, y=4.5)
+        belt = dict(name="transport-belt", position=pos)
+        tap = dict(splitter=dict(name="splitter", direction=12, position=dict(x=1.5, y=5)), remove=[pos])
+        (self.root / ROUTE_TAPS_FILE).write_text(json.dumps(dict(world_id="w", taps=dict(t=tap))))
+        live = {("splitter", 1.5, 5): dict(direction=12)}
+        rows = [belt, self.spec]
+        self.assertEqual(_published_rows(self.root, "w", live, rows, [self.spec]), [self.spec])
+        self.assertIsNone(_published_rows(self.root, "w", live, rows, []))
+        self.assertIsNone(_published_rows(self.root, "w", {}, rows, [self.spec]))
+        self.assertIsNone(_published_rows(self.root, "other", live, rows, [self.spec]))
+
     def test_blue_arm_rebind_requires_exact_direction_and_paid_receipt(self):
         self.spec = dict(name="long-handed-inserter", position=dict(x=2.5, y=4.5), direction=8)
         plan = dict(clearance_world_id="w", entities=[self.spec])
