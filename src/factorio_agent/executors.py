@@ -970,14 +970,14 @@ class StarterExecutors:
         return queue_action(obs, plan, reason="keep the native research queue filled") if plan else None
 
     def research_turn(self, obs, jobs, order):
-        """Give an unqueued research owner a periodic turn even during continuous maintenance."""
+        """Give unqueued or completed research a turn even during continuous maintenance."""
         from .research_queue import native_queue
 
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
         if len(owners) != 1 or jobs[owners[0]]["capability"] != "research":
             return None
         name = jobs[owners[0]]["parameters"].get("technology")
-        if not name or name in native_queue(obs) or obs.get("technologies", {}).get(name):
+        if not name or name in native_queue(obs):
             return None
         if obs["tick"] < getattr(self, "next_queue_turn", 0) or _unresolved_world_effect(jobs.values()):
             return None
@@ -1294,6 +1294,8 @@ class StarterExecutors:
         ):
             self.queue_turn = None
             name = parameters["technology"]
+            if obs.get("technologies", {}).get(name):
+                return self.normal_research.step(obs, parameters)
             plan = self.research_queue_plan(obs, first=name)
             if name in plan:
                 action = self.normal_research.step(obs, parameters, plan=plan)

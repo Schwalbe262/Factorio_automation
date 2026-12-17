@@ -9,6 +9,18 @@ from factorio_agent.jobs import Request, StarterExecutors
 
 
 class BackgroundConstructionTests(unittest.TestCase):
+    def test_steam_growth_gets_one_turn_between_quiet_repairs(self):
+        from factorio_agent.handlers.mining import steam_expansion_step
+
+        ex = self.executor()
+        ex._steam_stage = Mock()
+        ex._steam_stage.return_value.step.return_value = {"type": "build"}
+        with patch("factorio_agent.handlers.mining.shared_upkeep", return_value=({"type": "repair"}, None)):
+            for tick, expected in ((500, "build"), (501, "repair"), (680, "build")):
+                result = steam_expansion_step(ex, {"tick": tick}, {"stage": 2})
+                self.assertEqual(result["type"], expected)
+        self.assertEqual(ex.builder._sync.call_count, 2)
+
     def test_power_bridge_reconnects_only_unpowered_radar_networks(self):
         from factorio_agent.power_grid import reconnect_radars
 

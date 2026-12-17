@@ -261,7 +261,8 @@ class SteamExpansion:
         if not power.get("ok"):
             return {**power, "reason": power.get("reason", "steam_pair_power_unavailable")}
         es = _merge_new(es, power["entities"])
-        if not water_connected(known_rows(self.builder, board) + es, layout["old_boiler"], found["boiler"]):
+        pairs = found.get("fluid_underground_pairs", [])
+        if not water_connected(known_rows(self.builder, board) + es, layout["old_boiler"], found["boiler"], pairs):
             return {"ok": False, "reason": "steam_new_boiler_water_not_on_old_network"}
         check = preflight(self.game, self.builder, obs, es)
         if not check.get("ok"):
@@ -274,6 +275,8 @@ class SteamExpansion:
             clearance_world_id=obs["world_id"],
             layout_policy="pcb-additive-steam-v2",
         )
+        if pairs:
+            plan["fluid_underground_pairs"] = pairs
         return {
             "ok": True,
             "core": core,

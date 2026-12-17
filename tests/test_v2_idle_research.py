@@ -260,6 +260,14 @@ class IdleActionTests(unittest.TestCase):
         del rows["build"]["pending_action"]
         obs["research_queue"].append("drill-tech")
         self.assertIsNone(ex.research_turn(obs, rows, list(rows)))
+        obs["research_queue"].remove("drill-tech")
+        obs["technologies"]["drill-tech"] = True
+        for row in obs["production"].values():
+            row["consumed"] += 1
+        self.assertEqual(ex.research_turn(obs, rows, list(rows)), "labs")
+        result = ex.step("research", obs, rows["labs"]["parameters"])
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["evidence"]["technology"], "drill-tech")
 
     def test_queue_holding_every_planned_technology_gives_none(self):
         self.assertIsNone(

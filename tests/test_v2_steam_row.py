@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from factorio_agent import mine_trunk, steam_row
 from factorio_agent.core.factory_templates import DIRECTIONS, build_template
-from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps
+from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps, water_connected
 
 
 class SteamRow(unittest.TestCase):
@@ -21,6 +21,21 @@ class SteamRow(unittest.TestCase):
                         if links:
                             self.assertEqual(len(links), 3)
                             self.assertFalse(overlaps(links, core["entities"] + found["entities"]))
+                            underground = steam_row.buried_bridge(found, core["entities"])
+                            if side == -1:  # the previous bank already owns three inlet pipes
+                                self.assertIsNone(underground)
+                                valid.append(layout["side"])
+                                continue
+                            self.assertIsNotNone(underground)
+                            self.assertTrue(
+                                water_connected(
+                                    core["entities"] + underground["entities"],
+                                    layout["old_boiler"],
+                                    found["boiler"],
+                                    underground["fluid_underground_pairs"],
+                                )
+                            )
+                            self.assertIsNone(steam_row.buried_bridge(found, underground["entities"]))
                             valid.append(layout["side"])
                 self.assertEqual(valid, [side] if side else [])
 

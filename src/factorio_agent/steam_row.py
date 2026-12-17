@@ -61,6 +61,24 @@ def register(root, obs, tap, block, rate):
     return None
 
 
+def buried_bridge(found, existing):
+    """Only replace an uninterrupted five-pipe link between adjacent boiler ports."""
+    pipes = sorted(xy(e) for e in found["entities"] if e["name"] == "pipe")
+    if len(pipes) != PITCH - 3:
+        return None
+    start, end = pipes[0], pipes[-1]
+    dx, dy = int(end[0] > start[0]), int(end[1] > start[1])
+    if dx + dy != 1 or pipes != [(start[0] + dx * i, start[1] + dy * i) for i in range(len(pipes))]:
+        return None
+    if any(e["name"] == "pipe-to-ground" and xy(e) in pipes for e in existing):
+        return None
+    direction = 4 if dx else 8
+    pair = dict(first=list(start), last=list(end), direction=direction, span=len(pipes) - 1)
+    rows = [e for e in found["entities"] if e["name"] != "pipe"]
+    rows.extend([entity("pipe-to-ground", *start, (direction + 8) % 16), entity("pipe-to-ground", *end, direction)])
+    return dict(found, entities=rows, fluid_underground_pairs=[pair])
+
+
 def candidates(stage, obs, board):
     root = stage.path.parent
     existing = known_rows(stage.builder, board)
@@ -110,3 +128,6 @@ def candidates(stage, obs, board):
                 ):
                     continue
                 yield layout, found, links, tap, name, rate, area
+                buried = buried_bridge(found, existing + obs["entities"])
+                if buried:
+                    yield layout, buried, links, tap, name, rate, area
