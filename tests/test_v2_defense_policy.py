@@ -133,6 +133,56 @@ class RiskTests(unittest.TestCase):
 
 
 class AdditivePlanningTests(unittest.TestCase):
+    def test_full_registry_reclaims_only_abandoned_unbuilt_adaptive_plans(self):
+        posts = [
+            dict(name=f"adaptive_{i}", position=dict(x=i + 100, y=0), deferred_by_policy=True, commissioned=False)
+            for i in range(128)
+        ]
+        posts[0]["lost_unit_numbers"] = [42]
+        posts[1]["unit_number"] = 99
+        posts[2]["commissioned"] = True
+        posts[3]["deferred_by_policy"] = False
+        posts[4]["name"] = "coverage_4"
+        self.f["guns"] = [dict(unit_number=88, position=posts[5]["position"])]
+        state = dict(
+            posts=posts,
+            coverage_scopes={"scope": dict(covering_posts=["adaptive_6"])},
+            adaptive_policy=dict(active_posts=["adaptive_7"]),
+        )
+        with patch("factorio_agent.defense_policy.native_candidate_survey", side_effect=self.native_site):
+            result = self.engine.prepare(self.obs, state, [])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["obsolete_plans"], [p["name"] for p in posts[8:]])
+        self.assertEqual(len(result["new_posts"]), 1)
+        self.assertEqual(len(state["posts"]), 128)
+
+    def test_lost_adaptive_steam_guard_needs_live_focus_access_and_a_coverage_gap(self):
+        p = DefensePerimeter.__new__(DefensePerimeter)
+        p.game = Mock()
+        p._coverage_reservations = Mock(return_value=[])
+        p._plan_areas = Mock(return_value=[])
+        p.state = {"range": 18}
+        focus = dict(x=0, y=0)
+        spec = dict(name="adaptive_7", position=dict(x=10, y=0), focus=focus, lost_unit_number=42)
+        obs = dict(world_id="w", tick=100, entities=[])
+        gun = dict(name="gun-turret", position=dict(x=4, y=0), inventory={"firearm-magazine": 10})
+        with patch("factorio_agent.defense_perimeter.native_candidate_survey") as survey:
+            self.assertFalse(p._replacement_site(obs, spec))
+            obs["entities"] = [dict(name="boiler", position=focus), gun]
+            self.assertFalse(p._replacement_site(obs, dict(spec, lost_unit_number=None)))
+            survey.return_value = dict(ok=True, range=18, candidates=[])
+            self.assertFalse(p._replacement_site(obs, spec))
+            survey.return_value["candidates"] = [dict(position=spec["position"])]
+            self.assertFalse(p._replacement_site(obs, spec))
+            survey.assert_called_once()
+            obs["tick"] += 600
+            self.assertTrue(p._replacement_site(obs, spec))
+            obs["entities"].append(dict(gun, position=dict(x=-6, y=0)))
+            self.assertFalse(p._replacement_site(obs, spec))
+            obs["entities"].pop()
+            p._plan_areas.return_value = [dict(kind="zone", area=[[8, -2], [12, 2]])]
+            self.assertFalse(p._replacement_site(obs, spec))
+
     def test_replacement_requires_lost_identity_commissioned_scope_and_new_access_survey(self):
         p = DefensePerimeter.__new__(DefensePerimeter)
         p.game = Mock()

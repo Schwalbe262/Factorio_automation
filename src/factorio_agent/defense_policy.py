@@ -280,6 +280,25 @@ def assess_risk(facts, world_id):
     )
 
 
+def _obsolete_plans(state, guns):
+    """Only discard abandoned sketches, never paid posts or scope references."""
+    held = set(state.get("adaptive_policy", {}).get("active_posts", []))
+    for group in ("coverage_scopes", "deferred_scopes"):
+        for scope in state.get(group, {}).values():
+            held.update(scope.get("covering_posts", []))
+            held.update(scope.get("new_posts", []))
+    return [
+        p["name"]
+        for p in state["posts"]
+        if p["name"].startswith("adaptive_")
+        and p["name"] not in held
+        and p.get("deferred_by_policy") is True
+        and p.get("commissioned") is False
+        and not any(p.get(k) for k in ("unit_number", "lost_unit_number", "lost_unit_origin", "lost_unit_numbers"))
+        and not any(g["position"] == p["position"] for g in guns)
+    ]
+
+
 class DefensePolicy:
     def __init__(self, game, catalog):
         self.game, self.catalog = game, catalog
@@ -466,6 +485,7 @@ class DefensePolicy:
                         p["name"],
                     ),
                 )[: risk["minimum_posts"]]
+            obsolete = []
             for index in range(len(chosen), risk["minimum_posts"]):
                 spread = [
                     a for a in ranked if all(_distance(a["position"], q["position"]) > radius for q in focuses)
@@ -479,6 +499,9 @@ class DefensePolicy:
                         min(reusable, key=lambda p: (_distance(p["position"], spread[0]["position"]), p["name"]))
                     )
                     continue
+                if len(posts) + len(additions) >= 128 and not obsolete:
+                    obsolete = _obsolete_plans(state, live.values())
+                    posts = [p for p in posts if p["name"] not in obsolete]
                 if len(posts) + len(additions) >= 128:
                     return {"ok": False, "reason": "adaptive_defense_registered_post_budget_reached", "risk": risk}
                 found = self._first_site(
@@ -512,7 +535,11 @@ class DefensePolicy:
                     }
                 focus = found["focus"]
                 focuses.append(focus)
-                name = "adaptive_" + str(focus["unit_number"]) + "_" + str(len(posts) + len(additions) + 1)
+                suffix = len(by_name) + len(additions) + 1
+                prefix = f"adaptive_{focus['unit_number']}_"
+                while prefix + str(suffix) in by_name or any(p["name"] == prefix + str(suffix) for p in additions):
+                    suffix += 1
+                name = prefix + str(suffix)
                 post = dict(
                     found["site"],
                     name=name,
@@ -542,6 +569,13 @@ class DefensePolicy:
                 status="deploy",
                 intent_key=intent_key,
             )
-            return {"ok": True, "range": facts["gun_range"], "policy": policy, "new_posts": additions, "risk": risk}
+            return {
+                "ok": True,
+                "range": facts["gun_range"],
+                "policy": policy,
+                "new_posts": additions,
+                "risk": risk,
+                "obsolete_plans": obsolete,
+            }
         except (KeyError, TypeError, ValueError, OSError, RuntimeError) as exc:
             return {"ok": False, "reason": "adaptive_defense_policy_unavailable", "detail": str(exc)[:200]}

@@ -271,6 +271,8 @@ class DefensePerimeter:
                 scope="adaptive current-risk armed targets; not whole-factory coverage or combat certification",
             )
         )
+        if obsolete := preview.get("obsolete_plans"):
+            state["posts"] = [p for p in state["posts"] if p["name"] not in obsolete]
         state["posts"] += deepcopy(preview["new_posts"])
         state["range"] = preview["range"]
         state["adaptive_policy"] = deepcopy(preview["policy"])
@@ -536,7 +538,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         }
 
     def _replacement_site(self, obs, spec):
-        """Revalidate an explicitly lost post of an already commissioned industrial scope."""
+        """Revalidate lost industrial guards and previously paid adaptive steam guards."""
         if not spec.get("lost_unit_number"):
             return False
         for scope in self.state.get("coverage_scopes", {}).values():
@@ -569,6 +571,58 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                             reserved.append([[x - size, y - size], [x + size, y + size]])
             survey = native_candidate_survey(self.game, [spec["position"]], areas, reserved, scope["survey_bounds"])
             return bool(survey.get("ok") and any(p["position"] == spec["position"] for p in survey["candidates"]))
+        return self._lost_steam_site(obs, spec)
+
+    def _lost_steam_site(self, obs, spec):
+        """Restore overlapping fire at a surviving steam asset before the next raid."""
+        focus = spec.get("focus")
+        if not spec["name"].startswith("adaptive_") or not focus or not spec.get("lost_unit_number"):
+            return False
+        entities = obs.get("entities", [])
+        if not any(e["name"] in ("boiler", "steam-engine") and e["position"] == focus for e in entities):
+            return False
+        x, y = focus["x"], focus["y"]
+        pos = spec["position"]
+        reach = self.state["range"] - 3
+
+        def covers(p):
+            return math.hypot(p["x"] - x, p["y"] - y) <= reach
+
+        if (
+            not covers(pos)
+            or sum(
+                e["name"] == "gun-turret"
+                and covers(e["position"])
+                and bool(e.get("inventory", {}).get("firearm-magazine"))
+                for e in entities
+            )
+            >= 2
+        ):
+            return False
+        # Do not repeat a failed native access survey on every foreground job.
+        tick = obs["tick"]
+        rejected = self.__dict__.setdefault("_steam_site_rejections", {})
+        key = (obs["world_id"], spec["name"], spec["lost_unit_number"])
+        if key in rejected and 0 <= tick - rejected[key] < 600:
+            return False
+        areas = [[[x - 2, y - 2], [x + 2, y + 2]]]
+        try:
+            reserved = self._coverage_reservations(obs, areas)
+            strict, _ = plan_exclusions(self._plan_areas(obs), areas)
+        except ValueError:
+            return False
+        if not outside_plan(pos, strict):
+            return False
+        px, py = pos["x"], pos["y"]
+        bounds = [[px - 20, py - 20], [px + 20, py + 20]]
+        survey = native_candidate_survey(self.game, [pos], areas, reserved, bounds)
+        if (
+            survey.get("ok")
+            and survey.get("range") == self.state["range"]
+            and any(p["position"] == pos for p in survey["candidates"])
+        ):
+            return True
+        rejected[key] = tick
         return False
 
     def _intercept(self, obs, report):
