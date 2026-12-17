@@ -373,6 +373,23 @@ class ProductionRowsTests(unittest.TestCase):
         scores = sorted([first["score"]] + [r["score"] for r in first["runner_ups"]])
         self.assertLessEqual(first["score"], scores[0] + max(10.0, abs(scores[0])) + 1e-6)
 
+    def test_extension_respects_only_live_commissioned_belt_replacements(self):
+        belt = dict(name="transport-belt", position=dict(x=1.5, y=2.5), direction=8)
+        splitter = dict(name="splitter", position=dict(x=1, y=2.5), direction=8)
+        extra = dict(name="assembling-machine-1", position=dict(x=6.5, y=2.5))
+        plan = dict(entities=[belt, extra])
+        obs = dict(world_id="w", entities=[splitter])
+        with patch("factorio_agent.production_rows.planned_tap.released_tiles") as released:
+            released.return_value = {(1.5, 2.5): splitter}
+            self.assertEqual(self.rows._construction_plan(obs, plan)["entities"], [extra])
+            released.assert_called_once_with(self.root, "w")
+            for live in ([], [dict(splitter, direction=4)], [splitter, belt]):
+                self.assertEqual(
+                    self.rows._construction_plan(dict(obs, entities=live), plan)["entities"], [belt, extra]
+                )
+            released.return_value = {}
+            self.assertEqual(self.rows._construction_plan(obs, plan)["entities"], [belt, extra])
+
     def test_higher_rate_extends_in_place_or_blocks_beyond_reserved_slots(self):
         copper = dict(IRON_PORT, item="copper-plate", position={"x": 60.5, "y": 42.5})
         self.board(science=True, ports=(IRON_PORT, copper))

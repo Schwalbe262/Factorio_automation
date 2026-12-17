@@ -510,7 +510,7 @@ class ProductionRows:
         handoff = production_fluids.handoff_step(self.game, self.catalog, obs, item, state.get("fluid_handoff"))
         if handoff is not None:
             return handoff
-        result = self.builder.ensure_plan(obs, state["plan"])
+        result = self.builder.ensure_plan(obs, self._construction_plan(obs, state["plan"]))
         if result.get("status") != "succeeded":
             return result
         bar = self._bar(obs, state)
@@ -536,6 +536,19 @@ class ProductionRows:
             else f"belt-fed assemblers stock {item} in a capped chest"
         )
         return {"status": "succeeded", "reason": reason, "evidence": evidence}
+
+    def _construction_plan(self, obs, plan):
+        """Respect the same commissioned replacements as proof when extending a row."""
+        released = planned_tap.released_tiles(self.root, obs["world_id"])
+        if not released:
+            return plan
+        actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+        retained = [
+            e
+            for e in plan["entities"]
+            if (e["name"], *xy(e)) in actual or not planned_tap.released_belt_stands(actual, released, e)
+        ]
+        return dict(plan, entities=retained)
 
     def _route_taps(self, obs, key: str, state: dict) -> dict | None:
         """Cut over the row's splitter taps on other blocks' routes (``production_sources.route_tap_sites``).

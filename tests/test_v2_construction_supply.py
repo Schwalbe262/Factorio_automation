@@ -83,6 +83,28 @@ class ConstructionSupplyTests(unittest.TestCase):
         green["unit_number"] = 3
         self.assertIsNone(_circuit_iron(ex, obs))
 
+    def test_stock_pipe_delivery_stops_at_silo_stock_and_ignores_other_assemblers(self):
+        from factorio_agent.handlers.research import _stock_pipe_iron
+
+        pipe = dict(entity(1, 0, "assembling-machine-1"), recipe="pipe", inventory={}, electric_network_connected=True)
+        chest = dict(entity(2, 0, "steel-chest"), inventory={"pipe": 60})
+        state = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            key="pipe",
+            item="pipe",
+            line=dict(entities=[pipe], tail=dict(chest=chest)),
+        )
+        ex = SimpleNamespace(
+            production_rows=SimpleNamespace(state=lambda key: state), catalog=SimpleNamespace(fingerprint="c")
+        )
+        obs = dict(world_id="w", research="rocket-silo", entities=[pipe, chest], inventory={"iron-plate": 50})
+        self.assertEqual(_stock_pipe_iron(ex, obs)["position"], pipe["position"])
+        self.assertIsNone(_stock_pipe_iron(ex, dict(obs, entities=[chest, dict(pipe, position={"x": 4.5, "y": 0.5})])))
+        obs["inventory"]["pipe"] = 40
+        self.assertIsNone(_stock_pipe_iron(ex, obs))
+
     def test_engine_pipe_supply_requires_live_recipe_verified_row_and_steel(self):
         from factorio_agent.handlers.research import _engine_iron
 
@@ -107,6 +129,17 @@ class ConstructionSupplyTests(unittest.TestCase):
         pipe["recipe"] = "iron-gear-wheel"
         self.assertIsNone(_engine_iron(ex, obs))
         pipe["recipe"] = "pipe"
+        state.update(phase="build", extended=1)
+        self.assertIsNone(_engine_iron(ex, obs))
+        engine["products_finished"] = 10
+        extra = dict(engine, unit_number=3, products_finished=0, position={"x": 9.5, "y": 1.5})
+        state["line"]["entities"].append(deepcopy(extra))
+        self.assertIsNone(_engine_iron(ex, obs))
+        obs["entities"].append(extra)
+        self.assertEqual(_engine_iron(ex, obs)["position"], pipe["position"])
+        state.pop("extended")
+        self.assertIsNone(_engine_iron(ex, obs))
+        state["phase"] = "verified"
         engine["inventory"].clear()
         self.assertIsNone(_engine_iron(ex, obs))
 

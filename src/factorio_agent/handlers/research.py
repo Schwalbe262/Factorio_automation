@@ -186,8 +186,9 @@ def _engine_iron(ex, obs):
     }
     for key in ("engine-unit__belt", "engine-unit"):
         state = ex.production_rows.state(key)
+        extending = state.get("phase") == "build" and state.get("extended", 0) > 0
         if (
-            state.get("phase") != "verified"
+            (state.get("phase") != "verified" and not extending)
             or state.get("world_id") != obs["world_id"]
             or state.get("catalog_fingerprint") != ex.catalog.fingerprint
             or state.get("item") != "engine-unit"
@@ -199,6 +200,13 @@ def _engine_iron(ex, obs):
             for spec in state["line"]["entities"]
             if spec.get("recipe") and live.get(_key(spec), {}).get("recipe") == spec["recipe"]
         ]
+        if extending:
+            # A new machine needs its first product before the row can verify again.
+            # Require every planned recipe and prior production on this same line.
+            if len(machines) != sum(bool(e.get("recipe")) for e in state["line"]["entities"]):
+                continue
+            if not any(e["recipe"] == "engine-unit" and e.get("products_finished", 0) > 0 for e in machines):
+                continue
         engines = [e["inventory"] for e in machines if e["recipe"] == "engine-unit"]
         for part, needed in (("pipe", 2), ("iron-gear-wheel", 1)):
             if not any(
@@ -215,6 +223,42 @@ def _engine_iron(ex, obs):
     return None
 
 
+def _stock_pipe_iron(ex, obs):
+    """Restore the stock pipe supply shared by steam repairs and silo construction."""
+    rows = getattr(ex, "production_rows", None)
+    if not rows or obs.get("research") != "rocket-silo":
+        return None
+    state = rows.state("pipe")
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or state.get("item") != "pipe"
+        or state.get("key") != "pipe"
+    ):
+        return None
+    from ..advanced_circuits import _key
+
+    chest = state["line"]["tail"].get("chest")
+    if not chest:
+        return None
+    live = {
+        _key(e): e
+        for e in obs["entities"]
+        if e.get("unit_number") and (e["name"] == chest["name"] or e.get("recipe") == "pipe")
+    }
+    output = live.get(_key(chest))
+    if not output or output["inventory"].get("pipe", 0) + obs["inventory"].get("pipe", 0) >= 100:
+        return None
+    for spec in state["line"]["entities"]:
+        if spec.get("recipe") != "pipe":
+            continue
+        e = live.get(_key(spec))
+        if e and e.get("recipe") == "pipe" and e.get("electric_network_connected") and not e["inventory"]:
+            return _batch_iron(ex, obs, e, "supply the commissioned construction pipe row for steam repairs and silo")
+    return None
+
+
 def silo_supply_turn(ex, obs):
     """Reserve two turns for collection and delivery before optional refills."""
     if obs.get("research") != "rocket-silo":
@@ -222,7 +266,7 @@ def silo_supply_turn(ex, obs):
     turn = getattr(ex, "silo_courier_turn", 0)
     ex.silo_courier_turn = (turn + 1) % 3
     if turn < 2:
-        return _engine_iron(ex, obs) or _circuit_iron(ex, obs)
+        return _stock_pipe_iron(ex, obs) or _engine_iron(ex, obs) or _circuit_iron(ex, obs)
     return None
 
 
