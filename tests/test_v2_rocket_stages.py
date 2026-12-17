@@ -272,6 +272,21 @@ class RocketSiloTests(Base):
         self.assertEqual(result["reason"], "rocket_silo_waits_for_pipe")
         self.assertEqual(result["evidence"]["producer_status"], "published_stock")
 
+    def test_silo_collects_only_released_plate_stock_from_belts(self):
+        obs = observation()
+        belt = dict(name="transport-belt", unit_number=55, position=dict(x=1.5, y=2.5))
+        belt["belt_inventory"] = {"steel-plate": 8}
+        obs["entities"].extend([belt, dict(belt, unit_number=56, position=dict(x=2.5, y=2.5))])
+        released = dict(belt, takeable_belt_inventory={"steel-plate": 6})
+        self.bootstrap._unreserved_stock_observation = Mock(return_value={"entities": [released]})
+        self.bootstrap.ensure_item = Mock(return_value={"type": "take_many", "item": "steel-plate"})
+        supply = rocket_stages.StageSupply(self.bootstrap, self.catalog, self.root)
+        result = supply.next(obs, "rocket-silo", 1, stage="rocket_silo")
+        self.assertEqual(result["type"], "take_many")
+        self.bootstrap.ensure_item.assert_called_once_with(obs, "steel-plate", 6)
+        released.pop("takeable_belt_inventory")
+        self.assertEqual(supply.stock(obs, "steel-plate"), 8)
+
     def test_belt_output_rows_feed_their_consumer_and_are_never_collected(self):
         # A belt row (produce tail.mode == "belt") publishes a port without a chest name.
         belt = {"direction": "output", "item": "pipe", "position": {"x": 10.5, "y": 0.5}, "facing": 4}

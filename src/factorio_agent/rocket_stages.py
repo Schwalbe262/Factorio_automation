@@ -146,7 +146,7 @@ def producer_of(catalog, item: str) -> dict:
     return found
 
 
-PLATES = frozenset({"iron-plate", "copper-plate"})  # collected from furnace outputs / bus collection points
+PLATES = frozenset({"iron-plate", "copper-plate", "steel-plate"})
 
 
 def published_ports(board: dict | None, item: str, *, kind: str = "any") -> list[str]:
@@ -240,6 +240,10 @@ class StageSupply:
                 total += int((e.get("inventory") or {}).get(item, 0))
             elif name in OUTPUT_NAMES:
                 total += int((e.get("output_inventory") or {}).get(item, 0))
+            elif name == "transport-belt" and item in PLATES:
+                # Only the belts released by the construction supply view count.
+                stock = e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}
+                total += int(stock.get(item, 0))
         return total
 
     def walk(self, obs, item: str, count: int, board=None, *, collect_top: bool = False) -> dict:
