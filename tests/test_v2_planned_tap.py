@@ -86,6 +86,34 @@ def follow(entities, pairs, start, goal, limit=80):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_tap_crosses_an_occupied_port_without_replacing_the_foreign_belt(self):
+        for direction in ("N", "E", "S", "W"):
+            view, plain = self.check(direction, "copper-plate", "left")
+            pos = plain["port"]["position"]
+            belt = pt.entity("transport-belt", **pos, direction=view.facing)
+            extended = pt.layout(view, "copper-plate", "left", 20, span=SPAN, foreign=[belt])
+            self.assertTrue(extended["ok"], extended)
+            self.assertNotIn(pos, extended["remove"])
+            self.assertNotIn(xy(belt), GEOMETRY._occupied_by_plan(extended["entities"]))
+            self.assertNotEqual(extended["port"]["position"], pos)
+            path = follow(
+                extended["entities"], extended["underground_pairs"], xy(extended["entities"][1]), xy(extended["port"])
+            )
+            self.assertTrue(path)
+            self.assertNotIn(xy(belt), path)
+
+    def test_tap_does_not_replace_live_partner_or_cross_parallel_belt(self):
+        view, plain = self.check("N", "copper-plate", "left")
+        partner = plain["entities"][1]
+        self.assertEqual(
+            pt.layout(view, "copper-plate", "left", 20, span=SPAN, foreign=[partner])["reason"],
+            "tap_partner_meets_foreign_belt",
+        )
+        belt = pt.entity("transport-belt", **plain["port"]["position"], direction=plain["port"]["facing"])
+        self.assertEqual(
+            pt.layout(view, "copper-plate", "left", 20, span=SPAN, foreign=[belt])["reason"], "tap_edge_not_crossable"
+        )
+
     def check(self, direction, item, side, along=20):
         bus = published(direction)
         view = pt.BusView(bus)

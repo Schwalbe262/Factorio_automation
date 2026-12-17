@@ -251,6 +251,27 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
                 if here is not None and here["name"] == "underground-belt":
                     return {"ok": False, "reason": "tap_dive_near_trunk_underground", "lane": index, "along": row}
     # Splitter, its partner belt and the branch row.
+    by_position = {xy(e): e for e in foreign}
+    if any(_tile(view.world(row, partner)) in by_position for row in (a, a + 1, a + 2)):
+        return {"ok": False, "reason": "tap_partner_meets_foreign_belt"}
+    # A perpendicular belt at the edge leaves no room for the consumer
+    # route's first underground mouth. Cross it on the straight branch.
+    edge_belts = []
+    for step in range(1, span + 4):
+        if step > abs(port_lateral - edge) + 1:
+            break
+        lateral = edge + step * s
+        other = by_position.get(_tile(view.world(a + 2, lateral)))
+        if not other:
+            continue
+        if (
+            step > span
+            or other["name"] != "transport-belt"
+            or other.get("direction") not in (view.facing, (view.facing + 8) % 16)
+        ):
+            return {"ok": False, "reason": "tap_edge_not_crossable"}
+        edge_belts.append(other)
+        port_lateral = lateral + 2 * s
     centre = view.world(a, min(lane.offset, partner) + 0.5)
     splitter = dict(entity("splitter", centre["x"], centre["y"], view.facing), _width=2, _height=1)
     entities += [splitter, entity("transport-belt", **view.world(a + 1, partner), direction=view.facing)]
@@ -265,7 +286,9 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
         if lat in lane_offsets and lat not in dived_offsets
     ]
     route = {"ok": True, "segments": segments, "metrics": {"length": len(segments), "turns": 0}}
-    branch = compile_crossings(route, virtual, maximum_span=span)
+    if edge_belts:
+        edge_belts.extend(e for e in foreign if e["name"] == "underground-belt")
+    branch = compile_crossings(route, virtual + edge_belts, maximum_span=span)
     if not branch.get("ok"):
         return {"ok": False, "reason": "tap_branch_cannot_tunnel_under_lanes", "detail": branch.get("reason")}
     entities += branch["entities"]
