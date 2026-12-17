@@ -2,7 +2,7 @@
 
 Rules:
 
-* The new pair is the next ``steam_bank`` bank of the first plant, derived
+* First extend a commissioned straight coal row. Otherwise try the next bank of the first plant, derived
   from the builder's saved ``power_plan`` (``steam_layout``/``steam_siting``):
   same rotation and pitch, on whichever end of the row is buildable; only
   when neither end is buildable a free site near the plant is used and the
@@ -115,8 +115,7 @@ class SteamExpansion:
         if board.get("world_id") != obs["world_id"]:
             return {"ok": False, "reason": "steam_board_world_changed"}
         failures, rejected = [], {}
-        for layout in candidate_layouts(self.game, self.builder, obs, self.site, board, rejected):
-            result = self._prepare_layout(obs, layout, board)
+        for layout, result in self._options(obs, board, rejected):
             if result.get("ok"):
                 return dict(
                     result,
@@ -147,6 +146,27 @@ class SteamExpansion:
                 f"{MAX_WATER_RUN_LIMIT} tiles from the plant's water network (or a second offshore pump)",
             ),
         }
+
+    def _options(self, obs, board, rejected):
+        from .steam_row import candidates
+
+        if getattr(self, "stage", 1) > 1:
+            for layout, found, links, tap, parent, rate, area in candidates(self, obs, board):
+                core = _plan(
+                    found["entities"],
+                    [found["coal_port"]],
+                    reserved_area=area,
+                    template=TEMPLATE,
+                    layout=layout_record(layout, found),
+                )
+                route = dict(entities=links, underground_pairs=[])
+                result = self._finish_tap(obs, layout, found, core, tap, route, board)
+                if result.get("ok"):
+                    yield layout, dict(result, shared_coal_from=parent, coal_rate=rate)
+                else:
+                    rejected["shared_row"] = rejected.get("shared_row", 0) + 1
+        for layout in candidate_layouts(self.game, self.builder, obs, self.site, board, rejected):
+            yield layout, self._prepare_layout(obs, layout, board)
 
     def _prepare_layout(self, obs, layout, board):
         """One layout: coal from the coal patch trunk (a priority tap), else a dedicated coal bank."""
@@ -400,6 +420,10 @@ class SteamExpansion:
 
         root = self.path.parent
         tap = self.state["tap"]
+        if self.state.get("shared_coal_from"):
+            from .steam_row import register
+
+            return register(root, obs, tap, self.block, self.state["coal_rate"])
         mining_path = root / "mining-outposts.json"
         mining = json.loads(mining_path.read_text(encoding="utf-8")) if mining_path.exists() else {}
         bank = mine_trunk.find_bank(mining.get("banks"), tap["trunk"])

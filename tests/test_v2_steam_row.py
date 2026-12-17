@@ -1,0 +1,39 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from factorio_agent import mine_trunk, steam_row
+from factorio_agent.core.factory_templates import DIRECTIONS, build_template
+from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps
+
+
+class SteamRow(unittest.TestCase):
+    def test_only_extend_downstream_in_all_rotations(self):
+        for rotation in DIRECTIONS:
+            for entry, side in (("west", 1), ("east", -1), ("south", None)):
+                core = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry=entry)
+                core["layout"] = {"coal_entry": entry}
+                valid = []
+                for layout in adjacent_layouts(plant_frame(core), core, core["entities"]):
+                    for found in layout["variants"]:
+                        links = steam_row.bridge(core, found, layout["side"])
+                        if links:
+                            self.assertEqual(len(links), 3)
+                            self.assertFalse(overlaps(links, core["entities"] + found["entities"]))
+                            valid.append(layout["side"])
+                self.assertEqual(valid, [side] if side else [])
+
+    @patch("factorio_agent.mine_trunk.tap_standing", return_value=True)
+    def test_shared_demand_is_idempotent_and_capped(self, standing):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            tap = dict(trunk="coal", name="first", entities=[], built=True, demand_per_minute=27)
+            mine_trunk.record_tap(root, "w", tap)
+            for _ in range(2):
+                self.assertIsNone(steam_row.register(root, {"world_id": "w"}, tap, "second", 27))
+            trunk = mine_trunk.ledger(root, "w")["trunks"]["coal"]
+            self.assertEqual(trunk["shared_boilers"], {"second": {"tap": "first", "rate": 27}})
+            self.assertFalse(steam_row.available(trunk, tap, "third", mine_trunk.belt_rate() / 2 - 27))
+            standing.return_value = False
+            self.assertEqual(steam_row.register(root, {"world_id": "w"}, tap, "third", 27)["status"], "blocked")

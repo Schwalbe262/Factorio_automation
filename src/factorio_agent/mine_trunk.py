@@ -938,6 +938,7 @@ def _trunk_rows(state, mining, obs, belt) -> list[dict]:
             and all(b is not d for d in dead)
         )
         taps = sum(float(t.get("demand_per_minute", 0)) for t in trunk.get("taps", {}).values())
+        taps += sum(row["rate"] for row in trunk.get("shared_boilers", {}).values())
         demand = primary_demand(trunk) + taps
         rate = belt_rate(belt)
         lanes = lane_count(demand, rate)
