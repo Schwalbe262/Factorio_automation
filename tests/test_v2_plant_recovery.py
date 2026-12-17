@@ -67,6 +67,27 @@ class PlantRecoveryTests(unittest.TestCase):
         self.assertIsNone(restore(self.ex, self.obs))
         self.assertEqual(len(self.ex.gas_distribution.state["plant_repair_history"]), 1)
 
+    def test_verified_oil_pole_reuses_board_but_not_the_pumpjack(self):
+        pole = dict(name="small-electric-pole", position=dict(x=1.5, y=2.5))
+        pump = dict(name="pumpjack", position=dict(x=6.5, y=2.5))
+        plan = dict(clearance_world_id="w", entities=[pump, pole])
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            plan=plan,
+            bindings={"small-electric-pole:1.5:2.5": 44, "pumpjack:6.5:2.5": 45},
+        )
+        self.ex.oil_gathering = SimpleNamespace(path=self.root / "oil.json", state=state)
+        self.obs["entities"][0]["unit_number"] = 11
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        board["blocks"]["oil_gathering"] = plan
+        path.write_text(json.dumps(board))
+        self.ex.builder.ensure_plan.return_value = {"type": "build"}
+        self.assertEqual(restore(self.ex, self.obs), {"type": "build"})
+        self.ex.builder.ensure_plan.assert_called_once_with(self.obs, dict(ok=True, entities=[pole]))
+
     def test_missing_pipe_returns_paid_builder_action_only_on_original_board(self):
         self.obs["entities"] = []
         self.ex.builder.ensure_plan.return_value = {"type": "build"}

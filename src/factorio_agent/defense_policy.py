@@ -334,11 +334,14 @@ class DefensePolicy:
         cx = round(focus["position"]["x"])
         cy = round(focus["position"]["y"])
         reach = math.floor(radius)
+        raiders = [t["position"] for t in targets if t["type"] == "unit"]
 
         def key(p):
-            # Threatened side first, then the shortest guard distance.
+            # Prefer a firing position outside melee over building in the pack.
+            distances = [_distance(p, u) for u in raiders]
+            hits = sum(d <= gun_range - 1 for d in distances)
             side = min((_distance(p, t["position"]) for t in targets), default=0)
-            return (side, _distance(p, focus["position"]), p["x"], p["y"])
+            return (min(distances, default=math.inf) < 8, -hits, side, _distance(p, focus["position"]), p["x"], p["y"])
 
         candidates = []
         for x in range(cx - reach, cx + reach + 1, 2):
@@ -405,13 +408,29 @@ class DefensePolicy:
                 dict(q, health=1, max_health=1, range=0) for q in facts.get("attack_sources") or []
             ]
 
+            raiders = [t["position"] for t in targets if t["type"] == "unit"]
+
             def rank(asset):
                 near = min((_distance(asset["position"], t["position"]) for t in targets), default=10000)
-                damaged = asset["health"] / asset["max_health"] < 0.95
+                under_attack = any(_distance(asset["position"], u) <= radius for u in raiders)
+                damaged = bool(
+                    asset.get("max_health")
+                    and asset.get("health") is not None
+                    and asset["health"] / asset["max_health"] < 0.95
+                )
                 density = sum(_distance(asset["position"], a["position"]) <= radius for a in assets)
-                return (not damaged, near, -density, asset["unit_number"])
+                return (not under_attack, not damaged, near, -density, asset["unit_number"])
 
-            ranked = sorted(assets, key=rank)
+            # A raid can cut the power line beyond the last surviving producer.
+            # Include live poles under attack as siting anchors, never as producers.
+            anchors = [
+                e
+                for e in obs.get("entities", [])
+                if e.get("name") == "small-electric-pole"
+                and e.get("unit_number")
+                and any(_distance(e["position"], u) <= 8 for u in raiders)
+            ]
+            ranked = sorted(assets + anchors, key=rank)
             chosen = []
             additions = []
             focuses = []

@@ -97,6 +97,9 @@ def restore(ex, obs):
     root = ex.petroleum.path.parent
     path = root / "plant-recovery.json"
     refs = {c.path.name: c for c in (ex.petroleum, ex.gas_distribution, ex.chemicals)}
+    oil = getattr(ex, "oil_gathering", None)
+    if oil is not None:
+        refs[oil.path.name] = oil
     refs["fluid-sources.json"] = None
     if path.exists():
         pending = _read(path)
@@ -109,6 +112,8 @@ def restore(ex, obs):
         ("basic_petroleum", ex.petroleum, ex.petroleum.state),
         ("gas_distribution", ex.gas_distribution, ex.gas_distribution.state),
     ]
+    if oil is not None:
+        plants.append(("oil_gathering", oil, oil.state))
     plants.extend(("chemical_" + item, ex.chemicals, q) for item, q in ex.chemicals.state.get("products", {}).items())
     missing, changes = [], []
     board = None

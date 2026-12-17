@@ -216,6 +216,25 @@ class AdditivePlanningTests(unittest.TestCase):
             "candidates": [{"position": legal[0], "local_walk_access": True}],
         }
 
+    def test_active_raid_outranks_old_damage_and_post_keeps_its_distance(self):
+        self.f["assets"][0]["health"] = 50
+        self.f["targets"] = [threat(x=62)]
+        with patch("factorio_agent.defense_policy.native_candidate_survey", side_effect=self.native_site):
+            result = self.engine.prepare(self.obs, {}, [])
+        post = result["new_posts"][0]
+        self.assertEqual(post["focus"], self.f["assets"][2]["position"])
+        pos = post["position"]
+        self.assertTrue(8**2 <= (pos["x"] - 62) ** 2 + pos["y"] ** 2 <= 17**2)
+
+    def test_attacked_remote_pole_is_a_focus_but_not_a_producer(self):
+        self.f["targets"] = [threat(x=98)]
+        pole = dict(name="small-electric-pole", unit_number=99, position=dict(x=100, y=0))
+        self.obs["entities"].append(pole)
+        with patch("factorio_agent.defense_policy.native_candidate_survey", side_effect=self.native_site):
+            result = self.engine.prepare(self.obs, {}, [])
+        self.assertEqual(result["new_posts"][0]["focus"], pole["position"])
+        self.assertNotIn(99, result["policy"]["covered_producer_units"])
+
     def test_paid_legacy_posts_and_loss_history_are_retained_while_quiet_policy_yields(self):
         state = {
             "phase": "armed",
