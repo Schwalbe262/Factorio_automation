@@ -1182,6 +1182,18 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
         self.assertFalse(fluid_crossing_proof(self.game, self.obs, self.plan)["ok"])
         self.assertEqual(len(self.survey([self.witness])["hard"]), 1)
 
+    def test_refinery_pipe_requires_explicit_matching_fluid_at_survey_and_proof(self):
+        self.lua.execute("""e.name="pipe";e.type="pipe";e.quality={name="normal"}
+        e.prototype.fluidbox_prototypes={{}};e.get_fluid_contents=function()return contents end""")
+        for fluid in ("water", "heavy-oil"):
+            self.witness.update(name="pipe", type="pipe", fluid=fluid)
+            self.lua.execute('contents={["' + fluid + '"]=40}')
+            self.assertEqual(len(self.survey()["hard"]), 1)
+            self.assertEqual(self.survey([self.witness])["crossings"][1]["assets"][1]["fluid"], fluid)
+            self.assertTrue(fluid_crossing_proof(self.game, self.obs, self.plan)["ok"])
+            self.lua.execute('contents={["crude-oil"]=40}')
+            self.assertFalse(fluid_crossing_proof(self.game, self.obs, self.plan)["ok"])
+
     def test_flattened_native_survey_captures_owned_exact_asset_and_rejects_unknown_foreign_resource_terrain(self):
         result = self.survey()
         self.assertEqual(len(result["soft"]), 1)

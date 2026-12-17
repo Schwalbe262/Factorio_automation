@@ -256,6 +256,15 @@ class FluidProductControllerTests(unittest.TestCase):
         self.assertTrue(ready["ok"], ready)
         self.assertEqual(ready["core"]["anchor"], {"x": x0 + dx, "y": y0 + dy})
         self.assertEqual(ready["site_allocation"], "fluid_product_lubricant#0")
+        with (
+            patch.object(block_sites, "blocks", return_value=[((sx + 400, sy), SimpleNamespace(name="far"))]),
+            patch.object(block_sites, "fluid_sites", return_value=[(x0 + dx, y0 + dy)]) as survey,
+        ):
+            local = self.prepare()
+            self.assertTrue(local["ok"], local)
+            self.assertIsNone(local["site_allocation"])
+            self.assertEqual(local["core"]["anchor"], ready["core"]["anchor"])
+            survey.assert_called_once()
         self.controller.site = SimpleNamespace(allocate_candidates=lambda *a, **k: [])
         self.assertEqual(self.prepare()["reason"], "fluid_product_no_site_allocation")
 

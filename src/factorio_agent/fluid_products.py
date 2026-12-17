@@ -569,6 +569,20 @@ class FluidProducts:
                 wanted = dict(sources["sources"])
             else:
                 sited = block_sites.blocks(self.site, obs, owner, build)
+            refinery_feed = False
+            if product == "lubricant" and sited:
+                limit = sources["snapshots"]["heavy-oil"]["limit"]
+                if all(max(abs(x - sx), abs(y - sy)) > limit for (x, y), _ in sited):
+                    from types import SimpleNamespace
+
+                    # A single heavy-oil input needs no bus tap. Leave space for
+                    # the refinery and a service aisle before the consumer.
+                    width, height, _, _ = block_sites.footprint(build)
+                    preferred = (sx + round(width / 3), sy + round(4.5 * height))
+                    nearby = block_sites.fluid_sites(self.site, obs, build, preferred)
+                    if nearby:
+                        refinery_feed = True
+                        sited = [(point, SimpleNamespace(name=None)) for point in nearby]
             self._allocations = {anchor: block.name for anchor, block in sited or ()}
             blocks = {anchor: block for anchor, block in sited or ()}
             if sited is not None:
@@ -603,6 +617,8 @@ class FluidProducts:
                 handoffs = {}
                 for fluid, destination in core["input_fluid_ports"].items():
                     options = {"remote_acid": True} if remote else {}
+                    if refinery_feed:
+                        options["refinery_feed"] = True
                     if prior:
                         from .joint_fluid_routing import trusted_prior
 

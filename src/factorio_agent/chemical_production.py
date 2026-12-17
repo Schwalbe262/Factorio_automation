@@ -368,10 +368,12 @@ def source_owned_apron(builder, source, blocks, maximum_steps=4):
 
 CHEMICAL_CROSSING_WITNESS_LUA = r"""
 local crossing_types={["transport-belt"]=true,["underground-belt"]=true,["electric-pole"]=true,inserter=true}
-local function crude_pipe(e)
+local function registered_pipe(e,fluid)
+ fluid=fluid or "crude-oil"
+ if fluid~="crude-oil" and fluid~="water" and fluid~="heavy-oil" then return false end
  if not e or not e.valid or e.name~="pipe" or e.type~="pipe" or e.force~=f or e.surface~=s
   or not e.unit_number or e.quality.name~="normal" then return false end
- for name in pairs(e.get_fluid_contents())do if name~="crude-oil" then return false end end
+ for name in pairs(e.get_fluid_contents())do if name~=fluid then return false end end
  return true
 end
 local function crossing_obstacle(e)
@@ -379,10 +381,10 @@ local function crossing_obstacle(e)
  local natural=e.force.name=="neutral"and e.minable and(e.type=="tree"or rock)
  return e~=a and e.type~="resource"and e.type~="corpse"and not natural
 end
-local function crossing_witness(e)
- if not e or not e.valid or not(crossing_types[e.type] or crude_pipe(e))or e.force~=f or e.surface~=s or not e.unit_number then return nil end
+local function crossing_witness(e,fluid)
+ if not e or not e.valid or not(crossing_types[e.type] or registered_pipe(e,fluid))or e.force~=f or e.surface~=s or not e.unit_number then return nil end
  return{name=e.name,type=e.type,position=pos(e.position),unit_number=e.unit_number,world_id=args.world_id,
-  force_index=f.index,direction=e.direction}
+  force_index=f.index,direction=e.direction,fluid=fluid}
 end
 """
 
@@ -396,11 +398,11 @@ if not d or d.world_id~=args.world_id then return {ok=false,reason="chemical_flu
     + r"""
 local b=args.bounds;local hard={};local soft={};local crossings={};local apron={}
 local oil={}
-for _,q in ipairs(args.crude_pipes or {})do oil[q.unit_number]=q.position end
+for _,q in ipairs(args.crude_pipes or {})do oil[q.unit_number]=q end
 local function same(p,q)return p.x==q.x and p.y==q.y end
 local function preserved(e)
  local q=e.unit_number and oil[e.unit_number]
- return q and same(q,e.position) and crude_pipe(e)
+ return q and same(q.position,e.position) and registered_pipe(e,q.fluid)
 end
 local function key(p)return p.x..":"..p.y end
 for _,p in ipairs(args.apron_path)do apron[key(p)]=true end
@@ -413,7 +415,7 @@ for y=b.min_y,b.max_y do for x=b.min_x,b.max_x do local p={x=x,y=y};local area={
  if s.count_entities_filtered{area=area,type="resource"}>0 then blocked=true end
  for _,tile in pairs(s.find_tiles_filtered{area=area})do for layer in pairs(prototypes.entity.pipe.collision_mask.layers)do if tile.collides_with(layer)then blocked=true;break end end end
  for _,e in pairs(s.find_entities_filtered{area=area})do
-  if crossing_obstacle(e)then local witness=crossing_witness(e)
+  if crossing_obstacle(e)then local q=oil[e.unit_number];local witness=crossing_witness(e,q and q.fluid)
    if witness then assets[#assets+1]=witness else blocked=true end
   end
  end
@@ -509,7 +511,7 @@ for _,q in ipairs(args.owned_belts or{})do
  owned[e.unit_number]=true
 end
 for _,q in ipairs(args.assets)do
- local e=target(q.position,q.name);local fresh=crossing_witness(e)
+ local e=target(q.position,q.name);local fresh=crossing_witness(e,q.fluid)
  if not fresh or q.force_index~=f.index or fresh.unit_number~=q.unit_number or fresh.type~=q.type or fresh.direction~=q.direction
   or fresh.position.x~=q.position.x or fresh.position.y~=q.position.y then
   return {ok=false,reason="chemical_preserved_fluid_crossing_missing_or_changed",unit_number=q.unit_number}
@@ -527,7 +529,8 @@ for _,p in ipairs(args.cells)do local area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}}
   if tile.collides_with(layer)then return {ok=false,reason="chemical_fluid_crossing_terrain_changed",position=p}end
  end end
  for _,e in pairs(s.find_entities_filtered{area=area})do if crossing_obstacle(e)then
-  if not owned[e.unit_number]and(not crossing_witness(e)or not expected[e.unit_number])then
+  local q=expected[e.unit_number]
+  if not owned[e.unit_number]and(not q or not crossing_witness(e,q.fluid))then
    return {ok=false,reason="chemical_fluid_crossing_unrecorded_asset",position=p}
   end
   seen[e.unit_number]=true
@@ -632,7 +635,17 @@ PIPE_DETOUR = 1.35
 
 
 def plan_typed_fluid_connection(
-    game, builder, obs, source, destination, core, prior_groups=(), *, owned_prior=None, remote_acid=False
+    game,
+    builder,
+    obs,
+    source,
+    destination,
+    core,
+    prior_groups=(),
+    *,
+    owned_prior=None,
+    remote_acid=False,
+    refinery_feed=False,
 ):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
     if (
@@ -720,6 +733,27 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             and bounds["min_x"] + 1 <= xy(e)[0] <= bounds["max_x"] - 1
             and bounds["min_y"] + 1 <= xy(e)[1] <= bounds["max_y"] - 1
         ]
+    if refinery_feed and source["item"] == "heavy-oil":
+        planned = {
+            xy(e)
+            for name, block in board["blocks"].items()
+            if name == "advanced_petroleum" or name.startswith("fluid_distribution_")
+            for e in block.get("entities", [])
+            if e["name"] == "pipe"
+        }
+        for e in obs["entities"]:
+            if e["name"] != "pipe" or xy(e) not in planned or type(e.get("unit_number")) is not int:
+                continue
+            x, y = xy(e)
+            if not (
+                bounds["min_x"] + 1 <= x <= bounds["max_x"] - 1 and bounds["min_y"] + 1 <= y <= bounds["max_y"] - 1
+            ):
+                continue
+            if max(abs(x - a["x"]), abs(y - a["y"])) <= 2:
+                continue
+            for fluid in ("water", "crude-oil", "heavy-oil"):
+                if (e.get("fluids") or {}).get(fluid, 0) > 0:
+                    oil.append(dict(position=e["position"], unit_number=e["unit_number"], fluid=fluid))
     survey = game.query(
         CHEMICAL_PIPE_SURVEY_LUA.replace(
             "PAYLOAD",
