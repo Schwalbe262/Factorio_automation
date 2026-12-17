@@ -49,6 +49,31 @@ class ElectricSupply(unittest.TestCase):
         self.assertEqual((take["type"], take["item"], take["count"]), ("take_many", CIRCUIT, 30))
         validate_take_many(take)
 
+    def test_downstream_circuits_only_when_launch_processing_units_are_stocked(self):
+        producer = self.states[CIRCUIT + "__belt"]["line"]
+        belts, producer["entities"] = producer["entities"], []
+        for e in self.obs["entities"]:
+            if ENGINE in e.get("inventory", {}):
+                e["inventory"].clear()
+        chest = dict(entity("steel-chest", 20.5, 3.5), inventory={"processing-unit": 269})
+        self.states["processing-unit"] = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            item="processing-unit",
+            sources=[dict(item=CIRCUIT, block="production_row_electronic-circuit__belt", kind="board_port")],
+            line=dict(tail=dict(chest=chest)),
+            plan=dict(entities=belts),
+        )
+        self.obs["entities"].append(chest)
+        self.assertIsNone(supply(self.rows, self.obs))
+        chest["inventory"]["processing-unit"] = 300
+        take = supply(self.rows, self.obs)
+        validate_take_many(take)
+        self.assertEqual((take["item"], take["count"]), (CIRCUIT, 30))
+        self.states["processing-unit"]["sources"].clear()
+        self.assertIsNone(supply(self.rows, self.obs))
+
     def test_world_and_power(self):
         self.obs["world_id"] = "other"
         self.assertIsNone(supply(self.rows, self.obs))

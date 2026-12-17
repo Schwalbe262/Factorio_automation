@@ -111,10 +111,25 @@ def supply(rows, obs, state=None):
         else:
             belts = []
             seen = set()
-            for spec in src["line"]["entities"]:
+            specs = list(src["line"]["entities"])
+            # The same producer can have hundreds of circuits downstream when
+            # silo, parts and starter pack processing units are already stocked.
+            pu = rows.state("processing-unit") or {}
+            if (
+                current(pu)
+                and pu.get("item") == "processing-unit"
+                and pu.get("phase") == "verified"
+                and {"item": CIRCUIT, "block": "production_row_electronic-circuit__belt", "kind": "board_port"}
+                in pu.get("sources", [])
+                and (find(pu["line"]["tail"]["chest"]).get("inventory") or {}).get("processing-unit", 0) >= 270
+            ):
+                specs.extend(pu["plan"]["entities"])
+            for spec in specs:
                 if spec["name"] != "transport-belt":
                     continue
                 e = find(spec)
+                if e.get("direction", 0) != spec.get("direction", 0) or set(e.get("belt_inventory") or {}) != {item}:
+                    continue
                 count = (e.get("belt_inventory") or {}).get(item, 0)
                 if count and e.get("unit_number") and e["unit_number"] not in seen:
                     seen.add(e["unit_number"])
