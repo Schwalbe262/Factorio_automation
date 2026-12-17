@@ -91,6 +91,34 @@ class BackgroundConstructionTests(unittest.TestCase):
             self.assertEqual(ex._restore_district(obs, jobs), {"type": "build"})
             ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[belt]))
 
+    def test_green_repair_respects_released_tiles_and_restores_machine_recipe(self):
+        ex = self.executor()
+        ex.catalog = SimpleNamespace(fingerprint="cat")
+        ex.builder.ensure_plan = Mock(return_value={"type": "build"})
+        belt = dict(name="transport-belt", position=dict(x=2, y=3))
+        machine = dict(name="assembling-machine-1", position=dict(x=4, y=5), recipe="logistic-science-pack")
+        plan = dict(ok=True, clearance_world_id="w", entities=[belt, machine])
+        identity = dict(world_id="w", catalog_fingerprint="cat")
+        board = dict(**identity, blocks=dict(logistic_science=plan))
+        ex.green = SimpleNamespace(state=dict(**identity, phase="verified", published=True, plan=plan))
+        jobs = [dict(capability=c, status="succeeded") for c in ("smelting_district", "logistic_science")]
+        with (
+            TemporaryDirectory() as folder,
+            patch("factorio_agent.planned_tap.released_tiles", return_value={(2, 3): {}}),
+        ):
+            ex.game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=folder))
+            (Path(folder) / "pcb-board.json").write_text(json.dumps(board))
+            obs = dict(world_id="w", entities=[])
+            self.assertEqual(ex._restore_district(obs, jobs), {"type": "build"})
+            ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[machine]))
+            obs["entities"] = [dict(machine, recipe=None)]
+            self.assertTrue(ex._restore_district(obs, jobs))
+            obs["entities"] = [dict(machine, recipe="other")]
+            self.assertIsNone(ex._restore_district(obs, jobs))
+            obs["entities"] = []
+            ex.green.state["plan"] = {}
+            self.assertIsNone(ex._restore_district(obs, jobs))
+
     def test_requested_restock_family_starts_with_underground_belts(self):
         ex = self.executor()
         self.assertEqual(ex._mall_queue_upkeep({"tick": 100})["type"], "build_many")

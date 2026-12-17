@@ -1047,6 +1047,35 @@ class StarterExecutors:
                     action = self.builder.ensure_plan(obs, {"ok": True, "entities": poles})
                     if action.get("type"):
                         return action
+        if "logistic_science" in completed:
+            from .planned_tap import released_tiles
+            from .transport import xy
+
+            green = self.green.state
+            plan = board["blocks"].get("logistic_science", {})
+            if (
+                green.get("phase") == "verified"
+                and green.get("published")
+                and green.get("world_id") == obs["world_id"]
+                and green.get("catalog_fingerprint") == self.catalog.fingerprint
+                and plan.get("ok")
+                and plan.get("clearance_world_id") == obs["world_id"]
+                and green.get("plan") == plan
+            ):
+                # A later bus splitter owns its released tiles even when it too is lost.
+                released = released_tiles(path.parent, obs["world_id"])
+                actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+                repairs = []
+                for e in plan["entities"]:
+                    if e["name"] == "transport-belt" and xy(e) in released:
+                        continue
+                    current = actual.get((e["name"], *xy(e)))
+                    if xy(e) not in live or (current and e.get("recipe") and not current.get("recipe")):
+                        repairs.append(e)
+                if repairs:
+                    action = self.builder.ensure_plan(obs, {"ok": True, "entities": repairs})
+                    if action.get("type"):
+                        return action
         for name in names:
             plan = board["blocks"].get(name, {})
             if not plan.get("ok") or plan.get("clearance_world_id") != obs["world_id"]:
