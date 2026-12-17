@@ -164,6 +164,35 @@ class AdditivePlanningTests(unittest.TestCase):
         report["posts"][1] = dict(full_magazines=5)
         self.assertEqual(perimeter._intercept({}, report), [])
 
+    def test_intercept_builds_and_loads_before_remote_top_up(self):
+        p = DefensePerimeter.__new__(DefensePerimeter)
+        p.adaptive_enabled = True
+        p.game = Mock()
+        p.game.query.return_value = dict(ok=True, resources=0)
+        p.policy_engine = Mock()
+        p.policy_engine.survey.return_value = dict(gun_range=18, targets=[threat(x=0)])
+        p.state = dict(
+            ok=True,
+            adaptive_policy=dict(risk=dict(level=2), active_posts=[]),
+            posts=[dict(name=f"adaptive_{x}", position=dict(x=x, y=0)) for x in (40, 12)],
+        )
+        p.prepare = Mock(return_value=p.state)
+        p._save = Mock()
+        report = dict(
+            ok=True,
+            changed=[],
+            actor_full_magazines=10,
+            posts=[dict(unit_number=1, full_magazines=2), dict(missing=True)],
+        )
+        p.inspect = Mock(return_value=report)
+        obs = dict(world_id="w", inventory={"gun-turret": 1})
+        first = p.step(obs)
+        self.assertEqual((first["type"], first["position"]["x"]), ("build", 12))
+        report["posts"][1] = dict(unit_number=2, full_magazines=0)
+        p.policy_engine.survey.return_value["targets"] = [threat(x=10)]
+        second = p.step(obs)
+        self.assertEqual((second["type"], second["expected_entity_unit"]), ("insert", 2))
+
     def setUp(self):
         self.f = facts()
         self.game = SimpleNamespace(query=Mock(side_effect=lambda _: deepcopy(self.f)))

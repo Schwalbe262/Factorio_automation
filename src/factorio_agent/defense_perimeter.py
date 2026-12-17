@@ -448,10 +448,13 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         if changed:
             self._save()
 
-    def _refill(self, obs, report, *, initial=False):
+    def _refill(self, obs, report, *, initial=False, priority=()):
         policy = self.state.get("adaptive_policy", {})
         active = set(policy.get("active_posts", []))
-        for spec, live in zip(self.state["posts"], report["posts"]):
+        rows = list(zip(self.state["posts"], report["posts"]))
+        if priority:
+            rows.sort(key=lambda row: row[0]["name"] not in priority)
+        for spec, live in rows:
             if live.get("missing") or live.get("identity_changed"):
                 continue
             selected = spec["name"] in active
@@ -567,7 +570,10 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         policy = self.state.get("adaptive_policy") or {}
         if policy.get("risk", {}).get("level", 0) < URGENT_RISK_LEVEL or not getattr(self, "adaptive_enabled", False):
             return []
-        if not any(p.get("missing") for p in report["posts"]):
+        rows = list(zip(self.state["posts"], report["posts"]))
+        if not any(
+            s["name"].startswith("adaptive_") and (p.get("missing") or p.get("full_magazines") == 0) for s, p in rows
+        ):
             return []
         facts = self.policy_engine.survey(obs)
         reach = facts["gun_range"] - 1
@@ -576,17 +582,18 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         def distance(a, b):
             return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
 
-        rows = list(zip(self.state["posts"], report["posts"]))
         for spec, live in rows:
             if not live.get("missing") and live.get("full_magazines", 0):
                 units = [p for p in units if distance(spec["position"], p) > reach]
         choices = []
         for spec, live in rows:
-            if not live.get("missing") or not spec["name"].startswith("adaptive_"):
+            if not spec["name"].startswith("adaptive_"):
                 continue
             ds = [distance(spec["position"], p) for p in units]
             hits = sum(d <= reach for d in ds)
-            if hits and min(ds) >= 8:
+            if hits and not live.get("missing") and live.get("full_magazines") == 0:
+                choices.append((-hits, -math.inf, spec["name"]))
+            elif hits and live.get("missing") and min(ds) >= 8:
                 choices.append((-hits, -min(ds), spec["name"]))
         return [name for _, _, name in sorted(choices)]
 
@@ -615,16 +622,31 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         if report["changed"]:
             return _result("blocked", "defense_post_identity_changed", posts=report["changed"])
         self._bind(report)
-        action = self._refill(obs, report, initial=True)
-        if action:
-            return action
         intercept = self._intercept(obs, report)
         rows = list(zip(self.state["posts"], report["posts"]))
+        empty = [s["name"] for s, p in rows if s["name"] in intercept and not p.get("missing")]
+        # Reserve the carried batch for an immediately buildable intercept.
+        # Arm it first on the next observation, even if attackers have closed in.
+        deploy = (
+            intercept
+            and not empty
+            and obs.get("inventory", {}).get("gun-turret", 0)
+            and report["actor_full_magazines"] >= AMMO_TARGET
+        )
+        if not deploy:
+            action = self._refill(obs, report, initial=True, priority=empty)
+            if action:
+                return action
         if intercept:
             rows.sort(
                 key=lambda row: intercept.index(row[0]["name"]) if row[0]["name"] in intercept else len(intercept)
             )
         for spec, live in rows:
+            if deploy and spec["name"] not in intercept:
+                action = self._refill(obs, report, initial=True)
+                if action:
+                    return action
+                deploy = False
             if not live.get("missing"):
                 continue
             policy = self.state.get("adaptive_policy")
