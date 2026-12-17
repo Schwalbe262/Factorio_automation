@@ -546,8 +546,14 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         """Revalidate lost industrial guards and previously paid adaptive steam guards."""
         if not spec.get("lost_unit_number"):
             return False
+        # Bastions have their own paid group recovery and wall-aware service check.
+        # Their coverage scope has no industrial candidate survey.
+        if spec.get("coverage_scope", "").startswith("hardening:"):
+            return False
         for scope in self.state.get("coverage_scopes", {}).values():
             if not scope.get("commissioned") or spec["name"] not in scope["covering_posts"]:
+                continue
+            if scope.get("survey_bounds") is None:
                 continue
             areas = scope["areas"]
             try:
@@ -567,12 +573,31 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                         return False
                     for name, plan in board["blocks"].items():
                         margin = plan.get("reserved_area")
-                        if not name.startswith("radar_coverage_") or margin not in reserved:
+                        if margin not in reserved:
+                            continue
+                        if name == "defense_hardening:" + spec["name"] + ":1":
+                            # The hardening scope covers this exact lost gun. Its
+                            # target rectangle is not a wall. Keep all planned
+                            # hardware and every other owner's reservation.
+                            scope_id = name.removeprefix("defense_")
+                            target = self.state["coverage_scopes"].get(scope_id, {})
+                            x, y = spec["position"]["x"], spec["position"]["y"]
+                            footprint = [[x - 1, y - 1], [x + 1, y + 1]]
+                            if (
+                                target.get("areas") != [footprint]
+                                or footprint not in reserved
+                                or plan.get("layout_policy") != "mutual-open-rear-bastions-v1"
+                                or not plan.get("entities")
+                                or margin == footprint
+                            ):
+                                continue
+                            reserved.remove(footprint)
+                        elif not name.startswith("radar_coverage_"):
                             continue
                         reserved.remove(margin)
                         for e in plan["entities"]:
                             x, y = e["position"]["x"], e["position"]["y"]
-                            size = 1.5 if e["name"] == "radar" else 0.5
+                            size = {"radar": 1.5, "gun-turret": 1.0}.get(e["name"], 0.5)
                             reserved.append([[x - size, y - size], [x + size, y + size]])
             survey = native_candidate_survey(self.game, [spec["position"]], areas, reserved, scope["survey_bounds"])
             return bool(survey.get("ok") and any(p["position"] == spec["position"] for p in survey["candidates"]))

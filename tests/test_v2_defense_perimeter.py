@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -9,6 +10,51 @@ from factorio_agent.defense_perimeter import DefensePerimeter, POSTS, FUTURE_ARE
 
 
 class DefensePerimeterTests(unittest.TestCase):
+    def test_restore_exact_hardening_target_keeps_hardware_and_other_reservations(self):
+        c, obs, _ = self.perimeter(missing=True)
+        spec = c.state["posts"][0]
+        spec["lost_unit_number"] = 42
+        name = "hardening:" + spec["name"] + ":1"
+        footprint = [[-51, -27], [-49, -25]]
+        margin = [[-55, -26], [-44, -20]]
+        c.state["coverage_scopes"] = {
+            "industry": dict(commissioned=True, covering_posts=[spec["name"]], survey_bounds=[], areas=[]),
+            name: dict(areas=[footprint]),
+        }
+        plan = dict(
+            layout_policy="mutual-open-rear-bastions-v1",
+            reserved_area=margin,
+            entities=[
+                dict(name="gun-turret", position=dict(x=-53, y=-24)),
+                dict(name="stone-wall", position=dict(x=-51.5, y=-23.5)),
+            ],
+        )
+        board = dict(world_id="w", catalog_fingerprint="catalog", blocks={"defense_" + name: plan})
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch("factorio_agent.defense_perimeter.native_candidate_survey") as survey,
+        ):
+            c.path = Path(folder) / "defense-perimeter.json"
+            (c.path.parent / "pcb-board.json").write_text(json.dumps(board), encoding="utf-8")
+            c._coverage_reservations = Mock(return_value=[margin, footprint, footprint])
+            survey.return_value = dict(ok=True, candidates=[])
+            self.assertFalse(c._replacement_site(obs, spec))
+            reserved = survey.call_args.args[3]
+            self.assertEqual(reserved.count(footprint), 1)
+            self.assertNotIn(margin, reserved)
+            self.assertIn([[-54, -25], [-52, -23]], reserved)
+            self.assertIn([[-52, -24], [-51, -23]], reserved)
+
+    def test_lost_bastion_is_not_an_industrial_replacement_site(self):
+        c, _, _ = self.perimeter(missing=True)
+        spec = c.state["posts"][0]
+        spec.update(lost_unit_number=101, coverage_scope="hardening:west:1")
+        c.state["coverage_scopes"] = {"hardening:west:1": {"commissioned": True, "covering_posts": [spec["name"]]}}
+        self.assertFalse(c._replacement_site({"world_id": "w"}, spec))
+        spec.pop("coverage_scope")
+        self.assertFalse(c._replacement_site({"world_id": "w"}, spec))
+        c.game.query.assert_not_called()
+
     def perimeter(self, *, ammo=10, held=10, missing=False, commissioned=True):
         c = DefensePerimeter.__new__(DefensePerimeter)
         c.path = Path("unused-defense-test") / "defense-perimeter.json"
