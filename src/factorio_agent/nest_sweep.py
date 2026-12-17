@@ -458,6 +458,10 @@ class NestSweep(NestAssault):
         rears = sorted(eligible, key=lambda q: (_distance(q["position"], center), q["unit_number"]))[:2]
         if len(rears) < 2:
             return {"ok": False, "reason": "sweep_two_current_armed_rear_anchors_required"}
+        return self._wave_from_rears(obs, targets, rears, operation)
+
+    def _wave_from_rears(self, obs, targets, rears, operation):
+        """With no operation, test prospective positions only. Never issue a wave from a preview."""
         raw, center = wave_candidates(targets, rears)
         protected = protected_factory_areas(self.game, obs["world_id"], self.catalog.fingerprint)
         protected += [q["area"] for q in mining_reservations(self.game, obs["world_id"])]
@@ -495,7 +499,7 @@ class NestSweep(NestAssault):
                 "surveyed_candidates": len(raw),
                 "native_legal_candidates": len(legal),
                 "legal_sample": [q["position"] for q in legal[:20]],
-                "rear_witnesses": [{k: q[k] for k in ("unit_number", "position", "ammo")} for q in rears],
+                "rear_witnesses": [{k: q[k] for k in ("unit_number", "position", "ammo") if k in q} for q in rears],
                 "target_center": center,
                 "target_units": [q["unit_number"] for q in targets],
             }
@@ -506,6 +510,8 @@ class NestSweep(NestAssault):
                 "evidence": whole,
                 "positions": [q["position"] for q in selected],
             }
+        if operation is None:
+            return {"ok": True, "positions": [q["position"] for q in selected]}
         area = [
             [min(q["position"][k] for q in selected) - 1 for k in ("x", "y")],
             [max(q["position"][k] for q in selected) + 1 for k in ("x", "y")],
@@ -566,6 +572,28 @@ class NestSweep(NestAssault):
             coverage_scopes={scope_id: deepcopy(scope)},
         )
         return {"ok": True, "wave": wave, "surveyed_candidates": len(raw), "native_legal_candidates": len(legal)}
+
+    def _preview_rear(self, obs, targets, rear, center, scope_id):
+        """A final replacement must support the whole formation before buying another exposed pair."""
+        old = [
+            p["position"]
+            for p in self.perimeter.state["posts"]
+            if p.get("coverage_scope")
+            in {f"pollution:{self.polluted_spawner}", f"pollution:{self.polluted_spawner}:reserve"}
+        ]
+        for fraction in (0.51, 0.55, 0.47):
+            x, y = (round(rear[k] + fraction * (center[k] - rear[k])) for k in ("x", "y"))
+            areas = [[[x - 11, y - 6], [x + 11, y + 6]]]
+            plan = self.perimeter.prepare_coverage(obs, scope_id, areas)
+            posts = plan.get("new_posts", [])
+            if not plan.get("ok") or len(posts) != 2:
+                continue
+            if any(not _separate(p["position"], prev) for p in posts for prev in old):
+                continue
+            preview = self._wave_from_rears(obs, targets, posts, None)
+            if preview.get("ok"):
+                return areas
+        return None
 
     def prepare(self, obs):
         if self.state:
@@ -662,6 +690,9 @@ class NestSweep(NestAssault):
                     / sum(q["role"] == "spawner" for q in cluster)
                     for k in ("x", "y")
                 }
+                if getattr(self, "review_rear", None):
+                    selected["staging_areas"] = self._preview_rear(obs, targets, rear, center, self.review_rear)
+                    return selected
                 fraction = 0.51 if getattr(self, "alternate_rear", False) else 0.44
                 x, y = (round(rear[k] + fraction * (center[k] - rear[k])) for k in ("x", "y"))
                 selected["staging_areas"] = [[[x - 11, y - 6], [x + 11, y + 6]]]
@@ -789,9 +820,23 @@ class NestSweep(NestAssault):
                 )
             )
             exhausted = prior if self.alternate_rear else None
+            self.review_rear = None
             if self.alternate_rear:
                 scope_id += ":reserve"
                 prior = self.perimeter.state.get("coverage_scopes", {}).get(scope_id)
+                if prior and any(
+                    p["name"] in prior["new_posts"] and len(p.get("lost_unit_numbers", [])) >= 3
+                    for p in self.perimeter.state["posts"]
+                ):
+                    scope_id = f"pollution:{unit}:reviewed"
+                    prior = self.perimeter.state.get("coverage_scopes", {}).get(scope_id)
+                    if not prior:
+                        self.review_rear = scope_id
+                        if obs["inventory"].get("gun-turret", 0) < POST_COUNT + 2:
+                            return self.bootstrap.ensure_item(obs, "gun-turret", POST_COUNT + 2)
+                        action = self.ammo_source.ensure_full_magazines(obs, STOCK_MAGAZINES)
+                        if action:
+                            return action
             if prior:
                 names = set(prior["new_posts"])
                 posts = [p for p in self.perimeter.state["posts"] if p["name"] in names]
@@ -812,6 +857,11 @@ class NestSweep(NestAssault):
                     action = self.ammo_source.ensure_full_magazines(obs, STOCK_MAGAZINES)
                     if action:
                         return action
+                    source = self.perimeter.ammo_source
+                    if source is not None and source.commissioned:
+                        action = source.ensure_full_magazines(obs, 20 * len(missing))
+                        if action:
+                            return action
                 action = self.perimeter.ensure_coverage(obs, scope_id, prior["areas"])
                 if (
                     action

@@ -4,7 +4,12 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from factorio_agent.sweep_listener import before_connect
+from factorio_agent.sweep_listener import CHECK, before_connect
+
+try:
+    from lupa import LuaRuntime
+except ImportError:
+    LuaRuntime = None
 
 
 class SweepListenerTests(unittest.TestCase):
@@ -59,3 +64,41 @@ class SweepListenerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "foreign_handler"):
             self.connect()
         self.game.act.assert_not_called()
+
+    def test_uncommitted_cleanup_intent_stays_distinct_from_verification(self):
+        self.doc.update(phase="deploy", wave=dict(group_id="g"), started_tick=20, deadline_tick=10820)
+        self.doc.pop("verification")
+        self.game.act.return_value = dict(ok=True, absent=True)
+        self.connect()
+        action = self.game.act.call_args.args[0]
+        self.assertEqual((action["uncommitted_group"], action["tick"]), ("g", 10820))
+        self.assertEqual(json.loads((self.root / "nest-sweep.json").read_text()), self.doc)
+
+    @unittest.skipUnless(LuaRuntime, "Lua runtime required")
+    def test_native_cleanup_requires_expiry_and_empty_payment_and_combat_records(self):
+        for change in (
+            "",
+            "game.tick=10820",
+            "game.tick=10819",
+            "op.wave_group_id='g'",
+            "op.wave_launch_count=1",
+            "op.posts.a={}",
+            "op.deaths.a={}",
+            "op.lost_posts.a={}",
+            "d.defense_deployment_groups={g={}}",
+            "op.target_set_hash='other'",
+            "d.nest_assaults.other={deadline_tick=11000}",
+        ):
+            with self.subTest(change=change):
+                lua = LuaRuntime()
+                lua.execute("""
+game={tick=10821};defines={events={on_entity_died=1}}
+__factorio_nest_death_handler=function() end
+script={get_event_handler=function()return __factorio_nest_death_handler end}
+x={world_id='w',operation_id='op',target_set_hash='h',tick=10820,uncommitted_group='g'}
+op={world_id='w',target_set_hash='h',started_tick=20,deadline_tick=10820,targets={a={}},posts={},deaths={},lost_posts={}}
+d={world_id='w',nest_assaults={op=op}}
+""")
+                lua.execute(change)
+                result = lua.execute(CHECK + "return {ok=true}")
+                self.assertEqual(result["ok"], not change)

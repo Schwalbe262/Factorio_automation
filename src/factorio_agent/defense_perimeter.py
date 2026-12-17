@@ -1181,6 +1181,10 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
                 needed = AMMO_TARGET - live["full_magazines"]
                 if needed <= 0 or live.get("ammo_item") == "piercing-rounds-magazine":
                     continue
+                # Under fire the first shot consumes a full magazine before
+                # commissioning observes it. Load a second batch in the same action.
+                if scope_id.startswith("pollution:"):
+                    needed += AMMO_TARGET
                 held = report["actor_full_magazines"]
                 if not held:
                     return self._ensure_magazines(obs, report, needed)
@@ -1193,7 +1197,7 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
                     "count": min(held, needed),
                     "expected_entity_unit": live["unit_number"],
                     "expected_entity_world_id": obs["world_id"],
-                    "reason": "load ten full normal magazines before industrial coverage " + scope_id,
+                    "reason": "load full normal magazines before industrial coverage " + scope_id,
                 }
         evidence = self._coverage_evidence(report, scope, initial=not scope["commissioned"])
         if evidence:

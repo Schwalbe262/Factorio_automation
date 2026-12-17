@@ -125,6 +125,33 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(self.op.pollution_step(self.obs, 14)["status"], "blocked")
         self.assertTrue(self.op.alternate_rear)
 
+    def test_reviewed_rear_needs_distinct_sites_and_complete_native_preview(self):
+        self.op.polluted_spawner = 14
+        rear = dict(x=0, y=0)
+        center = dict(x=100, y=0)
+        self.perimeter.state = dict(posts=[dict(coverage_scope="pollution:14", position=rear)])
+
+        def pair(x):
+            return dict(ok=True, new_posts=[dict(position=dict(x=x, y=y)) for y in (0, 10)])
+
+        self.perimeter.prepare_coverage.side_effect = [pair(0), pair(55), pair(47)]
+        with patch.object(self.op, "_wave_from_rears", side_effect=[dict(ok=False), dict(ok=True)]) as preview:
+            result = self.op._preview_rear(self.obs, [self.target], rear, center, "pollution:14:reviewed")
+            self.assertEqual(result, [[[36, -6], [58, 6]]])
+            self.assertEqual(preview.call_count, 2)
+            self.assertIsNone(preview.call_args.args[-1])
+        self.perimeter.ensure_coverage.assert_not_called()
+
+    def test_two_exhausted_sites_only_allow_one_reviewed_replacement(self):
+        self.op.state = {}
+        ids = ["pollution:14", "pollution:14:reserve", "pollution:14:reviewed"]
+        self.perimeter.state = dict(
+            coverage_scopes={k: dict(new_posts=[k]) for k in ids},
+            posts=[dict(name=k, lost_unit_numbers=[1, 2, 3]) for k in ids],
+        )
+        self.assertEqual(self.op.pollution_step(self.obs, 14)["reason"], "pollution_rear_repeated_losses_need_new_site")
+        self.perimeter.ensure_coverage.assert_not_called()
+
     def test_distant_rears_get_independent_support_paths_in_one_wave(self):
         rears = [dict(position=dict(x=0, y=y)) for y in (-21, 21)]
         targets = [dict(position=dict(x=46, y=y)) for y in (-4, 4)]

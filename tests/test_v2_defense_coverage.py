@@ -161,6 +161,19 @@ class DefenseCoverageTests(unittest.TestCase):
             (action["type"], action["name"], action["position"]), ("build", "gun-turret", {"x": 10, "y": 0})
         )
 
+    def test_pollution_rear_loads_a_second_batch_while_still_requiring_ten_full(self):
+        c, obs = self.controller()
+        scope = "pollution:14"
+        prepared = c.prepare_coverage(obs, scope, self.AREAS)
+        c.state["posts"].extend(prepared["new_posts"])
+        c.state["coverage_scopes"] = {scope: prepared["scope"]}
+        name = prepared["new_posts"][0]["name"]
+        c.live[name] = dict(unit_number=201, ammo=0, full_magazines=0, ammo_rounds=0)
+        c.held = 40
+        self.assertEqual(c.ensure_coverage(obs, scope, self.AREAS)["count"], 20)
+        c.live[name].update(ammo=19, full_magazines=18, ammo_rounds=189)
+        self.assertIsNone(c.ensure_coverage(obs, scope, self.AREAS))
+
     def test_partial_magazine_does_not_satisfy_ten_full_initial_load(self):
         c, obs = self.controller()
         name = self.install(c, obs)
