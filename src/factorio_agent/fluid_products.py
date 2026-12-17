@@ -334,7 +334,7 @@ class FluidProducts:
         path = self.path.parent / name
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
-    def _sources(self, obs, product):
+    def _sources(self, obs, product, *, water_key=None):
         registry = self._read("fluid-sources.json")
         if not _identity(obs, registry, self.catalog):
             return dict(ok=False, reason="fluid_product_registry_missing_or_changed")
@@ -342,6 +342,8 @@ class FluidProducts:
         consumer = "fluid-product:" + product
         saved = self.state.get("products", {}).get(product, {}).get("sources", {})
         for fluid, key in self.source_keys[product].items():
+            if fluid == "water" and water_key:
+                key = water_key
             source = saved.get(fluid) or registry.get("sources", {}).get(key)
             if source is None and product == "lubricant" and key == "lubricant-heavy-oil":
                 source = registry.get("sources", {}).get("heavy-oil")
@@ -467,6 +469,38 @@ class FluidProducts:
         except (OSError, KeyError, TypeError, ValueError) as exc:
             return dict(ok=False, reason="acid_shared_bus_prerequisite_unavailable", detail=str(exc))
 
+    def _upstream_acid(self, obs, bus, sources, build):
+        """When the gas header cannot reach even the bus head, site upstream
+        with 15% extent in reserve and tap on the header side of the bus.
+        """
+        from types import SimpleNamespace
+        from . import block_sites
+        from .site.busframe import Bus
+
+        if self.site is None or not bus or not bus.get("frame"):
+            return None
+        frame = Bus.from_dict(bus["frame"])
+        gas = sources["sources"]["petroleum-gas"]
+        along, lateral = frame.local_tile(*map(math.floor, xy(gas)))
+        limit = sources["snapshots"]["petroleum-gas"]["limit"]
+        if along >= -limit:
+            return None
+        # A refinery with its own local intake leaves the original intake free.
+        # Re-run all source, handoff and native fill checks before reusing it.
+        registry = self._read("fluid-sources.json")
+        if self.source_keys["sulfuric-acid"] == SOURCE_KEYS["sulfuric-acid"] and "refinery-water" in registry.get(
+            "sources", {}
+        ):
+            alternate = self._sources(obs, "sulfuric-acid", water_key="advanced-water")
+            if alternate.get("ok"):
+                sources = alternate
+        side = "right" if lateral >= 0 else "left"
+        edge = frame.half if lateral >= 0 else -frame.half - 1
+        preferred = frame.local_point(along + math.floor(limit * 0.85) + 0.5, (lateral + edge) // 2 + 0.5)
+        anchors = block_sites.fluid_sites(self.site, obs, build, preferred)
+        allocation = SimpleNamespace(name=None, side=side, along0=1, along1=min(50, frame.length - 1), upstream=True)
+        return sources, [(a, allocation) for a in anchors]
+
     def prepare(self, obs, parameters):
         validate_fluid_product(parameters)
         product = parameters["product"]
@@ -525,9 +559,16 @@ class FluidProducts:
                 for dx, dy in ((0, 0), (24, 0), (0, 18), (24, 18), (0, -18), (24, -18), (0, -36), (24, -36))
             ]
             owner = "fluid_product_" + product
-            sited = block_sites.blocks(
-                self.site, obs, owner, lambda ax, ay: fluid_product_core(self.catalog, product, ax, ay)
-            )
+
+            def build(ax, ay):
+                return fluid_product_core(self.catalog, product, ax, ay)
+
+            remote = self._upstream_acid(obs, bus, sources, build)
+            if remote:
+                sources, sited = remote
+                wanted = dict(sources["sources"])
+            else:
+                sited = block_sites.blocks(self.site, obs, owner, build)
             self._allocations = {anchor: block.name for anchor, block in sited or ()}
             blocks = {anchor: block for anchor, block in sited or ()}
             if sited is not None:
@@ -561,7 +602,7 @@ class FluidProducts:
                 prior = []
                 handoffs = {}
                 for fluid, destination in core["input_fluid_ports"].items():
-                    options = {}
+                    options = {"remote_acid": True} if remote else {}
                     if prior:
                         from .joint_fluid_routing import trusted_prior
 

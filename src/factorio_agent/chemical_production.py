@@ -368,13 +368,19 @@ def source_owned_apron(builder, source, blocks, maximum_steps=4):
 
 CHEMICAL_CROSSING_WITNESS_LUA = r"""
 local crossing_types={["transport-belt"]=true,["underground-belt"]=true,["electric-pole"]=true,inserter=true}
+local function crude_pipe(e)
+ if not e or not e.valid or e.name~="pipe" or e.type~="pipe" or e.force~=f or e.surface~=s
+  or not e.unit_number or e.quality.name~="normal" then return false end
+ for name in pairs(e.get_fluid_contents())do if name~="crude-oil" then return false end end
+ return true
+end
 local function crossing_obstacle(e)
  local rock=e.type=="simple-entity"and(e.name=="big-rock"or e.name=="huge-rock"or e.name=="big-sand-rock")
  local natural=e.force.name=="neutral"and e.minable and(e.type=="tree"or rock)
  return e~=a and e.type~="resource"and e.type~="corpse"and not natural
 end
 local function crossing_witness(e)
- if not e or not e.valid or not crossing_types[e.type]or e.force~=f or e.surface~=s or not e.unit_number then return nil end
+ if not e or not e.valid or not(crossing_types[e.type] or crude_pipe(e))or e.force~=f or e.surface~=s or not e.unit_number then return nil end
  return{name=e.name,type=e.type,position=pos(e.position),unit_number=e.unit_number,world_id=args.world_id,
   force_index=f.index,direction=e.direction}
 end
@@ -389,7 +395,13 @@ if not d or d.world_id~=args.world_id then return {ok=false,reason="chemical_flu
     + CHEMICAL_CROSSING_WITNESS_LUA
     + r"""
 local b=args.bounds;local hard={};local soft={};local crossings={};local apron={}
+local oil={}
+for _,q in ipairs(args.crude_pipes or {})do oil[q.unit_number]=q.position end
 local function same(p,q)return p.x==q.x and p.y==q.y end
+local function preserved(e)
+ local q=e.unit_number and oil[e.unit_number]
+ return q and same(q,e.position) and crude_pipe(e)
+end
 local function key(p)return p.x..":"..p.y end
 for _,p in ipairs(args.apron_path)do apron[key(p)]=true end
 for y=b.min_y,b.max_y do for x=b.min_x,b.max_x do local p={x=x,y=y};local area={{x-.49,y-.49},{x+.49,y+.49}};local blocked=false;local assets={}
@@ -406,7 +418,7 @@ for y=b.min_y,b.max_y do for x=b.min_x,b.max_x do local p={x=x,y=y};local area={
   end
  end
  for _,e in pairs(s.find_entities_filtered{area={{x-1.49,y-1.49},{x+1.49,y+1.49}}})do
-  if not(e.unit_number==args.source.unit_number and same(e.position,args.source.position))then
+  if not preserved(e) and not(e.unit_number==args.source.unit_number and same(e.position,args.source.position))then
    for _ in pairs(e.prototype.fluidbox_prototypes or{})do blocked=true;break end
   end
  end
@@ -424,7 +436,7 @@ def _valid_fluid_crossing(witness, world):
         or not isinstance(witness.get("name"), str)
         or not witness["name"]
         or not isinstance(witness.get("type"), str)
-        or witness["type"] not in FLUID_CROSSING_TYPES
+        or (witness["type"] not in FLUID_CROSSING_TYPES and not witness["type"] == witness["name"] == "pipe")
         or type(witness.get("unit_number")) is not int
         or witness["unit_number"] < 1
         or type(witness.get("force_index")) is not int
@@ -590,7 +602,9 @@ PIPE_TURNS = 6  # typed pipe route caps without a remedy rung
 PIPE_DETOUR = 1.35
 
 
-def plan_typed_fluid_connection(game, builder, obs, source, destination, core, prior_groups=(), *, owned_prior=None):
+def plan_typed_fluid_connection(
+    game, builder, obs, source, destination, core, prior_groups=(), *, owned_prior=None, remote_acid=False
+):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
     if (
         source.get("item") != destination.get("item")
@@ -610,6 +624,8 @@ def plan_typed_fluid_connection(game, builder, obs, source, destination, core, p
     detour = max(PIPE_DETOUR, relax["max_detour_ratio"] or PIPE_DETOUR)
     # Leaving the endpoint rectangle by n tiles costs at least 2*n extra steps.
     margin = max(12, math.floor(((detour - 1) * distance + 4) / 2))
+    if remote_acid:
+        margin = 12
     bounds = {
         "min_x": min(a["x"], b["x"]) - margin,
         "max_x": max(a["x"], b["x"]) + margin,
@@ -662,6 +678,19 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
                 return {"ok": False, "reason": "chemical_source_apron_native_obstruction", "preflight": clear}
             apron_crossing = matches[0]
     reservations = [p["reserved_area"] for p in blocks]
+    oil = []
+    if remote_acid:
+        planned = {xy(e) for e in board["blocks"].get("basic_petroleum", {}).get("entities", []) if e["name"] == "pipe"}
+        oil = [
+            dict(position=e["position"], unit_number=e["unit_number"])
+            for e in obs["entities"]
+            if e["name"] == "pipe"
+            and xy(e) in planned
+            and (e.get("fluids") or {}).get("crude-oil", 0) > 0
+            and type(e.get("unit_number")) is int
+            and bounds["min_x"] + 1 <= xy(e)[0] <= bounds["max_x"] - 1
+            and bounds["min_y"] + 1 <= xy(e)[1] <= bounds["max_y"] - 1
+        ]
     survey = game.query(
         CHEMICAL_PIPE_SURVEY_LUA.replace(
             "PAYLOAD",
@@ -673,6 +702,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
                     "reservations": reservations,
                     "owner_index": apron["owner_index"],
                     "apron_path": apron["path"],
+                    "crude_pipes": oil,
                     "zones": mining_reservations(game, obs["world_id"]),
                 }
             ),
@@ -698,6 +728,10 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         p = xy(e)
         hard.add(p)
         hard.update((p[0] + dx, p[1] + dy) for dx, dy in VECTORS.values())
+    if remote_acid:
+        # Keep the west-facing iron approach free of either input pipe.
+        px, py = xy(core["iron_port"])
+        hard.update((px - i, py) for i in range(1, 6))
     independent_hard = set(hard)
     from .joint_fluid_routing import crossing_permission, validate_underpasses
 
@@ -738,6 +772,15 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     # A bare "soft" cell is not permission to bury an unidentified native asset.
     hard.update(soft - crossings.keys())
     soft.intersection_update(crossings)
+    # Force the whole clearance halo underground. The live pipe itself still needs
+    # a native witness and must remain in the buried cells through commissioning.
+    for q in oil:
+        x, y = xy(q)
+        halo = {(x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)}
+        if any(e["unit_number"] == q["unit_number"] for e in crossings.get((x, y), [])):
+            soft.update(halo)
+        else:
+            hard.update(halo)
     if apron_crossing and not any(
         all(q.get(k) == apron_crossing.get(k) for k in ("name", "type", "unit_number", "position", "direction"))
         for q in crossings.get(xy(apron_crossing), [])
@@ -781,6 +824,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         max_detour_ratio=detour,
         candidate_validator=accepts,
         minimum_start_run=minimum_start_run,
+        **({"long_route_turns": 12} if remote_acid else {}),
     )
     result = compile_pipe_crossings(route, soft, maximum)
     if not result.get("ok"):

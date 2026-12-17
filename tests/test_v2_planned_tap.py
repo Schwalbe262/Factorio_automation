@@ -86,6 +86,14 @@ def follow(entities, pairs, start, goal, limit=80):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_upstream_tap_leaves_verified_head_row_and_requires_window_gap(self):
+        view = pt.BusView(published("S"))
+        rows, _ = pt.candidates(view, "iron-plate", "right", -30, 0, 1, span=SPAN, verified_head=True)
+        self.assertEqual([r["along"] for r in rows], [1])
+        self.assertNotIn(view.world(0, view.lanes[view.items["iron-plate"]].offset), rows[0]["remove"])
+        view.stations.append(dict(name="later", along=5))
+        self.assertFalse(pt.candidates(view, "iron-plate", "right", -30, 0, 1, span=SPAN, verified_head=True)[0])
+
     def test_branch_tunnels_under_an_internal_return_belt_and_an_edge_belt(self):
         for direction in ("N", "E", "S", "W"):
             view = pt.BusView(published(direction))

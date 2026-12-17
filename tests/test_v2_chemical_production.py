@@ -1134,9 +1134,10 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
     def execute(self, script):
         return dict(self.lua.execute("return(function() " + " ".join(script.splitlines()) + " end)()").items())
 
-    def survey(self):
+    def survey(self, crude_pipes=()):
         args = {
             "world_id": "w",
+            "crude_pipes": crude_pipes,
             "bounds": {"min_x": 93.5, "max_x": 93.5, "min_y": -25.5, "max_y": -25.5},
             "source": {"unit_number": 6989, "position": {"x": 90.5, "y": -25.5}},
             "apron_path": [],
@@ -1145,6 +1146,20 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
             "reservations": [],
         }
         return self.execute(CHEMICAL_PIPE_SURVEY_LUA.replace("PAYLOAD", _payload(args)))
+
+    def test_crude_crossing_needs_matching_live_unit_and_fluid_through_commissioning(self):
+        self.lua.execute("""e.name="pipe";e.type="pipe";e.quality={name="normal"}
+        e.prototype.fluidbox_prototypes={{}}; contents={["crude-oil"]=50}
+        e.get_fluid_contents=function()return contents end""")
+        self.witness.update(name="pipe", type="pipe")
+        self.assertEqual(len(self.survey()["hard"]), 1)
+        self.assertEqual(len(self.survey([dict(self.witness, unit_number=1)])["hard"]), 1)
+        self.assertEqual(len(self.survey([self.witness])["soft"]), 1)
+        self.plan["fluid_underground_pairs"] = [dict(first=[91.5, -25.5], last=[95.5, -25.5], direction=4, span=4)]
+        self.assertTrue(fluid_crossing_proof(self.game, self.obs, self.plan)["ok"])
+        self.lua.execute("contents={water=1}")
+        self.assertFalse(fluid_crossing_proof(self.game, self.obs, self.plan)["ok"])
+        self.assertEqual(len(self.survey([self.witness])["hard"]), 1)
 
     def test_flattened_native_survey_captures_owned_exact_asset_and_rejects_unknown_foreign_resource_terrain(self):
         result = self.survey()

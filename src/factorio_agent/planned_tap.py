@@ -192,7 +192,7 @@ def _extension(view: BusView, lane, target: int, foreign, span: int) -> dict:
     return compile_crossings(route, foreign, maximum_span=span)
 
 
-def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreign=()) -> dict:
+def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreign=(), verified_head=False) -> dict:
     """One tap of ``item`` at splitter row ``along`` towards ``side`` (module doc), or a failure."""
     bus = view.bus
     if item not in view.items:
@@ -202,7 +202,7 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
     if side not in ("left", "right"):
         return {"ok": False, "reason": "tap_side_unknown", "side": side}
     a = along
-    if a < FIRST_ROW:
+    if a < FIRST_ROW and not (a == 1 and verified_head and view.window_free(a)):
         return {"ok": False, "reason": "tap_row_too_close_to_head"}
     edge = bus.half if s > 0 else -bus.half - 1
     port_lateral = edge + s
@@ -513,13 +513,14 @@ def candidates(
     foreign=(),
     accept=None,
     limit=None,
+    verified_head=False,
 ):
     """Up to ``limit`` feasible tap layouts, port row nearest ``prefer`` first (rows ``lo..hi``).
 
     Returns ``(layouts, rejected)``; ``rejected`` counts the reasons of the
     rows that did not fit. ``accept(layout)`` may reject a fitting layout.
     """
-    rows = sorted(range(max(FIRST_ROW, lo), hi + 1), key=lambda a: (abs(a + 2 - prefer), a))
+    rows = sorted(range(max(1 if verified_head else FIRST_ROW, lo), hi + 1), key=lambda a: (abs(a + 2 - prefer), a))
     found, rejected = [], Counter()
     for a in rows:
         if limit is not None and len(found) >= limit:
@@ -527,7 +528,7 @@ def candidates(
         if not view.window_free(a):
             rejected["tap_window_taken"] += 1
             continue
-        row = layout(view, item, side, a, span=span, foreign=foreign)
+        row = layout(view, item, side, a, span=span, foreign=foreign, verified_head=verified_head)
         if not row["ok"]:
             rejected[row["reason"]] += 1
         elif accept is not None and not accept(row):
@@ -610,6 +611,16 @@ def _connect_in_order(game, builder, obs, bus: dict, *, owner, allocation, input
         else:
             prefer = view.along_of(port["position"])
             lo, hi = allocation.along0 - SEARCH_MARGIN, allocation.along1 + SEARCH_MARGIN
+            verified_head = False
+            if getattr(allocation, "upstream", False) and item in view.items:
+                head = _tile(view.world(0, view.lanes[view.items[item]].offset))
+                planned = view.tiles.get(head, {})
+                actual = live.get(("transport-belt", *head), {})
+                verified_head = (
+                    planned.get("name") == "transport-belt"
+                    and planned.get("direction") == actual.get("direction") == view.facing
+                    and type(actual.get("unit_number")) is int
+                )
             found, rejected = candidates(
                 view,
                 item,
@@ -621,6 +632,7 @@ def _connect_in_order(game, builder, obs, bus: dict, *, owner, allocation, input
                 foreign=observed,
                 accept=lambda row: all(type(u) is int for u in units_of(row)),
                 limit=ATTEMPTS,
+                verified_head=verified_head,
             )
             attempts = []
             for row in found:
