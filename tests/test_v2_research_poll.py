@@ -21,6 +21,16 @@ class ResearchPollTests(unittest.TestCase):
         self.assertEqual(_research_poll_delay(dict(obs, crafting_queue=None), jobs), 0)
         self.assertEqual(_research_poll_delay(obs, jobs + [dict(capability="power")]), 0)
 
+    def test_packed_transport_rows_match_native_arrays_including_empty_pipe(self):
+        packed = ["b|123|-2.5|3.5|4|150|1|working|iron-ore|7", "p|9|2.5|-4.5|0|100||||"]
+        arrays = [
+            ["transport-belt", 123, -2.5, 3.5, 4, 150, 150, 0, 1, "working", False, {"iron-ore": 7}],
+            ["pipe", 9, 2.5, -4.5, 0, 100, 100, 0, False, False, False, {}],
+        ]
+        _expand_transport_rows(packed)
+        _expand_transport_rows(arrays)
+        self.assertEqual(packed, arrays)
+
     def test_expand_native_rows_preserves_order_status_and_contents(self):
         other = {"name": "lab"}
         rows = [

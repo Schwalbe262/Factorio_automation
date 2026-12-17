@@ -382,9 +382,18 @@ def _without_line_comments(line: str) -> str:
 def _expand_transport_rows(rows):
     """Restore the public entity schema in place, preserving the native entity order."""
     for i, row in enumerate(rows):
-        if not isinstance(row, list):
+        if isinstance(row, str):
+            kind, uid, px, py, facing, hp_text, code, text, item, count = row.split("|", 9)
+            name = {"b": "transport-belt", "p": "pipe"}[kind]
+            unit, x, y, direction = int(uid), float(px), float(py), int(facing)
+            hp = maximum = int(hp_text)
+            energy, connected = 0, False
+            status, label = int(code) if code else False, text or False
+            payload = {item: int(count)} if item else {}
+        elif isinstance(row, list):
+            name, unit, x, y, direction, hp, maximum, energy, status, label, connected, payload = row
+        else:
             continue
-        name, unit, x, y, direction, hp, maximum, energy, status, label, connected, payload = row
         e = dict(
             name=name,
             type=name,
@@ -564,9 +573,16 @@ for _,e in pairs(s.find_entities_filtered{force=f}) do
     end
    end
   else payload=e.get_fluid_contents() end
-  local p=e.position;local status=e.status
-  rows[#rows+1]={e.name,e.unit_number,p.x,p.y,e.direction,e.health,e.max_health,e.energy,
-    status or false,status_names[status] or false,e.is_connected_to_electric_network(),payload}
+  local p=e.position;local status=e.status;local connected=e.is_connected_to_electric_network()
+  local item,n=next(payload);local hp=e.health;local maximum=e.max_health;local energy=e.energy
+  if hp==maximum and hp%1==0 and energy==0 and not connected and p.x*2%1==0 and p.y*2%1==0
+   and (not item or (n%1==0 and not next(payload,item) and not string.find(item,"|",1,true))) then
+   rows[#rows+1]=table.concat({belt and "b" or "p",e.unit_number,p.x,p.y,e.direction,hp,
+    status or "",status_names[status] or "",item or "",n or ""},"|")
+  else
+   rows[#rows+1]={e.name,e.unit_number,p.x,p.y,e.direction,hp,maximum,energy,
+    status or false,status_names[status] or false,connected,payload}
+  end
  elseif e.valid and e.type~="character" then
   local r={name=e.name,type=e.type,unit_number=e.unit_number,position=pos(e.position),direction=e.direction,
     health=e.health,max_health=e.max_health,energy=e.energy,status=e.status,inventory={},fluids={}}
