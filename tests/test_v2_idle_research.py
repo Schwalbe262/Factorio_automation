@@ -262,6 +262,18 @@ class IdleActionTests(unittest.TestCase):
         bank["ready"] = True
         ex.research_turn(obs, jobs, ["mine"])
         self.assertFalse(ex.reserve_mine_iron)
+        drill = dict(name="electric-mining-drill", position={"x": 5.5, "y": 4.5})
+        bank["plan"]["entities"] = [drill]
+        ex.outposts.state["banks"].append(dict(bank, ready=False))
+        obs.update(tick=4200, entities=[dict(drill, status_name="working")])
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertFalse(ex.reserve_mine_iron)
+        obs["tick"] = 10800
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertTrue(ex.reserve_mine_iron)
+        obs.update(tick=15000, entities=[dict(drill, status_name="no_minable_resources")])
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertTrue(ex.reserve_mine_iron)
 
     def test_remote_mine_supplies_only_the_belt_provider_it_is_waiting_for(self):
         from types import SimpleNamespace

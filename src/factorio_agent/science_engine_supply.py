@@ -6,6 +6,40 @@ ENGINE = "engine-unit"
 BLUE = "chemical-science-pack"
 
 
+def science_gears(ex, obs, feed):
+    """Top up paid gear assemblers when red or green science is nearly exhausted."""
+    from .transport import xy
+
+    if obs.get("research") != "rocket-silo" or getattr(ex, "reserve_mine_iron", False) is True:
+        return None
+    for attr, pack in (("science", "automation-science-pack"), ("green", "logistic-science-pack")):
+        state = getattr(getattr(ex, attr, None), "state", {}) or {}
+        if (
+            not state.get("ok")
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+            or (attr == "green" and state.get("phase") != "verified")
+        ):
+            continue
+        stats = obs.get("production", {}).get(pack, {})
+        if not stats.get("produced") or stats["produced"] - stats.get("consumed", 0) >= 100:
+            continue
+        gears = {(e["name"], xy(e)) for e in state["plan"]["entities"] if e.get("recipe") == "iron-gear-wheel"}
+        for e in obs["entities"]:
+            if (
+                e.get("recipe") == "iron-gear-wheel"
+                and (e["name"], xy(e)) in gears
+                and e.get("unit_number")
+                and e.get("electric_network_connected")
+                and e.get("products_finished")
+                and e.get("status_name") == "item_ingredient_shortage"
+                and e["inventory"].get("iron-plate", 0) < 2
+                and not e["inventory"].get("iron-gear-wheel")
+            ):
+                return feed(e)
+    return None
+
+
 def supplement(ex, obs):
     if not obs.get("research") or not getattr(ex, "production_rows", None):
         return None
@@ -68,4 +102,38 @@ def supplement(ex, obs):
             count=batches * COLLECT_BATCH,
             reason="collect spare engines from the commissioned stock row for blue science",
         )
+    if obs["research"] == "rocket-silo" and obs["inventory"].get("steel-plate", 0) >= 2 * COLLECT_BATCH:
+        # When the stock row has gears and pipes but no steel, lend it a batch
+        # only if the construction surplus can replace the same amount.
+        for spec in source["line"].get("entities", []):
+            if spec.get("recipe") != ENGINE:
+                continue
+            for machine in obs["entities"]:
+                inv = machine.get("inventory") or {}
+                if (
+                    machine.get("recipe") == ENGINE
+                    and machine["name"] == spec["name"]
+                    and machine["position"] == spec["position"]
+                    and machine.get("unit_number")
+                    and machine.get("electric_network_connected")
+                    and machine.get("products_finished")
+                    and machine.get("status_name") == "item_ingredient_shortage"
+                    and inv.get("pipe", 0) >= 2
+                    and inv.get("iron-gear-wheel")
+                    and not inv.get("steel-plate")
+                    and not inv.get(ENGINE)
+                ):
+                    batch = 2 * COLLECT_BATCH
+                    replace = ex.bootstrap._take_output(obs, "steel-plate", batch)
+                    if not replace or replace.get("type") != "take_many" or replace["count"] != batch:
+                        return None
+                    return dict(
+                        type="insert",
+                        name=machine["name"],
+                        position=machine["position"],
+                        inventory="crafter_input",
+                        item="steel-plate",
+                        count=batch,
+                        reason="restore steel at idle stock engines for chemical science",
+                    )
     return None

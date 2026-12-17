@@ -10,6 +10,23 @@ except ImportError:
 
 
 class LabRecovery(unittest.TestCase):
+    def test_current_research_can_clear_mixed_lane_after_queue_admission(self):
+        from unittest.mock import patch
+        from factorio_agent.handlers.research import research_step
+
+        wait = dict(status="waiting", reason="waiting for commissioned green supply to recover: lab_lane_mixed")
+        ex = SimpleNamespace(
+            normal_research=SimpleNamespace(step=lambda *a, **kw: wait),
+            green=SimpleNamespace(last_proof_failure=dict(reason="lab_lane_mixed", items=[ITEM])),
+            game=SimpleNamespace(backend="assisted"),
+            catalog=SimpleNamespace(fingerprint="c"),
+        )
+        obs = dict(world_id="w", actor_unit_number=1, tick=2, research="rocket-silo")
+        with patch("factorio_agent.handlers.research.shared_upkeep", return_value=(None, None)):
+            self.assertEqual(research_step(ex, obs, {})["type"], "recover_mixed_lab_packs")
+            wait["reason"] = "other"
+            self.assertIs(research_step(ex, obs, {}), wait)
+
     def test_supply_only_empty_commissioned_labs_in_batches(self):
         blue = SimpleNamespace(
             state=dict(phase="verified", world_id="w", catalog_fingerprint="c", commissioning_proof=dict(lab_units=[2]))

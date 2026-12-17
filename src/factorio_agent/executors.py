@@ -982,17 +982,34 @@ class StarterExecutors:
 
         # A drill batch needs several trips. Spending each haul on steel between
         # trips can exhaust the last iron on the map before a new mine starts.
+        remote = [
+            bank
+            for bank in (getattr(getattr(self, "outposts", None), "state", {}) or {}).get("banks", [])
+            if bank.get("consumer_connection")
+            and bank["plan"].get("resource") == "iron-ore"
+            and bank["plan"].get("other_patch")
+        ]
         self.reserve_mine_iron = any(
             jobs[k]["capability"] == "mining_outpost"
             and (jobs[k].get("parameters") or {}).get("resource") == "iron-ore"
             for k in order
-        ) and any(
-            not bank.get("ready")
-            and bank.get("consumer_connection")
-            and bank["plan"].get("resource") == "iron-ore"
-            and bank["plan"].get("other_patch")
-            for bank in (getattr(getattr(self, "outposts", None), "state", {}) or {}).get("banks", [])
-        )
+        ) and any(not bank.get("ready") for bank in remote)
+        if self.reserve_mine_iron and obs.get("research") == "rocket-silo" and obs["tick"] % 10800 >= 3600:
+            # Once a proven remote mine is producing, reserve one minute in
+            # three for growing it. Keep science and processing units supplied.
+            working = {
+                (e["position"]["x"], e["position"]["y"])
+                for e in obs.get("entities", ())
+                if e["name"] == "electric-mining-drill" and e.get("status_name") == "working"
+            }
+            if any(
+                (spec["position"]["x"], spec["position"]["y"]) in working
+                for bank in remote
+                if bank.get("ready")
+                for spec in bank["plan"]["entities"]
+                if spec["name"] == "electric-mining-drill"
+            ):
+                self.reserve_mine_iron = False
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
         if len(owners) != 1 or jobs[owners[0]]["capability"] != "research":
             return None

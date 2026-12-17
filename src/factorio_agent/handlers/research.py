@@ -297,13 +297,15 @@ def silo_supply_turn(ex, obs):
     if obs.get("research") != "rocket-silo":
         return None
     from ..electric_engine_supply import processing_iron
+    from ..science_engine_supply import science_gears
     from ..silo_steel_supply import supply as steel_feed
 
     turn = getattr(ex, "silo_courier_turn", 0)
     ex.silo_courier_turn = (turn + 1) % 3
     if turn < 2:
         return (
-            _stock_pipe_iron(ex, obs)
+            science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restart gears for the lab science feed"))
+            or _stock_pipe_iron(ex, obs)
             or _engine_iron(ex, obs)
             or _circuit_iron(ex, obs)
             or _stage_silo_steel(ex, obs)
@@ -344,7 +346,12 @@ def research_step(ex, obs, parameters):
     plan = None
     if hasattr(ex, "research_queue_plan") and isinstance(parameters.get("technology"), str):
         plan = ex.research_queue_plan(obs, first=parameters["technology"])
-    return ex.normal_research.step(obs, parameters, plan=plan)
+    result = ex.normal_research.step(obs, parameters, plan=plan)
+    if result.get("status") == "waiting" and str(result.get("reason", "")).endswith(": lab_lane_mixed"):
+        from ..lab_lane_recovery import proposal
+
+        return proposal(ex, obs) or result
+    return result
 
 
 def research_proof(ex, obs, result, parameters):

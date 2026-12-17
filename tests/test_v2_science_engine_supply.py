@@ -5,6 +5,33 @@ from factorio_agent.science_engine_supply import supplement, ENGINE, BLUE
 
 
 class EngineSupply(unittest.TestCase):
+    def test_gear_topup_only_for_starved_registered_current_line(self):
+        from factorio_agent.science_engine_supply import science_gears
+
+        gear = dict(
+            self.obs["entities"][1],
+            recipe="iron-gear-wheel",
+            inventory={"iron-plate": 1},
+            status_name="item_ingredient_shortage",
+        )
+        self.ex.science = SimpleNamespace(
+            state=dict(
+                ok=True,
+                world_id="w",
+                catalog_fingerprint="c",
+                plan=dict(entities=[gear]),
+            )
+        )
+        stats = dict(produced=200, consumed=160)
+        self.obs.update(research="rocket-silo", production={"automation-science-pack": stats})
+        self.obs["entities"].append(gear)
+        self.assertIs(science_gears(self.ex, self.obs, lambda e: e), gear)
+        stats["consumed"] = 100
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+        stats["consumed"] = 160
+        self.ex.science.state["world_id"] = "other"
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+
     def setUp(self):
         meta = dict(world_id="w", catalog_fingerprint="c", phase="verified")
         chest = dict(name="steel-chest", position=dict(x=1, y=1))
@@ -37,6 +64,27 @@ class EngineSupply(unittest.TestCase):
         self.assertEqual((action["type"], action["position"]["x"], action["count"]), ("insert", 2, 10))
         self.obs["entities"][2]["inventory"][ENGINE] = 2
         self.obs["entities"][1]["inventory"]["sulfur"] = 0
+        self.assertIsNone(supplement(self.ex, self.obs))
+
+    def test_silo_science_restarts_only_registered_starved_engines_with_replaceable_steel(self):
+        self.ex.catalog.technologies["rocket-silo"] = self.ex.catalog.technologies["t"]
+        self.obs.update(research="rocket-silo", inventory={"steel-plate": 1000})
+        self.obs["entities"][0]["inventory"][ENGINE] = 11
+        machine = dict(
+            self.obs["entities"][-1],
+            recipe=ENGINE,
+            inventory={"pipe": 2, "iron-gear-wheel": 1},
+            products_finished=4,
+            status_name="item_ingredient_shortage",
+        )
+        self.source["line"]["entities"] = [machine]
+        self.obs["entities"].append(machine)
+        self.ex.bootstrap = SimpleNamespace(_take_output=lambda *a: None)
+        self.assertIsNone(supplement(self.ex, self.obs))
+        self.ex.bootstrap._take_output = lambda *a: dict(type="take_many", count=20)
+        offer = supplement(self.ex, self.obs)
+        self.assertEqual((offer["item"], offer["count"]), ("steel-plate", 20))
+        self.source["line"]["entities"] = []
         self.assertIsNone(supplement(self.ex, self.obs))
 
     def test_hold_reserve_and_reject_foreign_stock(self):
