@@ -977,10 +977,23 @@ end;return {ok=true}""")
         coverage = self.perimeter.coverage_proof(obs, SCOPE_ID)
         if not coverage:
             return fail("blue_defense_coverage_missing")
+        from .bus_lane import route_tap_tiles, tapped_belt_stands
+
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+        taps = route_tap_tiles(self.path.parent, obs["world_id"], tapped_block="chemical_science_production")
         for q in s["plan"]["entities"]:
             e = actual.get((q["name"], *xy(q)))
             unit = s["bindings"].get(_key(q))
+            if (
+                not e
+                and type(unit) is int
+                and tapped_belt_stands(actual, taps, q)
+                and q["direction"] == taps[xy(q)]["direction"]
+            ):
+                (x0, y0), (x1, y1) = s["core"]["reserved_area"]
+                x, y = xy(q)
+                if not (x0 <= x < x1 and y0 <= y < y1):
+                    continue
             if (
                 not e
                 or type(unit) is not int

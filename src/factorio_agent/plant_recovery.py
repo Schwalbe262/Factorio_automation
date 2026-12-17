@@ -101,6 +101,9 @@ def restore(ex, obs):
     if oil is not None:
         refs[oil.path.name] = oil
     refs["fluid-sources.json"] = None
+    blue = getattr(ex, "blue", None)
+    if blue is not None:
+        refs[blue.path.name] = blue
     if path.exists():
         pending = _read(path)
         if not _same_frame(pending, world, cat) or pending["tick"] > obs["tick"]:
@@ -115,13 +118,20 @@ def restore(ex, obs):
     if oil is not None:
         plants.append(("oil_gathering", oil, oil.state))
     plants.extend(("chemical_" + item, ex.chemicals, q) for item, q in ex.chemicals.state.get("products", {}).items())
+    if blue is not None:
+        plants.append(("chemical_science_production", blue, blue.state))
     missing, changes = [], []
     board = None
     for block, controller, state in plants:
         if state.get("phase") != "verified" or not _same_frame(state, world, cat):
             continue
         for spec in state["plan"]["entities"]:
-            if spec["name"] not in ("pipe", "pipe-to-ground", "small-electric-pole"):
+            kinds = (
+                ("inserter", "long-handed-inserter")
+                if controller is blue
+                else ("pipe", "pipe-to-ground", "small-electric-pole")
+            )
+            if spec["name"] not in kinds:
                 continue
             old = state["bindings"].get(_key(spec))
             e = live.get(_location(spec))
@@ -139,7 +149,7 @@ def restore(ex, obs):
             if not e:
                 missing.append(spec)
             elif type(e.get("unit_number")) is int and (
-                spec["name"] != "pipe-to-ground" or e["direction"] == spec["direction"]
+                spec["name"] in ("pipe", "small-electric-pole") or e["direction"] == spec["direction"]
             ):
                 changes.append((controller.path.name, state.get("product"), spec, old, e["unit_number"]))
     if changes:

@@ -205,12 +205,18 @@ def route_tap_sites(obs: dict, port: dict, *, item: str, name: str, limit: int =
     return sites
 
 
-def _plastic_feeder(board, port):
-    """The circuit block publishes its paid plastic approach in entities, without a connection row."""
+FEEDERS = {
+    "plastic-bar": ("chemical_plastic-bar", "advanced_circuit_production"),
+    "advanced-circuit": ("advanced_circuit_production", "chemical_science_production"),
+}
+
+
+def _feeder(board, port, item, receiver):
+    """Some blocks publish their paid approach in entities, without a connection row."""
     from .routing import VECTORS
 
-    block = board.get("blocks", {}).get("advanced_circuit_production", {})
-    inputs = [p for p in block.get("ports", []) if p.get("item") == "plastic-bar" and p.get("direction") == "input"]
+    block = board.get("blocks", {}).get(receiver, {})
+    inputs = [p for p in block.get("ports", []) if p.get("item") == item and p.get("direction") == "input"]
     if len(inputs) != 1 or port.get("facing") not in VECTORS:
         return None
     x, y = _key(port["position"])
@@ -219,10 +225,10 @@ def _plastic_feeder(board, port):
     if belts.get((x, y)) != port["facing"] or (x + dx, y + dy) not in belts or _key(inputs[0]["position"]) not in belts:
         return None
     return dict(
-        owner="advanced_circuit_production",
+        owner=receiver,
         source=port["position"],
         destination=inputs[0]["position"],
-        item="plastic-bar",
+        item=item,
     )
 
 
@@ -241,9 +247,9 @@ def resolve(board: dict, product: str, item: str, *, owner: str) -> dict:
     if tap is not None:
         return {"ok": True, "kind": "bus_tap", "source": tap, "block": "shared_main_bus"}
     ports = free_board_ports(board, item, exclude=(owner,))
-    if item == "plastic-bar" and len(ports) == 1 and ports[0]["block"] == "chemical_plastic-bar":
+    if item in FEEDERS and len(ports) == 1 and ports[0]["block"] == FEEDERS[item][0]:
         port = ports[0]["port"]
-        if connection := _plastic_feeder(board, port):
+        if connection := _feeder(board, port, item, FEEDERS[item][1]):
             return dict(ok=True, kind=ROUTE_TAP, source=port, block=ports[0]["block"], tapped_connection=connection)
     if ports:
         return {"ok": True, "kind": "board_port", "source": ports[0]["port"], "block": ports[0]["block"]}

@@ -646,6 +646,7 @@ def plan_typed_fluid_connection(
     owned_prior=None,
     remote_acid=False,
     refinery_feed=False,
+    acid_feed=False,
 ):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
     if (
@@ -666,11 +667,11 @@ def plan_typed_fluid_connection(
     detour = max(PIPE_DETOUR, relax["max_detour_ratio"] or PIPE_DETOUR)
     # Leaving the endpoint rectangle by n tiles costs at least 2*n extra steps.
     margin = max(12, math.floor(((detour - 1) * distance + 4) / 2))
-    if remote_acid:
+    if remote_acid or acid_feed:
         margin = 12
     bounds = {
         "min_x": min(a["x"], b["x"]) - margin,
-        "max_x": max(a["x"], b["x"]) + margin,
+        "max_x": max(a["x"], b["x"]) + (40 if acid_feed else margin),
         "min_y": min(a["y"], b["y"]) - margin,
         "max_y": max(a["y"], b["y"]) + margin,
     }
@@ -733,11 +734,16 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             and bounds["min_x"] + 1 <= xy(e)[0] <= bounds["max_x"] - 1
             and bounds["min_y"] + 1 <= xy(e)[1] <= bounds["max_y"] - 1
         ]
-    if refinery_feed and source["item"] == "heavy-oil":
+    if (refinery_feed and source["item"] == "heavy-oil") or (acid_feed and source["item"] == "sulfuric-acid"):
+        producers = {"advanced_petroleum"}
+        if acid_feed:
+            producers.update(
+                ("fluid_product_sulfuric-acid", "basic_petroleum", "water_distribution", "chemical_sulfur")
+            )
         planned = {
             xy(e)
             for name, block in board["blocks"].items()
-            if name == "advanced_petroleum" or name.startswith("fluid_distribution_")
+            if name in producers or name.startswith("fluid_distribution_")
             for e in block.get("entities", [])
             if e["name"] == "pipe"
         }
@@ -786,6 +792,8 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             if not (p[1] == b["y"] and p[0] <= b["x"]):
                 hard.add(p)
     own = source["item"]
+    if acid_feed:
+        hard.update(xy(e) for e in core["fluid_groups"][own])
     other = [e for name, es in core["fluid_groups"].items() if name != own for e in es]
     for e in other:
         p = xy(e)
@@ -887,7 +895,13 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         max_detour_ratio=detour,
         candidate_validator=accepts,
         minimum_start_run=minimum_start_run,
-        **({"long_route_turns": 12} if remote_acid else {}),
+        **(
+            {"long_route_turns": 20, "crossing": (soft, maximum)}
+            if acid_feed
+            else {"long_route_turns": 12}
+            if remote_acid
+            else {}
+        ),
     )
     result = compile_pipe_crossings(route, soft, maximum)
     if not result.get("ok"):
@@ -983,7 +997,8 @@ for _,q in ipairs(args.nodes)do if not(q.unit_number and allowed[q.unit_number])
   if not allowed[e.unit_number]then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return {ok=false,reason="chemical_prospective_foreign_fluid_peer",position=p,foreign_unit=e.unit_number}end end
  end
  if q.name=="pipe-to-ground"then for _,e in pairs(s.find_entities_filtered{area={{p.x-args.span,p.y-args.span},{p.x+args.span,p.y+args.span}},name="pipe-to-ground"})do
-  if(p.x==e.position.x or p.y==e.position.y)and math.abs(p.x-e.position.x)+math.abs(p.y-e.position.y)<=args.span then return {ok=false,reason="chemical_existing_buried_peer_conflict",position=p}end
+  local aligned=(q.direction%8==0 and p.x==e.position.x)or(q.direction%8==4 and p.y==e.position.y)
+  if aligned and math.abs(p.x-e.position.x)+math.abs(p.y-e.position.y)<=args.span then return {ok=false,reason="chemical_existing_buried_peer_conflict",position=p}end
  end end
 end end;return {ok=true}"""
     )

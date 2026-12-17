@@ -55,6 +55,29 @@ class FakeSite:
 
 
 class FluidRowTests(unittest.TestCase):
+    def test_blue_advanced_circuit_approach_needs_a_splitter(self):
+        from factorio_agent.production_sources import resolve, ROUTE_TAP
+
+        port = dict(IRON_PORT, item="advanced-circuit", position={"x": 0.5, "y": 0.5})
+        belts = [dict(name="transport-belt", position=dict(x=x + 0.5, y=0.5), direction=4) for x in range(4)]
+        blue = dict(entities=belts, ports=[dict(port, direction="input", position=belts[-1]["position"])])
+        board = dict(blocks={"chemical_science_production": blue, "advanced_circuit_production": dict(ports=[port])})
+        feed = resolve(board, "processing-unit", "advanced-circuit", owner="test")
+        self.assertEqual(feed["kind"], ROUTE_TAP)
+        self.assertEqual(feed["tapped_connection"]["owner"], "chemical_science_production")
+
+    def test_circuit_both_legs_pass_outside_bus_tail(self):
+        from factorio_agent.production_site import _feed_connection
+
+        source = dict(IRON_PORT, item="electronic-circuit", position=dict(x=-2.5, y=18.5))
+        port = dict(source, position=dict(x=9.5, y=15.5))
+        with (
+            patch("factorio_agent.transport.bus_band", return_value=(0, 0, 8, 20)),
+            patch("factorio_agent.transport.waypoint_connection") as via,
+        ):
+            _feed_connection(None, None, {"world_id": "w"}, source, port, [])
+            self.assertEqual(via.call_args.kwargs["via"], [(4.5, 22.5, 4)])
+
     def test_header_pairs_follow_turn_and_reject_unmatched_mouths(self):
         from factorio_agent.production_fluids import _header_pairs
 

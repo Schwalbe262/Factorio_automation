@@ -482,6 +482,12 @@ class ProductionRows:
             extended = self._extend(obs, state, parameters["rate_per_minute"])
             if extended is not None:
                 return extended
+        if item == "processing-unit":
+            from .chemical_production import fluid_crossing_proof
+
+            crossing = fluid_crossing_proof(self.game, obs, state["plan"])
+            if not crossing["ok"]:
+                return {"status": "blocked", **crossing}
         published = self._publish(obs, state)
         if published is not None:
             return published
@@ -574,6 +580,13 @@ class ProductionRows:
         state = self.state(row_key(parameters))
         if not state or state["world_id"] != obs["world_id"] or not underground_proof(obs, state["plan"]):
             return None
+        if parameters["item"] == "processing-unit":
+            from .chemical_production import fluid_crossing_proof
+
+            crossing = fluid_crossing_proof(self.game, obs, state["plan"])
+            if not crossing["ok"]:
+                self.last_proof_failure = crossing
+                return None
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
         released = planned_tap.released_tiles(self.root, obs["world_id"])
         for wanted in state["plan"]["entities"]:

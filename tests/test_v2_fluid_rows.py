@@ -212,7 +212,10 @@ class FluidRowControllerTests(unittest.TestCase):
         (self.root / "fluid-sources.json").write_text(json.dumps(registry), encoding="utf-8")
         self.game.query.return_value = {"ok": True}
 
-        def pipe_route(game, builder, obs, source, destination, core, prior_groups=(), *, owned_prior=None):
+        def pipe_route(
+            game, builder, obs, source, destination, core, prior_groups=(), *, owned_prior=None, acid_feed=False
+        ):
+            self.assertTrue(acid_feed)
             self.assertEqual(source, self.acid)
             self.assertEqual(destination["item"], "sulfuric-acid")
             first = {"name": "pipe", "position": {"x": 81.5, "y": 70.5}, "direction": 0}

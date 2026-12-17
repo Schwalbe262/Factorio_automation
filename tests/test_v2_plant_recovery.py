@@ -54,6 +54,34 @@ class PlantRecoveryTests(unittest.TestCase):
         ]
         (self.root / "job-events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 
+    def test_blue_arm_rebind_requires_exact_direction_and_paid_receipt(self):
+        self.spec = dict(name="long-handed-inserter", position=dict(x=2.5, y=4.5), direction=8)
+        plan = dict(clearance_world_id="w", entities=[self.spec])
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            plan=plan,
+            bindings={"long-handed-inserter:2.5:4.5": 33},
+        )
+        path = self.root / "chemical-science.json"
+        path.write_text(json.dumps(state))
+        self.ex.blue = SimpleNamespace(path=path, state=state)
+        board = self.root / "pcb-board.json"
+        data = json.loads(board.read_text())
+        data["blocks"]["chemical_science_production"] = plan
+        board.write_text(json.dumps(data))
+        self.obs["entities"][0]["unit_number"] = 11
+        self.ex.builder.ensure_plan.return_value = {"type": "build"}
+        self.assertEqual(restore(self.ex, self.obs), {"type": "build"})
+        self.obs["entities"].append(dict(self.spec, unit_number=42, direction=0))
+        self.receipt(False)
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.assertEqual(self.ex.blue.state["bindings"]["long-handed-inserter:2.5:4.5"], 33)
+        self.obs["entities"][-1]["direction"] = 8
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.assertEqual(self.ex.blue.state["bindings"]["long-handed-inserter:2.5:4.5"], 42)
+
     def test_only_paid_exact_build_updates_live_ports_but_not_old_proofs(self):
         self.receipt(True)
         self.assertEqual(restore(self.ex, self.obs)["reason"], "plant_replacement_paid_receipt_missing")

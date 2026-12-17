@@ -30,7 +30,7 @@ from .manufacturing import connect_power_groups
 from .planning import overlap, preflight
 from . import planned_tap, remedy
 from .production_layout import adapter_intrusions, audit_line, design_line, input_demand, rows
-from .production_sources import ROUTE_TAP, resolve, route_tap_sites
+from .production_sources import FEEDERS, ROUTE_TAP, resolve, route_tap_sites
 from .site.fit import orientations
 from .site.placement import block_wants, settle
 from .site.transform import apply as apply_transform
@@ -156,7 +156,7 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
             sources.append({"item": port["item"], "kind": ROUTE_TAP, "block": found["block"]})
             connections.append(tapped["connection"])
             continue
-        route = plan_connection(game, builder, obs, found["source"], port, entities, **extra)
+        route = _feed_connection(game, builder, obs, found["source"], port, entities, **extra)
         if not route.get("ok"):
             return {"ok": False, "reason": route.get("reason", "route_failed"), "item": port["item"]}
         routes.append(route)
@@ -184,11 +184,29 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
     }
 
 
+def _feed_connection(game, builder, obs, source, port, entities, **extra):
+    """Route a remote circuit supply around the bus end, keeping both legs outside the band."""
+    if source.get("item") == "electronic-circuit":
+        from .transport import bus_band, waypoint_connection
+
+        band = bus_band(getattr(getattr(game, "cfg", None), "runtime_dir", None), obs["world_id"])
+        if band and xy(source)[0] < band[0] and xy(port)[0] >= band[2]:
+            mid = (band[0] + band[2]) // 2 + 0.5
+            end = min((band[1] - 2.5, band[3] + 2.5), key=lambda y: abs(xy(source)[1] - y) + abs(xy(port)[1] - y))
+            with remedy.applied({"route_relax": 2}):
+                return waypoint_connection(
+                    game, builder, obs, source, port, entities, via=[(mid, end, 4)], max_detour_ratio=3, **extra
+                )
+    return plan_connection(game, builder, obs, source, port, entities, **extra)
+
+
 def _circuit_sites(obs, board, source, port, name):
     from .mine_trunk import tap_priorities
     from .production_sources import ROUTE_TAP_SITES
 
-    block = board["blocks"]["advanced_circuit_production"]
+    item = port["item"]
+    receiver = FEEDERS[item][1]
+    block = board["blocks"][receiver]
     area = block["reserved_area"]
     belts = {xy(e): e["direction"] for e in block["entities"] if e["name"] == "transport-belt"}
 
@@ -196,7 +214,7 @@ def _circuit_sites(obs, board, source, port, name):
         return not (area[0][0] <= p["x"] < area[1][0] and area[0][1] <= p["y"] < area[1][1])
 
     sites = []
-    for tap in route_tap_sites(obs, source, item="plastic-bar", name=name, limit=256):
+    for tap in route_tap_sites(obs, source, item=item, name=name, limit=256):
         p = tap["remove"][0]
         splitter = tap["splitter"]
         other = {k: 2 * splitter["position"][k] - p[k] for k in ("x", "y")}
@@ -204,14 +222,18 @@ def _circuit_sites(obs, board, source, port, name):
             map(outside, (p, other, tap["port"]["position"]))
         ):
             continue
-        tap.update(serve="after", tapped_block="advanced_circuit_production")
+        tap.update(serve="after", tapped_block=receiver)
         splitter.update(tap_priorities(tap))
         sites.append(tap)
     x, y = xy(port)
-    return sorted(
+    facing = 8 if item == "advanced-circuit" and y >= area[1][1] else port["facing"]
+    ranked = sorted(
         sites,
-        key=lambda t: (t["port"]["facing"] != port["facing"], abs(x - xy(t["port"])[0]) + abs(y - xy(t["port"])[1])),
+        key=lambda t: (t["port"]["facing"] != facing, abs(x - xy(t["port"])[0]) + abs(y - xy(t["port"])[1])),
     )[:ROUTE_TAP_SITES]
+    if item == "advanced-circuit":
+        return sorted(ranked, key=lambda t: (abs(y - xy(t["port"])[1]), xy(t["port"])[0]))[:2]
+    return ranked
 
 
 def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board=None) -> dict:
@@ -222,7 +244,7 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
     plan's entities is skipped; the first site with a clean route wins.
     """
     item = port["item"]
-    if board and item == "plastic-bar" and found["tapped_connection"]["owner"] == "advanced_circuit_production":
+    if board and item in FEEDERS and found["tapped_connection"]["owner"] == FEEDERS[item][1]:
         sites = _circuit_sites(obs, board, found["source"], port, f"{owner}:{item}")
     else:
         sites = route_tap_sites(obs, found["source"], item=item, name=f"{owner}:{item}")
@@ -366,7 +388,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
 
     inputs = design.get("inputs", [])
     fluids = [p for p in inputs if p.get("kind") == "fluid"]
-    if not design.get("fluid_source") or len(fluids) != 1 or len(inputs) > 2:
+    if not design.get("fluid_source") or len(fluids) != 1:
         return []
     product = design["spec"]["product"]
     found = production_fluids.source(
@@ -392,8 +414,22 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     def probe(i, j):
         return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
 
+    preferred = (anchor[0] + 6, anchor[1] - h // 2)
+    if len(inputs) > 2:
+        blue = (board or {}).get("blocks", {}).get("chemical_science_production", {}).get("reserved_area")
+        if (
+            product != "processing-unit"
+            or not blue
+            or any(
+                resolve(board, product, p["item"], owner=owner).get("kind") not in ("board_port", ROUTE_TAP)
+                for p in inputs
+                if p.get("kind") != "fluid"
+            )
+        ):
+            return []
+        preferred = (blue[0][0] - 1.5, blue[1][1] + 2.5)
     blocks = []
-    for i, j in fluid_sites(site, obs, probe, (anchor[0] + 6, anchor[1] - h // 2)):
+    for i, j in fluid_sites(site, obs, probe, preferred):
         left, top = int(i - 0.5), int(j - 0.5)
         blocks.append(
             SimpleNamespace(

@@ -106,7 +106,8 @@ def route(game, builder, obs, line: dict, entities: list[dict], port: dict, foun
         "fluid_groups": {fluid: header},
     }
     destination = {k: port[k] for k in ("kind", "item", "position", "facing")}
-    result = plan_typed_fluid_connection(game, builder, obs, found, destination, core)
+    options = {"acid_feed": True} if fluid == "sulfuric-acid" else {}
+    result = plan_typed_fluid_connection(game, builder, obs, found, destination, core, **options)
     if not result.get("ok"):
         return {
             "ok": False,
@@ -117,8 +118,10 @@ def route(game, builder, obs, line: dict, entities: list[dict], port: dict, foun
         }
     nodes = header + [e for e in result["entities"] if (e["name"], *xy(e)) not in {(h["name"], *xy(h)) for h in header}]
     machine = next(e for e in line["main"]["entities"] if e.get("recipe"))
-    result = dict(result, underground_pairs=result["underground_pairs"] + _header_pairs(header))
-    plans = {fluid: {"source": found, "nodes": nodes, "route": result}}
+    # The header's own hops participate in isolation. The external crossing
+    # guard covers only the supply route, outside the assembler's belt lanes.
+    complete = dict(result, underground_pairs=result["underground_pairs"] + _header_pairs(header))
+    plans = {fluid: {"source": found, "nodes": nodes, "route": complete}}
     isolation = chemical_plan_isolation(game, plans, {"machine": machine})
     if not isolation.get("ok"):
         return {
