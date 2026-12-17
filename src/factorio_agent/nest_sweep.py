@@ -241,6 +241,20 @@ def wave_candidates(targets, rears, *, maximum=256):
             "coverage": sum(math.hypot(x - t["position"]["x"], y - t["position"]["y"]) <= 18 for t in targets),
         }
 
+    separated = _distance(rears[0]["position"], rears[1]["position"]) > 32
+    if separated:
+        for post in rears[:2]:
+            pt = post["position"]
+            length = _distance(center, pt)
+            if length == 0:
+                continue
+            for offset in (13, 27, 40):
+                for dx in (-4, -2, 0, 2, 4):
+                    for dy in (-6, -3, 0, 3, 6):
+                        add(
+                            pt["x"] + (center["x"] - pt["x"]) * offset / length + dx,
+                            pt["y"] + (center["y"] - pt["y"]) * offset / length + dy,
+                        )
     # The approach is two concurrent support chains, not successive construction stages.
     for depth in (12, 24, 34):
         for lateral in (-3, 3):
@@ -261,10 +275,11 @@ def wave_candidates(targets, rears, *, maximum=256):
     )
     front = sorted(
         (q for q in rows if q["depth"] >= 30),
-        key=lambda q: (-q["coverage"], q["center_distance"], _point(q["position"])),
+        key=lambda q: (-q["coverage"], q["depth"] if separated else q["center_distance"], _point(q["position"])),
     )
     # Preserve approach diversity instead of spending the entire cap on enemy-centre cells.
-    chosen = corridor[:96] + front[: maximum - 96]
+    approach = min(maximum, 144 if separated else 96)
+    chosen = corridor[:approach] + front[: maximum - approach]
     return chosen, center
 
 
@@ -288,8 +303,56 @@ def wave_graph(positions, rears, targets, *, radius=16, gun_range=18):
     return True
 
 
+def _split_wave(candidates, rears, targets):
+    """Join two independent pairs from each rear to a shared firing pair."""
+
+    def pairs(rows):
+        return [
+            (a, b)
+            for a, b in combinations(rows, 2)
+            if _separate(a["position"], b["position"]) and _distance(a["position"], b["position"]) <= 16
+        ]
+
+    def near(q, group):
+        return all(
+            _distance(q["position"], p["position"]) <= 16 and _separate(q["position"], p["position"]) for p in group
+        )
+
+    def score(pair):
+        return sum(q["center_distance"] for q in pair)
+
+    def routes(r):
+        starts = sorted(pairs([q for q in candidates if near(q, [r])]), key=score)
+        for first in starts[:16]:
+            for second in sorted(pairs([q for q in candidates if near(q, first)]), key=score)[:16]:
+                yield first + second
+
+    paths = [list(routes(r)) for r in rears[:2]]
+    reachable = {}
+    for q in candidates:
+        if q["coverage"] >= min(2, len(targets)):
+            arms = [{i for i, p in enumerate(group) if near(q, p[2:])} for group in paths]
+            if all(arms):
+                reachable[_point(q["position"])] = arms
+    front = sorted(pairs([q for q in candidates if _point(q["position"]) in reachable]), key=score)
+    for pair in front[:512]:
+        arms = [sorted(a & b) for a, b in zip(*(reachable[_point(q["position"])] for q in pair))]
+        if arms[0] and arms[1]:
+            for i in arms[0][:4]:
+                for j in arms[1][:4]:
+                    a, b = paths[0][i], paths[1][j]
+                    group = a + b + pair
+                    if all(_separate(p["position"], q["position"]) for p, q in combinations(group, 2)) and wave_graph(
+                        [q["position"] for q in group], rears, targets
+                    ):
+                        return list(group)
+    return None
+
+
 def choose_wave(candidates, rears, targets, *, count=POST_COUNT):
     """Two short approach pairs plus one concentrated target-covering firing group."""
+    if count == 10 and len(rears) >= 2 and _distance(rears[0]["position"], rears[1]["position"]) > 32:
+        return _split_wave(candidates, rears, targets)
     bridges = [
         q
         for q in candidates

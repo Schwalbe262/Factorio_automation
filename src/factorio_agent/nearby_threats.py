@@ -31,7 +31,7 @@ PRODUCTIVE_NAMES = frozenset(
     }
 )
 MAX_REFERENCES = 256
-MAX_CHUNKS = 256
+MAX_CHUNKS = 512
 
 
 def _payload(value):

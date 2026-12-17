@@ -91,6 +91,16 @@ class SweepTests(unittest.TestCase):
             entities=[],
         )
 
+    def test_distant_rears_get_independent_support_paths_in_one_wave(self):
+        rears = [dict(position=dict(x=0, y=y)) for y in (-21, 21)]
+        targets = [dict(position=dict(x=46, y=y)) for y in (-4, 4)]
+        candidates, _ = wave_candidates(targets, rears)
+        self.assertLessEqual(len(candidates), 256)
+        chosen = choose_wave(candidates, rears, targets)
+        self.assertIsNotNone(chosen)
+        self.assertEqual(len(chosen), 10)
+        self.assertTrue(wave_graph([q["position"] for q in chosen], rears, targets))
+
     def test_generic_rotation_translation_free_geometry_has_ten_mutually_rooted_guns_and_target_coverage(self):
         targets = [{"position": {"x": 40 + dx, "y": dy}} for dx, dy in ((-8, -4), (-4, 4), (4, -5), (6, 5), (0, 0))]
         rears = [{"position": {"x": 0, "y": -3}}, {"position": {"x": 0, "y": 3}}]
