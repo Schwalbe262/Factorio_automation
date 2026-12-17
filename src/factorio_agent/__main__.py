@@ -323,9 +323,20 @@ def execute(argv=None, services=None):
             try:  # the bill the starter plate cells serve until they retire (capacity_planning demand policy)
                 jobs_list = list(Ledger(root).data["jobs"].values())
                 obs["retirement_demand"] = retirement_demand(services.catalog(root, game), jobs_list, obs)
-            except Exception as exc:  # a demand estimate must never break observe
+            except Exception as exc:
                 obs["retirement_demand"] = {}
                 obs["retirement_demand_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            try:
+                jobs_list = list(Ledger(root).data["jobs"].values())
+                if any(
+                    j["capability"] == "piercing_ammo" and j["status"] == "succeeded" for j in jobs_list
+                ) and not any(j["capability"] == "nest_sweep" and j["status"] != "succeeded" for j in jobs_list):
+                    from .nest_sweep import NearbyThreats, pollution_node
+
+                    report = NearbyThreats(game, services.catalog(root, game)).survey(obs, stationary=True)
+                    obs["pollution_sweep"] = pollution_node(report)
+            except (OSError, KeyError, ValueError, TypeError, RuntimeError) as exc:
+                obs["pollution_sweep_error"] = str(exc)[:200]
             from .progression import bulk_item_demand
 
             try:

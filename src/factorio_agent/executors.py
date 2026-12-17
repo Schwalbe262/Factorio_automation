@@ -1194,7 +1194,12 @@ class StarterExecutors:
 
             path = Path(self.game.cfg.runtime_dir) / "nest-sweep.json"
             wave = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-            staging = (
+            staging = any(
+                j.get("capability") == "nest_sweep"
+                and j.get("status") in ("pending", "running", "waiting")
+                and (j.get("parameters") or {}).get("polluted_spawner")
+                for j in same_world
+            ) or (
                 wave.get("world_id") == obs["world_id"]
                 and wave.get("phase") in ("stock", "register", "deploy")
                 and not wave.get("wave", {}).get("group_id")

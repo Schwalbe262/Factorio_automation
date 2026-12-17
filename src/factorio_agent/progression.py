@@ -800,6 +800,20 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     steps = _by_id(roadmap)
     queued_ids = {node.get("id") for node in queue_nodes}
     proposed: list[dict] = capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit)]
+    sweep = observation.get("pollution_sweep")
+    if (
+        sweep
+        and "nest_sweep" in capabilities
+        and len(proposed) < limit
+        and {"piercing_ammo", "defense_perimeter"} <= succeeded
+        and sweep.get("id") not in queued_ids
+        and not any(j.get("capability") == "nest_sweep" and j.get("status") != "succeeded" for j in jobs)
+        and not any(
+            q.get("capability") == "nest_sweep" and q.get("status") in ("pending", "running", "waiting")
+            for q in queue_nodes
+        )
+    ):
+        proposed.append(sweep)
     proposed += produce_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += smelting_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += steel_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]

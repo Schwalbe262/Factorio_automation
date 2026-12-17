@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from factorio_agent.nest_sweep import (
     NestSweep,
+    pollution_node,
     wave_candidates,
     choose_wave,
     wave_graph,
@@ -25,6 +26,15 @@ except ImportError:
 
 
 class SweepTests(unittest.TestCase):
+    def test_pollution_front_prefers_exposed_spawners_and_skips_truncated_reports(self):
+        edge = dict(role="spawner", unit_number=41, factory_distance=65, edge_pollution=3)
+        wet = dict(edge, pollution=0.1, unit_number=42, factory_distance=91)
+        report = dict(ok=True, targets=[edge, wet, dict(wet, role="worm", unit_number=43)])
+        self.assertEqual(pollution_node(report)["parameters"], {"polluted_spawner": 42})
+        self.assertIsNone(pollution_node(dict(report, truncated=True)))
+        self.assertEqual(pollution_node(dict(report, targets=[edge]))["parameters"], {"polluted_spawner": 41})
+        self.assertIsNone(pollution_node(dict(report, targets=[dict(edge, edge_pollution=0)])))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -90,6 +100,30 @@ class SweepTests(unittest.TestCase):
             },
             entities=[],
         )
+
+    def test_verified_wave_archived_before_replacing_lost_pollution_rear(self):
+        self.op.state.update(
+            phase="verified", verification=dict(targets_cleared=1, target_set_hash=self.op.state["target_set_hash"])
+        )
+        scope = dict(commissioned=False, new_posts=["rear"], areas=[[[2, 3], [6, 8]]])
+        self.perimeter.state = dict(
+            coverage_scopes={"pollution:14": scope}, posts=[dict(name="rear", position=dict(x=3, y=4))]
+        )
+        self.op.ammo_source = Mock()
+        self.op.ammo_source.ensure_full_magazines.return_value = None
+        self.perimeter.ensure_coverage.return_value = dict(
+            status="blocked",
+            reason="existing_defense_post_missing_requires_explicit_repair",
+            evidence=dict(post="rear"),
+        )
+        self.perimeter.step.return_value = dict(type="build")
+        self.assertEqual(self.op.pollution_step(self.obs, 14), dict(type="build"))
+        self.perimeter.step.assert_called_once_with(self.obs, required_posts={"rear"})
+        self.assertEqual(len(list(self.root.glob("verified-sweep-*.json"))), 1)
+        self.perimeter.state["posts"][0]["lost_unit_numbers"] = [1, 2, 3]
+        self.op.prepare = Mock(return_value=dict(ok=False, staging_areas=scope["areas"]))
+        self.assertEqual(self.op.pollution_step(self.obs, 14)["status"], "blocked")
+        self.assertTrue(self.op.alternate_rear)
 
     def test_distant_rears_get_independent_support_paths_in_one_wave(self):
         rears = [dict(position=dict(x=0, y=y)) for y in (-21, 21)]

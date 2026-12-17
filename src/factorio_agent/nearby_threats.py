@@ -224,7 +224,7 @@ class NearbyThreats:
     def __init__(self, game, catalog):
         self.game, self.catalog = game, catalog
 
-    def survey(self, obs, *, maximum_distance=96, maximum_entities=128, danger_distance=48):
+    def survey(self, obs, *, maximum_distance=96, maximum_entities=128, danger_distance=48, stationary=False):
         validate_survey(maximum_distance, maximum_entities, danger_distance)
         if not obs.get("ok", True) or not isinstance(obs.get("world_id"), str) or not obs["world_id"]:
             return {"ok": False, "reason": "nearby_threats_observed_world_required"}
@@ -239,6 +239,7 @@ class NearbyThreats:
             "maximum_distance": maximum_distance,
             "maximum_entities": maximum_entities,
             "maximum_chunks": MAX_CHUNKS,
+            "stationary": stationary,
         }
         result = self.game.query(NEARBY_THREATS_SURVEY_LUA.replace("PAYLOAD", _payload(args)))
         if not result.get("ok"):
@@ -411,13 +412,24 @@ for _,chunk in ipairs(chunk_list)do
  if chunk_charted(chunk.x,chunk.y)then charted=charted+1
   local box={{chunk.x*32,chunk.y*32},{(chunk.x+1)*32-.0001,(chunk.y+1)*32-.0001}}
   if hostile then
-   local found=s.find_entities_filtered{area=box,force=enemy,type={"unit","unit-spawner","turret"},limit=args.maximum_entities+1}
+   local kinds=args.stationary and {"unit-spawner","turret"} or {"unit","unit-spawner","turret"}
+   local found=s.find_entities_filtered{area=box,force=enemy,type=kinds,limit=args.maximum_entities+1}
    if #found>args.maximum_entities then truncated=true end
    for _,e in ipairs(found)do if e.valid and e.unit_number and not seen[e.unit_number]then seen[e.unit_number]=true
     local distance,reference=nearest(e.position)
     if distance<=radius then
      if #targets>=args.maximum_entities then truncated=true else
+      local pollution,edge=nil,nil
+      if args.stationary and e.type=="unit-spawner" then
+       local p=e.position;pollution=s.get_pollution(p);edge=0
+       for dx=-1,1 do for dy=-1,1 do
+        if chunk_charted(math.floor(p.x/32)+dx,math.floor(p.y/32)+dy)then
+         edge=math.max(edge,s.get_pollution({p.x+32*dx,p.y+32*dy}))
+        end
+       end end
+      end
       targets[#targets+1]={name=e.name,type=e.type,unit_number=e.unit_number,position=e.position,
+       pollution=pollution,edge_pollution=edge,
        world_id=d.world_id,surface_index=s.index,force_index=e.force.index,force_name=e.force.name,
        health=e.health,max_health=e.max_health,factory_distance=distance,nearest_factory_unit=reference.unit_number,
        nearest_factory_name=reference.name,nearest_factory_position=reference.position,combat=combat(e.prototype),charted=true}

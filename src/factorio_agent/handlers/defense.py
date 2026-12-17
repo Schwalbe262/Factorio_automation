@@ -79,6 +79,18 @@ def radar_coverage_proof(ex, obs, result, parameters):
     return ex.radar_coverage.proof(obs) if getattr(ex, "radar_coverage", None) is not None else None
 
 
+def validate_sweep(parameters):
+    if parameters == {}:
+        return
+    if (
+        not isinstance(parameters, dict)
+        or set(parameters) != {"polluted_spawner"}
+        or type(parameters["polluted_spawner"]) is not int
+        or parameters["polluted_spawner"] <= 0
+    ):
+        raise ValueError("expected one positive polluted spawner unit")
+
+
 def nest_sweep_step(ex, obs, parameters):
     ex.builder._sync(obs)
     if ex.nest_sweep is None:
@@ -97,7 +109,8 @@ def nest_sweep_step(ex, obs, parameters):
         return restored
     # Collect machine-produced raid stock before optional base topoffs.
     # Service factory inputs while stocking, then isolate committed combat.
-    result = ex.nest_sweep.step(obs)
+    unit = (parameters or {}).get("polluted_spawner")
+    result = ex.nest_sweep.pollution_step(obs, unit) if unit else ex.nest_sweep.step(obs)
     if result.get("type") or result.get("status") != "waiting":
         return result
     state = getattr(ex.nest_sweep, "state", {})
@@ -211,6 +224,6 @@ register("defense_watch", step=defense_watch_step)
 register("defense_hardening", step=defense_hardening_step, proof=defense_hardening_proof)
 register("radar_network", step=radar_network_step, proof=radar_network_proof)
 register("radar_coverage", step=radar_coverage_step, proof=radar_coverage_proof)
-register("nest_sweep", step=nest_sweep_step, proof=nest_sweep_proof)
+register("nest_sweep", step=nest_sweep_step, proof=nest_sweep_proof, validate=validate_sweep)
 register("piercing_ammo", step=piercing_ammo_step, proof=piercing_ammo_proof)
 register("ammo_production", step=ammo_production_step, proof=ammo_production_proof)

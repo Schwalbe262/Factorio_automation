@@ -397,6 +397,34 @@ def choose_wave(candidates, rears, targets, *, count=POST_COUNT):
     return None
 
 
+def pollution_targets(report):
+    if not report.get("ok") or report.get("truncated"):
+        return []
+    return sorted(
+        (
+            q
+            for q in report["targets"]
+            if q["role"] == "spawner" and (q.get("pollution", 0) > 0 or q.get("edge_pollution", 0) > 0)
+        ),
+        key=lambda q: (not q.get("pollution"), q["factory_distance"], q["unit_number"]),
+    )
+
+
+def pollution_node(report):
+    candidates = pollution_targets(report)
+    if not candidates:
+        return None
+    target = candidates[0]["unit_number"]
+    return dict(
+        id=f"auto_pollution_sweep_{target}",
+        capability="nest_sweep",
+        parameters={"polluted_spawner": target},
+        priority=85,
+        depends_on=[],
+        reason="clear the charted nest at the factory pollution front with a paid wave",
+    )
+
+
 class NestSweep(NestAssault):
     """One complete paid wave. The older paused NestAssault checkpoint is untouched."""
 
@@ -548,7 +576,8 @@ class NestSweep(NestAssault):
             )
         if getattr(self.game, "backend", None) != "assisted":
             return {"ok": False, "reason": "sweep_requires_normal_assisted_execution"}
-        report = self.threats.survey(obs)
+        requested = getattr(self, "polluted_spawner", None)
+        report = self.threats.survey(obs, stationary=True) if requested else self.threats.survey(obs)
         if not report.get("ok"):
             return report
         if report.get("gun", {}).get("range") != 18:
@@ -558,6 +587,8 @@ class NestSweep(NestAssault):
         if report.get("truncated"):
             return {"ok": False, "reason": "sweep_complete_charted_threat_survey_required"}
         close = [q for q in report["targets"] if q.get("dangerously_close") and q["role"] in ("worm", "spawner")]
+        if requested:
+            close = [q for q in pollution_targets(report) if q["unit_number"] == requested]
         if not close:
             return {"ok": False, "reason": "sweep_no_close_stationary_nest"}
         primary = min(close, key=lambda q: (q["factory_distance"], q["unit_number"]))
@@ -568,7 +599,7 @@ class NestSweep(NestAssault):
         ]
         target_source = {"kind": "fresh_charted_stationary_cluster"}
         prior_path = self.path.parent / "nest-assault.json"
-        if prior_path.exists():
+        if not requested and prior_path.exists():
             try:
                 prior = json.loads(prior_path.read_text(encoding="utf-8"))
             except (ValueError, OSError):
@@ -621,6 +652,19 @@ class NestSweep(NestAssault):
         operation = _hash(["single-sweep", obs["world_id"], self.catalog.fingerprint, targets, report["tick"]])
         selected = self._choose_wave(obs, report, targets, operation, fully_stocked_rears=False)
         if not selected.get("ok"):
+            if (
+                requested
+                and selected.get("reason") == "no_concentrated_ten_gun_wave_with_native_land_and_whole_support"
+            ):
+                rear = selected["rear_witnesses"][0]["position"]
+                center = {
+                    k: sum(q["position"][k] for q in cluster if q["role"] == "spawner")
+                    / sum(q["role"] == "spawner" for q in cluster)
+                    for k in ("x", "y")
+                }
+                fraction = 0.51 if getattr(self, "alternate_rear", False) else 0.44
+                x, y = (round(rear[k] + fraction * (center[k] - rear[k])) for k in ("x", "y"))
+                selected["staging_areas"] = [[[x - 11, y - 6], [x + 11, y + 6]]]
             return selected
         return dict(
             ok=True,
@@ -638,6 +682,7 @@ class NestSweep(NestAssault):
             prepared_tick=report["tick"],
             handcrafted_magazines_issued=0,
             target_source=target_source,
+            polluted_spawner=requested,
             setup_crafting_outside_combat_clock=True,
             maximum_waves=1,
             post_count=POST_COUNT,
@@ -717,6 +762,82 @@ class NestSweep(NestAssault):
             expected_actor_unit=obs["actor_unit_number"],
             reason="start one funded bounded native projectile wave journal",
         )
+
+    def pollution_step(self, obs, unit):
+        from .core.deterministic_state import _atomic_json
+
+        self.polluted_spawner = unit
+        if self.state and self.state.get("polluted_spawner") != unit:
+            proof = self.state.get("verification") or {}
+            if (
+                not self._identity(obs)
+                or self.state.get("phase") != "verified"
+                or proof.get("target_set_hash") != self.state.get("target_set_hash")
+                or proof.get("targets_cleared") != len(self.state.get("targets", []))
+            ):
+                return dict(status="blocked", reason="previous_sweep_not_verified")
+            _atomic_json(self.path.parent / ("verified-sweep-" + _hash(self.state["id"]) + ".json"), self.state)
+            self.state = {}
+        if not self.state:
+            scope_id = f"pollution:{unit}"
+            prior = self.perimeter.state.get("coverage_scopes", {}).get(scope_id)
+            self.alternate_rear = bool(
+                prior
+                and any(
+                    p["name"] in prior["new_posts"] and len(p.get("lost_unit_numbers", [])) >= 3
+                    for p in self.perimeter.state["posts"]
+                )
+            )
+            exhausted = prior if self.alternate_rear else None
+            if self.alternate_rear:
+                scope_id += ":reserve"
+                prior = self.perimeter.state.get("coverage_scopes", {}).get(scope_id)
+            if prior:
+                names = set(prior["new_posts"])
+                posts = [p for p in self.perimeter.state["posts"] if p["name"] in names]
+                if any(len(p.get("lost_unit_numbers", [])) >= 3 for p in posts):
+                    return dict(status="blocked", reason="pollution_rear_repeated_losses_need_new_site")
+                live = {
+                    tuple(e["position"][k] for k in ("x", "y")) for e in obs["entities"] if e["name"] == "gun-turret"
+                }
+                missing = [p for p in posts if _point(p["position"]) not in live]
+                if missing:
+                    # The rear comes under fire immediately. Collect the entire wave before
+                    # committing it, so no exposed post waits on crafting or ammunition.
+                    goal = POST_COUNT + len(missing)
+                    if obs["inventory"].get("gun-turret", 0) < goal:
+                        return self.bootstrap.ensure_item(obs, "gun-turret", goal)
+                    if obs.get("crafting_queue"):
+                        return dict(status="waiting", reason="pollution_wave_waits_for_prepaid_guns")
+                    action = self.ammo_source.ensure_full_magazines(obs, STOCK_MAGAZINES)
+                    if action:
+                        return action
+                action = self.perimeter.ensure_coverage(obs, scope_id, prior["areas"])
+                if (
+                    action
+                    and action.get("reason") == "existing_defense_post_missing_requires_explicit_repair"
+                    and action.get("evidence", {}).get("post") in names
+                ):
+                    return self.perimeter.step(obs, required_posts=names)
+                if action:
+                    return action
+            ready = self.prepare(obs)
+            if not ready.get("ok"):
+                if ready.get("staging_areas") and not prior:
+                    if exhausted and ready["staging_areas"] == exhausted["areas"]:
+                        return dict(status="blocked", reason="pollution_rear_repeated_losses_need_new_site")
+                    if obs["inventory"].get("gun-turret", 0) < POST_COUNT + 2:
+                        return self.bootstrap.ensure_item(obs, "gun-turret", POST_COUNT + 2)
+                    action = self.ammo_source.ensure_full_magazines(obs, STOCK_MAGAZINES)
+                    if action:
+                        return action
+                    return self.perimeter.ensure_coverage(obs, scope_id, ready["staging_areas"]) or dict(
+                        status="waiting", reason="recheck_paid_pollution_rear_cover"
+                    )
+                return {"status": "blocked", **ready}
+            self.state = ready
+            self._save()
+        return self.step(obs)
 
     def step(self, obs):
         if not self.state:
