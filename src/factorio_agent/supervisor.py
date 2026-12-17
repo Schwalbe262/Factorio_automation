@@ -2348,12 +2348,16 @@ class Supervisor:
             )
         ]
         rows.sort(key=lambda j: -(j.get("priority") or 0))
-        used = slots_used([j for j in jobs if j.get("status") in ACTIVE])
+        active = [j for j in jobs if j.get("status") in ACTIVE]
+        used = slots_used(active)
+        busy = {admission_lane(j["capability"], j.get("parameters")) for j in active}
         for job in rows:
             key, capability, needs = job["key"], job["capability"], remedy.needs_of(job)
             owned.add(key)
             # A dry route search can take minutes on a mature factory. Keep
             # servicing the active jobs until a retry could actually run.
+            if admission_lane(capability, job.get("parameters")) in busy:
+                continue
             if len(used) + slots_added(used, capability) > MAX_ACTIVE_JOBS:
                 continue
             state = memory.setdefault(

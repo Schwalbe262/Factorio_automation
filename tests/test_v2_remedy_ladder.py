@@ -435,6 +435,25 @@ class LadderFixture(Fixture):
 
 
 class SupervisorLadderTests(LadderFixture):
+    def test_busy_lane_defers_search_even_with_free_slots(self):
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": True, "reason": "plan"})
+        self.blocked(
+            "motor",
+            "produce",
+            "no_production_row_site_with_complete_connections",
+            parameters={"item": "electric-engine-unit", "rate_per_minute": 3.3},
+        )
+        self.s._auto_retry(self.s._snapshot())
+        self.clock.advance(REMEDY_CHECK_SECONDS + 1)
+        self.cli.jobs["concrete"] = job("concrete", "produce", status="waiting")
+        self.cli.jobs["concrete"]["parameters"] = {"item": "concrete", "rate_per_minute": 16.7}
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs, [])
+        self.assertEqual(self.retries(), [])
+        del self.cli.jobs["concrete"]
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(len(ladder.what_ifs), 1)
+
     def test_full_slots_defer_dry_search_without_spending_a_rung(self):
         ladder = LadderCLI(self.cli, lambda rung, options: {"fits": True, "reason": "plan"})
         self.blocked("green", "logistic_science", "no_green_science_site_with_clean_connections")
