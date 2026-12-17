@@ -93,6 +93,62 @@ class FluidRowTests(unittest.TestCase):
             ],
         )
 
+    def test_concrete_uses_brick_approach_only_with_a_published_secondary_intake(self):
+        from factorio_agent.production_site import _fluid_blocks
+
+        design = dict(
+            inputs=[
+                dict(kind="item", item="stone-brick"),
+                dict(kind="item", item="iron-ore"),
+                dict(kind="fluid", item="water"),
+            ],
+            fluid_source="concrete-water",
+            spec=dict(product="concrete"),
+            reserved_area=[[0, 0], [9, 11]],
+        )
+        game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir="test"))
+        source = dict(ok=True, kind="board_port", source={"position": {"x": 13.5, "y": 90.5}})
+        with (
+            patch("factorio_agent.production_fluids.source", side_effect=[source, dict(ok=False), source, source]),
+            patch(SITE + "resolve", return_value=source),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(2.5, 22.5)]) as survey,
+        ):
+            args = game, {}, None, Mock(), design
+            self.assertFalse(_fluid_blocks(*args, board={"blocks": {}}))
+            survey.assert_not_called()
+            self.assertTrue(_fluid_blocks(*args, board={"blocks": {}}))
+            self.assertEqual(survey.call_args.args[-1], (2.5, 22.5))
+
+    def test_concrete_mine_tap_rejects_wrong_world_before_planning(self):
+        from factorio_agent.production_site import _concrete_tap
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=directory))
+            (Path(directory) / "mining-outposts.json").write_text('{"world_id":"old","catalog_fingerprint":"c"}')
+            board = {"blocks": {"smelting_district": {"reserved_area": [[0, 0], [4, 5]]}}}
+            result = _concrete_tap(
+                game, None, {"world_id": "new"}, "owner", {}, [], SimpleNamespace(fingerprint="c"), {}, board
+            )
+            self.assertEqual(result["reason"], "concrete_mine_identity_changed")
+
+    def test_trunk_record_precedes_belt_release_and_cutover(self):
+        from factorio_agent.production_rows import ProductionRows
+
+        events = []
+        row = Mock()
+        tap = {"trunk": "iron", "name": "ore"}
+        with (
+            patch("factorio_agent.bus_lane.record_route_tap"),
+            patch("factorio_agent.mine_trunk.record_tap", side_effect=lambda *args: events.append("record")),
+            patch("factorio_agent.mine_trunk.release_trunk_belts", side_effect=lambda *args: events.append("release")),
+            patch("factorio_agent.mine_trunk.cutover", side_effect=lambda *args: events.append("cutover")),
+        ):
+            ProductionRows._route_taps(row, {"world_id": "w"}, "concrete", {"route_taps": [tap]})
+            self.assertEqual(events, ["record", "release", "cutover"])
+            self.assertTrue(tap["released"])
+
     def test_pipe_only_row_needs_no_bus_allocation(self):
         from factorio_agent.production_site import _fluid_blocks
 

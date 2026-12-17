@@ -647,6 +647,7 @@ def plan_typed_fluid_connection(
     remote_acid=False,
     refinery_feed=False,
     acid_feed=False,
+    remote_water=False,
 ):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
     if (
@@ -667,7 +668,7 @@ def plan_typed_fluid_connection(
     detour = max(PIPE_DETOUR, relax["max_detour_ratio"] or PIPE_DETOUR)
     # Leaving the endpoint rectangle by n tiles costs at least 2*n extra steps.
     margin = max(12, math.floor(((detour - 1) * distance + 4) / 2))
-    if remote_acid or acid_feed:
+    if remote_acid or acid_feed or remote_water:
         margin = 12
     bounds = {
         "min_x": min(a["x"], b["x"]) - margin,
@@ -792,7 +793,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             if not (p[1] == b["y"] and p[0] <= b["x"]):
                 hard.add(p)
     own = source["item"]
-    if acid_feed:
+    if acid_feed or remote_water:
         hard.update(xy(e) for e in core["fluid_groups"][own])
     other = [e for name, es in core["fluid_groups"].items() if name != own for e in es]
     for e in other:
@@ -897,7 +898,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         minimum_start_run=minimum_start_run,
         **(
             {"long_route_turns": 20, "crossing": (soft, maximum)}
-            if acid_feed
+            if acid_feed or remote_water
             else {"long_route_turns": 12}
             if remote_acid
             else {}

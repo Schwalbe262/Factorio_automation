@@ -348,7 +348,19 @@ def tap_priorities(tap: dict) -> dict:
     return dict(wanted, splitter_output_priority="left" if branch == "right" else "right")
 
 
-def plan_tap(bank, obs, *, owner, name, demand, serve="after", sides=("right", "left"), stations=(), accept=None):
+def plan_tap(
+    bank,
+    obs,
+    *,
+    owner,
+    name,
+    demand,
+    serve="after",
+    sides=("right", "left"),
+    stations=(),
+    accept=None,
+    extended_attempts=None,
+):
     """Feasible splitter taps on the bank's trunk, nearest the patch first, per side.
 
     Search order (the trunk is extended before anyone opens a second drill group):
@@ -371,7 +383,7 @@ def plan_tap(bank, obs, *, owner, name, demand, serve="after", sides=("right", "
     item = bank["plan"]["resource"]
     # A built second lane lies on the far side of the first run: taps there come from the near side.
     lane_sides = {s.get("tap_side") for s in stations if s.get("kind") == "lane"}
-    for limit in (ATTEMPTS, ATTEMPTS + EXTENDED_ATTEMPTS):
+    for limit in (ATTEMPTS, ATTEMPTS + (EXTENDED_ATTEMPTS if extended_attempts is None else extended_attempts)):
         for index, segment in enumerate(segments):
             own = [s for s in stations if s.get("segment", 0) == index]
             for side in sides:

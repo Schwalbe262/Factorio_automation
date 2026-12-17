@@ -482,7 +482,7 @@ class ProductionRows:
             extended = self._extend(obs, state, parameters["rate_per_minute"])
             if extended is not None:
                 return extended
-        if item == "processing-unit":
+        if item in ("processing-unit", "concrete"):
             from .chemical_production import fluid_crossing_proof
 
             crossing = fluid_crossing_proof(self.game, obs, state["plan"])
@@ -543,6 +543,8 @@ class ProductionRows:
                 from .bus_lane import record_route_tap
 
                 record_route_tap(self.root, obs["world_id"], tap)
+                if tap.get("trunk"):
+                    mine_trunk.record_tap(self.root, obs["world_id"], tap)
                 mine_trunk.release_trunk_belts(self.root, obs["world_id"], tap)
                 self._release_row_belts(obs, key, tap)
                 tap["released"] = True
@@ -550,6 +552,8 @@ class ProductionRows:
             built = bool(tap.get("built"))
             action = mine_trunk.cutover(self.builder, obs, tap)
             if tap.get("built") and not built:
+                if tap.get("trunk"):
+                    mine_trunk.record_tap(self.root, obs["world_id"], tap)
                 self.save(key, state)
             if action is not None:
                 return action
@@ -580,7 +584,7 @@ class ProductionRows:
         state = self.state(row_key(parameters))
         if not state or state["world_id"] != obs["world_id"] or not underground_proof(obs, state["plan"]):
             return None
-        if parameters["item"] == "processing-unit":
+        if parameters["item"] in ("processing-unit", "concrete"):
             from .chemical_production import fluid_crossing_proof
 
             crossing = fluid_crossing_proof(self.game, obs, state["plan"])

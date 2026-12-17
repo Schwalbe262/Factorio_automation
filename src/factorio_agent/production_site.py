@@ -117,6 +117,65 @@ def _taps(game, builder, obs, board, line, owner, block, ports, catalog):
     )
 
 
+def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, board):
+    """Peel off the outside of the mine trunk and bypass the smelting district."""
+    import json
+    from pathlib import Path
+
+    from . import mine_trunk
+    from .transport import waypoint_connection
+
+    root = Path(game.cfg.runtime_dir)
+    path = root / "mining-outposts.json"
+    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    district = board["blocks"]["smelting_district"]["reserved_area"]
+    if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != catalog.fingerprint:
+        return {"ok": False, "reason": "concrete_mine_identity_changed"}
+    item = port["item"]
+    bank = mine_trunk.patch_bank(state["banks"], item, mine_trunk.patch_seed(obs, item))
+    if not bank:
+        return {"ok": False, "reason": "concrete_missing_iron_bank"}
+    name = f"{owner}:{item}"
+    demand = round(input_demand(catalog, line, item), 3)
+    west, north = district[0]
+    east = district[1][0]
+    planned = mine_trunk.plan_tap(
+        bank,
+        obs,
+        owner=owner,
+        name=name,
+        demand=demand,
+        stations=mine_trunk.stations(root, obs["world_id"], mine_trunk.trunk_key(bank), exclude=name),
+        accept=lambda t: t["port"]["facing"] == 4 and xy(t["port"])[0] >= east and xy(t["port"])[1] < north + 8,
+        extended_attempts=36,
+    )
+    if not planned["ok"]:
+        return planned
+    for tap in sorted(planned["taps"], key=lambda t: xy(t["port"])[1])[:3]:
+        with remedy.applied({"route_relax": 2}):
+            route = waypoint_connection(
+                game,
+                builder,
+                obs,
+                tap["port"],
+                port,
+                list(entities) + tap["entities"],
+                ignored_units=tap["remove_units"],
+                via=[(west - 5.5, north - 18.5, 12)],
+                max_detour_ratio=3,
+            )
+        if route.get("ok"):
+            connection = dict(
+                item=item,
+                owner=owner,
+                source=tap["port"]["position"],
+                destination=port["position"],
+                demand_per_minute=demand,
+            )
+            return dict(ok=True, tap=tap, route=route, connection=connection)
+    return {"ok": False, "reason": "concrete_ore_bypass_unavailable", "item": item}
+
+
 def _routes(game, builder, obs, board, line, owner, product, block=None, catalog=None):
     belt_ports = [port for port in line["inputs"] if port.get("kind") != "fluid"]
     found_by_port = [(port, resolve(board, product, port["item"], owner=owner)) for port in belt_ports]
@@ -142,11 +201,24 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
     extra = {"ignored_units": tuple(taps["ignored_units"])} if taps["ignored_units"] else {}
     ignored = list(taps["ignored_units"])
     route_taps = []
+    district = board.get("blocks", {}).get("smelting_district", {}).get("reserved_area")
+    ore = next((p for p in belt_ports if p["item"] == "iron-ore"), None)
+    bypass = (
+        product == "concrete"
+        and district
+        and ore
+        and xy(ore)[0] < district[0][0]
+        and ore["facing"] == 12
+        and all(f["kind"] == "board_port" for _, f in found_by_port)
+    )
     for port, found in found_by_port:
         if found["kind"] == "planned_bus_tap":
             continue
-        if found["kind"] == ROUTE_TAP:
-            tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board)
+        if found["kind"] == ROUTE_TAP or (bypass and port is ore):
+            if bypass:
+                tapped = _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, board)
+            else:
+                tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board)
             if not tapped["ok"]:
                 return tapped
             routes.append(tapped["route"])
@@ -156,7 +228,14 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
             sources.append({"item": port["item"], "kind": ROUTE_TAP, "block": found["block"]})
             connections.append(tapped["connection"])
             continue
-        route = _feed_connection(game, builder, obs, found["source"], port, entities, **extra)
+        if bypass:
+            x, y = xy(ore)
+            with remedy.applied({"route_relax": 2}):
+                route = plan_connection(
+                    game, builder, obs, found["source"], port, entities, keep_clear=[(x + i, y) for i in range(1, 6)]
+                )
+        else:
+            route = _feed_connection(game, builder, obs, found["source"], port, entities, **extra)
         if not route.get("ok"):
             return {"ok": False, "reason": route.get("reason", "route_failed"), "item": port["item"]}
         routes.append(route)
@@ -415,7 +494,20 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
 
     preferred = (anchor[0] + 6, anchor[1] - h // 2)
-    if len(inputs) > 2:
+    if (
+        product == "concrete"
+        and board
+        and design.get("fluid_source") == "concrete-water"
+        and production_fluids.source(Path(game.cfg.runtime_dir), obs, catalog, "brick-water", "water", product).get(
+            "ok"
+        )
+    ):
+        feed = resolve(board, product, "stone-brick", owner=owner)
+        if feed.get("kind") != "board_port":
+            return []
+        bx, by = xy(feed["source"])
+        preferred = (bx - 11, by - 68)
+    elif len(inputs) > 2:
         blue = (board or {}).get("blocks", {}).get("chemical_science_production", {}).get("reserved_area")
         if (
             product != "processing-unit"
@@ -552,6 +644,10 @@ def _fluid_route(game, builder, obs, catalog, line, entities, design, product) -
         return {"ok": True}
     root = Path(game.cfg.runtime_dir)
     found = production_fluids.source(root, obs, catalog, design.get("fluid_source"), ports[0]["item"], product)
+    if product == "concrete" and design.get("fluid_source") == "concrete-water":
+        local = production_fluids.source(root, obs, catalog, "brick-water", ports[0]["item"], product)
+        if local["ok"]:
+            found = local
     if not found["ok"]:
         return found
     return production_fluids.route(game, builder, obs, line, entities, ports[0], found["source"])
