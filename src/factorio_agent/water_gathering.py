@@ -128,6 +128,7 @@ class WaterGathering:
         board = json.loads(board_path.read_text(encoding="utf-8")) if board_path.exists() else {}
         if not self._identity(obs, board):
             return {"ok": False, "reason": "water_board_identity_changed"}
+        registry = {}
         if self.sources_path.exists():
             registry = json.loads(self.sources_path.read_text(encoding="utf-8"))
             if not self._identity(obs, registry):
@@ -150,8 +151,20 @@ class WaterGathering:
             if industrial
             else {"x": 0, "y": 0}
         )
+        local_intake = self.source_key == "refinery-water"
+        if local_intake:
+            crude = registry.get("sources", {}).get("advanced-crude", {})
+            if (
+                crude.get("world_id") != obs["world_id"]
+                or crude.get("item") != "crude-oil"
+                or not crude.get("position")
+            ):
+                return {"ok": False, "reason": "refinery_water_requires_advanced_crude"}
+            goal = crude["position"]
         budget = PlanningBudget(self.game)
-        sites = budget.game.query(WATER_SITES_LUA.replace("PAYLOAD", _payload({"goal": goal})))
+        sites = budget.game.query(
+            WATER_SITES_LUA.replace("PAYLOAD", _payload({"goal": goal, "local_intake": local_intake}))
+        )
         if not sites.get("ok"):
             return sites
         failures = []
@@ -384,8 +397,10 @@ local pumps=s.find_entities_filtered{name="offshore-pump",force=f,limit=4};local
 for _,e in pairs(pumps)do local peers={};for _,p in pairs(e.get_fluid_box_neighbours(1)or{})do peers[#peers+1]={unit_number=p.entity.unit_number,index=p.index}end
  preserved[#preserved+1]={name=e.name,position=pos(e.position),direction=e.direction,unit_number=e.unit_number,peers=peers};anchors[#anchors+1]=e.position end
 if #anchors==0 then anchors={{x=0,y=0}}end
+local radius=32
+if args.local_intake then anchors={args.goal};radius=64 end
 local seen={};local rows={};local vectors={{0,-1,0},{1,0,4},{0,1,8},{-1,0,12}}
-for _,origin in ipairs(anchors)do for _,tile in pairs(s.find_tiles_filtered{area={{origin.x-32,origin.y-32},{origin.x+32,origin.y+32}},name={"water","deepwater","water-green","deepwater-green"},limit=5000})do
+for _,origin in ipairs(anchors)do for _,tile in pairs(s.find_tiles_filtered{area={{origin.x-radius,origin.y-radius},{origin.x+radius,origin.y+radius}},name={"water","deepwater","water-green","deepwater-green"},limit=5000})do
  for _,v in ipairs(vectors)do local p={x=tile.position.x+.5-v[1],y=tile.position.y+.5-v[2]};local key=p.x..":"..p.y..":"..v[3]
   if not seen[key]then seen[key]=true;if s.can_place_entity{name="offshore-pump",position=p,direction=v[3],force=f}then
    rows[#rows+1]={position=p,direction=v[3],score=math.abs(p.x-args.goal.x)+math.abs(p.y-args.goal.y)}end end

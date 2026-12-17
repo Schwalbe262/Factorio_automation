@@ -96,6 +96,16 @@ class WaterGatheringTests(unittest.TestCase):
         ).start()
         self.addCleanup(patch.stopall)
 
+    def test_refinery_intake_uses_only_the_current_world_crude_anchor(self):
+        c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="refinery-water")
+        self.assertEqual(c.prepare(self.obs)["reason"], "refinery_water_requires_advanced_crude")
+        self.registry["sources"]["advanced-crude"] = dict(
+            world_id="w", item="crude-oil", position=dict(x=132.5, y=93.5)
+        )
+        (self.root / "fluid-sources.json").write_text(json.dumps(self.registry))
+        self.assertTrue(c.prepare(self.obs)["ok"])
+        self.assertIn("132.5", self.game.query.call_args_list[0].args[0])
+
     def install(self):
         self.c.state = self.c.prepare(self.obs)
         self.assertTrue(self.c.state["ok"], self.c.state)

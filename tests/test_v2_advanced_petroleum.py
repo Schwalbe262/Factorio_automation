@@ -225,6 +225,36 @@ class AdvancedControllerTests(unittest.TestCase):
         self.assertEqual(self.controller._sources(self.obs)["reason"], "advanced_input_already_claimed")
         self.game.query.assert_not_called()
 
+    def test_local_water_does_not_switch_an_existing_refinery(self):
+        def port(item, unit):
+            return dict(
+                kind="fluid",
+                item=item,
+                direction="output",
+                facing=4,
+                name="pipe",
+                position=dict(x=unit + 0.5, y=0.5),
+                fluidbox_index=1,
+                unit_number=unit,
+                world_id="w",
+                defense_scope_id="scope",
+            )
+
+        sources = {
+            "advanced-crude": port("crude-oil", 1),
+            "advanced-water": port("water", 2),
+            "refinery-water": port("water", 3),
+        }
+        self.write(
+            "fluid-sources.json", dict(world_id="w", catalog_fingerprint=self.catalog.fingerprint, sources=sources)
+        )
+        self.game.query.return_value = {"ok": True}
+        self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 3)
+        self.controller.state = dict(
+            sources={"crude-oil": sources["advanced-crude"], "water": sources["advanced-water"]}
+        )
+        self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 2)
+
     def _whole_prepare(self):
         c = self.controller
         self.write(

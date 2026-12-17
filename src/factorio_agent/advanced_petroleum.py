@@ -441,6 +441,10 @@ class AdvancedPetroleum:
             return {"ok": False, "reason": "advanced_fluid_registry_identity_changed"}
         sources = {}
         for fluid, alias in INPUT_KEYS.items():
+            if fluid == "water":
+                local = registry.get("sources", {}).get("refinery-water")
+                if local and (not self.state or self.state["sources"].get(fluid) == local):
+                    alias = "refinery-water"
             source = registry.get("sources", {}).get(alias)
             if not source:
                 return {
@@ -538,7 +542,15 @@ class AdvancedPetroleum:
         sited = block_sites.anchors(self.site, obs, OWNER, lambda x, y: advanced_refinery_core(self.catalog, x, y))
         self._allocations = {anchor: name for anchor, name in sited or ()}
         points = list(self._allocations) if sited is not None else [(bx + dx, by + dy) for dx, dy in LEGACY_OFFSETS]
-        if sited == []:
+        if sited is not None and hasattr(self.site, "world"):
+            crude = sources["sources"]["crude-oil"]["position"]
+            water = sources["sources"]["water"]["position"]
+            if max(abs(crude[k] - water[k]) for k in ("x", "y")) <= 128:
+                local = block_sites.fluid_sites(
+                    self.site, obs, lambda x, y: advanced_refinery_core(self.catalog, x, y), (crude["x"], crude["y"])
+                )
+                points = list(dict.fromkeys(local + points))
+        if not points:
             return {"ok": False, "reason": "advanced_no_site_allocation", "candidate_failures": []}
         try:
             for x, y in points:
