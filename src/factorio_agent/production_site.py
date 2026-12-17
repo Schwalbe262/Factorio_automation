@@ -355,8 +355,8 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     return dict(result, layout_failures=tried[-6:])
 
 
-def _fluid_blocks(game, obs, catalog, site, design):
-    """Rows fed solely by a published pipe can live beside that outlet without bus taps."""
+def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
+    """Site a pipe-fed row near its outlet or a nearby dedicated belt. Bus taps need a district."""
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -365,21 +365,35 @@ def _fluid_blocks(game, obs, catalog, site, design):
     from .site.geometry import Rect
 
     inputs = design.get("inputs", [])
-    if not design.get("fluid_source") or len(inputs) != 1 or inputs[0].get("kind") != "fluid":
+    fluids = [p for p in inputs if p.get("kind") == "fluid"]
+    if not design.get("fluid_source") or len(fluids) != 1 or len(inputs) > 2:
         return []
+    product = design["spec"]["product"]
     found = production_fluids.source(
-        Path(game.cfg.runtime_dir), obs, catalog, design["fluid_source"], inputs[0]["item"], design["spec"]["product"]
+        Path(game.cfg.runtime_dir), obs, catalog, design["fluid_source"], fluids[0]["item"], product
     )
     if not found["ok"]:
         return []
     x, y = xy(found["source"])
     w, h = footprint_size(design)
+    anchor = (x, y)
+    if len(inputs) == 2:
+        if not board:
+            return []
+        belt = next(p for p in inputs if p.get("kind") != "fluid")
+        feed = resolve(board, product, belt["item"], owner=owner)
+        if feed.get("kind") != "board_port":
+            return []
+        bx, by = xy(feed["source"])
+        if abs(bx - x) + abs(by - y) > 64:
+            return []
+        anchor = (bx, by)
 
     def probe(i, j):
         return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
 
     blocks = []
-    for i, j in fluid_sites(site, obs, probe, (x + 6, y - h // 2)):
+    for i, j in fluid_sites(site, obs, probe, (anchor[0] + 6, anchor[1] - h // 2)):
         left, top = int(i - 0.5), int(j - 0.5)
         blocks.append(
             SimpleNamespace(
@@ -399,7 +413,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     product = design["spec"]["product"]
     size = footprint_size(design)
     try:
-        blocks = _fluid_blocks(game, obs, catalog, site, design) or site.allocate_candidates(
+        blocks = _fluid_blocks(game, obs, catalog, site, design, board=board, owner=owner) or site.allocate_candidates(
             "production",
             size[0],
             size[1],

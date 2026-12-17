@@ -70,7 +70,7 @@ class FluidRowTests(unittest.TestCase):
             ],
         )
 
-    def test_only_pipe_only_rows_can_use_remote_outlet_land(self):
+    def test_pipe_only_row_needs_no_bus_allocation(self):
         from factorio_agent.production_site import _fluid_blocks
 
         design = dict(
@@ -93,6 +93,35 @@ class FluidRowTests(unittest.TestCase):
             self.assertIsNone(block.name)
             design["inputs"].append(IRON_PORT)
             self.assertEqual(_fluid_blocks(*args), [])
+            survey.assert_called_once()
+
+    def test_mixed_row_uses_nearby_free_belt_but_never_a_bus_tap_or_distant_feed(self):
+        from factorio_agent.production_site import _fluid_blocks
+
+        design = dict(
+            inputs=[dict(kind="item", item="solid-fuel"), dict(kind="fluid", item="light-oil")],
+            fluid_source="oil",
+            spec=dict(product="rocket-fuel"),
+            reserved_area=[[0, 0], [9, 11]],
+        )
+        game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir="test"))
+        args = game, {}, None, Mock(), design
+        kwargs = dict(board={"blocks": {}}, owner="consumer")
+        with (
+            patch(
+                "factorio_agent.production_fluids.source",
+                return_value=dict(ok=True, source={"position": {"x": -43.5, "y": 2.5}}),
+            ),
+            patch(SITE + "resolve") as resolve,
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(9.5, -1.5)]) as survey,
+        ):
+            resolve.return_value = dict(ok=True, kind="board_port", source={"position": {"x": 3.5, "y": 3.5}})
+            self.assertEqual(len(_fluid_blocks(*args, **kwargs)), 1)
+            self.assertEqual(survey.call_args.args[-1], (9.5, -1.5))
+            resolve.return_value["source"]["position"]["x"] = 100.5
+            self.assertEqual(_fluid_blocks(*args, **kwargs), [])
+            resolve.return_value = dict(ok=True, kind="planned_bus_tap")
+            self.assertEqual(_fluid_blocks(*args, **kwargs), [])
             survey.assert_called_once()
 
 
