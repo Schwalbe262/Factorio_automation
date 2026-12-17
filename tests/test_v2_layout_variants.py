@@ -144,6 +144,19 @@ class SelectionTests(unittest.TestCase):
     def best(self, demand, ctx):
         return selection.rank_for_context(self.c, self.cands, self.req, demand, ctx)[0]
 
+    def test_parallel_growth_must_add_deliverable_capacity_at_reasonable_cost(self):
+        base = dict(self.cands[0]["descriptor"], form="row", rate_now=30)
+        compact = dict(base, growth=dict(slots=0, max_rate_in_place=30))
+        spare = dict(base, growth=dict(slots=1, max_rate_in_place=60))
+        capped = dict(base, growth=dict(slots=1, max_rate_in_place=30))
+        demand = selection.Demand(10, 20, plates_scarce=False)
+        score = selection.score(compact, demand)[0]
+        self.assertLess(selection.score(spare, demand, 17)[0], score)
+        self.assertGreater(selection.score(spare, demand, 78)[0], score)
+        self.assertEqual(selection.score(capped, demand)[0], score)
+        for early_or_flat in (selection.Demand(10, 20), selection.Demand(10, 10, plates_scarce=False)):
+            self.assertEqual(selection.score(compact, early_or_flat), selection.score(spare, early_or_flat))
+
     def test_port_sides_change_the_choice(self):
         low = selection.Demand(10, 10)
         back = self.best(low, selection.SiteContext("back", 40, 40, "W", "W"))

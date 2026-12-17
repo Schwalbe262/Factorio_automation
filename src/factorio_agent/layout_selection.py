@@ -36,6 +36,7 @@ W_PLATE_SCARCE = 0.2  # per raw plate while plates are scarce (early game): a ch
 W_PLATE = 0.02  # per raw plate later, when plates are plentiful
 W_ENTITY = 0.5  # per entity: every placement is a paid actor action plus walking (build time now)
 W_AREA = 0.05  # per reserved tile: space left for neighbours
+NO_PARALLEL_SLOT = 24.0  # tolerate up to 24 more tiles of routing for an expandable production line
 W_POWER = 0.0  # per kW: off by default; a caller with a tight grid may raise it
 W_POLLUTION = 0.0  # per pollution/min: off by default (owner: later, with evolution pressure)
 W_OVER_BUDGET = 10.0  # per kW above ``Demand.power_budget_kw``: the grid would brown out
@@ -88,6 +89,15 @@ def score(descriptor: dict, demand: Demand, port_cost: float = 0.0) -> tuple[flo
         "build": W_ENTITY * float(descriptor["counts"]["entities"]),
         "area": W_AREA * float(descriptor["area"]),
     }
+    # Doubling a small request can still fit one machine. Once plates are plentiful,
+    # prefer a real parallel slot even then, but never reward a tail-limited spare.
+    if (
+        descriptor.get("form") in ("row", "cluster")
+        and not demand.plates_scarce
+        and demand.horizon > demand.now
+        and (not descriptor["growth"].get("slots") or ceiling <= rate)
+    ):
+        terms["no_parallel_slot"] = NO_PARALLEL_SLOT
     power = float(descriptor.get("power_kw") or 0.0)
     pollution = float(descriptor.get("pollution_per_min") or 0.0)
     if descriptor.get("rebuild_ahead"):
