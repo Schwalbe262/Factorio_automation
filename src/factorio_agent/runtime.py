@@ -440,6 +440,64 @@ def game_for(root: Path) -> DeterministicGame:
     return WorldBoundGame(configuration(root), saved["world_id"])
 
 
+def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
+    """Reconnect only the owned client stranded at Factorio's server-drop dialog."""
+    from factorio_agent import actor_client
+    from factorio_agent.core.deterministic_character import _identity, stop_crafting_client
+
+    owner = inspected.get("owner") or {}
+    if (
+        inspected.get("world_id") != world
+        or owner.get("connected") is not False
+        or not owner.get("index")
+        or owner["index"] != inspected.get("pinned_owner_index")
+        or actor_client.mode(root) == actor_client.NONE
+        or actor_client.detached(root)
+    ):
+        return False
+    client = root / "agent-client"
+    try:
+        record = json.loads((client / "client-process.json").read_text(encoding="utf-8"))
+        log = client / "data" / "factorio-current.log"
+        if log.stat().st_mtime < record["started_at"]:
+            return False
+        with log.open("rb") as stream:
+            stream.seek(max(0, log.stat().st_size - 2048))
+            tail = stream.read()
+    except (OSError, KeyError, ValueError, TypeError):
+        return False
+    if (
+        b"You have been dropped from the game." not in tail
+        or b"to(WaitingForUserToSaveOrQuitAfterServerLeft)" not in tail
+        or not record.get("pid")
+        or not record.get("creation_time")
+        or _identity(record["pid"]) != record["creation_time"]
+    ):
+        return False
+    game = game_for(root)
+    if game.expected_world != world:
+        return False
+    with RunLock(root / "writer.lock"):
+        check = game.query(
+            "local p=game.get_player(d.crafting_player_index);"
+            "return {ok=true,offline=p and not p.connected,owner=p and p.index}"
+        )
+        if not check.get("offline") or check.get("owner") != owner["index"]:
+            return False
+        if json.loads((client / "client-process.json").read_text(encoding="utf-8")) != record:
+            return False
+        stopped = stop_crafting_client(game.cfg)
+        if stopped.get("status") != "stopped" or stopped.get("pid") != record["pid"]:
+            return False
+    # TerminateProcess can return before the old handle stops reporting live.
+    # Polling it as a connecting client would immediately hit its old timeout.
+    for _ in range(50):
+        if _identity(record["pid"]) != record["creation_time"]:
+            break
+        time.sleep(0.1)
+    return connect_player(root).get("status") == "ready"
+
+
 def connect_player(root: Path) -> dict:
     from factorio_agent.core.deterministic_character import ensure_crafting_player
     from factorio_agent import actor_client

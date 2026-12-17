@@ -17,6 +17,7 @@ from factorio_agent.chemical_science import (
     chemical_science_rates,
     audit_chemical_science_core,
     blue_lab_extension,
+    _bus_turn,
 )
 from factorio_agent.science import lab_row
 from factorio_agent.smelting import port
@@ -101,6 +102,32 @@ class BlueCoreTests(unittest.TestCase):
         self.assertTrue(
             any(s.startswith("blue_mixed_lane_mismatch") for s in audit_chemical_science_core(p, c)["errors"])
         )
+
+    def test_rotated_row_uses_north_arms_and_turns_inside_east_edge(self):
+        labs = lab_row(17.5, -111.5)
+        labs["site_transform"] = {"rotation": 8}
+        for e in labs["entities"]:
+            x, y = xy(e)
+            e.update(position={"x": -x, "y": -y}, direction=(e.get("direction", 0) + 8) % 16)
+        labs["reserved_area"] = [[-x, -y] for x, y in reversed(labs["reserved_area"])]
+        before = deepcopy(labs)
+        new = blue_lab_extension(labs)
+        self.assertEqual(labs, before)
+        self.assertEqual(new["outside_port"]["facing"], 12)
+        self.assertEqual(xy(new["outside_port"]), (-15.5, 108.5))
+        self.assertNotIn((-15.5, 107.5), {xy(e) for e in new["entities"]})
+        self.assertEqual([e["direction"] for e in new["entities"] if e["name"] == "long-handed-inserter"], [0] * 8)
+
+    def test_opposite_flows_route_on_distinct_rows_beyond_the_bus_end(self):
+        band = (-30, 0, -10, 150)
+        left = port("engine-unit", -34.5, 110.5, 0)
+        right = port("engine-unit", -8.5, 90.5, 4)
+        east = _bus_turn(band, left, right)
+        west = _bus_turn(band, right, left)
+        self.assertEqual((east[2], west[2]), (4, 12))
+        self.assertGreater(min(east[1], west[1]), band[3])
+        self.assertNotEqual(east[1], west[1])
+        self.assertIsNone(_bus_turn(band, right, right))
 
     def test_south_header_long_arms_skip_copper_row_and_preserve_all_original_labs(self):
         labs = lab_row(17.5, -111.5)

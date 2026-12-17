@@ -681,8 +681,9 @@ def publish(root, world_id: str, taps) -> dict | None:
                 trunk.update(length=target, tail={"x": x, "y": y})
     if changed:
         state["taps"] = list(known.values())
-        _atomic_json(root / STATE_FILE, state)
     bus = publication(state)
+    if changed:
+        _atomic_json(root / STATE_FILE, state)
     if board.get("shared_main_bus") != bus:
         board["shared_main_bus"] = bus
         _atomic_json(root / "pcb-board.json", board)

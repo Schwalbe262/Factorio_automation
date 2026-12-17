@@ -2,8 +2,8 @@
 the watcher stall timeout, death reports and the threat rules (all-1114-0107-1075833632)."""
 
 from copy import deepcopy
-import importlib.util
 import json
+import importlib.util
 from pathlib import Path
 import sys
 import tempfile
@@ -433,6 +433,38 @@ class SupervisorDeathTests(unittest.TestCase):
         verdict = fleet_triage.classify(fleet_triage.run_facts(self.root))
         self.assertEqual(verdict["class"], "errored")
         self.assertTrue(verdict["reasons"][0].startswith("errored: agent_dead"))
+
+    def test_only_confirmed_server_drop_of_offline_owned_client_reconnects(self):
+        from factorio_agent.runtime import reconnect_dropped_player
+
+        root = self.root
+        folder = root / "agent-client"
+        (folder / "data").mkdir(parents=True, exist_ok=True)
+        (folder / "client-process.json").write_text(json.dumps(dict(pid=20, creation_time=4, started_at=1)))
+        log = folder / "data" / "factorio-current.log"
+        status = dict(world_id="w", owner=dict(index=1, connected=False), pinned_owner_index=1)
+        game = Mock(expected_world="w")
+        game.query.return_value = dict(ok=True, offline=True, owner=1)
+        with (
+            patch("factorio_agent.runtime.game_for", return_value=game),
+            patch("factorio_agent.core.deterministic_character._identity", return_value=4) as identity,
+            patch("factorio_agent.core.deterministic_character.stop_crafting_client") as stop,
+            patch("factorio_agent.runtime.connect_player", return_value={"status": "ready"}) as start,
+        ):
+            stop.return_value = dict(status="stopped", pid=20)
+            log.write_text("normal quit")
+            self.assertFalse(reconnect_dropped_player(root, "w", status))
+            log.write_text("You have been dropped from the game. to(WaitingForUserToSaveOrQuitAfterServerLeft)")
+            identity.return_value = 5
+            self.assertFalse(reconnect_dropped_player(root, "w", status))
+            identity.return_value = 4
+            game.query.return_value["offline"] = False
+            self.assertFalse(reconnect_dropped_player(root, "w", status))
+            stop.assert_not_called()
+            game.query.return_value["offline"] = True
+            identity.side_effect = [4, 4, None]
+            self.assertTrue(reconnect_dropped_player(root, "w", status))
+            start.assert_called_once_with(root)
 
     def test_a_connected_player_is_rebound_to_its_engine_respawned_successor(self):
         self.cli.dead = True

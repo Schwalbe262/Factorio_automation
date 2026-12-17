@@ -35,6 +35,31 @@ def footprint(build) -> tuple[int, int, float, float]:
     return int(math.ceil(x1 - x0)), int(math.ceil(y1 - y0)), 0.5 - x0, 0.5 - y0
 
 
+def fluid_sites(site, obs, build, preferred):
+    """Survey unreserved land near a verified fluid header for a pipe-only consumer."""
+    from .site.worldmap import UnsurveyedError
+
+    width, height, dx, dy = footprint(build)
+    world = site.world(obs["world_id"])
+    step = max(1, min(width, height) // 2 - 1)
+    found = []
+    for radius in range(0, 65, step):
+        for i in range(-radius, radius + 1, step):
+            j = radius - abs(i)
+            for offset in (-j, j) if j else (0,):
+                x, y = preferred[0] + i, preferred[1] + offset
+                left, top = math.floor(x - dx), math.floor(y - dy)
+                try:
+                    report = world.free_rect(left, top, left + width, top + height)
+                except UnsurveyedError:
+                    continue
+                if report.free and not report.resources:
+                    found.append((x, y))
+                    if len(found) == CANDIDATES_MAX:
+                        return found
+    return found
+
+
 def anchors(site, obs, owner: str, build, *, count: int = CANDIDATES, returns_to_bus: bool = False):
     """``[((x, y), allocation_name), ...]`` from the site service, ``[]`` when none fits, None without a site."""
     found = blocks(site, obs, owner, build, count=count, returns_to_bus=returns_to_bus)

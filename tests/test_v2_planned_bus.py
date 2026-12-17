@@ -563,6 +563,21 @@ class ControllerTests(unittest.TestCase):
 
 
 class PublicationTests(unittest.TestCase):
+    def test_dive_replaces_prior_extension_but_keeps_its_own_crossing_belt(self):
+        from factorio_agent.planned_bus import _tapped
+
+        def belt(y, direction):
+            return dict(name="transport-belt", position=dict(x=0.5, y=y), direction=direction)
+
+        extension = [belt(y, 8) for y in (0.5, 1.5, 2.5, 3.5)]
+        crossing = belt(1.5, 4)
+        before = dict(entities=extension, remove=[], underground_pairs=[])
+        after = dict(entities=[crossing], remove=[e["position"] for e in extension[:3]], underground_pairs=[])
+        result = _tapped({"entities": []}, [before, after], [])
+        self.assertEqual(result["entities"], [extension[-1], crossing])
+        with self.assertRaises(ValueError):
+            _tapped({"entities": []}, [before, dict(after, remove=[])], [])
+
     def published(self, root, master):
         h = Harness(root, master)
         h.bus.state = h.bus.prepare(h.obs())

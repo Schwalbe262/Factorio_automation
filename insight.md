@@ -6738,3 +6738,6 @@ On 2344837350 a working green assembler absent from the time model made every mi
 
 ## Part 63b - coal bank blocked by a splitter
 The short trunk search for a standing coal bank stopped before the first eligible side-load. Crossing only ledger taps that match a live splitter and the entering direction found an eight-belt route on 2344837350. Six drills went from waiting for space to working and both expansion belts filled. Unregistered gaps still stop the trace. This does not prove the higher requested mining rate.
+
+## Part 63c - sequential bus tap replacement and lane proofs
+On 2344837350 the advanced copper branch replaced an engine tap extension with a dive and perpendicular belt. Filtering the initial trunk alone left the old extension in the merge. Applying each removal before its own hardware restored the shared bus. The planned station and both live splitters must match. All straight mixer feed tiles now supply lane evidence because pickup cells alone intermittently emptied between successful production and verification. The four-machine plan passed at 1286878. Unknown collisions and contaminated lanes still fail.

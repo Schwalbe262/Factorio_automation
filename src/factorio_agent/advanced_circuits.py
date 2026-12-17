@@ -1102,9 +1102,37 @@ class AdvancedCircuitProduction:
         stations = {st.get("name"): st for st in bus.get("stations", [])}
         for tap in self.state.get("taps") or []:
             station = stations.get(tap["name"])
-            if not tap.get("built") or station is None or not station.get("built"):
+            if (
+                not tap.get("built")
+                or station is None
+                or not station.get("built")
+                or station.get("item") != tap["item"]
+                or station.get("port") != tap["port"]
+                or station.get("splitter") != tap["splitter"]["position"]
+            ):
                 return "advanced_circuit_registered_tap_contract_changed"
         return None
+
+    def _planned_splitters(self, obs):
+        live = {xy(e): e for e in obs["entities"] if e["name"] == "splitter"}
+        result = {}
+        for tap in self.state["taps"]:
+            spec = tap["splitter"]
+            actual = live.get(xy(spec))
+            source = self.state["tap_sources"].get(tap["item"])
+            if (
+                not actual
+                or not source
+                or type(actual.get("unit_number")) is not int
+                or any(source.get(k) != tap["port"].get(k) for k in ("position", "facing", "item"))
+                or any(
+                    actual.get(k) != spec.get(k)
+                    for k in ("direction", "splitter_input_priority", "splitter_output_priority")
+                )
+            ):
+                return {}
+            result[tap["item"]] = dict(spec, unit_number=actual["unit_number"])
+        return result
 
     def _bind(self, obs):
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
@@ -1561,11 +1589,15 @@ class AdvancedCircuitProduction:
             or plastic.get("plan_revision") != s["plastic_plan_revision"]
         ):
             return fail("advanced_circuit_plastic_producer_proof_changed", evidence=plastic)
+        planned_splitters = {}
         if s.get("bus_kind") == "planned":
             # Planned world: the taps stand on the published planned bus (planned_tap stations, built).
             broken = self._planned_bus_proof(obs)
             if broken:
                 return fail(broken)
+            planned_splitters = self._planned_splitters(obs)
+            if set(planned_splitters) != set(TAP_NAMES):
+                return fail("advanced_circuit_planned_splitter_changed")
         else:
             try:
                 docs = self.tap._documents()
@@ -1594,11 +1626,24 @@ class AdvancedCircuitProduction:
             {"position": {"x": xy(m)[0], "y": xy(m)[1] - 3}, "items": ["copper-plate", "iron-plate"]}
             for m in core["wire_machines"] + [core["green_machine"]]
         ]
+        # Inserters can empty the pickup tiles between step and proof. Inspect
+        # the full straight feed, keeping every original pickup and lane check.
+        for belt in audit["belt_contracts"]:
+            if belt["name"] != "transport-belt" or belt["direction"] != 4:
+                continue
+            for key in ("raw_feed_lanes", "component_feed_lanes"):
+                lanes = core[key]
+                items = [lanes["left"], lanes["right"]]
+                if set(belt["allowed_items"]) == set(items):
+                    row = {"position": belt["position"], "items": items}
+                    if row not in lane_checks:
+                        lane_checks.append(row)
         args = {
             "machines": [bound(e) for e in core["machines"]],
             "arms": [bound(e) for e in audit["arm_targets"]],
             "belts": [bound(e) for e in audit["belt_contracts"]],
             "lane_checks": lane_checks,
+            "planned_splitters": planned_splitters,
             "sources": [
                 dict(source, name="transport-belt")
                 for source in [s["tap_sources"][item] for item in TAP_NAMES] + [s["plastic_source"]]
@@ -1714,7 +1759,11 @@ for _,q in ipairs(args.sources)do local e=exact(q)
  for lane=1,e.get_max_transport_line_index()do for _,row in pairs(e.get_transport_line(lane).get_contents())do
   if row.name~=q.item or quality(row.quality)~="normal"then return {ok=false,reason="advanced_raw_source_contaminated",item=q.item}end
  end end
- if q.priority=="surplus"then local p=q.priority_splitter;local split=p and exact(p)
+ local tap=args.planned_splitters and args.planned_splitters[q.item]
+ if tap then local split=exact(tap)
+  if not split or split.direction~=tap.direction or split.splitter_input_priority~=tap.splitter_input_priority
+   or split.splitter_output_priority~=tap.splitter_output_priority then return {ok=false,reason="advanced_planned_priority_changed",item=q.item}end
+ elseif q.priority=="surplus"then local p=q.priority_splitter;local split=p and exact(p)
   if not split or split.direction~=0 or split.splitter_input_priority~="left"or split.splitter_output_priority~="left"then return {ok=false,reason="advanced_surplus_priority_changed",item=q.item}end
  elseif q.item~="plastic-bar"then return {ok=false,reason="advanced_raw_tap_surplus_contract_missing"}end
 end

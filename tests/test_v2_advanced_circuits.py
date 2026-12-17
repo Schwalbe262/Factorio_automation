@@ -627,7 +627,10 @@ function splitter(q)q.force=f;q.surface=s;q.splitter_input_priority="left";q.spl
             lua.globals().arm(table(bound(e)))
         for e in audit["belt_contracts"]:
             items = e["allowed_items"]
-            lua.globals().belt(table(bound(e)), table([items, items]))
+            contents = [items, items]
+            if e["name"] == "transport-belt" and e["direction"] == 4 and len(items) == 2:
+                contents = [[items[0]], [items[1]]]
+            lua.globals().belt(table(bound(e)), table(contents))
         for m in core["red_machines"] + core["wire_machines"] + [core["green_machine"]]:
             point = (xy(m)[0], xy(m)[1] - 3)
             e = next(e for e in audit["belt_contracts"] if xy(e) == point)
@@ -651,6 +654,11 @@ function splitter(q)q.force=f;q.surface=s;q.splitter_input_priority="left";q.spl
         self.game.query.side_effect = lambda body: decode(
             lua.execute("return(function() " + " ".join(body.splitlines()) + " end)()")
         )
+        self.assertIsNotNone(self.c.proof(self.obs), self.c.last_proof_failure)
+        for machine in core["red_machines"]:
+            pickup = (xy(machine)[0], xy(machine)[1] - 3)
+            belt = next(e for e in audit["belt_contracts"] if xy(e) == pickup)
+            lua.globals().belt(table(bound(belt)), table([[], []]))
         self.assertIsNotNone(self.c.proof(self.obs), self.c.last_proof_failure)
         for change, restore in (
             ("powered=false", "powered=true"),
@@ -685,6 +693,22 @@ function splitter(q)q.force=f;q.surface=s;q.splitter_input_priority="left";q.spl
             source_live.unit_number += 1
             self.assertIsNone(self.c.proof(self.obs))
             source_live.unit_number = unit
+        planned = {}
+        for item, source in state["tap_sources"].items():
+            spec = source["priority_splitter"]
+            planned[item] = dict(spec, direction=8, splitter_input_priority="none", splitter_output_priority="left")
+            split = lua.globals().entities[_key(spec)]
+            split.direction = 8
+            split.splitter_input_priority = "none"
+        with (
+            patch.dict(state, bus_kind="planned"),
+            patch.object(self.c, "_planned_bus_proof", return_value=None),
+            patch.object(self.c, "_planned_splitters", return_value=planned),
+        ):
+            self.assertIsNotNone(self.c.proof(self.obs), self.c.last_proof_failure)
+            split.splitter_output_priority = "right"
+            self.assertIsNone(self.c.proof(self.obs))
+            self.assertEqual(self.c.last_proof_failure["reason"], "advanced_planned_priority_changed")
         for forbidden in ("create_entity", "set_recipe", "insert_fluid", "set_research", ".insert(", ".remove("):
             self.assertNotIn(forbidden, ADVANCED_CIRCUIT_PROOF_LUA)
         # The actual repair inspector is read-only and refuses a native curve or

@@ -765,10 +765,11 @@ def waypoints(source, destination) -> list[tuple[float, float, int]]:
     return found
 
 
-def waypoint_connection(game, builder, obs, source, destination, reserved=(), **options) -> dict:
+def waypoint_connection(game, builder, obs, source, destination, reserved=(), *, via=None, **options) -> dict:
     """``source`` -> waypoint -> ``destination`` as two routes joined straight, or a failure with ``tried``."""
     tried = 0
-    for x, y, facing in waypoints(source, destination)[:WAYPOINT_LIMIT]:
+    choices = waypoints(source, destination) if via is None else via
+    for x, y, facing in choices[:WAYPOINT_LIMIT]:
         tried += 1
         vx, vy = VECTORS[facing]
         end = {**destination, "direction": "input", "position": {"x": x, "y": y}, "facing": facing}

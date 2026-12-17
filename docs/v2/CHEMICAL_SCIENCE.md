@@ -26,7 +26,7 @@ not measured rates. All ingredients require fresh exact native producer proofs,
 fixed world/unit/facing outputs and pinned producer-plan revisions. No actor
 feeds, item grants or research flags implement production.
 
-The lab extension owns a separate eastbound header at lab `y+4`, with eight
+The unrotated lab extension owns a separate eastbound header at lab `y+4`, with eight
 ordinary long-handed inserters at `y+2` facing south. Their native two-tile reach
 passes over the existing **copper** transport at `y+3`, without changing that
 route, the red/green science header, eight lab units or existing poles. Current
@@ -35,15 +35,21 @@ row geometry gives outside input `(15.5,-107.5)E`, inside registered input
 before the existing green entry. These coordinates derive from the saved lab
 row; factory selection and public APIs do not accept seed-specific waypoints.
 
-The generic blue output route stops outside the owned lab reservation. Exactly
-one straight entry cell plus the new header/arms are separately audited against
+For a 180-degree site rotation the original inserters face south. The new
+arms face north at lab `y-2` and take packs from a westbound header at `y-4`.
+An east entry at `y-3` turns inside the reservation to avoid the outside corner pole.
+
+The generic blue output route stops outside the owned lab reservation. The
+entry cell and new header and arms are separately audited against
 the original owned lab row and native units. Any existing asset at a prospective
 blue hardware tile is rejected even if ordinary `can_place` would accept the
 same belt direction. This prevents reusing the copper header as blue. Foreign
 unbuilt external hardware/tunnels and their halo remain hard for the future
 core, new lab interface and all generic routes; no reservation-release exemption
-is used. Strict resource, producer reservations, underground identity and
-six-turn/1.35×Manhattan+4 routing gates remain in force.
+is used. Direct routes retain the standard turn and detour limits. When a
+vertical bus separates the endpoints, opposing flows use distinct rows past
+its south end. Each leg retains the six-turn limit and allows a detour ratio
+of 1.6. Resource, reservation and underground checks apply to both legs.
 
 Four complete routes, initial/future hardware and power must pass whole native
 preflight before a plan is saved. Routing/preflight share the existing 20-second
@@ -55,7 +61,7 @@ preflight and preserved pipe-peer checks before production construction.
 After real commissioning, publication adds **only input-port metadata** to
 `science.labs` and `board.laboratories`. Their entity lists and red/green plans
 remain unchanged: Green's existing lane proof inspects every lab-owned belt.
-New south header/arms stay exclusively in the Blue plan. Two-document metadata
+New header and arms stay exclusively in the Blue plan. Two-document metadata
 publication accepts old/already-published values and can resume after interruption.
 
 Proof returns `science_units`, `lab_units`, actual `lab_science_stock`, catalog

@@ -1,4 +1,4 @@
-"""Fixed-port blue science and a separately owned south-side eight-lab feed."""
+"""Fixed-port blue science and a separately owned eight-lab feed."""
 
 from __future__ import annotations
 
@@ -256,8 +256,20 @@ def audit_chemical_science_core(plan, catalog):
     }
 
 
+def _bus_turn(band, source, destination):
+    """Route opposing flows around the far end of a vertical bus on distinct rows."""
+    if not band:
+        return None
+    left, top, right, bottom = band
+    a, b = xy(source)[0], xy(destination)[0]
+    if bottom - top <= right - left or min(a, b) >= left or max(a, b) < right:
+        return None
+    east = a < b
+    return ((left + right) // 2 + 0.5, bottom + (6.5 if east else 3.5), 4 if east else 12)
+
+
 def blue_lab_extension(labs):
-    """One exact west-edge apron and an east header below the existing eight labs."""
+    """Feed the unused side of a horizontal eight-lab row."""
     if labs.get("template") != "belt_fed_lab_row" or labs.get("count") != 8:
         raise ValueError("existing eight-lab row required")
     machines = sorted((e for e in labs["entities"] if e["name"] == "lab"), key=lambda e: xy(e)[0])
@@ -265,7 +277,12 @@ def blue_lab_extension(labs):
         raise ValueError("exactly eight existing labs required")
     x, y = xy(machines[0])
     a, b = labs["reserved_area"]
-    if any(xy(e) != (x + 4 * i, y) for i, e in enumerate(machines)) or a[0] != x - 1.5 or b[0] != x + 30.5:
+    rotated = (labs.get("site_transform") or {}).get("rotation") == 8
+    if (
+        any(xy(e) != (x + 4 * i, y) for i, e in enumerate(machines))
+        or a[0] != x - (2.5 if rotated else 1.5)
+        or b[0] != x + (29.5 if rotated else 30.5)
+    ):
         raise ValueError("unsupported lab row geometry")
     # The current raw copper adapter occupies y+3. Native long arms reach OVER
     # that independent belt to the new y+4 header, without touching its units.
@@ -273,17 +290,26 @@ def blue_lab_extension(labs):
     arms = [entity("long-handed-inserter", xy(m)[0], y + 2, 8) for m in machines]
     outside = port(PRODUCT, x - 2, y + 4, 4)
     inside = port(PRODUCT, x - 1, y + 4, 4)
+    if rotated:
+        # Turn at the east edge to keep the corner outside the row free for poles.
+        header = [entity("transport-belt", x + i, y - 4, 12) for i in range(30)]
+        header.append(entity("transport-belt", x + 29, y - 3, 0))
+        arms = [entity("long-handed-inserter", xy(m)[0], y - 2, 0) for m in machines]
+        outside = port(PRODUCT, x + 30, y - 3, 12)
+        inside = port(PRODUCT, x + 29, y - 3, 12)
     occupied = FactoryBuilder.__new__(FactoryBuilder)._occupied_by_plan(labs["entities"])
     if FactoryBuilder.__new__(FactoryBuilder)._occupied_by_plan(header + arms) & occupied:
         raise ValueError("new blue lab hardware overlaps original lab assets")
-    if not a[1] <= y + 4 - 0.5 < y + 4 + 0.5 <= b[1]:
-        raise ValueError("south lab header outside existing reservation")
+    if any(not (a[0] <= xy(e)[0] < b[0] and a[1] <= xy(e)[1] < b[1]) for e in header + arms):
+        raise ValueError("lab header outside existing reservation")
     poles = [xy(e) for e in labs["entities"] if e["name"] == "small-electric-pole"]
     if any(not any(abs(xy(e)[0] - px) <= 2.5 and abs(xy(e)[1] - py) <= 2.5 for px, py in poles) for e in arms):
         raise ValueError("existing poles do not cover all eight new south arms")
     for m in machines:
-        p = (xy(m)[0], y - 2)
-        if not any(e["name"] == "inserter" and xy(e) == p and e["direction"] == 0 for e in labs["entities"]):
+        p = (xy(m)[0], y + (2 if rotated else -2))
+        if not any(
+            e["name"] == "inserter" and xy(e) == p and e["direction"] == (8 if rotated else 0) for e in labs["entities"]
+        ):
             raise ValueError("original north lab inserter changed")
     return _plan(
         header + arms,
@@ -295,8 +321,8 @@ def blue_lab_extension(labs):
         original_lab_units_required=8,
         original_geometry_hash=_hash(labs["entities"]),
         labs=machines,
-        apron=[{"x": x - 2, "y": y + 4}, {"x": x - 1, "y": y + 4}],
-        layout_policy="owned-eight-lab-south-blue-v1",
+        apron=[deepcopy(p["position"]) for p in (outside, inside)],
+        layout_policy="owned-eight-lab-north-blue-v1" if rotated else "owned-eight-lab-south-blue-v1",
     )
 
 
@@ -589,7 +615,17 @@ end;return {ok=true}""")
         if not land.get("ok"):
             return land
         failures, attempts = [], 0
-        for index in land.get("legal", []):
+        from .transport import bus_band, waypoint_connection
+
+        band = bus_band(self.path.parent, obs["world_id"])
+        # Prefer sites on the same side as most of the ingredient outlets.
+        indices = sorted(
+            land.get("legal", []),
+            key=lambda i: sum(
+                _bus_turn(band, sources["sources"][p["item"]], p) is not None for p in cores[i - 1]["ports"][:-1]
+            ),
+        )
+        for index in indices:
             if budget.expired() or attempts >= 12:
                 return budget.failure(failures=failures[-6:], route_attempts=attempts)
             core = cores[index - 1]
@@ -604,13 +640,15 @@ end;return {ok=true}""")
             for source, destination in pairs:
                 if budget.expired() or attempts >= 12:
                     return budget.failure(failures=failures[-6:], route_attempts=attempts)
-                route = plan_connection(
+                via = _bus_turn(band, source, destination)
+                route = (waypoint_connection if via else plan_connection)(
                     budget.game,
                     adapter,
                     obs,
                     source,
                     destination,
                     reserved + merge_entities(*(r["entities"] for r in groups)),
+                    **({"via": [via], "max_detour_ratio": 1.6} if via else {}),
                 )
                 attempts += 1
                 if not route.get("ok"):
@@ -959,8 +997,8 @@ end;return {ok=true}""")
             dict(
                 e,
                 allowed_items=[PRODUCT],
-                pickup_position={"x": xy(e)[0], "y": xy(e)[1] + 2},
-                drop_position={"x": xy(e)[0], "y": xy(e)[1] - 2},
+                pickup_position={"x": xy(e)[0], "y": xy(e)[1] + (2 if e["direction"] == 8 else -2)},
+                drop_position={"x": xy(e)[0], "y": xy(e)[1] - (2 if e["direction"] == 8 else -2)},
             )
             for e in interface["entities"]
             if e["name"] == "long-handed-inserter"

@@ -179,6 +179,15 @@ class AdditivePlanningTests(unittest.TestCase):
         self.assertEqual(state, before)
         self.assertIn(3, result["policy"]["uncovered_producer_units"])
 
+    def test_no_free_site_reuses_live_guard_at_another_ranked_focus(self):
+        post = dict(name="remote", unit_number=100, position={"x": 60, "y": 6}, commissioned=True)
+        self.f["guns"] = [dict(unit_number=100, position=post["position"])]
+        with patch.object(self.engine, "_first_site", return_value={}):
+            result = self.engine.prepare(self.obs, {"posts": [post]}, [])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["policy"]["active_posts"], ["remote"])
+        self.assertFalse(result["new_posts"])
+
     def test_fresh_early_site_uses_current_producers_native_resource_and_access_survey(self):
         reserved = [[[20, 20], [30, 30]]]
         with patch("factorio_agent.defense_policy.native_candidate_survey", side_effect=self.native_site) as survey:

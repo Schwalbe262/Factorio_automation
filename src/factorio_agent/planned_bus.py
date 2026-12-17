@@ -335,9 +335,13 @@ def trunk_ports(bus: Bus, trunks: list[dict]) -> list[dict]:
 
 
 def _tapped(plan: dict, taps: list, ports: list) -> dict:
-    removed = {_at(p) for tap in taps for p in tap["remove"]}
-    kept = [e for e in plan["entities"] if not (e["name"] == "transport-belt" and xy(e) in removed)]
-    entities = merge_entities(kept, *(tap["entities"] for tap in taps))
+    # A later dive can replace trunk extensions laid by an earlier tap.
+    # Its own crossing belt may occupy one of the removed tiles.
+    entities = plan["entities"]
+    for tap in taps:
+        removed = {_at(p) for p in tap["remove"]}
+        kept = [e for e in entities if not (e["name"] == "transport-belt" and xy(e) in removed)]
+        entities = merge_entities(kept, tap["entities"])
     pairs = plan.get("underground_pairs", []) + [p for tap in taps for p in tap["underground_pairs"]]
     extra = {k: v for k, v in plan.items() if k not in ("ok", "reason", "entities", "ports", "required_items")}
     extra["underground_pairs"] = pairs

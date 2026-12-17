@@ -1069,6 +1069,26 @@ end;return {ok=true,snapshots=snapshots}"""
         coal_rate = chemical_rates(self.catalog, product)["inputs_per_minute"].get("coal", 0)
         if sited is not None:
             anchors = list(allocations)
+            if product == "sulfur" and _prospective_water is None:
+                header = self.path.parent / "water-distribution.json"
+                water = json.loads(header.read_text(encoding="utf-8")) if header.exists() else {}
+                preview = water.get("consumer_preview", {})
+                anchor = preview.get("core", {}).get("anchor")
+                if (
+                    anchor
+                    and water.get("phase") == "verified"
+                    and _identity(obs, water, self.catalog)
+                    and preview.get("product") == product
+                    and xy(preview["sources"]["water"]) == xy(ready["sources"]["water"])
+                    and preview["sources"]["petroleum-gas"] == source
+                ):
+                    local = block_sites.fluid_sites(
+                        self.site,
+                        obs,
+                        lambda ax, ay: chemical_core(self.catalog, product, ax, ay),
+                        (anchor["x"], anchor["y"]),
+                    )
+                    anchors = local + anchors
             if not anchors:
                 return {
                     "ok": False,

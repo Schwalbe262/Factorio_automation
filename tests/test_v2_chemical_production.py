@@ -119,6 +119,17 @@ def catalog():
 
 
 class ChemicalGeometryTests(unittest.TestCase):
+    def test_fluid_site_search_skips_reserved_and_resource_footprints(self):
+        from factorio_agent.block_sites import fluid_sites
+
+        site = Mock()
+        world = site.world.return_value
+        world.free_rect.side_effect = lambda x, y, *_: SimpleNamespace(free=y > 0, resources=x != 0)
+        anchors = fluid_sites(site, {"world_id": "w"}, lambda x, y: {"reserved_area": [[0, 0], [8, 8]]}, (0.5, 0.5))
+        self.assertTrue(anchors)
+        self.assertTrue(all(y > 1 and x == 0.5 for x, y in anchors))
+        site.world.assert_called_once_with("w")
+
     def setUp(self):
         self.catalog = catalog()
         self.builder = FactoryBuilder.__new__(FactoryBuilder)
