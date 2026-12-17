@@ -1143,6 +1143,7 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
             end_direction=destination["facing"],
             max_nodes=node_budget,
             candidate_validator=accepts_layers,
+            crossing=(surface, survey["max_span"]),
             long_route_turns=long_turns,
             **reach,
             **({"max_detour_ratio": max_detour_ratio} if max_detour_ratio is not None else {}),

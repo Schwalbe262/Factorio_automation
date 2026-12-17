@@ -180,7 +180,7 @@ RELAXATIONS: dict[str, tuple[Rung, ...]] = {
         Rung(
             "site:wider_steam_search",
             "site",
-            {"steam_fallback_sites": 12, "steam_water_run_max": 64},
+            {"steam_fallback_sites": 12, "steam_water_run_max": 64, "route_relax": 2},
             kinds=("site",),
             note="twelve free sites near the plant, water runs up to 64 tiles (steam_siting hard maxima)",
         ),

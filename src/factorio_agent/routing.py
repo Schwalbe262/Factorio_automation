@@ -65,7 +65,7 @@ def _segments(path, start_direction, end_direction):
     return segments
 
 
-def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_turns, max_length):
+def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_turns, max_length, crossing=None):
     """One fewest-turn (then shortest) tile path from ``a`` to ``b`` over free cells, or None.
 
     The first step leaves ``a`` along ``start_direction`` and the last step enters
@@ -73,6 +73,8 @@ def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_tur
     no repeated tile; at most ``max_turns`` turns and ``max_length`` steps.
     """
     import heapq
+
+    hits, span = crossing or ((), 0)
 
     def free(n):
         return n == b or (
@@ -105,11 +107,19 @@ def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_tur
                 path.append(state[0])
                 state = parent[state]
             return [a] + path[::-1]
+        # A buried run needs straight mouths on both sides. Reject impossible
+        # turns before they displace a legal corridor at the same (cell, heading).
+        on_hit = cell in hits
+        if on_hit and all((cell[0] + VECTORS[d][0] * k, cell[1] + VECTORS[d][1] * k) in hits for k in range(1, span)):
+            continue
+        straight = on_hit or (hits and (cell[0] - VECTORS[d][0], cell[1] - VECTORS[d][1]) in hits)
         for nd, (vx, vy) in VECTORS.items():
             if nd == (d + 8) % 16:
                 continue
             t = turns + (nd != d)
             n = (cell[0] + vx, cell[1] + vy)
+            if nd != d and (straight or n in hits):
+                continue
             if t > max_turns or length + 1 > max_length or (n, nd) in done or not free(n):
                 continue
             if cost.get((n, nd), (math.inf, math.inf)) <= (t, length + 1):
@@ -119,7 +129,7 @@ def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_tur
     return None
 
 
-def min_turn_paths(a, b, blocked, limits, start_direction, end_direction, max_turns, max_length):
+def min_turn_paths(a, b, blocked, limits, start_direction, end_direction, max_turns, max_length, crossing=None):
     """Up to ``LONG_ROUTE_ALTERNATIVES`` distinct fewest-turn corridors (generator).
 
     After each corridor the middle tile of its longest straight run is closed,
@@ -127,7 +137,7 @@ def min_turn_paths(a, b, blocked, limits, start_direction, end_direction, max_tu
     """
     closed = set(blocked)
     for _ in range(LONG_ROUTE_ALTERNATIVES):
-        path = _fewest_turns(a, b, closed, limits, start_direction, end_direction, max_turns, max_length)
+        path = _fewest_turns(a, b, closed, limits, start_direction, end_direction, max_turns, max_length, crossing)
         if path is None:
             return
         if len(set(path)) == len(path):
@@ -437,6 +447,7 @@ def route_trunks(
     minimum_start_run=None,
     long_route_turns=None,
     long_route_distance=None,
+    crossing=None,
 ):
     """Select whole straight trunk corridors, never incremental squiggles.
 
@@ -729,6 +740,7 @@ def route_trunks(
                 end_direction,
                 long_route_turns,
                 max_detour_ratio * direct + 4,
+                crossing,
             ):
                 m = metrics(path)
                 segments = _segments(path, start_direction, end_direction)

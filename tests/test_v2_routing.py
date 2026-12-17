@@ -5,6 +5,16 @@ from factorio_agent.routing import route_trunks
 
 
 class TrunkRoutingTests(unittest.TestCase):
+    def test_crossing_needs_straight_mouths_and_respects_span(self):
+        from factorio_agent.routing import min_turn_paths
+
+        bounds = dict(min_x=0, max_x=8, min_y=0, max_y=4)
+        args = ((0, 0), (8, 4), set(), bounds, 4, 4, 2, 12)
+        wall = {(x, y) for x in (2, 3) for y in range(5)}
+        path = next(min_turn_paths(*args, crossing=(wall, 3)))
+        self.assertEqual(path[:6], [(x, 0) for x in range(6)])
+        self.assertIsNone(next(min_turn_paths(*args, crossing=(wall, 2)), None))
+
     def test_long_connection_has_one_turn_and_preserves_forced_headings(self):
         result = route_trunks((0.5, 0.5), (100.5, 20.5), start_direction=4, end_direction=8)
         self.assertTrue(result["ok"])
