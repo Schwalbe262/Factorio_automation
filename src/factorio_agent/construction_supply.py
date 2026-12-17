@@ -385,6 +385,9 @@ class V2Bootstrap(DeterministicBootstrap):
                 # Acid uses a slow iron feed. Leave at least twelve packed tiles for it.
                 if len(fullest) >= 20:
                     borrow.update(sorted(fullest)[:8])
+            elif item == "steel-plate" and observation.get("research") == "rocket-silo" and len(fullest) >= 31:
+                # One 50-plate haul from a backed-up line, with 24 packed tiles left.
+                borrow.update(sorted(fullest)[:7])
             elif len(fullest) >= 5:
                 borrow.update(sorted(fullest)[:2])
 

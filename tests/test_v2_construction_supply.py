@@ -36,6 +36,34 @@ class ConstructionSupplyTests(unittest.TestCase):
         }
         self.bootstrap = V2Bootstrap(self.game)
 
+    def test_silo_precollection_needs_backlog_space_and_cooldown(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from factorio_agent.handlers.research import _stage_silo_steel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.game.cfg.runtime_dir = Path(tmp)
+            recipe = dict(ingredients=[dict(name="steel-plate", amount=1000)])
+            catalog = SimpleNamespace(items={}, fingerprint="c", recipe_for_product=lambda name: recipe)
+            self.bootstrap.catalog = catalog
+            ex = SimpleNamespace(bootstrap=self.bootstrap, catalog=catalog)
+            belts = [dict(entity(i, 0), belt_inventory={"steel-plate": 8}) for i in range(1, 32)]
+            block = dict(entities=belts, ports=[dict(direction="input", item="steel-plate")])
+            board = dict(world_id="world", catalog_fingerprint="c", blocks={"production_row_engine-unit": block})
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board))
+            obs = dict(
+                tick=1, world_id="world", research="rocket-silo", inventory={}, inventory_empty_slots=40, entities=belts
+            )
+            self.assertIsNone(_stage_silo_steel(ex, dict(obs, research="other")))
+            self.assertIsNone(_stage_silo_steel(ex, dict(obs, inventory_empty_slots=10)))
+            self.assertIsNone(_stage_silo_steel(ex, dict(obs, inventory={"steel-plate": 951})))
+            action = _stage_silo_steel(ex, obs)
+            validate_take_many(action)
+            self.assertEqual((action["count"], len(action["sources"])), (50, 7))
+            self.assertIsNone(_stage_silo_steel(ex, obs))
+            self.assertIsNone(_stage_silo_steel(ex, dict(obs, tick=901, entities=belts[:-1])))
+
     def test_acid_iron_reserve_excludes_shared_tiles(self):
         from pathlib import Path
         import json

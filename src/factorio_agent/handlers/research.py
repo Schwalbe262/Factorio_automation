@@ -259,6 +259,37 @@ def _stock_pipe_iron(ex, obs):
     return None
 
 
+def _stage_silo_steel(ex, obs):
+    """Precollect surplus steel without asking for smelting or a hand craft."""
+    from ..construction_supply import PLATE_BATCH
+
+    if (
+        obs.get("research") != "rocket-silo"
+        or obs.get("inventory_empty_slots", 0) < 20
+        or obs.get("tick", 0) < getattr(ex, "next_silo_steel_tick", 0)
+    ):
+        return None
+    recipe = ex.catalog.recipe_for_product("rocket-silo") or {}
+    target = sum(int(i["amount"]) for i in recipe.get("ingredients", []) if i["name"] == "steel-plate")
+    missing = target - obs["inventory"].get("steel-plate", 0)
+    if missing < PLATE_BATCH:
+        return None
+    ex.next_silo_steel_tick = obs["tick"] + 900
+    action = ex.bootstrap._take_output(obs, "steel-plate", PLATE_BATCH)
+    if not action or action.get("type") != "take_many":
+        return None
+    stock = {e["unit_number"]: e for e in obs["entities"] if e.get("unit_number")}
+    packed = [
+        source
+        for source in action["sources"]
+        if source["kind"] == "belt"
+        and (stock[source["unit_number"]].get("belt_inventory") or {}).get("steel-plate") == 8
+    ]
+    if len(packed) < 7:
+        return None
+    return dict(action, sources=packed[:7], reason="stage surplus steel for the rocket silo")
+
+
 def silo_supply_turn(ex, obs):
     """Reserve two turns for collection and delivery before optional refills."""
     if obs.get("research") != "rocket-silo":
@@ -266,7 +297,9 @@ def silo_supply_turn(ex, obs):
     turn = getattr(ex, "silo_courier_turn", 0)
     ex.silo_courier_turn = (turn + 1) % 3
     if turn < 2:
-        return _stock_pipe_iron(ex, obs) or _engine_iron(ex, obs) or _circuit_iron(ex, obs)
+        return (
+            _stock_pipe_iron(ex, obs) or _engine_iron(ex, obs) or _circuit_iron(ex, obs) or _stage_silo_steel(ex, obs)
+        )
     return None
 
 
