@@ -163,7 +163,7 @@ end
             3,
         )
 
-    def legacy_fixture(self):
+    def legacy_fixture(self, version2=False):
         action = self.ctrl.step(self.obs)
         receipt = execute_repair_registered_belts(self.game, action)
         self.assertTrue(receipt["ok"], receipt)
@@ -172,12 +172,15 @@ end
         self.lua.execute(
             "local m=d.registered_belt_repairs["
             + json.dumps(action["transaction_id"])
-            + '];m.phase="building";m.version=nil;m.before=nil;m.receipt=nil'
+            + '];m.phase="building";m.receipt=nil'
+            + ("" if version2 else ";m.version=nil;m.before=nil")
         )
         failure = dict(
             ok=False,
             reason="infrastructure_repair_outcome_unknown",
-            original_reason="registered_belt_spilled_goods_changed",
+            original_reason="registered_belt_floor_and_line_conservation_failed"
+            if version2
+            else "registered_belt_spilled_goods_changed",
             paid_belts=receipt["paid_belts"],
             replacements=receipt["replacements"],
         )
@@ -186,6 +189,20 @@ end
             json.dumps(dict(key="watch", event="action_intent", tick=20, action=action)) + "\n"
         )
         return action, failure
+
+    def test_reviewed_conservation_failure_keeps_baseline_and_never_pays_twice(self):
+        action, _ = self.legacy_fixture(version2=True)
+        key = action["transaction_id"]
+        preview = self.ctrl.prepare_reconciliation(self.obs, "watch", key)
+        self.assertTrue(preview["ok"], preview)
+        self.ctrl.activate_reconciliation(preview["proposal"])
+        self.assertTrue(approved_reconciliation(self.root, "watch", key))
+        receipt = execute_reconcile_registered_belts(self.game, self.ctrl.step(self.obs))
+        self.assertTrue(receipt["material_baseline_available"])
+        self.assertEqual(receipt["historical_ground_conservation"], "unknown")
+        self.assertEqual(self.lua.eval("main[1].count"), 7)
+        self.assertIsNone(self.ctrl.step(self.obs))
+        self.assertTrue(self.ctrl.last_diagnostic["ok"])
 
     def test_reviewed_legacy_epoch_is_metadata_only_and_never_invents_old_baselines(self):
         action, failure = self.legacy_fixture()
@@ -270,6 +287,25 @@ end
         self.assertEqual(
             execute_reconcile_registered_belts(self.game, reconcile)["reason"], "infrastructure_repair_outcome_unknown"
         )
+
+    def test_paid_blue_route_repair_publishes_to_its_own_controller(self):
+        blue = deepcopy(self.owner)
+        source = blue.pop("plastic_source")
+        source.pop("name")
+        blue["sources"] = {"plastic-bar": source}
+        self.board["blocks"] = {"chemical_science_production": blue["plan"]}
+        self.write("pcb-board.json", self.board)
+        self.write("chemical-science.json", blue)
+        self.write("advanced-circuits.json", {})
+        self.ctrl.blue = SimpleNamespace(state=blue)
+        action = self.ctrl.step(self.obs)
+        self.assertTrue(action, self.ctrl.last_diagnostic)
+        receipt = execute_repair_registered_belts(self.game, action)
+        self.assertEqual(receipt["paid_belts"], 3)
+        self.assertIsNone(self.ctrl.step(self.obs))
+        self.assertEqual(self.ctrl.blue.state, self.read("chemical-science.json"))
+        self.assertNotEqual(self.ctrl.blue.state["bindings"], blue["bindings"])
+        self.assertEqual(self.read("advanced-circuits.json"), {})
 
     def test_paid_batch_exact_native_graph_replay_and_binding_publication(self):
         action = self.ctrl.step(self.obs)

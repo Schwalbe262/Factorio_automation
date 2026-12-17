@@ -143,6 +143,13 @@ class CoverTests(unittest.TestCase):
         self.assertEqual(len(chosen), 1)
         self.assertEqual(missing, [(0, 0)])
 
+    def test_remote_candidate_reaches_next_chunk_from_a_pole_twelve_tiles_away(self):
+        from factorio_agent.radar_coverage import remote_sites
+
+        obs = {"entities": [dict(entity("small-electric-pole", 0.5, 20.5), electric_network_id=2)]}
+        sites = remote_sites(obs, [(0, 4)], 3, set())
+        self.assertIn({"x": 0.5, "y": 32.5}, [s["position"] for s in sites])
+
     def test_candidates_need_two_real_service_disks_and_avoid_producer_growth_and_exits(self):
         posts = [dict(unit_number=1, position={"x": 0, "y": 0}), dict(unit_number=2, position={"x": 10, "y": 0})]
         obs = {"entities": [dict(entity("small-electric-pole", 5.5, -8.5), electric_network_id=2)]}

@@ -526,6 +526,50 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             "sizing": risk.get("sizing"),
         }
 
+    def _replacement_site(self, obs, spec):
+        """Revalidate an explicitly lost post of an already commissioned industrial scope."""
+        if not spec.get("lost_unit_number"):
+            return False
+        for scope in self.state.get("coverage_scopes", {}).values():
+            if not scope.get("commissioned") or spec["name"] not in scope["covering_posts"]:
+                continue
+            areas = scope["areas"]
+            try:
+                reserved = self._coverage_reservations(obs, areas)
+            except ValueError:
+                return False
+            survey = native_candidate_survey(self.game, [spec["position"]], areas, reserved, scope["survey_bounds"])
+            return bool(survey.get("ok") and any(p["position"] == spec["position"] for p in survey["candidates"]))
+        return False
+
+    def _intercept(self, obs, report):
+        """Use previously surveyed posts when a raid has already destroyed its original focus."""
+        policy = self.state.get("adaptive_policy") or {}
+        if policy.get("risk", {}).get("level", 0) < URGENT_RISK_LEVEL or not getattr(self, "adaptive_enabled", False):
+            return []
+        if not any(p.get("missing") for p in report["posts"]):
+            return []
+        facts = self.policy_engine.survey(obs)
+        reach = facts["gun_range"] - 1
+        units = [q["position"] for q in facts["targets"] if q["type"] == "unit"]
+
+        def distance(a, b):
+            return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
+
+        rows = list(zip(self.state["posts"], report["posts"]))
+        for spec, live in rows:
+            if not live.get("missing") and live.get("full_magazines", 0):
+                units = [p for p in units if distance(spec["position"], p) > reach]
+        choices = []
+        for spec, live in rows:
+            if not live.get("missing") or not spec["name"].startswith("adaptive_"):
+                continue
+            ds = [distance(spec["position"], p) for p in units]
+            hits = sum(d <= reach for d in ds)
+            if hits and min(ds) >= 8:
+                choices.append((-hits, -min(ds), spec["name"]))
+        return [name for _, _, name in sorted(choices)]
+
     def step(self, obs, *, required_posts=None, background=False):
         """Plan, build and arm the current-risk posts.
 
@@ -554,13 +598,21 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         action = self._refill(obs, report, initial=True)
         if action:
             return action
-        for spec, live in zip(self.state["posts"], report["posts"]):
+        intercept = self._intercept(obs, report)
+        rows = list(zip(self.state["posts"], report["posts"]))
+        if intercept:
+            rows.sort(
+                key=lambda row: intercept.index(row[0]["name"]) if row[0]["name"] in intercept else len(intercept)
+            )
+        for spec, live in rows:
             if not live.get("missing"):
                 continue
             policy = self.state.get("adaptive_policy")
             selected = policy and spec["name"] in policy["active_posts"]
-            if policy and not selected and spec["name"] not in (required_posts or ()):
-                continue
+            urgent = spec["name"] in intercept
+            if policy and not selected and not urgent and spec["name"] not in (required_posts or ()):
+                if not background or not self._replacement_site(obs, spec):
+                    continue
             goal = policy["risk"]["ammo_target"] if selected else AMMO_TARGET
             if report["actor_full_magazines"] < goal:
                 return self._ensure_magazines(obs, report, goal)
@@ -573,6 +625,8 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 + """);return {ok=s.can_place_entity{name="gun-turret",position=p,direction=0,force=f},resources=s.count_entities_filtered{area={{p.x-1,p.y-1},{p.x+1,p.y+1}},type="resource"}}"""
             )
             if not clear.get("ok") or clear.get("resources", 1) > 0:
+                if urgent and not selected and spec["name"] not in (required_posts or ()):
+                    continue
                 return _result("blocked", "prepared_defense_site_changed", post=spec["name"], position=spec["position"])
             return {
                 "type": "build",

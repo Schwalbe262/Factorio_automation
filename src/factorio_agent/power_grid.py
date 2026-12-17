@@ -125,6 +125,31 @@ def supplied_networks(obs) -> set:
     return {e.get("electric_network_id") for e in obs.get("entities", []) if generating(e)}
 
 
+def reconnect_radars(game, builder, obs):
+    """Join an unpowered radar network to live steam via the nearest legal pole route."""
+    networks = supplied_networks(obs) - {None}
+    dark = {
+        e["electric_network_id"]
+        for e in obs.get("entities", [])
+        if e["name"] == "radar" and e.get("status_name") == "no_power" and e.get("electric_network_id")
+    } - networks
+    if not networks or not dark:
+        return None
+    poles = {_key(e)[1:]: e.get("electric_network_id") for e in obs["entities"] if e["name"] == "small-electric-pole"}
+    sources = [p for p, net in poles.items() if net in networks]
+    if not sources:
+        return None
+    targets = [p for p, net in poles.items() if net in dark]
+    targets.sort(key=lambda p: (min(math.dist(p, s) for s in sources), p))
+    for x, y in targets[:4]:
+        plan = plan_connection(game, builder, obs, {"x": x, "y": y})
+        if plan.get("ok") and any(_key(e)[1:] not in poles for e in plan["entities"]):
+            action = builder.ensure_plan(obs, plan)
+            if action.get("type"):
+                return action
+    return None
+
+
 def _plan_corridors(game, world_id, goal):
     """``[[x0, y0], [x1, y1]]`` of the site plan's belt corridor segments that do not hold ``goal``.
 

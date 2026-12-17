@@ -16,23 +16,31 @@ from .smelting import merge_entities
 FILE = "registered-belt-repair.json"
 OWNER = "advanced-circuits.json"
 BLOCK = "advanced_circuit_production"
+BLUE_OWNER = "chemical-science.json"
+BLUE_BLOCK = "chemical_science_production"
 ACTION = "repair_registered_belts"
 RECONCILE = "reconcile_registered_belts"
 
 
-def _authority(root, world, catalog):
-    owner = _read(root / OWNER)
+def _owner_file(block):
+    if block not in (BLOCK, BLUE_BLOCK):
+        raise ValueError("unknown registered belt owner")
+    return BLUE_OWNER if block == BLUE_BLOCK else OWNER
+
+
+def _authority(root, world, catalog, block=BLOCK):
+    owner = _read(root / _owner_file(block))
     board = _read(root / "pcb-board.json")
     if (
         not all(_same_frame(q, world, catalog) for q in (owner, board))
         or owner.get("phase") != "verified"
-        or board.get("blocks", {}).get(BLOCK) != owner.get("plan")
+        or board.get("blocks", {}).get(block) != owner.get("plan")
     ):
         raise ValueError("registered Advanced Circuit owner or PCB plan changed")
     return owner, board
 
 
-def _witnesses(root, units):
+def _witnesses(root, units, owner_file=OWNER):
     hits = []
 
     def walk(value, path, filename):
@@ -41,7 +49,7 @@ def _witnesses(root, units):
                 if key == "registered_belt_repair_history":
                     continue
                 if key == "bindings":
-                    if filename != OWNER or path != filename:
+                    if filename != owner_file or path != filename:
                         for name, unit in item.items():
                             if type(unit) is int and unit in units:
                                 hits.append(path + ".bindings." + name)
@@ -60,8 +68,12 @@ def _witnesses(root, units):
     return hits[:16]
 
 
-def _contracts(owner):
-    sources = list(owner["tap_sources"].values()) + [owner["plastic_source"]]
+def _contracts(owner, block=BLOCK):
+    sources = (
+        [dict(q, name="transport-belt") for q in owner["sources"].values()]
+        if block == BLUE_BLOCK
+        else list(owner["tap_sources"].values()) + [owner["plastic_source"]]
+    )
     es = merge_entities(
         owner["plan"]["entities"],
         [dict(name="transport-belt", position=q["position"], direction=q["facing"]) for q in sources],
@@ -121,12 +133,15 @@ def _context(game, action, *, allow_legacy=False):
         or payload.get("action") != {k: v for k, v in action.items() if k not in ("reason", "transaction_id")}
     ):
         raise ValueError("immutable belt repair intent missing or changed")
-    owner, board = _authority(root, world, catalog)
-    if _hash(board) != payload["board_revision"] or _hash(owner) not in (
+    block = payload.get("owner_block", BLOCK)
+    owner, board = _authority(root, world, catalog, block)
+    if _hash(owner) not in (
         payload["owner_revision"],
         txn.get("publication", {}).get("after_revision"),
     ):
         raise ValueError("belt repair owner or PCB revision changed")
+    if _hash(board) != payload["board_revision"] and not (allow_legacy and block == BLUE_BLOCK):
+        raise ValueError("belt repair PCB revision changed")
     repairs = payload["repairs"]
     if not 1 <= len(repairs) <= 8 or len({q["old_unit"] for q in repairs}) != len(repairs):
         raise ValueError("bounded distinct belt loss identities required")
@@ -140,7 +155,7 @@ def _context(game, action, *, allow_legacy=False):
             or q["old_unit"] < 1
         ):
             raise ValueError("only exact registered internal ordinary belt losses may be recovered")
-    if _witnesses(root, {q["old_unit"] for q in repairs}):
+    if _witnesses(root, {q["old_unit"] for q in repairs}, _owner_file(block)):
         raise ValueError("lost belt is pinned by another current controller")
     return dict(payload, transaction_id=action["transaction_id"])
 
@@ -194,7 +209,8 @@ def _failure_evidence(root, job_key, key, payload):
     if (
         job.get("world_id") != payload["action"]["expected_world_id"]
         or failure.get("reason") != "infrastructure_repair_outcome_unknown"
-        or failure.get("original_reason") != "registered_belt_spilled_goods_changed"
+        or failure.get("original_reason")
+        not in ("registered_belt_spilled_goods_changed", "registered_belt_floor_and_line_conservation_failed")
         or failure.get("paid_belts") != len(payload["repairs"])
     ):
         raise ValueError("exact historical failed paid-belt receipt missing")
@@ -259,6 +275,8 @@ def _legacy_context(game, action):
     if not epoch or txn.get("active_reconciliation") != action.get("epoch_id") or epoch["phase"] != "accepted":
         raise ValueError("explicitly accepted belt reconciliation epoch required")
     proposal = epoch["proposal"]
+    if _hash(_read(Path(game.cfg.runtime_dir) / "pcb-board.json")) != proposal["board_revision"]:
+        raise ValueError("reviewed belt repair PCB revision changed")
     unsigned = {k: v for k, v in proposal.items() if k != "epoch_id"}
     if _hash(unsigned) != action["epoch_id"] or proposal["transaction_id"] != action["transaction_id"]:
         raise ValueError("immutable reconciliation proposal changed")
@@ -281,7 +299,9 @@ def approved_reconciliation(root, job_key, transaction_id):
         active = txn.get("active_reconciliation")
         epoch = next(q for q in txn.get("reconciliation_epochs", []) if q["epoch_id"] == active)
         proposal = epoch["proposal"]
-        owner, board = _authority(root, state["world_id"], state["catalog_fingerprint"])
+        owner, board = _authority(
+            root, state["world_id"], state["catalog_fingerprint"], txn["payload"].get("owner_block", BLOCK)
+        )
         return (
             epoch["phase"] == "accepted"
             and _hash({k: v for k, v in proposal.items() if k != "epoch_id"}) == active
@@ -324,8 +344,8 @@ def _valid_legacy(receipt, payload, key, epoch):
         and receipt.get("catalog_fingerprint") == payload["action"]["expected_catalog_fingerprint"]
         and type(receipt.get("observed_tick")) is int
         and receipt["observed_tick"] >= 0
-        and receipt.get("ground_baseline_available") is False
-        and receipt.get("material_baseline_available") is False
+        and receipt.get("ground_baseline_available") is (payload["reconciliation"]["marker"].get("version") == 2)
+        and receipt.get("material_baseline_available") is (payload["reconciliation"]["marker"].get("version") == 2)
         and receipt.get("historical_ground_conservation") == "unknown"
         and receipt.get("historical_material_conservation") == "unknown"
         and type(receipt.get("paid_belts")) is int
@@ -393,7 +413,8 @@ def execute_repair_registered_belts(game, action):
 
 
 class RegisteredBeltRepair:
-    def __init__(self, game, builder, catalog, *, advanced=None):
+    def __init__(self, game, builder, catalog, *, advanced=None, blue=None):
+        self.blue = blue
         self.game, self.builder, self.catalog, self.advanced = game, builder, catalog, advanced
         self.path = Path(game.cfg.runtime_dir) / FILE
         self.last_diagnostic = None
@@ -427,15 +448,27 @@ class RegisteredBeltRepair:
             txn = state["transactions"][transaction_id]
             if txn["phase"] != "prepared" or txn.get("active_reconciliation"):
                 raise ValueError("legacy transaction is not awaiting explicit reconciliation")
-            payload = _context(self.game, dict(txn["payload"]["action"], transaction_id=transaction_id))
+            payload = _context(
+                self.game, dict(txn["payload"]["action"], transaction_id=transaction_id), allow_legacy=True
+            )
             evidence = _failure_evidence(self.path.parent, job_key, transaction_id, payload)
             native = self._query(dict(payload, reconciliation={"preview": True}), "reconciliation_preview")
             if not native.get("ok"):
                 return native
             marker = native["legacy_marker"]
+            baseline = marker.get("version") == 2
+            if baseline:
+                before = marker.get("before") or {}
+                if (
+                    evidence["failure_reason"] != "registered_belt_floor_and_line_conservation_failed"
+                    or before.get("main_belts", 0) < len(payload["repairs"])
+                    or not isinstance(before.get("goods", {}).get("combined"), dict)
+                ):
+                    raise ValueError("incomplete paid belt conservation evidence")
+            elif evidence["failure_reason"] != "registered_belt_spilled_goods_changed":
+                raise ValueError("legacy belt failure evidence changed")
             if (
-                marker.get("version") is not None
-                or marker.get("before") is not None
+                (not baseline and (marker.get("version") is not None or marker.get("before") is not None))
                 or marker["phase"] != "building"
                 or type(marker.get("tick")) is not int
                 or marker["tick"] < 0
@@ -449,12 +482,12 @@ class RegisteredBeltRepair:
                 catalog_fingerprint=self.catalog.fingerprint,
                 ledger_revision=_hash(state),
                 owner_revision=payload["owner_revision"],
-                board_revision=payload["board_revision"],
+                board_revision=_hash(_read(self.path.parent / "pcb-board.json")),
                 marker=marker,
                 evidence=evidence,
                 review_snapshot=native,
-                ground_baseline_available=False,
-                material_baseline_available=False,
+                ground_baseline_available=baseline,
+                material_baseline_available=baseline,
             )
             proposal["epoch_id"] = _hash(proposal)
             return dict(ok=True, proposal=proposal)
@@ -468,8 +501,8 @@ class RegisteredBeltRepair:
             raise ValueError("reviewed reconciliation proposal changed")
         if (
             not _same_frame(proposal, getattr(self.game, "expected_world", None), self.catalog.fingerprint)
-            or proposal.get("ground_baseline_available") is not False
-            or proposal.get("material_baseline_available") is not False
+            or proposal.get("ground_baseline_available") is not (proposal["marker"].get("version") == 2)
+            or proposal.get("material_baseline_available") is not (proposal["marker"].get("version") == 2)
         ):
             raise ValueError("reconciliation baseline or bound world changed")
         state = _read(self.path)
@@ -477,7 +510,12 @@ class RegisteredBeltRepair:
         txn = state["transactions"][key]
         if _hash(state) != proposal["ledger_revision"] or txn.get("active_reconciliation"):
             raise ValueError("reconciliation activation CAS changed")
-        owner, board = _authority(self.path.parent, proposal["world_id"], proposal["catalog_fingerprint"])
+        owner, board = _authority(
+            self.path.parent,
+            proposal["world_id"],
+            proposal["catalog_fingerprint"],
+            txn["payload"].get("owner_block", BLOCK),
+        )
         if _hash(owner) != proposal["owner_revision"] or _hash(board) != proposal["board_revision"]:
             raise ValueError("reconciliation owner authority changed")
         if (
@@ -494,11 +532,11 @@ class RegisteredBeltRepair:
             ok=True, epoch_id=proposal["epoch_id"], effects="metadata_only", historical_ground_conservation="unknown"
         )
 
-    def prepare(self, obs):
+    def prepare(self, obs, block=BLOCK):
         try:
             self._ledger(obs)
-            owner, board = _authority(self.path.parent, obs["world_id"], self.catalog.fingerprint)
-            types, sources, edges = _contracts(owner)
+            owner, board = _authority(self.path.parent, obs["world_id"], self.catalog.fingerprint, block)
+            types, sources, edges = _contracts(owner, block)
             nodes = [dict(q, unit_number=owner["bindings"][_key(q)]) for q in owner["plan"]["entities"]]
             for q in sources:
                 if _key(q) not in {_key(e) for e in nodes}:
@@ -540,7 +578,7 @@ class RegisteredBeltRepair:
                 return dict(ok=True, needed=False, native=native)
             if len(repairs) > 8:
                 raise ValueError("belt recovery exceeds eight exact losses")
-            if _witnesses(self.path.parent, {q["old_unit"] for q in repairs}):
+            if _witnesses(self.path.parent, {q["old_unit"] for q in repairs}, _owner_file(block)):
                 raise ValueError("lost belt has a foreign current unit witness")
             for q in repairs:
                 p = q["entity"]["position"]
@@ -548,9 +586,11 @@ class RegisteredBeltRepair:
                 if any(
                     overlap(box, v["reserved_area"])
                     for k, v in board["blocks"].items()
-                    if k != BLOCK and v.get("reserved_area")
+                    if k != block and v.get("reserved_area")
                 ):
                     raise ValueError("lost belt footprint now overlaps foreign future production")
+            if block == BLUE_BLOCK:
+                args["owner_block"] = block
             args.update(
                 repairs=repairs,
                 specs=policy_specs(self.builder, obs, [q["entity"] for q in repairs]),
@@ -573,7 +613,8 @@ class RegisteredBeltRepair:
             return dict(ok=False, reason=str(exc))
 
     def _publish(self, state, key, txn):
-        path = self.path.parent / OWNER
+        block = txn["payload"].get("owner_block", BLOCK)
+        path = self.path.parent / _owner_file(block)
         owner = _read(path)
         if "publication" not in txn:
             if _hash(owner) != txn["payload"]["owner_revision"]:
@@ -597,8 +638,9 @@ class RegisteredBeltRepair:
             "reconciled_legacy" if txn["receipt"].get("mode") == "legacy_paid_belt_reconciliation_v1" else "verified"
         )
         _atomic_json(self.path, state)
-        if self.advanced is not None:
-            self.advanced.state = _read(path)
+        controller = self.blue if block == BLUE_BLOCK else self.advanced
+        if controller is not None:
+            controller.state = _read(path)
 
     def step(self, obs):
         try:
@@ -650,7 +692,7 @@ class RegisteredBeltRepair:
                     self.last_diagnostic = dict(reason="normally fund registered belt replacements", required=count)
                     return funded if funded and funded.get("type") else None
                 return dict(action, reason="normally restore exact registered typed belt losses")
-            ready = self.prepare(obs)
+            ready = self.prepare(obs, BLUE_BLOCK) if self.blue_loss(obs) else self.prepare(obs)
             if not ready.get("ok") or not ready.get("needed"):
                 self.last_diagnostic = ready
                 return None
@@ -671,6 +713,15 @@ class RegisteredBeltRepair:
             self.last_diagnostic = dict(ok=False, reason=str(exc))
             return None
 
+    def blue_loss(self, obs):
+        blue = getattr(self, "blue", None)
+        if not blue or blue.state.get("phase") != "verified":
+            return False
+        live = {e.get("unit_number") for e in obs.get("entities", [])}
+        return any(
+            key.startswith("transport-belt:") and unit not in live for key, unit in blue.state["bindings"].items()
+        )
+
 
 BELT_GUARD_LUA = r"""
 local marker=nil
@@ -689,7 +740,7 @@ end
 local legacy_projection=marker and{phase=marker.phase,world_id=marker.world_id,actor_unit=marker.actor_unit,paid_belts=marker.paid_belts,
  replacements=marker.replacements,tick=marker.tick,version=marker.version,before=marker.before}or nil
 if x.reconciliation then
- if not marker or marker.phase~="building"or marker.version or marker.before or marker.paid_belts~=#x.repairs
+ if not marker or marker.phase~="building"or ((marker.version or marker.before)and not(marker.version==2 and marker.before))or marker.paid_belts~=#x.repairs
   or #marker.replacements~=#x.repairs then return reject("registered_belt_legacy_prefix_not_exact")end
  if not x.reconciliation.preview and not same(legacy_projection,x.reconciliation.marker)then return reject("registered_belt_reviewed_native_marker_changed")end
 end
@@ -855,7 +906,7 @@ local receipt={ok=true,status="succeeded",mode="legacy_paid_belt_reconciliation_
  world_id=frame.expected_world_id,catalog_fingerprint=frame.expected_catalog_fingerprint,actor_unit=frame.expected_actor_unit,
  observed_tick=game.tick,paid_belts=marker.paid_belts,replacements=marker.replacements,current_goods=current,
  source_build_tick=marker.tick,
- ground_baseline_available=false,material_baseline_available=false,historical_ground_conservation="unknown",historical_material_conservation="unknown",
+ ground_baseline_available=marker.version==2,material_baseline_available=marker.version==2,historical_ground_conservation="unknown",historical_material_conservation="unknown",
  original_failure=x.reconciliation.evidence.failure_reason,intent_sha256=x.reconciliation.evidence.intent_sha256,failure_sha256=x.reconciliation.evidence.failure_sha256}
 marker.reconciliations=marker.reconciliations or{};marker.reconciliations[x.epoch_id]=receipt
 return receipt

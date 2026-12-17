@@ -190,7 +190,24 @@ def remote_sites(obs, chunks, radius, hard):
         if e["name"] != "small-electric-pole" or type(e.get("electric_network_id")) is not int:
             continue
         x, y = xy(e)
-        for dx, dy in ((6, 0), (-6, 0), (0, 6), (0, -6), (9, 9), (-9, 9), (9, -9), (-9, -9)):
+        for dx, dy in (
+            (6, 0),
+            (-6, 0),
+            (0, 6),
+            (0, -6),
+            (9, 9),
+            (-9, 9),
+            (9, -9),
+            (-9, -9),
+            (0, 12),
+            (12, 0),
+            (0, -12),
+            (-12, 0),
+            (6, 12),
+            (-6, 12),
+            (6, -12),
+            (-6, -12),
+        ):
             pos = {"x": x + dx, "y": y + dy}
             gain = radar_chunks(pos, radius) & targets
             if not gain or any((x + dx + i, y + dy + j) in blocked for i in range(-3, 4) for j in range(-3, 4)):
@@ -200,7 +217,7 @@ def remote_sites(obs, chunks, radius, hard):
                 dict(position=pos, chunks=sorted(gain), power_distance=math.hypot(dx, dy), remote=True)
             )
     groups = sorted(rows.values(), key=lambda group: -len(group[0]["chunks"]))
-    return [group[i] for i in range(8) for group in groups if len(group) > i][:MAX_CANDIDATES]
+    return [group[i] for i in range(MAX_CANDIDATES) for group in groups if len(group) > i][:MAX_CANDIDATES]
 
 
 def coverage_candidates(

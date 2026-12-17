@@ -296,6 +296,26 @@ class SteamExpansionTests(unittest.TestCase):
         obs["entities"][0]["unit_number"] = 10
         self.assertEqual(obj.proof(obs)["layout"], {"kind": "legacy_fixed_layout", "degraded": False})
 
+    def test_rebuilt_pair_needs_two_running_registered_predecessors_distinct_from_new_engines(self):
+        obj = SteamExpansion.__new__(SteamExpansion)
+        obj.stage = 2
+        obj.catalog = SimpleNamespace(fingerprint="c")
+        frame = dict(world_id="w", catalog_fingerprint="c")
+        sites = [entity("steam-engine", x, 3, 4) for x in (1, 6)]
+        plan = dict(entities=sites)
+        old = dict(**frame, plan=plan, samples=[dict(engines=[dict(unit_number=i) for i in (1, 2)])])
+        obs = dict(
+            world_id="w", entities=[dict(q, unit_number=i, status_name="working") for i, q in enumerate(sites, 3)]
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            obj.path = Path(folder) / "steam-expansion-2.json"
+            (Path(folder) / "steam-expansion.json").write_text(json.dumps(old))
+            (Path(folder) / "pcb-board.json").write_text(json.dumps(dict(**frame, blocks=dict(steam_expansion=plan))))
+            self.assertEqual(obj._rebuilt_pairs(obs, {1, 2}, set())[0]["current"], [3, 4])
+            self.assertFalse(obj._rebuilt_pairs(obs, {1, 2}, {4}))
+            obs["entities"][0]["status_name"] = "no_power"
+            self.assertFalse(obj._rebuilt_pairs(obs, {1, 2}, set()))
+
     def test_history_cannot_replace_a_fresh_native_generation_check(self):
         obj = SteamExpansion.__new__(SteamExpansion)
         obj.state = {

@@ -27,7 +27,7 @@ local function repair_owner(x)
   or a.unit_number~=x.expected_actor_unit or a.force~=f or a.surface~=s then return false end
  if detached_actor() then return true end
  local p=a.player
- return p and p.connected and p.name=="FactoryAutomaton" and p.character==a
+ return p and p.connected and p.name==(d.crafting_player_name or "FactoryAutomaton") and p.character==a
   and d.crafting_player_index==p.index and d.crafting_actor_unit_number==a.unit_number
 end
 local function repair_stock()

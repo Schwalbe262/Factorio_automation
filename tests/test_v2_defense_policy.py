@@ -133,6 +133,37 @@ class RiskTests(unittest.TestCase):
 
 
 class AdditivePlanningTests(unittest.TestCase):
+    def test_replacement_requires_lost_identity_commissioned_scope_and_new_access_survey(self):
+        p = DefensePerimeter.__new__(DefensePerimeter)
+        p.game = Mock()
+        p._coverage_reservations = Mock(return_value=[])
+        scope = dict(commissioned=True, covering_posts=["post"], areas=[], survey_bounds=[])
+        p.state = dict(coverage_scopes={"industry": scope})
+        spec = dict(name="post", position=dict(x=3, y=4))
+        with patch("factorio_agent.defense_perimeter.native_candidate_survey") as survey:
+            self.assertFalse(p._replacement_site({}, spec))
+            spec["lost_unit_number"] = 42
+            survey.return_value = dict(ok=True, candidates=[])
+            self.assertFalse(p._replacement_site({}, spec))
+            survey.return_value["candidates"] = [dict(position=spec["position"])]
+            self.assertTrue(p._replacement_site({}, spec))
+            scope["commissioned"] = False
+            self.assertFalse(p._replacement_site({}, spec))
+
+    def test_intercept_uses_reserved_post_outside_melee_and_skips_covered_attackers(self):
+        perimeter = DefensePerimeter.__new__(DefensePerimeter)
+        perimeter.adaptive_enabled = True
+        perimeter.policy_engine = Mock()
+        perimeter.policy_engine.survey.return_value = dict(gun_range=18, targets=[threat(x=0), threat(x=1)])
+        perimeter.state = dict(
+            adaptive_policy=dict(risk=dict(level=2)),
+            posts=[dict(name=f"adaptive_{x}", position=dict(x=x, y=0)) for x in (3, 12, 18, 30)],
+        )
+        report = dict(posts=[dict(missing=True) for _ in range(4)])
+        self.assertEqual(perimeter._intercept({}, report), ["adaptive_12", "adaptive_18"])
+        report["posts"][1] = dict(full_magazines=5)
+        self.assertEqual(perimeter._intercept({}, report), [])
+
     def setUp(self):
         self.f = facts()
         self.game = SimpleNamespace(query=Mock(side_effect=lambda _: deepcopy(self.f)))
@@ -366,6 +397,7 @@ class AdaptivePerimeterTests(unittest.TestCase):
         self.assertIsNone(self.c._quiet_scope_deferral(self.obs, "early-mine"))
 
     def test_high_risk_paid_initial_load_receipt_uses_refill_floor_after_loading(self):
+        self.c.policy_engine.survey = Mock(return_value=facts())
         preview = self.c.policy_engine.prepare.return_value
         preview["policy"] = policy(level=2)
         preview["risk"] = preview["policy"]["risk"]

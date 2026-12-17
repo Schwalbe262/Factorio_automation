@@ -14,7 +14,7 @@ from factorio_agent.core.deterministic_game import DeterministicGame, run_config
 FIXTURE_LUA = r"""
 local o=helpers.json_to_table(OPTIONS)
 local game={tick=o.tick or 20};local storage=nil;local f={};local s={};local defines={controllers={character=1,remote=7}}
-local d={world_id="fixture",crafting_player_index=1,crafting_actor_unit_number=15}
+local d={world_id="fixture",crafting_player_name=o.owner,crafting_player_index=1,crafting_actor_unit_number=15}
 local x={expected_world_id=o.world or "fixture",expected_actor_unit=o.actor or 15,
  expected_entity_unit=o.unit or 44,name="steel-chest",position={x=3.5,y=.5},request="request"}
 local function success(t) t.ok=true;return t end
@@ -43,7 +43,7 @@ if o.surface then e.surface={} end
 local function target() if o.missing then return nil end;return e end
 local a={valid=true,unit_number=15,force=f,surface=s,cursor_stack=cursor,crafting_queue_size=0,
  selected=previous,can_reach_entity=function() return not o.distant end,get_main_inventory=function() return inv end}
-a.player={connected=not o.disconnected,name="FactoryAutomaton",character=a,index=1,
+a.player={connected=not o.disconnected,name=o.player or "FactoryAutomaton",character=a,index=1,
  controller_type=o.remote and 7 or 1}
 a.player.exit_remote_view=function()if not o.remote_exit_fails then a.player.controller_type=1 end end
 a.clear_selected_entity=function() a.selected=nil end
@@ -105,6 +105,12 @@ class RepairControlLuaTests(unittest.TestCase):
                 self.assertEqual(result["inventory_count"], 1)
                 self.assertEqual(result["selection"], 99)
                 self.assertEqual(result["cursor_count"], 1 if change.get("cursor_busy") else 0)
+
+    def test_connected_player_must_match_the_recorded_owner(self):
+        good = self.evaluate(repair.BEGIN_REPAIR_LUA, owner="Operator", player="Operator")
+        self.assertEqual(good["result"]["status"], "running")
+        bad = self.evaluate(repair.BEGIN_REPAIR_LUA, owner="Operator")
+        self.assertEqual(bad["result"]["reason"], "native_repair_owner_changed")
 
     def test_out_of_reach_uses_no_pack_and_prepare_claims_one_without_health_input(self):
         result = self.evaluate(repair.BEGIN_REPAIR_LUA, distant=True)

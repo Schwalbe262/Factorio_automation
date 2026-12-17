@@ -1111,7 +1111,8 @@ local outlet=exact(args.output);if not outlet then return {ok=false,reason="blue
 local count=0;for lane=1,2 do for _,row in pairs(outlet.get_transport_line(lane).get_contents())do
  if row.name~=product or quality(row.quality)~="normal"then return {ok=false,reason="blue_output_contaminated"}end;count=count+row.count
 end end
-if count<=0 then return {ok=false,reason="blue_output_empty"}end
+local on_route=stock[product]or 0
+if on_route<=0 and count<=0 then return {ok=false,reason="blue_output_empty"}end
 local labs={};local total=0
 for _,q in ipairs(args.labs)do local e=exact(q)
  if not e or not e.is_connected_to_electric_network()or e.energy<=0 then return {ok=false,reason="blue_original_lab_identity_or_power_changed",position=q.position}end
@@ -1126,5 +1127,5 @@ for _,q in ipairs(args.labs)do local e=exact(q)
  labs[#labs+1]=e.unit_number;total=total+amounts[product]
 end
 if #labs~=8 then return {ok=false,reason="blue_exactly_eight_original_labs_required"}end
-return {ok=true,tick=game.tick,machines=finished,blue_science=count,output_unit=outlet.unit_number,lab_units=labs,lab_science_stock=total,normal_core_items=stock}
+return {ok=true,tick=game.tick,machines=finished,blue_science=math.max(count,on_route),outlet_count=count,output_unit=outlet.unit_number,lab_units=labs,lab_science_stock=total,normal_core_items=stock}
 """

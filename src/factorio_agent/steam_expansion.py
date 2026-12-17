@@ -514,16 +514,55 @@ return result
 """
         )
 
+    def _rebuilt_pairs(self, obs, lost, excluded):
+        """Account for destroyed pairs rebuilt on the same registered earlier stage."""
+        if not lost or getattr(self, "stage", 1) <= 1:
+            return []
+        board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
+        if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != self.catalog.fingerprint:
+            return []
+        live = {xy(e): e for e in obs["entities"] if generating(e)}
+        recovered = []
+        for stage in range(1, self.stage):
+            suffix = "" if stage == 1 else f"-{stage}"
+            path = self.path.parent / f"steam-expansion{suffix}.json"
+            if not path.exists():
+                continue
+            old = json.loads(path.read_text(encoding="utf-8"))
+            block = "steam_expansion" + suffix.replace("-", "_")
+            plan = old.get("plan", {})
+            if (
+                old.get("world_id") != obs["world_id"]
+                or old.get("catalog_fingerprint") != self.catalog.fingerprint
+                or not old.get("samples")
+                or board["blocks"].get(block, {}).get("entities") != plan.get("entities")
+            ):
+                continue
+            previous = {e["unit_number"] for e in old["samples"][-1]["engines"]}
+            sites = [e for e in plan["entities"] if e["name"] == "steam-engine"]
+            if len(previous) != 2 or not previous & lost or len(sites) != 2:
+                continue
+            current = {
+                live[xy(e)]["unit_number"]
+                for e in sites
+                if xy(e) in live and live[xy(e)]["direction"] % 8 == e["direction"] % 8
+            }
+            if len(current) == 2 and previous - lost <= current and not current & excluded:
+                recovered.append(dict(block=block, previous=sorted(previous), current=sorted(current)))
+                excluded.update(current)
+        return recovered
+
     def proof(self, obs):
         if not self.state or self.state["world_id"] != obs["world_id"]:
             return None
         history = self.state["samples"]
         if len(history) < 2 or history[-1]["tick"] - history[0]["tick"] < 1800:
             return None
-        if not all(
-            any(e.get("unit_number") == unit and e["name"] == "steam-engine" for e in obs["entities"])
-            for unit in self.state["preserved_engine_units"]
-        ):
+        lost = set(self.state["preserved_engine_units"]) - {
+            e.get("unit_number") for e in obs["entities"] if e["name"] == "steam-engine"
+        }
+        rebuilt = self._rebuilt_pairs(obs, lost, {e["unit_number"] for e in history[-1]["engines"]})
+        if lost - {unit for pair in rebuilt for unit in pair["previous"]}:
             return None
         fresh = self.sample(obs)
         if (
@@ -540,6 +579,7 @@ return result
             "to_tick": history[-1]["tick"],
             "added_nominal_kw": self.state["added_nominal_kw"],
             "latest_native_sample": fresh,
+            "rebuilt_predecessor_pairs": rebuilt,
             "dedicated_coal_nominal_per_minute": (self.state.get("bank") or {}).get("nominal_rate_per_minute"),
             "coal_source": self.state.get("coal_source", "dedicated_bank"),
             "layout": self.state.get("core", {}).get("layout") or {"kind": "legacy_fixed_layout", "degraded": False},

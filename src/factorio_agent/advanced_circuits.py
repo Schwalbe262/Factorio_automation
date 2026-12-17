@@ -1643,6 +1643,7 @@ class AdvancedCircuitProduction:
             "arms": [bound(e) for e in audit["arm_targets"]],
             "belts": [bound(e) for e in audit["belt_contracts"]],
             "lane_checks": lane_checks,
+            "commissioned": s.get("phase") == "verified",
             "planned_splitters": planned_splitters,
             "sources": [
                 dict(source, name="transport-belt")
@@ -1784,6 +1785,7 @@ local outlet=exact(args.outlet);if not outlet then return {ok=false,reason="adva
 local count=0;for lane=1,2 do for _,row in pairs(outlet.get_transport_line(lane).get_contents())do
  if row.name~="advanced-circuit"or quality(row.quality)~="normal"then return {ok=false,reason="advanced_output_contaminated"}end;count=count+row.count
 end end
-if count<=0 then return {ok=false,reason="advanced_output_empty"}end
-return {ok=true,tick=game.tick,machines=finished,advanced_circuits=count,outlet_unit=outlet.unit_number,normal_core_items=stock,typed_feed_items=typed}
+local on_route=args.commissioned and stock["advanced-circuit"]or 0
+if count<=0 and on_route<=0 then return {ok=false,reason="advanced_output_empty"}end
+return {ok=true,tick=game.tick,machines=finished,advanced_circuits=math.max(count,on_route),outlet_count=count,outlet_unit=outlet.unit_number,normal_core_items=stock,typed_feed_items=typed}
 """

@@ -823,7 +823,7 @@ class StarterExecutors:
         self.infrastructure_retry_tick = obs.get("tick", 0) + delay
         return None
 
-    def _registered_belt_upkeep(self, obs):
+    def _registered_belt_upkeep(self, obs, *, blue_only=False):
         if obs.get("tick", 0) < getattr(self, "belt_repair_retry_tick", 0):
             return None
         factory = getattr(self, "registered_belt_repair", None)
@@ -833,8 +833,10 @@ class StarterExecutors:
             from .registered_belt_repair import RegisteredBeltRepair
 
             factory = self.registered_belt_repair = RegisteredBeltRepair(
-                self.game, self.builder, self.catalog, advanced=self.advanced_circuits
+                self.game, self.builder, self.catalog, advanced=self.advanced_circuits, blue=getattr(self, "blue", None)
             )
+        if blue_only and not factory.blue_loss(obs):
+            return None
         result = factory.step(obs)
         self.belt_repair_diagnostic = factory.last_diagnostic
         if result and result.get("type"):
@@ -963,6 +965,99 @@ class StarterExecutors:
             supplied_packs=supplied,
         )
 
+    def _restore_steam(self, obs, jobs):
+        """Replace missing paid plant components only while their original footprint is still registered."""
+        stages = [
+            j["parameters"] for j in jobs if j.get("capability") == "steam_expansion" and j.get("status") == "succeeded"
+        ]
+        if not stages:
+            return None
+        live = {(e["position"]["x"], e["position"]["y"]) for e in obs["entities"]}
+        missing = []
+        for params in stages:
+            plant = self._steam_stage(params)
+            state = plant.state
+            if (
+                state.get("world_id") != obs["world_id"]
+                or state.get("catalog_fingerprint") != self.catalog.fingerprint
+                or state.get("coal_source") != "trunk_tap"
+            ):
+                continue
+            entities = state["plan"]["entities"]
+            lost = [e for e in entities if (e["position"]["x"], e["position"]["y"]) not in live]
+            if not lost:
+                continue
+            path = plant.path.parent / "pcb-board.json"
+            if not path.exists():
+                continue
+            board = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                board.get("world_id") != obs["world_id"]
+                or board.get("catalog_fingerprint") != self.catalog.fingerprint
+                or board["blocks"].get(plant.block, {}).get("entities") != entities
+            ):
+                continue
+            missing.extend(lost)
+        if missing:
+            # Rejoin separated networks before asking the mall for parts.
+            missing.sort(key=lambda e: e["name"] != "small-electric-pole")
+            action = self.builder.ensure_plan(obs, {"ok": True, "entities": missing})
+            if action.get("type"):
+                return action
+        return None
+
+    def _restore_district(self, obs, jobs):
+        """Use the current board, excluding unbuilt growth slots and superseded routes."""
+        completed = {j["capability"] for j in jobs if j.get("status") == "succeeded"}
+        if "smelting_district" not in completed:
+            return None
+        path = Path(self.game.cfg.runtime_dir) / "pcb-board.json"
+        if not path.exists():
+            return None
+        board = json.loads(path.read_text(encoding="utf-8"))
+        if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != self.catalog.fingerprint:
+            return None
+        names = ["smelting_district"]
+        if "basic_petroleum" in completed:
+            names.append("basic_petroleum")
+        if any(
+            j.get("status") == "succeeded"
+            and j.get("capability") == "bus_lane"
+            and j.get("parameters", {}).get("item") == "coal"
+            for j in jobs
+        ):
+            names.append("bus_lane:coal")
+        live = {(e["position"]["x"], e["position"]["y"]) for e in obs["entities"]}
+        if "automation_science" in completed:
+            from .science_growth import build_plan
+
+            state = self.science.state
+            if (
+                state.get("world_id") == obs["world_id"]
+                and state.get("catalog_fingerprint") == self.catalog.fingerprint
+            ):
+                # The original lab power links can run outside the board block.
+                # Restore only poles in the paid stage, never its growth slots.
+                poles = [
+                    e
+                    for e in build_plan(state)["entities"]
+                    if e["name"] == "small-electric-pole" and (e["position"]["x"], e["position"]["y"]) not in live
+                ]
+                if poles:
+                    action = self.builder.ensure_plan(obs, {"ok": True, "entities": poles})
+                    if action.get("type"):
+                        return action
+        for name in names:
+            plan = board["blocks"].get(name, {})
+            if not plan.get("ok") or plan.get("clearance_world_id") != obs["world_id"]:
+                continue
+            missing = [e for e in plan["entities"] if (e["position"]["x"], e["position"]["y"]) not in live]
+            if missing:
+                action = self.builder.ensure_plan(obs, {"ok": True, "entities": missing})
+                if action.get("type"):
+                    return action
+        return None
+
     def _approved_initial_defense(self, obs, *, maintain_armed=False):
         """Finish an already requested perimeter; never invent a defense job."""
         perimeter = getattr(self, "perimeter", None)
@@ -994,7 +1089,19 @@ class StarterExecutors:
             result = perimeter.upkeep(obs)
         result = self._defense_with_fuel(obs, result)
         # Commissioning defense cannot complete the unrelated mining/build job.
-        return result if result and (result.get("type") or result.get("status") != "succeeded") else None
+        if result and (result.get("type") or result.get("status") != "succeeded"):
+            return result
+        if getattr(self, "radar_auto_enabled", False):
+            from .power_grid import reconnect_radars
+
+            bridge = reconnect_radars(self.game, self.builder, obs)
+            if bridge:
+                return bridge
+        if getattr(self, "registered_belt_autodetect", False):
+            belt = self._registered_belt_upkeep(obs, blue_only=True)
+            if belt:
+                return belt
+        return self._restore_steam(obs, same_world) or self._restore_district(obs, same_world)
 
     def starter_upkeep(self, obs):
         surplus = getattr(self, "carried_surplus", None)

@@ -483,8 +483,9 @@ function target(p,name)return entities[name..":"..p.x..":"..p.y]end
 function belt(q,items)
  q.force=f;q.surface=s;q.get_max_transport_line_index=function()return 2 end
  q.get_transport_line=function(index)return{get_contents=function()
-  if empty_output and q.is_outlet then return{}end
+  if gap and q.is_outlet then return{}end
   local result={};for _,name in ipairs(items[wrong_lane and 3-index or index]or{})do
+   if empty_output and name=="chemical-science-pack"then return{}end
    result[#result+1]={name=foreign_item and"copper-plate"or name,quality=wrong_quality and"uncommon"or"normal",count=1}end
   return result end}end;entities[k(q)]=q;return q
 end
@@ -554,6 +555,11 @@ end""")
         self.assertEqual(len(proof["lab_units"]), 8)
         self.assertEqual(proof["lab_science_stock"], 16)
         self.assertEqual(proof["source"], proof["output"])
+        lua.execute("gap=true")
+        flowing = self.c.proof(self.obs)["native"]
+        self.assertEqual(flowing["outlet_count"], 0)
+        self.assertGreater(flowing["blue_science"], 0)
+        lua.execute("gap=false")
         for change, restore in (
             ("powered=false", "powered=true"),
             ("wrong_recipe=true", "wrong_recipe=false"),

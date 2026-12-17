@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 import unittest
@@ -6,6 +9,24 @@ from factorio_agent.jobs import Request, StarterExecutors
 
 
 class BackgroundConstructionTests(unittest.TestCase):
+    def test_power_bridge_reconnects_only_unpowered_radar_networks(self):
+        from factorio_agent.power_grid import reconnect_radars
+
+        def pole(x, network):
+            return dict(name="small-electric-pole", position=dict(x=x, y=1), electric_network_id=network)
+
+        radar = dict(name="radar", status_name="no_power", electric_network_id=2)
+        engine = dict(name="steam-engine", status_name="working", electric_network_id=1)
+        obs = dict(entities=[engine, pole(1, 1), pole(11, 2), radar])
+        builder = Mock()
+        builder.ensure_plan.return_value = {"type": "build"}
+        with patch("factorio_agent.power_grid.plan_connection") as route:
+            route.return_value = dict(ok=True, entities=[pole(6, 1), pole(11, 2)])
+            self.assertEqual(reconnect_radars(None, builder, obs), {"type": "build"})
+            radar["electric_network_id"] = 1
+            self.assertIsNone(reconnect_radars(None, builder, obs))
+            route.assert_called_once_with(None, builder, obs, {"x": 11, "y": 1})
+
     def executor(self):
         ex = StarterExecutors.__new__(StarterExecutors)
         ex.builder = SimpleNamespace(_sync=Mock())
@@ -26,6 +47,49 @@ class BackgroundConstructionTests(unittest.TestCase):
         ex.mall_auto_enabled = True
         ex.radar_auto_enabled = True
         return ex
+
+    def test_only_missing_commissioned_steam_on_an_unchanged_board_is_rebuilt(self):
+        ex = self.executor()
+        ex.catalog = SimpleNamespace(fingerprint="cat")
+        ex.builder.ensure_plan = Mock(return_value={"type": "build_many"})
+        boiler = dict(name="boiler", position=dict(x=1, y=1))
+        pole = dict(name="small-electric-pole", position=dict(x=2, y=2))
+        pipe = dict(name="pipe", position=dict(x=3, y=3))
+        obs = dict(world_id="w", entities=[pipe])
+        job = dict(capability="steam_expansion", parameters={}, status="running")
+        plan = dict(entities=[boiler, pipe, pole])
+        identity = dict(world_id="w", catalog_fingerprint="cat")
+        with TemporaryDirectory() as folder:
+            plant = SimpleNamespace(
+                path=Path(folder) / "steam.json",
+                block="steam",
+                state=dict(**identity, coal_source="trunk_tap", plan=plan),
+            )
+            ex._steam_stage = Mock(return_value=plant)
+            board = Path(folder) / "pcb-board.json"
+            board.write_text(json.dumps(dict(**identity, blocks=dict(steam=plan))))
+            self.assertIsNone(ex._restore_steam(obs, [job]))
+            job["status"] = "succeeded"
+            self.assertEqual(ex._restore_steam(obs, [job]), {"type": "build_many"})
+            ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[pole, boiler]))
+            board.write_text(json.dumps(dict(**identity, blocks={})))
+            self.assertIsNone(ex._restore_steam(obs, [job]))
+
+    def test_district_repairs_only_built_slots_of_current_world(self):
+        ex = self.executor()
+        ex.catalog = SimpleNamespace(fingerprint="cat")
+        ex.builder.ensure_plan = Mock(return_value={"type": "build"})
+        belt = dict(name="transport-belt", position=dict(x=2, y=3))
+        plan = dict(ok=True, clearance_world_id="w", entities=[belt], growth_entities=[{}])
+        board = dict(world_id="w", catalog_fingerprint="cat", blocks=dict(smelting_district=plan))
+        jobs = [dict(capability="smelting_district", status="succeeded")]
+        with TemporaryDirectory() as folder:
+            ex.game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=folder))
+            (Path(folder) / "pcb-board.json").write_text(json.dumps(board))
+            self.assertIsNone(ex._restore_district(dict(world_id="other"), jobs))
+            obs = dict(world_id="w", entities=[])
+            self.assertEqual(ex._restore_district(obs, jobs), {"type": "build"})
+            ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[belt]))
 
     def test_requested_restock_family_starts_with_underground_belts(self):
         ex = self.executor()
