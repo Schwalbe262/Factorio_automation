@@ -545,6 +545,14 @@ class PairAdoptionTests(unittest.TestCase):
         self.perimeter.ensure_coverage.assert_called_once_with(self.obs, self.scope_id, [self.core["reserved_area"]])
         self.assertIn(self.defense["plan"]["entities"][0], whole.call_args.args[3])
 
+    def test_anchor_uses_upgraded_ammo_only_for_exact_original_post(self):
+        post = self.perimeter.state["posts"][0]
+        post["ammo_item"] = "piercing-rounds-magazine"
+        self.assertEqual(self.p._current_anchor(self.anchor)["ammo_item"], post["ammo_item"])
+        post["unit_number"] += 1
+        self.assertIs(self.p._current_anchor(self.anchor), self.anchor)
+        self.assertNotIn("ammo_item", self.anchor)
+
     def test_combined_guard_or_lost_native_anchor_blocks_before_scope_adoption(self):
         self.p._context = Mock(return_value=({"blocks": {}}, [], []))
         self.p.coverage_report = Mock(return_value={"ok": True, "complete": False})

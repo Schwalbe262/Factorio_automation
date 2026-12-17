@@ -529,6 +529,12 @@ class RadarCoverage:
             raise ValueError("registered radar cover has an unsupported ammo tier")
         return rows
 
+    def _current_anchor(self, saved):
+        for post in self._posts():
+            if all(saved.get(k) == post.get(k) for k in ("name", "unit_number", "position")):
+                return post
+        return saved
+
     def _site(self, game, obs, board, sources, core, *, ignore=None, planning_anchor_only=False):
         _, areas = self._keepouts(obs, board, sources, ignore=ignore)
         # Reuse the proven native land/worm/walk/whole-area two-gun guard. The
@@ -1178,7 +1184,10 @@ class RadarCoverage:
                     if not defense.get("new_pair"):
                         anchor = self.game.query(
                             READY_POSTS_LUA.replace(
-                                "PAYLOAD", _payload(dict(world_id=obs["world_id"], posts=[defense["anchor"]]))
+                                "PAYLOAD",
+                                _payload(
+                                    dict(world_id=obs["world_id"], posts=[self._current_anchor(defense["anchor"])])
+                                ),
                             )
                         )
                         if (

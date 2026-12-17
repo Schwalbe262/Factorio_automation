@@ -156,6 +156,22 @@ class AdditivePlanningTests(unittest.TestCase):
         self.assertEqual(len(result["new_posts"]), 1)
         self.assertEqual(len(state["posts"]), 128)
 
+    def test_deferred_casualty_keeps_history_without_consuming_live_slot(self):
+        posts = [
+            dict(name=f"coverage_{i}", position=dict(x=i + 100, y=0), deferred_by_policy=True, commissioned=False)
+            for i in range(128)
+        ]
+        with patch("factorio_agent.defense_policy.native_candidate_survey", side_effect=self.native_site):
+            state = dict(posts=posts)
+            self.assertEqual(
+                self.engine.prepare(self.obs, state, [])["reason"], "adaptive_defense_registered_post_budget_reached"
+            )
+            posts[0]["lost_unit_numbers"] = [55]
+            result = self.engine.prepare(self.obs, state, [])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(result["new_posts"]), 1)
+        self.assertEqual(posts[0]["lost_unit_numbers"], [55])
+
     def test_lost_adaptive_steam_guard_needs_live_focus_access_and_a_coverage_gap(self):
         p = DefensePerimeter.__new__(DefensePerimeter)
         p.game = Mock()

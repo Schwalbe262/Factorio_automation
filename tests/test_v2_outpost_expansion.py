@@ -211,6 +211,38 @@ class OutpostExpansionTests(unittest.TestCase):
         self.assertLessEqual(route.call_count, 18)
         self.assertFalse(self.c.path.exists())
 
+    def test_proven_trunk_tries_one_surveyed_remote_patch_after_six_failed_sites(self):
+        primary = dict(self.connection_fixture(), ready=True)
+        self.c.prepare.side_effect = lambda *a, **kw: deepcopy(self.new)
+        self.c.prepare_on_patch = Mock(return_value=deepcopy(self.new))
+        tried = {"routes": 3, "failures": ["no route"]}
+        self.c._route_to_trunk = Mock(side_effect=[(None, tried)] * 6 + [({"ok": True}, dict(tried, routes=1))])
+        patches = [{"distance": d} for d in (160, 400, 290, 235)]
+        with patch("factorio_agent.outposts.other_patches", return_value=patches):
+            result = self.c.prepare_connected_bank(self.obs, primary, 1)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["planning_attempts"], {"sites": 7, "routes": 19})
+        self.c.prepare_on_patch.assert_called_once_with(self.obs, "iron-ore", 1, patches[-1])
+        self.assertFalse(self.c.path.exists())
+
+    def test_remote_patch_when_local_sites_run_out_early(self):
+        from factorio_agent.outposts import NO_COMPLIANT_BANK
+
+        primary = dict(self.connection_fixture(), ready=True)
+        self.c.prepare.side_effect = [deepcopy(self.new), {"ok": False, "reason": NO_COMPLIANT_BANK}]
+        self.c.prepare_on_patch = Mock(return_value=deepcopy(self.new))
+        tried = {"routes": 1, "failures": []}
+        self.c._route_to_trunk = Mock(side_effect=[(None, tried), ({"ok": True}, tried)])
+        with patch("factorio_agent.outposts.other_patches", return_value=[{"distance": 250}]):
+            self.assertTrue(self.c.prepare_connected_bank(self.obs, primary, 1)["ok"])
+
+    def test_remote_patch_never_bypasses_a_planning_failure(self):
+        primary = dict(self.connection_fixture(), ready=True)
+        self.c.prepare.side_effect = [{"ok": False, "reason": "mining_planning_board_world_changed"}]
+        with patch("factorio_agent.outposts.other_patches") as survey:
+            self.assertFalse(self.c.prepare_connected_bank(self.obs, primary, 1)["ok"])
+        survey.assert_not_called()
+
     def test_final_whole_plan_preflight_failure_never_publishes_connection(self):
         primary = self.connection_fixture()
         self.c.prepare.side_effect = lambda *a, **kw: deepcopy(self.new)

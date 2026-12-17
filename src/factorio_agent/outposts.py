@@ -43,6 +43,7 @@ MAX_BANK_REPLANS = 2
 # A bank whose plan patch has no site tries this many of the plan's other patches (best first).
 MAX_OTHER_PATCHES = 2
 MAX_OTHER_PATCH_DISTANCE = 200  # tiles from the plan start: farther patches are outposts, not primaries
+MAX_CONNECTED_PATCH_DISTANCE = 320
 NO_COMPLIANT_BANK = "no_policy_compliant_paired_bank_with_growth_and_power"
 
 
@@ -736,6 +737,29 @@ class MiningOutposts:
             if not extra.get("reserved_area"):
                 break
             rejected.append(extra["reserved_area"])
+        # Local search can run out of compliant sites before all six attempts.
+        # Never bypass a budget, world identity or other planning failure.
+        if len(rejected) == 6 or extra.get("reason") in (NO_COMPLIANT_BANK, SURVEY_EMPTY):
+            resource = primary["plan"]["resource"]
+            if primary.get("ready") and obs.get("world_id"):
+                patches = other_patches(getattr(self, "site", None), obs["world_id"], resource)
+                remote = [
+                    p for p in patches if MAX_OTHER_PATCH_DISTANCE < p["distance"] <= MAX_CONNECTED_PATCH_DISTANCE
+                ]
+                if remote:
+                    patch = min(remote, key=lambda p: p["distance"])
+                    extra = self.prepare_on_patch(obs, resource, count, patch)
+                    if extra.get("ok"):
+                        guide = guide_tuple(extra["plan"].get("site_exit"))
+                        routed, tried = self._route_to_trunk(obs, extra, targets, head, guide=guide)
+                        attempts += tried["routes"]
+                        failures += tried["failures"]
+                        rejected.append(extra.get("reserved_area"))
+                        if routed is not None:
+                            routed["planning_attempts"] = {"sites": len(rejected), "routes": attempts}
+                            return routed
+                    else:
+                        failures.append(extra.get("reason"))
         return {
             "ok": False,
             "reason": "no_clean_extra_bank_connection_to_owned_ore_trunk",

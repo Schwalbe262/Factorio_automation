@@ -502,7 +502,15 @@ class DefensePolicy:
                 if len(posts) + len(additions) >= 128 and not obsolete:
                     obsolete = _obsolete_plans(state, live.values())
                     posts = [p for p in posts if p["name"] not in obsolete]
-                if len(posts) + len(additions) >= 128:
+                # Keep lost gun identities for reconciliation without charging them
+                # against active capacity. Bound the registry including history.
+                lost = sum(
+                    bool(p.get("lost_unit_numbers"))
+                    and not p.get("unit_number")
+                    and p.get("deferred_by_policy", False) is True
+                    for p in posts
+                )
+                if len(posts) + len(additions) >= 128 + min(lost, 32):
                     return {"ok": False, "reason": "adaptive_defense_registered_post_budget_reached", "risk": risk}
                 found = self._first_site(
                     spread[:FOCUS_TRIES], posts + additions, targets, radius, reserved, plan_areas, facts["gun_range"]
