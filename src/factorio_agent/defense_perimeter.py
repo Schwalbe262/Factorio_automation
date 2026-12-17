@@ -1029,6 +1029,19 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
     def _coverage_evidence(self, report, scope, *, initial=False):
         if not self._proof(report):
             return None
+        return self._local_coverage(report, scope, initial=initial)
+
+    def ammunition_source_coverage(self, obs, scope_id):
+        """Prove only the commissioned local guards while supplying an understocked perimeter."""
+        scope = self.state.get("coverage_scopes", {}).get(scope_id)
+        if not scope or not scope.get("commissioned") or self._identity_error(obs):
+            return None
+        report = self.inspect(obs)
+        if not report.get("ok") or report.get("changed"):
+            return None
+        return self._local_coverage(report, scope)
+
+    def _local_coverage(self, report, scope, *, initial=False):
         live = {p["name"]: p for p in report["posts"]}
         names = set(scope["covering_posts"]) | set(scope["new_posts"])
         selected = [live[name] for name in names if name in live]

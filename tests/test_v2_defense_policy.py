@@ -553,6 +553,12 @@ class AdaptivePerimeterTests(unittest.TestCase):
         self.assertIsNone(self.c._coverage_evidence(self.report, scope))
         row["full_magazines"] = 10
         self.assertIsNotNone(self.c._coverage_evidence(self.report, scope))
+        self.c.state.setdefault("coverage_scopes", {})["ammo"] = dict(scope, commissioned=True)
+        with patch.object(self.c, "_proof", return_value=None):
+            self.assertIsNone(self.c.coverage_proof(self.obs, "ammo"))
+            self.assertTrue(self.c.ammunition_source_coverage(self.obs, "ammo")["geometry"]["complete"])
+            row["full_magazines"] = 4
+            self.assertIsNone(self.c.ammunition_source_coverage(self.obs, "ammo"))
 
 
 if __name__ == "__main__":

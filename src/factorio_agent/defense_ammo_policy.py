@@ -158,13 +158,20 @@ class DefenseAmmoPolicy:
             rows = {p["name"]: p for p in report["posts"]}
             candidates = []
             uncovered = []
+            adaptive = perimeter.get("adaptive_policy") or {}
+            active = set(adaptive.get("active_posts", []))
+            risk = adaptive.get("risk", {})
             for post in perimeter["posts"]:
                 row = rows[post["name"]]
                 if row.get("missing") or not post.get("unit_number"):
                     continue
                 red = row["ammo"][RED]["full"]
-                if red >= 5:
+                required = post["name"] in active
+                threshold = max(5, risk.get("refill_below", 5)) if required else 5
+                if red >= threshold:
                     continue
+                refill = (row.get("stock") or {}).get("name") == RED
+                goal = max(10, threshold, risk.get("ammo_target", 10)) if required else 10
                 supports = self._supports(post, rows, perimeter["posts"], report["range"])
                 if len(supports) < 2:
                     uncovered.append(post["name"])
@@ -174,8 +181,10 @@ class DefenseAmmoPolicy:
                         post=signature(post),
                         stock=deepcopy(row.get("stock")),
                         supports=supports,
-                        count=10 - red if row.get("stock", {}).get("name") == RED else 10,
+                        count=min(10, goal - red) if refill else 10,
+                        perimeter_refill=required and refill,
                         priority=(
+                            0 if required and refill else 1,
                             0 if post["name"] in front else 1,
                             -row.get("nearby_enemies", 0),
                             row.get("health", 1) / max(row.get("max_health", 1), 1),
@@ -271,9 +280,10 @@ class DefenseAmmoPolicy:
         candidate = preview["candidates"][0]
         count = candidate["count"]
         held = report["actor"][RED]["full"]
+        options = {"perimeter_refill": True} if candidate.get("perimeter_refill") else {}
         target = preview["reservation"]["count"] + count
         if held < target:
-            action = self.piercing.ensure_full_magazines(obs, target)
+            action = self.piercing.ensure_full_magazines(obs, target, **options)
             self.last_diagnostic = dict(
                 reason="waiting_for_factory_red_stock",
                 required=target,
@@ -283,7 +293,7 @@ class DefenseAmmoPolicy:
             return action if action and action.get("type") else None
         # The factory's existing proof includes its actual unit/recipe/output witness.
         # This proves the provider, not continuous spare steel or a sustained rate.
-        if not self.piercing.proof(obs):
+        if not self.piercing.proof(obs, **options):
             self.last_diagnostic = dict(reason="piercing_factory_fresh_proof_required")
             return None
         post = candidate["post"]

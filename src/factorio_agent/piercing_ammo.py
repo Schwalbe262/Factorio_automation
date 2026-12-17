@@ -568,7 +568,7 @@ class PiercingAmmo:
             "evidence": proof,
         }
 
-    def proof(self, obs):
+    def proof(self, obs, *, perimeter_refill=False):
         self.last_failure = None
         if not self.state or not self._identity(obs) or not self.state.get("baseline"):
             return None
@@ -599,7 +599,10 @@ class PiercingAmmo:
                 "red_chest_stock": native["output_full_magazines"],
                 "yellow_transport_witness": native["yellow_on_belts"],
             }
-        coverage = self.perimeter.coverage_proof(obs, self.state["defense_scope_id"])
+        if perimeter_refill and self.commissioned:
+            coverage = self.perimeter.ammunition_source_coverage(obs, self.state["defense_scope_id"])
+        else:
+            coverage = self.perimeter.coverage_proof(obs, self.state["defense_scope_id"])
         if not coverage:
             return None
         chest = self.state["core"]["chest"]
@@ -637,12 +640,12 @@ class PiercingAmmo:
             return {"status": "blocked", "reason": "piercing_factory_native_controls_changed", "evidence": controls}
         return self._supply(obs, native)
 
-    def ensure_full_magazines(self, obs, count):
+    def ensure_full_magazines(self, obs, count, *, perimeter_refill=False):
         if type(count) is not int or not 1 <= count <= 500:
             raise ValueError("piercing target must be1..500 full normal magazines")
         if not self.commissioned:
             return {"status": "waiting", "reason": "piercing_ammo_capability_must_commission_real_factory_first"}
-        proof = self.proof(obs)
+        proof = self.proof(obs, perimeter_refill=True) if perimeter_refill else self.proof(obs)
         if not proof:
             return {
                 "status": "blocked",

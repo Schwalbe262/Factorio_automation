@@ -47,6 +47,15 @@ class DefenseAmmoPolicyTests(fixtures.PostAmmoFixture):
         self.assertEqual(hardening, json.loads((self.root / "defense-hardening.json").read_text()))
         self.assertEqual(self.perimeter, json.loads((self.root / "defense-perimeter.json").read_text()))
 
+    def test_active_red_threshold_precedes_conversions_and_respects_transfer_cap(self):
+        self.perimeter["adaptive_policy"] = dict(active_posts=["front"], risk=dict(refill_below=10, ammo_target=20))
+        (self.root / "defense-perimeter.json").write_text(json.dumps(self.perimeter))
+        self.lua.execute('front.get_inventory(1)[1]=slot("piercing-rounds-magazine",10,5)')
+        first = self.policy.prepare(self.obs)["candidates"][0]
+        self.assertEqual((first["post"]["name"], first["count"]), ("front", 10))
+        self.lua.execute('front.get_inventory(1)[1]=slot("piercing-rounds-magazine",11,5)')
+        self.assertNotIn("front", [c["post"]["name"] for c in self.policy.prepare(self.obs)["candidates"]])
+
     def test_factory_wait_does_not_block_ordinary_upkeep_or_craft_red(self):
         self.lua.execute("main[1].count=1;main[1].ammo=3")
         self.factory.ensure_full_magazines.return_value = {"status": "waiting", "reason": "real_factory_output_empty"}
