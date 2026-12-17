@@ -134,7 +134,7 @@ def _view_requested(root: Path, state: dict[str, Any]) -> bool:
     )
 
 
-def _show_client_windows(pid: int, creation_time: int) -> int:
+def _show_client_windows(pid: int, creation_time: int, *, activate=True) -> int:
     """Restore only game windows owned by this exact client, once on request."""
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -163,10 +163,12 @@ def _show_client_windows(pid: int, creation_time: int) -> int:
         title = ctypes.create_unicode_buffer(512)
         user32.GetWindowTextW(hwnd, title, len(title))
         if title.value == "Factorio" or title.value.startswith("Factorio:"):
-            user32.ShowWindow(hwnd, 9)
+            user32.ShowWindow(hwnd, 9 if activate else 4)
             # Keep the current screen position; enlarge the tiny background view.
-            user32.SetWindowPos(hwnd, None, 0, 0, 1600, 900, 0x0002 | 0x0004 | 0x0040)
-            user32.SetForegroundWindow(hwnd)
+            flags = 0x0002 | 0x0004 | 0x0040
+            user32.SetWindowPos(hwnd, None, 0, 0, 1600, 900, flags if activate else flags | 0x0010)
+            if activate:
+                user32.SetForegroundWindow(hwnd)
             shown += bool(user32.IsWindowVisible(hwnd))
         return True
 
@@ -174,7 +176,7 @@ def _show_client_windows(pid: int, creation_time: int) -> int:
     return shown
 
 
-def set_client_visibility(cfg: Any, *, visible: bool = True) -> dict[str, Any]:
+def set_client_visibility(cfg: Any, *, visible: bool = True, activate: bool = True) -> dict[str, Any]:
     """Watch the existing automation connection without a second Steam login."""
     if os.name != "nt":
         return {"status": "blocked", "reason": "window_control_requires_windows"}
@@ -190,7 +192,7 @@ def set_client_visibility(cfg: Any, *, visible: bool = True) -> dict[str, Any]:
         return {"status": "blocked", "reason": "owned_client_not_running"}
     _atomic_json(root / "client-view.json", {"pid": pid, "creation_time": created, "visible": visible})
     if visible:
-        shown = _show_client_windows(pid, created)
+        shown = _show_client_windows(pid, created, activate=activate)
         if not shown:
             return {"status": "running", "reason": "client_window_not_ready", "pid": pid}
     elif _identity(pid) == created:

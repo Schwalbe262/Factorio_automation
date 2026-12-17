@@ -449,7 +449,8 @@ class SupervisorDeathTests(unittest.TestCase):
             patch("factorio_agent.runtime.game_for", return_value=game),
             patch("factorio_agent.core.deterministic_character._identity", return_value=4) as identity,
             patch("factorio_agent.core.deterministic_character.stop_crafting_client") as stop,
-            patch("factorio_agent.runtime.connect_player", return_value={"status": "ready"}) as start,
+            patch("factorio_agent.core.deterministic_character.set_client_visibility") as show,
+            patch("factorio_agent.runtime.connect_player", return_value={"status": "ready", "pid": 21}) as start,
         ):
             stop.return_value = dict(status="stopped", pid=20)
             log.write_text("normal quit")
@@ -465,6 +466,11 @@ class SupervisorDeathTests(unittest.TestCase):
             identity.side_effect = [4, 4, None]
             self.assertTrue(reconnect_dropped_player(root, "w", status))
             start.assert_called_once_with(root)
+            show.assert_not_called()
+            (folder / "client-view.json").write_text(json.dumps(dict(pid=20, creation_time=4, visible=True)))
+            identity.side_effect = [4, 4, None]
+            self.assertTrue(reconnect_dropped_player(root, "w", status))
+            show.assert_called_once_with(game.cfg, visible=True, activate=False)
 
     def test_a_connected_player_is_rebound_to_its_engine_respawned_successor(self):
         self.cli.dead = True

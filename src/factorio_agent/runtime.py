@@ -447,7 +447,12 @@ def game_for(root: Path) -> DeterministicGame:
 def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
     """Reconnect only the owned client stranded at Factorio's server-drop dialog."""
     from factorio_agent import actor_client
-    from factorio_agent.core.deterministic_character import _identity, stop_crafting_client
+    from factorio_agent.core.deterministic_character import (
+        _identity,
+        _view_requested,
+        set_client_visibility,
+        stop_crafting_client,
+    )
 
     owner = inspected.get("owner") or {}
     if (
@@ -490,6 +495,7 @@ def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
             return False
         if json.loads((client / "client-process.json").read_text(encoding="utf-8")) != record:
             return False
+        watching = _view_requested(client, record)
         stopped = stop_crafting_client(game.cfg)
         if stopped.get("status") != "stopped" or stopped.get("pid") != record["pid"]:
             return False
@@ -499,7 +505,14 @@ def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
         if _identity(record["pid"]) != record["creation_time"]:
             break
         time.sleep(0.1)
-    return connect_player(root).get("status") == "ready"
+    connected = connect_player(root)
+    if connected.get("status") != "ready":
+        return False
+    if watching and connected.get("pid") and not connected.get("detached"):
+        # A replacement PID starts hidden. Preserve an explicit viewing request
+        # without activating this window over the user's current application.
+        set_client_visibility(game.cfg, visible=True, activate=False)
+    return True
 
 
 def connect_player(root: Path) -> dict:
