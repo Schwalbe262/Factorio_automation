@@ -167,6 +167,7 @@ def generate(
     chest: str,
     origin: tuple[float, float] = MAIN_ORIGIN,
     output: str = "stock_chest",
+    side_input: str | None = None,
 ) -> dict:
     """The canonical line of ``genome``; ValueError when it does not generate for this request.
 
@@ -176,7 +177,14 @@ def generate(
     common = dict(inserter=inserter, enabled=enabled, sourced=sourced, chest=chest, origin=origin, output=output)
     if genome.form == "row":
         line = _design_row_line(
-            catalog, product, rate, machine=genome.machine, spare=genome.spare, merge=genome.merge, **common
+            catalog,
+            product,
+            rate,
+            machine=genome.machine,
+            spare=genome.spare,
+            merge=genome.merge,
+            side_input=side_input,
+            **common,
         )
     elif genome.form == "cluster":
         line = cluster_line(
@@ -608,5 +616,5 @@ def library_request(
 
 def request_args(request: dict) -> dict:
     """The ``generate`` keywords of a request (drops bookkeeping keys)."""
-    keys = ("product", "rate", "inserter", "enabled", "sourced", "chest", "output")
+    keys = ("product", "rate", "inserter", "enabled", "sourced", "chest", "output", "side_input")
     return {k: request[k] for k in keys if k in request}

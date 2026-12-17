@@ -871,12 +871,17 @@ def release_owner_plan(root, world_id: str, tap: dict) -> bool:
     return True
 
 
-def route_tap_tiles(root, world_id: str) -> dict:
+def route_tap_tiles(root, world_id: str, *, tapped_block=None) -> dict:
     """Tile -> splitter of every recorded route tap (:func:`record_route_tap`) of this world."""
     state = _read(Path(root) / ROUTE_TAPS_FILE)
     if state.get("world_id") != world_id:
         return {}
-    return {(p["x"], p["y"]): row["splitter"] for row in state.get("taps", {}).values() for p in row.get("remove", [])}
+    return {
+        (p["x"], p["y"]): row["splitter"]
+        for row in state.get("taps", {}).values()
+        if tapped_block is None or row.get("tapped_block") == tapped_block
+        for p in row.get("remove", [])
+    }
 
 
 def tapped_belt_stands(actual: dict, tiles: dict, wanted: dict) -> bool:

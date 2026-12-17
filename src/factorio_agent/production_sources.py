@@ -205,6 +205,27 @@ def route_tap_sites(obs: dict, port: dict, *, item: str, name: str, limit: int =
     return sites
 
 
+def _plastic_feeder(board, port):
+    """The circuit block publishes its paid plastic approach in entities, without a connection row."""
+    from .routing import VECTORS
+
+    block = board.get("blocks", {}).get("advanced_circuit_production", {})
+    inputs = [p for p in block.get("ports", []) if p.get("item") == "plastic-bar" and p.get("direction") == "input"]
+    if len(inputs) != 1 or port.get("facing") not in VECTORS:
+        return None
+    x, y = _key(port["position"])
+    dx, dy = VECTORS[port["facing"]]
+    belts = {_key(e["position"]): e["direction"] for e in block.get("entities", []) if e["name"] == "transport-belt"}
+    if belts.get((x, y)) != port["facing"] or (x + dx, y + dy) not in belts or _key(inputs[0]["position"]) not in belts:
+        return None
+    return dict(
+        owner="advanced_circuit_production",
+        source=port["position"],
+        destination=inputs[0]["position"],
+        item="plastic-bar",
+    )
+
+
 def resolve(board: dict, product: str, item: str, *, owner: str) -> dict:
     """``{"ok": True, "kind", "source", "block"}`` or ``{"ok": False, "reason", "item"}``.
 
@@ -220,6 +241,10 @@ def resolve(board: dict, product: str, item: str, *, owner: str) -> dict:
     if tap is not None:
         return {"ok": True, "kind": "bus_tap", "source": tap, "block": "shared_main_bus"}
     ports = free_board_ports(board, item, exclude=(owner,))
+    if item == "plastic-bar" and len(ports) == 1 and ports[0]["block"] == "chemical_plastic-bar":
+        port = ports[0]["port"]
+        if connection := _plastic_feeder(board, port):
+            return dict(ok=True, kind=ROUTE_TAP, source=port, block=ports[0]["block"], tapped_connection=connection)
     if ports:
         return {"ok": True, "kind": "board_port", "source": ports[0]["port"], "block": ports[0]["block"]}
     shared = tapped_board_ports(board, item, exclude=(owner,))

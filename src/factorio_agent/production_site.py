@@ -146,7 +146,7 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
         if found["kind"] == "planned_bus_tap":
             continue
         if found["kind"] == ROUTE_TAP:
-            tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line)
+            tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board)
             if not tapped["ok"]:
                 return tapped
             routes.append(tapped["route"])
@@ -184,7 +184,37 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
     }
 
 
-def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line) -> dict:
+def _circuit_sites(obs, board, source, port, name):
+    from .mine_trunk import tap_priorities
+    from .production_sources import ROUTE_TAP_SITES
+
+    block = board["blocks"]["advanced_circuit_production"]
+    area = block["reserved_area"]
+    belts = {xy(e): e["direction"] for e in block["entities"] if e["name"] == "transport-belt"}
+
+    def outside(p):
+        return not (area[0][0] <= p["x"] < area[1][0] and area[0][1] <= p["y"] < area[1][1])
+
+    sites = []
+    for tap in route_tap_sites(obs, source, item="plastic-bar", name=name, limit=256):
+        p = tap["remove"][0]
+        splitter = tap["splitter"]
+        other = {k: 2 * splitter["position"][k] - p[k] for k in ("x", "y")}
+        if belts.get((p["x"], p["y"])) != splitter["direction"] or not all(
+            map(outside, (p, other, tap["port"]["position"]))
+        ):
+            continue
+        tap.update(serve="after", tapped_block="advanced_circuit_production")
+        splitter.update(tap_priorities(tap))
+        sites.append(tap)
+    x, y = xy(port)
+    return sorted(
+        sites,
+        key=lambda t: (t["port"]["facing"] != port["facing"], abs(x - xy(t["port"])[0]) + abs(y - xy(t["port"])[1])),
+    )[:ROUTE_TAP_SITES]
+
+
+def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board=None) -> dict:
     """A splitter tap on the taken port's route and the belt from its branch to ``port``.
 
     ``{"ok", "tap", "route", "connection"}`` or a failure naming the sites tried. Sites come from
@@ -192,7 +222,10 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line) 
     plan's entities is skipped; the first site with a clean route wins.
     """
     item = port["item"]
-    sites = route_tap_sites(obs, found["source"], item=item, name=f"{owner}:{item}")
+    if board and item == "plastic-bar" and found["tapped_connection"]["owner"] == "advanced_circuit_production":
+        sites = _circuit_sites(obs, board, found["source"], port, f"{owner}:{item}")
+    else:
+        sites = route_tap_sites(obs, found["source"], item=item, name=f"{owner}:{item}")
     occupied = {xy(e) for e in entities}
     failures = []
     for tap in sites:

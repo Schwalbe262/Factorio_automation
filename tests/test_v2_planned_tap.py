@@ -86,6 +86,25 @@ def follow(entities, pairs, start, goal, limit=80):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_branch_tunnels_under_an_internal_return_belt_and_an_edge_belt(self):
+        for direction in ("N", "E", "S", "W"):
+            view = pt.BusView(published(direction))
+            lane = view.lanes[12]
+            view.items["steel-plate"] = lane.index
+            view.lengths[lane.index] = 64
+            for i in range(64):
+                belt = pt.entity("transport-belt", **view.world(i, lane.offset), direction=view.facing)
+                view.tiles[xy(belt)] = belt
+            foreign = [
+                pt.entity("transport-belt", **view.world(22, offset), direction=(view.facing + 8) % 16)
+                for offset in (-15, -17)
+            ]
+            tap = pt.layout(view, "steel-plate", "left", 20, span=SPAN, foreign=foreign)
+            self.assertTrue(tap["ok"], tap)
+            for belt in foreign:
+                self.assertNotIn(xy(belt), GEOMETRY._occupied_by_plan(tap["entities"]))
+            self.assertTrue(follow(tap["entities"], tap["underground_pairs"], xy(tap["entities"][1]), xy(tap["port"])))
+
     def test_tap_crosses_an_occupied_port_without_replacing_the_foreign_belt(self):
         for direction in ("N", "E", "S", "W"):
             view, plain = self.check(direction, "copper-plate", "left")

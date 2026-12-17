@@ -28,7 +28,7 @@ LDS = "low-density-structure"
 SOURCED = PLATES | {"plastic-bar"}
 
 
-def lds_line(c, output="stock_chest", rate=2):
+def lds_line(c, output="stock_chest", rate=2, side_input=None):
     return design_line(
         c,
         LDS,
@@ -38,10 +38,34 @@ def lds_line(c, output="stock_chest", rate=2):
         sourced=SOURCED.__contains__,
         chest="iron-chest",
         output=output,
+        side_input=side_input,
     )
 
 
 class LaneMergeTests(unittest.TestCase):
+    def test_side_plastic_input_keeps_bus_port_clear_and_lanes_separate(self):
+        line = lds_line(self.catalog, side_input="plastic-bar")
+        self.assertEqual(
+            {p["item"]: p["facing"] for p in line["inputs"]}, {"plastic-bar": 8, "steel-plate": 4, "copper-plate": 4}
+        )
+        for rotation in (0, 4, 8, 12):
+            turned = apply(Transform(rotation, None, (0.5, 0.5)), line)
+            self.assertEqual(audit_line(self.catalog, turned), [])
+        self.assertEqual(extend_line(self.catalog, line, 1)["inputs"], line["inputs"])
+
+    def test_paid_circuit_feeder_requires_a_splitter_without_connection_row(self):
+        from factorio_agent.production_sources import resolve
+
+        def port(x, direction):
+            return dict(item="plastic-bar", direction=direction, position=dict(x=x, y=2), facing=4)
+
+        circuit = dict(ports=[port(5, "input")], entities=[entity("transport-belt", x, 2, 4) for x in range(6)])
+        board = dict(blocks=dict(advanced_circuit_production=circuit))
+        board["blocks"]["chemical_plastic-bar"] = dict(ports=[port(0, "output")])
+        self.assertEqual(resolve(board, LDS, "plastic-bar", owner="lds")["kind"], "route_tap")
+        circuit["entities"].clear()
+        self.assertEqual(resolve(board, LDS, "plastic-bar", owner="lds")["kind"], "board_port")
+
     def setUp(self):
         self.catalog = catalog()
 

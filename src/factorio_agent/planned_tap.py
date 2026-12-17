@@ -286,9 +286,30 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
         if lat in lane_offsets and lat not in dived_offsets
     ]
     route = {"ok": True, "segments": segments, "metrics": {"length": len(segments), "turns": 0}}
+    # A feeder may run lengthwise in the gaps inside the band, between built trunks.
+    internal = []
+    for lat in laterals[1:]:
+        if lat in dived_offsets or not lo <= lat <= hi:
+            continue
+        other = by_position.get(_tile(view.world(a + 2, lat)))
+        if other:
+            if other["name"] != "transport-belt" or other.get("direction") not in (view.facing, (view.facing + 8) % 16):
+                return {"ok": False, "reason": "tap_interior_not_crossable"}
+            internal.append(other)
+    edge_belts += internal
     if edge_belts:
         edge_belts.extend(e for e in foreign if e["name"] == "underground-belt")
     branch = compile_crossings(route, virtual + edge_belts, maximum_span=span)
+    if not branch.get("ok") and internal:
+        # A later trunk can dive under a plain branch belt on one unbuilt lane.
+        # Never leave an underground mouth there or sacrifice an observed belt.
+        for spare in virtual:
+            if xy(spare) in by_position:
+                continue
+            trial = compile_crossings(route, [e for e in virtual if e is not spare] + edge_belts, maximum_span=span)
+            if trial.get("ok") and any(e["name"] == "transport-belt" and xy(e) == xy(spare) for e in trial["entities"]):
+                branch = trial
+                break
     if not branch.get("ok"):
         return {"ok": False, "reason": "tap_branch_cannot_tunnel_under_lanes", "detail": branch.get("reason")}
     entities += branch["entities"]

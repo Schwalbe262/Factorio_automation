@@ -208,6 +208,11 @@ class ProductionRows:
             chest=needs["chest"],
             output=output_mode(parameters),
         )
+        if (
+            item == "low-density-structure"
+            and resolve(board, item, "plastic-bar", owner=owner).get("kind") == "route_tap"
+        ):
+            arguments["side_input"] = "plastic-bar"
         try:
             # A sub-row can saturate its belt before the output inserter saturates.
             # Re-score smaller lines at their actual rate, preserving the original request.
@@ -529,6 +534,9 @@ class ProductionRows:
 
         for tap in state.get("route_taps") or []:
             if not tap.get("released"):
+                from .bus_lane import record_route_tap
+
+                record_route_tap(self.root, obs["world_id"], tap)
                 mine_trunk.release_trunk_belts(self.root, obs["world_id"], tap)
                 self._release_row_belts(obs, key, tap)
                 tap["released"] = True

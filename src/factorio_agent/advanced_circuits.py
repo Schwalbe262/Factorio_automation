@@ -1571,10 +1571,23 @@ class AdvancedCircuitProduction:
         pipes = surface_pipe_proof(self.game, obs, s["plan"])
         if not pipes.get("ok"):
             return fail("advanced_circuit_preserved_pipe_network_changed", evidence=pipes)
+        from .bus_lane import route_tap_tiles, tapped_belt_stands
+
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+        taps = route_tap_tiles(self.path.parent, obs["world_id"], tapped_block="advanced_circuit_production")
         for spec in s["plan"]["entities"]:
             e = actual.get((spec["name"], *xy(spec)))
             unit = s["bindings"].get(_key(spec))
+            if (
+                not e
+                and type(unit) is int
+                and tapped_belt_stands(actual, taps, spec)
+                and spec["direction"] == taps[xy(spec)]["direction"]
+            ):
+                (x0, y0), (x1, y1) = s["plan"]["reserved_area"]
+                x, y = xy(spec)
+                if not (x0 <= x < x1 and y0 <= y < y1):
+                    continue
             if (
                 not e
                 or type(unit) is not int

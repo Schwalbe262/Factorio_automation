@@ -163,13 +163,25 @@ def _amounts(catalog: Any, recipe: str) -> dict[str, float]:
 
 
 def _size(
-    catalog, recipe, rate, *, inserter, enabled, sub_item=None, twin_item=None, machine=None, merge=None
+    catalog,
+    recipe,
+    rate,
+    *,
+    inserter,
+    enabled,
+    sub_item=None,
+    twin_item=None,
+    machine=None,
+    merge=None,
+    side_input=None,
 ) -> RowSizing:
     """Size ``recipe``; with ``twin_item`` its last belt carries the twin (left) and sub (right) lanes;
     with ``merge`` (``LANE_MERGE``) the far belt carries the two lighter items (``merge_lanes``)."""
     amounts = _amounts(catalog, recipe)
     if merge == LANE_MERGE:
         lanes = merge_lanes(amounts)
+        if side_input and side_input == lanes[1][1]:
+            lanes[1] = tuple(reversed(lanes[1]))
     elif twin_item is None:
         lanes = _lanes({item: amounts[item] for item in _check_width(catalog, recipe)}, sub_item)
     else:
@@ -286,6 +298,7 @@ def design_line(
     origin: tuple[float, float] = MAIN_ORIGIN,
     genome: dict | None = None,
     output: str = "stock_chest",
+    side_input: str | None = None,
 ) -> dict:
     """Canonical line at ``origin``: a row line (module docstring) or, when no row
     can carry the recipe tree, a direct-insertion cluster (``blocks.cluster``).
@@ -300,6 +313,7 @@ def design_line(
         return generate(
             catalog,
             Genome.from_dict(genome),
+            side_input=side_input,
             product=product,
             rate=rate,
             inserter=inserter,
@@ -311,7 +325,7 @@ def design_line(
         )
     common = dict(inserter=inserter, enabled=enabled, sourced=sourced, chest=chest, origin=origin, output=output)
     try:
-        return _design_row_line(catalog, product, rate, **common)
+        return _design_row_line(catalog, product, rate, side_input=side_input, **common)
     except ValueError as row_error:
         try:
             return cluster_line(catalog, product, rate, **common)
@@ -434,6 +448,7 @@ def _design_row_line(
     spare: str = "default",
     output: str = "stock_chest",
     merge: str | None = None,
+    side_input: str | None = None,
 ) -> dict:
     """``machine`` pins the main row's assembler; ``spare`` is the growth provision:
     ``none`` (no reserved slot), ``default`` (as many slots again, ``_spare``) or
@@ -461,6 +476,7 @@ def _design_row_line(
         twin_item=plan["twin_item"],
         machine=machine,
         merge=plan["merge"],
+        side_input=side_input,
     )
     policies = {
         "none": 0,
@@ -485,7 +501,7 @@ def _design_row_line(
             sub, twin, merge = twin_rows(catalog, main_sizing, sizings[0], sizings[1], origin, inserter=inserter)
     main = row_block(catalog, main_sizing, origin=origin, inserter=inserter, spare=spare)
     tail = belt_tail(main) if output == "belt" else stock_tail(catalog, main, inserter=inserter, chest=chest)
-    adapter = lane_merge_adapter(main, main_sizing.belt) if plan["merge"] == LANE_MERGE else None
+    adapter = lane_merge_adapter(main, main_sizing.belt, side_input) if plan["merge"] == LANE_MERGE else None
     spec = {
         "product": product,
         "recipe": recipe,
@@ -545,7 +561,7 @@ def audit_belt_tail(catalog: Any, plan: dict, tail: dict) -> list[str]:
     return errors
 
 
-def lane_merge_adapter(main: dict, belt: str) -> dict:
+def lane_merge_adapter(main: dict, belt: str, side_input=None) -> dict:
     """The lane-merge adapter in front of the main row's far (two-item) belt (module doc).
 
     Built in the row's own frame (``blocks.geometry.Frame``), so it turns with the row.
@@ -578,6 +594,10 @@ def lane_merge_adapter(main: dict, belt: str) -> dict:
         return {"kind": "item", "item": item, "position": {"x": x, "y": y}, "facing": frame.flow, "direction": "input"}
 
     inputs = [port(-2, v - 1, by_lane["right"]["item"]), port(-2, v - 2, by_lane["left"]["item"])]
+    if side_input and inputs[1]["item"] == side_input:
+        # Feed B directly down into the westbound side-load, leaving the bus approach to A.
+        del entities[3:5]
+        inputs[1] = dict(port(0, v - 2, side_input), facing=frame.direction(south))
     return {
         "kind": LANE_MERGE,
         "entities": entities,
