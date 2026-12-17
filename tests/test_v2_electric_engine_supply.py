@@ -106,6 +106,48 @@ class ElectricSupply(unittest.TestCase):
         self.states["processing-unit"]["sources"].clear()
         self.assertIsNone(supply(self.rows, self.obs))
 
+    def test_processing_restock_uses_its_own_proven_circuit_source_and_yields_to_mine(self):
+        from factorio_agent.electric_engine_supply import processing_iron
+
+        ex = SimpleNamespace(production_rows=self.rows, catalog=self.rows.catalog)
+        self.obs["inventory"] = {"iron-plate": 50}
+        chest = dict(entity("steel-chest", 30.5, 4.5), unit_number=71, inventory={"processing-unit": 39})
+        machine = dict(
+            entity("assembling-machine-2", 33.5, 4.5),
+            unit_number=72,
+            recipe="processing-unit",
+            inventory={CIRCUIT: 8},
+            status_name="item_ingredient_shortage",
+        )
+        green = dict(
+            machine,
+            unit_number=73,
+            recipe=CIRCUIT,
+            inventory={"copper-cable": 5},
+            products_finished=2,
+            electric_network_connected=True,
+            position=dict(x=21.5, y=9.5),
+        )
+        self.obs["entities"].extend([chest, machine, green])
+        self.states[CIRCUIT + "__belt"]["line"]["entities"].append(green)
+        self.states["processing-unit"] = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            item="processing-unit",
+            sources=[dict(item=CIRCUIT, block="production_row_electronic-circuit__belt", kind="board_port")],
+            line=dict(tail=dict(chest=chest), entities=[machine]),
+        )
+        self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        ex.reserve_mine_iron = True
+        self.assertIsNone(processing_iron(ex, self.obs))
+        ex.reserve_mine_iron = False
+        chest["inventory"]["processing-unit"] = 270
+        self.assertIsNone(processing_iron(ex, self.obs))
+        chest["inventory"].clear()
+        self.states["processing-unit"]["sources"].clear()
+        self.assertIsNone(processing_iron(ex, self.obs))
+
     def test_world_and_power(self):
         self.obs["world_id"] = "other"
         self.assertIsNone(supply(self.rows, self.obs))

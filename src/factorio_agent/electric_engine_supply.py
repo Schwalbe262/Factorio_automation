@@ -156,19 +156,62 @@ def supply(rows, obs, state=None, *, feed_iron=None):
             ):
                 # Only after no surplus circuit batch could be collected. Feed one
                 # commissioned assembler with cable but no iron on this exact line.
-                for spec in src["line"]["entities"]:
-                    if spec.get("recipe") != CIRCUIT:
-                        continue
-                    machine = find(spec)
-                    inv = machine.get("inventory") or {}
-                    if (
-                        machine.get("recipe") == CIRCUIT
-                        and machine.get("unit_number")
-                        and machine.get("products_finished", 0) > 0
-                        and machine.get("electric_network_connected")
-                        and machine.get("status_name") == "item_ingredient_shortage"
-                        and set(inv) == {"copper-cable"}
-                        and inv["copper-cable"] >= 3
-                    ):
-                        return feed_iron(machine)
+                return feed_circuit_machine(src, find, feed_iron)
     return None
+
+
+def feed_circuit_machine(src, find, feed_iron):
+    for spec in src["line"]["entities"]:
+        if spec.get("recipe") != CIRCUIT:
+            continue
+        machine = find(spec)
+        inv = machine.get("inventory") or {}
+        if (
+            machine.get("recipe") == CIRCUIT
+            and machine.get("unit_number")
+            and machine.get("products_finished", 0) > 0
+            and machine.get("electric_network_connected")
+            and machine.get("status_name") == "item_ingredient_shortage"
+            and set(inv) == {"copper-cable"}
+            and inv["copper-cable"] >= 3
+        ):
+            return feed_iron(machine)
+    return None
+
+
+def processing_iron(ex, obs):
+    """Supply the verified green circuit port if processing units run short for launch."""
+    from .handlers.research import _batch_iron
+
+    rows = getattr(ex, "production_rows", None)
+    if not rows or getattr(ex, "reserve_mine_iron", False) is True:
+        return None
+    pu = rows.state("processing-unit") or {}
+    src = rows.state(CIRCUIT + "__belt") or {}
+    for row, item in ((pu, "processing-unit"), (src, CIRCUIT)):
+        if (
+            row.get("phase") != "verified"
+            or row.get("item") != item
+            or row.get("world_id") != obs["world_id"]
+            or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        ):
+            return None
+    if dict(item=CIRCUIT, block="production_row_electronic-circuit__belt", kind="board_port") not in pu["sources"]:
+        return None
+    live = {(e["name"], *xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+
+    def find(spec):
+        return live.get((spec["name"], *xy(spec)), {})
+
+    chest = find(pu["line"]["tail"]["chest"])
+    if not chest or chest["inventory"].get("processing-unit", 0) + obs["inventory"].get("processing-unit", 0) >= 270:
+        return None
+    if not any(
+        (machine := find(spec)).get("recipe") == "processing-unit"
+        and machine.get("status_name") == "item_ingredient_shortage"
+        and machine["inventory"].get(CIRCUIT, 0) < 20
+        for spec in pu["line"]["entities"]
+        if spec.get("recipe") == "processing-unit"
+    ):
+        return None
+    return feed_circuit_machine(src, find, lambda e: _batch_iron(ex, obs, e, "supply launch processing unit circuits"))

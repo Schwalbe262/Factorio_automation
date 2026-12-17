@@ -15,7 +15,12 @@ def rocket_silo_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "rocket_silo")
     if early is not None:
         return early
-    return defense_upkeep_while_waiting(ex, obs, ex._rocket_silo().step(obs, parameters or {}))
+    result = ex._rocket_silo().step(obs, parameters or {})
+    if result.get("status") == "waiting" and result.get("evidence", {}).get("item") == "processing-unit":
+        from ..electric_engine_supply import processing_iron
+
+        result = processing_iron(ex, obs) or result
+    return defense_upkeep_while_waiting(ex, obs, result)
 
 
 def rocket_silo_proof(ex, obs, result, parameters):
