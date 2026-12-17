@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+from factorio_agent.core.deterministic_game import TRIP_THREAT_RADIUS
 from factorio_agent.core.deterministic_repair_control import pending_repair, REPAIR_RETURN_HOME_LUA
 
 
@@ -36,6 +37,9 @@ for _,q in ipairs(x.posts)do
   and e.position.x==q.position.x and e.position.y==q.position.y and e.health>0 and e.health<e.max_health then
   local p=s.find_non_colliding_position("character",e.position,3,.5)
   local quiet=p and s.count_entities_filtered{position=e.position,radius=16,force="enemy",type="unit"}==0
+  if quiet and not a.can_reach_entity(e) then
+   quiet=s.count_entities_filtered{position=p,radius=TRIP_RADIUS,force="enemy",type={"unit","unit-spawner","turret"},limit=1}==0
+  end
   if quiet then
    for _,enemy in pairs(s.find_entities_filtered{position=e.position,radius=64,force="enemy",type="turret"})do
     local attack=enemy.prototype.attack_parameters
@@ -61,7 +65,7 @@ for _,q in ipairs(x.posts)do
  end
 end
 return {ok=true,tick=game.tick}
-"""
+""".replace("TRIP_RADIUS", str(TRIP_THREAT_RADIUS))
 
 
 class DefenseRepairs:

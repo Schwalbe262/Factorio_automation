@@ -345,11 +345,15 @@ class V2Bootstrap(DeterministicBootstrap):
             for key, plate in points.items():
                 ownership[key] = ownership[key] | {plate}
             feeds = {}
-            for material in ("steel-plate", "copper-plate"):
+            for material in ("steel-plate", "copper-plate", "iron-plate"):
                 consumers = {
                     name
                     for name, block in groups
-                    if name.startswith("production_row_")
+                    if (
+                        name == "fluid_product_sulfuric-acid"
+                        if material == "iron-plate"
+                        else name.startswith("production_row_")
+                    )
                     and any(p.get("direction") == "input" and p.get("item") == material for p in block.get("ports", []))
                 }
                 feeds[material] = {
@@ -377,7 +381,11 @@ class V2Bootstrap(DeterministicBootstrap):
                 if key in feeds and (e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}).get(item) == 8:
                     packed.setdefault(feeds[key], set()).add(key)
             fullest = max(packed.values(), key=len, default=set())
-            if len(fullest) >= 5:
+            if item == "iron-plate":
+                # Acid uses a slow iron feed. Leave at least twelve packed tiles for it.
+                if len(fullest) >= 20:
+                    borrow.update(sorted(fullest)[:8])
+            elif len(fullest) >= 5:
                 borrow.update(sorted(fullest)[:2])
 
         def available(entity):

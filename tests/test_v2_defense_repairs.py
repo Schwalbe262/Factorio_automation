@@ -113,6 +113,14 @@ x={world="w",actor=11,posts={{position={x=10,y=20},unit_number=42}}}
             with self.subTest(change=change):
                 self.assertIsNone(self.run_site(change)["target"])
 
+    def test_approach_uses_move_guard_at_actual_destination(self):
+        result = self.run_site("""
+a.can_reach_entity=function()return false end
+s.count_entities_filtered=function(q)
+ return q.position.x==8.5 and q.radius==32 and q.type[2]=="unit-spawner" and 1 or 0
+end""")
+        self.assertIsNone(result["target"])
+
     def test_worm_effective_range_and_world_actor_changes_fail_closed(self):
         worm = "s.find_entities_filtered=function()return{{position={x=20,y=20},prototype={attack_parameters={range=25}}}}end"
         self.assertIsNone(self.run_site(worm)["target"])

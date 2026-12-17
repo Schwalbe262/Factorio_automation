@@ -121,6 +121,54 @@ def bootstrap_logistics_record_action(ex, obs, action, receipt, parameters):
         ex.industry.record_action(action, receipt)
 
 
+def _circuit_iron(ex, obs):
+    """Feed the bound green assembler when the advanced circuit row runs dry."""
+    if obs.get("research") != "rocket-silo":
+        return None
+    from ..advanced_circuits import _key
+
+    state = getattr(getattr(ex, "advanced_circuits", None), "state", {}) or {}
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    machines = [
+        e
+        for e in obs["entities"]
+        if e.get("recipe") in ("electronic-circuit", "advanced-circuit")
+        and e.get("unit_number")
+        and e.get("electric_network_connected")
+        and state.get("bindings", {}).get(_key(e)) == e["unit_number"]
+    ]
+    if not any(e["recipe"] == "advanced-circuit" and not e["inventory"].get("electronic-circuit") for e in machines):
+        return None
+    for e in machines:
+        inv = e["inventory"]
+        if (
+            e["recipe"] != "electronic-circuit"
+            or inv.get("iron-plate")
+            or inv.get("electronic-circuit")
+            or inv.get("copper-cable", 0) < 3
+        ):
+            continue
+        held = obs.get("inventory", {}).get("iron-plate", 0)
+        if held < 20:
+            collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
+            return collect if collect and collect.get("type") in ("take", "take_many") else None
+        return dict(
+            type="insert",
+            name=e["name"],
+            position=e["position"],
+            inventory="crafter_input",
+            item="iron-plate",
+            count=min(held, 50),
+            reason="batch iron for the bound advanced circuit supplier",
+        )
+    return None
+
+
 def research_step(ex, obs, parameters):
     from ..lab_lane_recovery import supply
     from ..science_engine_supply import supplement
@@ -133,7 +181,7 @@ def research_step(ex, obs, parameters):
         from ..electric_engine_supply import supply as engine_supply
 
         ex.next_electric_engine_supply = obs["tick"] + 180
-        delivery = engine_supply(ex.production_rows, obs) or concrete_supply(ex, obs)
+        delivery = _circuit_iron(ex, obs) or engine_supply(ex.production_rows, obs) or concrete_supply(ex, obs)
         if delivery:
             return delivery
     early, _ = shared_upkeep(ex, obs, "research")

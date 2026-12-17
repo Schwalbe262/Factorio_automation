@@ -36,6 +36,53 @@ class ConstructionSupplyTests(unittest.TestCase):
         }
         self.bootstrap = V2Bootstrap(self.game)
 
+    def test_acid_iron_reserve_excludes_shared_tiles(self):
+        from pathlib import Path
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.game.cfg.runtime_dir = Path(tmp)
+            self.bootstrap.catalog = SimpleNamespace(items={}, fingerprint="c")
+            belts = [entity(i, 8) for i in range(1, 21)]
+            block = {"entities": belts, "ports": [{"direction": "input", "item": "iron-plate"}]}
+            blocks = {"fluid_product_sulfuric-acid": block}
+            board = {"world_id": "world", "catalog_fingerprint": "c", "blocks": blocks}
+            path = Path(tmp) / "pcb-board.json"
+            path.write_text(json.dumps(board))
+            obs = {"world_id": "world", "entities": belts}
+            self.assertEqual(len(self.bootstrap._unreserved_stock_observation(obs, "iron-plate")["entities"]), 8)
+            blocks["other"] = {"entities": belts[:1]}
+            path.write_text(json.dumps(board))
+            self.assertFalse(self.bootstrap._unreserved_stock_observation(obs, "iron-plate")["entities"])
+
+    def test_iron_to_bound_electronic_circuit_machine_only_when_red_supplier_is_starved(self):
+        from factorio_agent.handlers.research import _circuit_iron
+
+        green = dict(
+            entity(1, 0, "assembling-machine-1"),
+            recipe="electronic-circuit",
+            electric_network_connected=True,
+            inventory={"copper-cable": 4},
+        )
+        red = dict(green, recipe="advanced-circuit", position={"x": 4.5, "y": 0.5}, unit_number=2, inventory={})
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            bindings={"assembling-machine-1:1.5:0.5": 1, "assembling-machine-1:4.5:0.5": 2},
+        )
+        ex = SimpleNamespace(advanced_circuits=SimpleNamespace(state=state), catalog=SimpleNamespace(fingerprint="c"))
+        obs = dict(research="rocket-silo", world_id="w", entities=[green, red], inventory={"iron-plate": 70})
+        delivery = _circuit_iron(ex, obs)
+        self.assertEqual(delivery["count"], 50)
+        self.assertTrue({"expected_entity_unit", "expected_entity_world_id"}.isdisjoint(delivery))
+        red["inventory"]["electronic-circuit"] = 4
+        self.assertIsNone(_circuit_iron(ex, obs))
+        red["inventory"].clear()
+        green["unit_number"] = 3
+        self.assertIsNone(_circuit_iron(ex, obs))
+
     def test_steel_for_pumpjack_only_from_backed_up_single_owner_feed(self):
         from pathlib import Path
         import json
