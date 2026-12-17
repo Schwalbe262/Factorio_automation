@@ -573,6 +573,8 @@ def summary(obs: dict, ledger: Ledger) -> dict:
         "roadmap_material_demand": obs.get("roadmap_material_demand"),
         "roadmap_material_demand_error": obs.get("roadmap_material_demand_error"),
         "retirement_demand": obs.get("retirement_demand"),
+        "pollution_sweep": obs.get("pollution_sweep"),
+        "pollution_sweep_error": obs.get("pollution_sweep_error"),
         "retirement_demand_error": obs.get("retirement_demand_error"),
         "bulk_item_demand": obs.get("bulk_item_demand"),
         "supply_cell_candidates": obs.get("supply_cell_candidates"),
@@ -1397,6 +1399,18 @@ def _critical_split(ledger: Ledger, obs: dict, executors, order: list[str]):
     return critical, slack
 
 
+def _research_poll_delay(obs, jobs):
+    """Give the simulation time between full factory surveys during native research."""
+    if (
+        not obs.get("research")
+        or obs.get("repair_pending")
+        or len(obs.get("entities", ())) < 5000
+        or any(job["capability"] not in {"research", "starter_retirement"} for job in jobs)
+    ):
+        return 0.0
+    return min(6.0, len(obs["entities"]) / 2000)
+
+
 def _perform_idle_action(game, executors, ledger: Ledger, obs: dict) -> bool:
     """Perform the executors' optional idle action once; True when an action was sent.
 
@@ -1522,11 +1536,18 @@ def run_jobs(root: Path, game, executors, *, seconds: float = 25) -> dict:
                 if remaining:
                     _save_if_due(game)
                 return finished()
-            if not acted:
-                # An action-free pass leaves the actor free for the research lane.
-                if _perform_idle_action(game, executors, ledger, obs):
-                    idle_actions += 1
-                    continue
+            if not acted and _perform_idle_action(game, executors, ledger, obs):
+                idle_actions += 1
+                acted = True
+            interval = _research_poll_delay(obs, (ledger.data["jobs"][key] for key in order))
+            if interval:
+                until = min(deadline, time.monotonic() + interval)
+                while not (root / "stop.json").exists():
+                    left = until - time.monotonic()
+                    if left <= 0:
+                        break
+                    time.sleep(min(0.25, left))
+            elif not acted:
                 time.sleep(min(0.5, max(0, deadline - time.monotonic())))
 
 

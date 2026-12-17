@@ -1,0 +1,29 @@
+import unittest
+
+from factorio_agent.core.deterministic_game import _expand_transport_rows
+from factorio_agent.jobs import _research_poll_delay
+
+
+class ResearchPollTests(unittest.TestCase):
+    def test_large_research_only_and_no_pending_repairs(self):
+        obs = dict(research="rocket-silo", entities=[None] * 12591)
+        jobs = [dict(capability="research"), dict(capability="starter_retirement")]
+        self.assertEqual(_research_poll_delay(obs, jobs), 6)
+        self.assertEqual(_research_poll_delay(obs, jobs + [dict(capability="nest_sweep")]), 0)
+        self.assertEqual(_research_poll_delay(dict(obs, repair_pending=True), jobs), 0)
+        self.assertEqual(_research_poll_delay(dict(obs, entities=[]), jobs), 0)
+
+    def test_expand_native_rows_preserves_order_status_and_contents(self):
+        other = {"name": "lab"}
+        rows = [
+            ["pipe", 12, 1.5, 3.5, 0, 80, 100, 0, False, False, False, {"water": 20}],
+            other,
+            ["transport-belt", 13, 1.5, 2.5, 4, 150, 150, 0, 1, "working", False, {"coal": 2}],
+        ]
+        _expand_transport_rows(rows)
+        self.assertIs(rows[1], other)
+        self.assertNotIn("status", rows[0])
+        self.assertEqual(rows[0]["fluids"], {"water": 20})
+        self.assertEqual(rows[2]["status_name"], "working")
+        self.assertEqual(rows[2]["belt_inventory"], {"coal": 2})
+        self.assertFalse(rows[2]["electric_network_connected"])

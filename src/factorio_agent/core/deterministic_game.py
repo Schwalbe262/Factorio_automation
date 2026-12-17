@@ -379,6 +379,33 @@ def _without_line_comments(line: str) -> str:
     return line
 
 
+def _expand_transport_rows(rows):
+    """Restore the public entity schema in place, preserving the native entity order."""
+    for i, row in enumerate(rows):
+        if not isinstance(row, list):
+            continue
+        name, unit, x, y, direction, hp, maximum, energy, status, label, connected, payload = row
+        e = dict(
+            name=name,
+            type=name,
+            unit_number=unit,
+            position=dict(x=x, y=y),
+            direction=direction,
+            health=hp,
+            max_health=maximum,
+            energy=energy,
+            inventory={},
+            fluids={},
+            electric_network_connected=connected,
+        )
+        if status is not False:
+            e["status"] = status
+        if label is not False:
+            e["status_name"] = label
+        e["belt_inventory" if name == "transport-belt" else "fluids"] = payload
+        rows[i] = e
+
+
 class DeterministicGame:
     def __init__(self, cfg: AppConfig, *, backend: str = "assisted"):
         if backend not in {"assisted", "character"}:
@@ -525,12 +552,25 @@ if equipped and equipped.valid then for i=1,#equipped do local stack=equipped[i]
   and stack.prototype.magazine_size>0 and stack.ammo==stack.prototype.magazine_size then
   recoverable[#recoverable+1]={slot=i,item=stack.name,count=stack.count} end
 end end
-local rows={}
+local rows={};local status_names={}
+for name,id in pairs(defines.entity_status)do status_names[id]=name end
 for _,e in pairs(s.find_entities_filtered{force=f}) do
- if e.valid and e.type~="character" then
+ if e.valid and (e.name=="transport-belt" or e.name=="pipe") then
+  local belt=e.name=="transport-belt";local payload={}
+  if belt then
+   for lane=1,2 do
+    for _,item in pairs(e.get_transport_line(lane).get_contents())do
+     payload[item.name]=(payload[item.name] or 0)+item.count
+    end
+   end
+  else payload=e.get_fluid_contents() end
+  local p=e.position;local status=e.status
+  rows[#rows+1]={e.name,e.unit_number,p.x,p.y,e.direction,e.health,e.max_health,e.energy,
+    status or false,status_names[status] or false,e.is_connected_to_electric_network(),payload}
+ elseif e.valid and e.type~="character" then
   local r={name=e.name,type=e.type,unit_number=e.unit_number,position=pos(e.position),direction=e.direction,
     health=e.health,max_health=e.max_health,energy=e.energy,status=e.status,inventory={},fluids={}}
-  for name,id in pairs(defines.entity_status) do if id==e.status then r.status_name=name;break end end
+  r.status_name=status_names[r.status]
   local good,recipe=pcall(function() return e.get_recipe() end)
   if good and recipe then r.recipe=recipe.name end
   local has_burner,burner=pcall(function() return e.burner end)
@@ -606,6 +646,7 @@ return success{world_id=d.world_id,tick=game.tick,surface=s.name,position=pos(a.
 """
         )
         if observation.get("ok"):
+            _expand_transport_rows(observation.get("entities", []))
             from .deterministic_launch import OBSERVE_LAUNCH_LUA
 
             observation["launch"] = self.query(OBSERVE_LAUNCH_LUA)
