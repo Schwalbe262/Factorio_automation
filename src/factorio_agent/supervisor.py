@@ -2348,9 +2348,14 @@ class Supervisor:
             )
         ]
         rows.sort(key=lambda j: -(j.get("priority") or 0))
+        used = slots_used([j for j in jobs if j.get("status") in ACTIVE])
         for job in rows:
             key, capability, needs = job["key"], job["capability"], remedy.needs_of(job)
             owned.add(key)
+            # A dry route search can take minutes on a mature factory. Keep
+            # servicing the active jobs until a retry could actually run.
+            if len(used) + slots_added(used, capability) > MAX_ACTIVE_JOBS:
+                continue
             state = memory.setdefault(
                 key, {"tried": list(job.get("remedies_tried") or []), "last": 0.0, "facts": None, "checks": 0}
             )

@@ -435,6 +435,20 @@ class LadderFixture(Fixture):
 
 
 class SupervisorLadderTests(LadderFixture):
+    def test_full_slots_defer_dry_search_without_spending_a_rung(self):
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": True, "reason": "plan"})
+        self.blocked("green", "logistic_science", "no_green_science_site_with_clean_connections")
+        self.s._auto_retry(self.s._snapshot())
+        self.clock.advance(REMEDY_CHECK_SECONDS + 1)
+        for cap in ("produce", "water_gathering", "oil_gathering", "smelting_capacity"):
+            self.cli.jobs[cap] = job(cap, cap, status="waiting")
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs, [])
+        self.assertEqual(self.retries(), [])
+        del self.cli.jobs["produce"]
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs, ["layout:next_form"])
+
     def test_the_first_fitting_rung_is_applied_by_a_retry_one_check_per_cycle(self):
         self.s.max_seconds = None
         ladder = LadderCLI(
