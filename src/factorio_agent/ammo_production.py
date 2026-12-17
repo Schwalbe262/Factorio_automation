@@ -516,6 +516,40 @@ return {ok=true,tick=game.tick,assembler_unit=machine.unit_number,products_finis
             "scope": "actual normal assembler output and bounded buffer; nominal30/min is not sustained-throughput proof",
         }
 
+    def _feed_planned_ammo(self, obs):
+        """Prevent an empty ammo buffer from blocking the iron delivery it needs."""
+        item = planned_products.AMMO_ROW["item"]
+        state = self.rows.state(item)
+        if not self._identity(obs, state) or state.get("phase") != "verified" or state.get("item") != item:
+            return None
+        machines = {_key(e) for e in state["line"]["entities"] if e.get("recipe") == item}
+        for e in obs["entities"]:
+            if (
+                e.get("recipe") != item
+                or _key(e) not in machines
+                or not e.get("unit_number")
+                or not e.get("electric_network_connected")
+                or not e.get("products_finished")
+                or e.get("status_name") != "item_ingredient_shortage"
+                or e["inventory"].get("iron-plate", 0) >= 4
+                or e["inventory"].get(item)
+            ):
+                continue
+            held = obs["inventory"].get("iron-plate", 0)
+            if held < 20:
+                take = self.builder.bootstrap._take_output(obs, "iron-plate", 50)
+                return take if take and take.get("type") == "take_many" and take.get("count") == 50 else None
+            return dict(
+                type="insert",
+                inventory="crafter_input",
+                item="iron-plate",
+                count=min(50, held),
+                name=e["name"],
+                position=e["position"],
+                reason="restart the commissioned magazine assembler",
+            )
+        return None
+
     def ensure_full_magazines(self, obs, count):
         if type(count) is not int or not 1 <= count <= 500:
             raise ValueError(
@@ -539,6 +573,10 @@ return {ok=true,tick=game.tick,assembler_unit=machine.unit_number,products_finis
         if needed <= 0:
             return None
         if not buffer["full_magazines"]:
+            if planned:
+                delivery = self._feed_planned_ammo(obs)
+                if delivery:
+                    return delivery
             return {"status": "waiting", "reason": "waiting for normally assembled factory magazines"}
         if buffer["insertable"] <= 0:
             return {"status": "blocked", "reason": "actor_inventory_has_no_ammo_capacity"}

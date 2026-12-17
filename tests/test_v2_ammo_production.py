@@ -228,6 +228,33 @@ class AmmoProductionTests(unittest.TestCase):
         self.assertEqual(result["status"], "waiting")
         self.builder.bootstrap.ensure_item.assert_not_called()
 
+    def test_empty_factory_can_receive_iron_before_it_refills_the_perimeter(self):
+        item = "firearm-magazine"
+        machine = dict(
+            name="assembling-machine-1",
+            position=dict(x=1, y=2),
+            recipe=item,
+            unit_number=8,
+            inventory={"iron-plate": 2},
+            electric_network_connected=True,
+            products_finished=3,
+            status_name="item_ingredient_shortage",
+        )
+        row = dict(
+            world_id="w", catalog_fingerprint="catalog", phase="verified", item=item, line=dict(entities=[machine])
+        )
+        self.c.rows = SimpleNamespace(state=lambda _: row)
+        obs = dict(world_id="w", inventory={}, entities=[machine])
+        self.builder.bootstrap._take_output = Mock(return_value=dict(type="take_many", count=50))
+        self.assertEqual(self.c._feed_planned_ammo(obs)["type"], "take_many")
+        obs["inventory"]["iron-plate"] = 50
+        self.assertEqual(self.c._feed_planned_ammo(obs)["inventory"], "crafter_input")
+        machine["status_name"] = "disabled_by_control_behavior"
+        self.assertIsNone(self.c._feed_planned_ammo(obs))
+        machine["status_name"] = "item_ingredient_shortage"
+        row["world_id"] = "other"
+        self.assertIsNone(self.c._feed_planned_ammo(obs))
+
     def test_refill_can_restore_global_coverage_without_recursive_defense_proof(self):
         self.installed()
         self.c.state["phase"] = "verified"
