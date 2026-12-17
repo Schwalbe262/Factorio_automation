@@ -411,7 +411,12 @@ def _expand_transport_rows(rows):
             e["status"] = status
         if label is not False:
             e["status_name"] = label
-        e["belt_inventory" if name == "transport-belt" else "fluids"] = payload
+        if name in ("small-electric-pole", "medium-electric-pole", "big-electric-pole", "substation", "inserter"):
+            e["type"] = "inserter" if name == "inserter" else "electric-pole"
+            if payload is not False:
+                e["electric_network_id"] = payload
+        else:
+            e["belt_inventory" if name == "transport-belt" else "fluids"] = payload
         rows[i] = e
 
 
@@ -562,6 +567,8 @@ if equipped and equipped.valid then for i=1,#equipped do local stack=equipped[i]
   recoverable[#recoverable+1]={slot=i,item=stack.name,count=stack.count} end
 end end
 local rows={};local status_names={}
+local grid_names={["small-electric-pole"]=true,["medium-electric-pole"]=true,
+ ["big-electric-pole"]=true,substation=true,inserter=true}
 for name,id in pairs(defines.entity_status)do status_names[id]=name end
 for _,e in pairs(s.find_entities_filtered{force=f}) do
  if e.valid and (e.name=="transport-belt" or e.name=="pipe") then
@@ -583,12 +590,20 @@ for _,e in pairs(s.find_entities_filtered{force=f}) do
    rows[#rows+1]={e.name,e.unit_number,p.x,p.y,e.direction,hp,maximum,energy,
     status or false,status_names[status] or false,connected,payload}
   end
+ elseif e.valid and grid_names[e.name] then
+  local p=e.position;local status=e.status
+  rows[#rows+1]={e.name,e.unit_number,p.x,p.y,e.direction,e.health,e.max_health,e.energy,
+   status or false,status_names[status] or false,e.is_connected_to_electric_network(),e.electric_network_id or false}
  elseif e.valid and e.type~="character" then
   local r={name=e.name,type=e.type,unit_number=e.unit_number,position=pos(e.position),direction=e.direction,
     health=e.health,max_health=e.max_health,energy=e.energy,status=e.status,inventory={},fluids={}}
   r.status_name=status_names[r.status]
-  local good,recipe=pcall(function() return e.get_recipe() end)
-  if good and recipe then r.recipe=recipe.name end
+  if e.type=="assembling-machine" or e.type=="furnace" or e.type=="rocket-silo" then
+   local good,recipe=pcall(function() return e.get_recipe() end)
+   if good and recipe then r.recipe=recipe.name end
+   local has_products,products=pcall(function() return e.products_finished end)
+   if has_products then r.products_finished=products end
+  end
   local has_burner,burner=pcall(function() return e.burner end)
   if has_burner and burner then r.remaining_burning_fuel=burner.remaining_burning_fuel end
   local has_network,network=pcall(function() return e.electric_network_id end)
@@ -601,8 +616,6 @@ for _,e in pairs(s.find_entities_filtered{force=f}) do
   end
   local has_output,output=pcall(function() return e.get_output_inventory() end)
   if has_output and output then r.output_inventory=contents(output) end
-  local has_products,products=pcall(function() return e.products_finished end)
-  if has_products then r.products_finished=products end
   if e.type=="underground-belt" then
    for key,value in pairs(observe_underground(e)) do r[key]=value end
   elseif e.type=="transport-belt" then

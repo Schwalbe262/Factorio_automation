@@ -45,3 +45,18 @@ class ResearchPollTests(unittest.TestCase):
         self.assertEqual(rows[2]["status_name"], "working")
         self.assertEqual(rows[2]["belt_inventory"], {"coal": 2})
         self.assertFalse(rows[2]["electric_network_connected"])
+
+    def test_grid_rows_keep_damage_energy_status_and_disconnected_network(self):
+        rows = [
+            ["small-electric-pole", 12, 1.5, 3.5, 0, 80, 100, 0, False, False, False, False],
+            ["inserter", 13, 1.5, 2.5, 4, 150, 150, 12.25, 1, "working", True, 3],
+        ]
+        _expand_transport_rows(rows)
+        pole, arm = rows
+        self.assertEqual((pole["type"], pole["health"], pole["max_health"]), ("electric-pole", 80, 100))
+        self.assertNotIn("electric_network_id", pole)
+        self.assertNotIn("status_name", pole)
+        self.assertEqual((arm["type"], arm["energy"], arm["electric_network_id"]), ("inserter", 12.25, 3))
+        self.assertEqual(arm["status_name"], "working")
+        self.assertTrue(arm["electric_network_connected"])
+        self.assertEqual(arm["fluids"], {})
