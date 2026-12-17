@@ -77,7 +77,12 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     catalog = str(args.catalog) if args.catalog else None
     jobs = [(seed, args.size, args.jitter, catalog) for seed in range(1, args.seeds + 1)]
-    with ProcessPoolExecutor(max_workers=max(1, min(8, args.workers))) as pool:
+    from factorio_agent.run_capacity import sweep_workers
+
+    with (
+        sweep_workers(Path(__file__).resolve().parents[1] / "runtime", args.workers) as workers,
+        ProcessPoolExecutor(max_workers=workers) as pool,
+    ):
         results = sorted(pool.map(_run, jobs))
     if args.json:
         print(json.dumps(results))

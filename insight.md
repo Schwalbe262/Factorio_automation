@@ -6729,3 +6729,6 @@ Improvement: distinguish a sole perpendicular belt corner from true side loading
 - Improvement: only near-exhausted empty productive burners interrupt primary construction; backed-up output and stored/live fuel yield.
 - Before: 50 consecutive actions collected/inserted coal without construction. After: primary power completed naturally with real ready water/steam/engines, retaining urgent fuel protection.
 - Evidence: focused fuel regressions plus native power proof91748; no item/research grants. Remaining risk: fresh-map elapsed speed and working-load generation still unverified.
+
+## 2026-12-17 Part 62 - bounded diagonal pole corridors and steel surplus
+On seed 2344837350 the rectangular survey rejected 112/112 candidates before placement. Sampling a strip along the major axis under the same 2500-point and 7-tile bounds produced an 84-entity plan at distance 551. A long steel feed can store hundreds before furnaces back up. Reserving three packed tiles and offering at most two more released five steel for the pumpjack. Native oil research unlocked at tick 737639. Detours outside the strip and other seeds remain unverified.

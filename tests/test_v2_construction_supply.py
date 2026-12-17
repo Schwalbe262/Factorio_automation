@@ -36,6 +36,29 @@ class ConstructionSupplyTests(unittest.TestCase):
         }
         self.bootstrap = V2Bootstrap(self.game)
 
+    def test_steel_for_pumpjack_only_from_backed_up_single_owner_feed(self):
+        from pathlib import Path
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.game.cfg.runtime_dir = Path(tmp)
+            self.bootstrap.catalog = SimpleNamespace(items={}, fingerprint="c")
+            belts = [dict(entity(i, 0), belt_inventory={"steel-plate": 8}) for i in range(1, 6)]
+            block = {"entities": belts, "ports": [{"direction": "input", "item": "steel-plate"}]}
+            board = {"world_id": "world", "catalog_fingerprint": "c", "blocks": {"production_row_engine-unit": block}}
+            path = Path(tmp) / "pcb-board.json"
+            path.write_text(json.dumps(board))
+            obs = {"world_id": "world", "entities": belts}
+            take = self.bootstrap._take_output(obs, "steel-plate", 5)
+            self.assertEqual((take["count"], len(take["sources"])), (5, 2))
+            belts[0]["belt_inventory"] = {"steel-plate": 7}
+            self.assertIsNone(self.bootstrap._take_output(obs, "steel-plate", 5))
+            belts[0]["belt_inventory"] = {"steel-plate": 8}
+            board["blocks"]["other"] = {"entities": belts[:1]}
+            path.write_text(json.dumps(board))
+            self.assertIsNone(self.bootstrap._take_output(obs, "steel-plate", 5))
+
     def test_commissioned_mall_stock_and_wait_precede_generic_collection_or_handcraft(self):
         obs = {"inventory": {"transport-belt": 150}, "entities": []}
         pickup = {"type": "take_mall_stock", "item": "transport-belt", "count": 50}

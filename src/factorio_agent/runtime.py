@@ -393,13 +393,16 @@ def start(root: Path) -> dict:
         # 1 KB query take about 100 ms and a full observation over 500 ms.
         settings.update(NETWORK_SEGMENT_SETTINGS)
         _atomic_json(settings_path, settings)
-        process = spawn_console_independent(command, log_path=cfg.log_dir / "server-process.log")
-        from factorio_agent.core.deterministic_character import _identity
+        from factorio_agent.run_capacity import server_capacity
 
-        _atomic_json(
-            root / "server.json",
-            {"pid": process.pid, "creation_time": _identity(process.pid), "started_at": time.time()},
-        )
+        with server_capacity(root.resolve().parent.parent):
+            process = spawn_console_independent(command, log_path=cfg.log_dir / "server-process.log")
+            from factorio_agent.core.deterministic_character import _identity
+
+            _atomic_json(
+                root / "server.json",
+                {"pid": process.pid, "creation_time": _identity(process.pid), "started_at": time.time()},
+            )
         # On timeout leave the handle/world in place for inspection, never restart.
         wait_for_rcon(cfg, timeout_seconds=60)
         old_settings = root / "world-settings.json"

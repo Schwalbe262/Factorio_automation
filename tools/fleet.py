@@ -1047,6 +1047,10 @@ class Fleet:
         path = self.manifest_path(name)
         if path.exists():
             raise FileExistsError("fleet manifest exists: " + str(path))
+        from factorio_agent.run_capacity import server_capacity
+
+        with server_capacity(self.base, len(seeds)):
+            pass
         cost = self.cost()
         fits, why, host = self.release_for_capacity(len(seeds), cost, out=out)
         out(
@@ -1167,6 +1171,10 @@ class Fleet:
         path = self.manifest_path(name)
         if path.exists():
             raise FileExistsError("fleet manifest exists: " + str(path))
+        from factorio_agent.run_capacity import server_capacity
+
+        with server_capacity(self.base, len(seeds)):
+            pass
         cost = self.cost()
         fits, _why, _host = self.release_for_capacity(len(found), cost, out=out)
         if len(found) > fits and not force:

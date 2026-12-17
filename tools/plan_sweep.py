@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from factorio_agent import plan_sweep as ps  # noqa: E402
 
 
-MAX_WORKERS = 8  # live fleets and the GUI run share this machine: never take more than a quarter of it
+from factorio_agent.run_capacity import LIMIT as MAX_WORKERS, sweep_workers  # noqa: E402
 
 
 def default_workers() -> int:
@@ -83,7 +83,7 @@ def main(argv=None) -> int:
         "--workers",
         type=int,
         default=default_workers(),
-        help="worker processes (default min(8, cpus // 4): live games and fleets share the machine)",
+        help="worker processes (default min(5, cpus // 4): live games and fleets share the machine)",
     )
     parser.add_argument("--catalog", type=Path, default=None, help="catalog.json(.gz); default: the test fixture")
     parser.add_argument("--json", action="store_true", help="summary and every row as JSON")
@@ -99,7 +99,8 @@ def main(argv=None) -> int:
         parser.error(f"--workers is capped at {MAX_WORKERS} (live games share the machine)")
     seeds = [args.seed] if args.seed is not None else seed_list(args.seeds)
     started = time.perf_counter()
-    rows = ps.sweep(seeds, args.catalog, workers=args.workers, route_budget=args.route_budget, upto=args.upto)
+    with sweep_workers(ROOT / "runtime", args.workers) as workers:
+        rows = ps.sweep(seeds, args.catalog, workers=workers, route_budget=args.route_budget, upto=args.upto)
     wall = time.perf_counter() - started
     summary = ps.aggregate(rows)
     if args.json:

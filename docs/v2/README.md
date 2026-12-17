@@ -55,7 +55,7 @@ with 19 fleets / ~140 runs. A seed links to `/?runtime=<folder>#run`: `/api/stat
 ## Fleet runs (N maps in parallel, one report)
 
 ```
-python -B tools/fleet.py start --count 8 --minutes 30 [--seeds random | a,b,c] [--name NAME] [--client none|always|until_lab_trigger]
+python -B tools/fleet.py start --count 4 --minutes 30 [--seeds random | a,b,c] [--name NAME] [--client none|always|until_lab_trigger]
 python -B tools/fleet.py status [--name NAME]          # one line per run
 python -B tools/fleet.py report [--name NAME] [--window 0-30] [--json]
 python -B tools/fleet.py stop   [--name NAME]          # lifecycle safe stop + server /quit per run
@@ -143,8 +143,11 @@ seed with its hidden client (client 941 MB); `start` still budgets with the
 larger measured/default cost. `start`
 uses the larger of the last measured fleet run (`runtime/fleets/cost.json`,
 written by `status`) and 1500 MB / 1.5 cores, keeps 6 GB and 4 cpus free, and
-refuses more runs than fit (`--force` overrides): with ~36 GB free that is
-about 18, so 16 runs fit next to the interactive map.
+refuses more runs than fit. `--force` overrides the hardware estimate only.
+The shared runtime base allows five live servers and sweep workers combined.
+With the interactive map running, start at most four more maps per batch.
+Checkpoint branches and revived servers share this limit. Stale PID records
+are checked against process creation times.
 
 `report` prints one table: per run the game minute each key step succeeded
 (power, automation, electric-mining-drill, logistics, the three outposts,
@@ -201,8 +204,8 @@ Determinism and cost: same seeds, same rows. The router is the whole cost (hard
 seeds spend minutes of CPU in a failing district search), so each seed has a router
 work budget counted in `routing.clear_skeleton` calls (`--route-budget`, default
 1.5 M, about 45 s); past it the route fails `sweep_route_budget_exhausted` (a sweep
-limit, not a planner verdict). Workers default to `min(8, cpus // 4)` and are capped
-at 8: live fleets and the GUI run share the machine. Measured on the 32-cpu machine:
+limit, not a planner verdict). Workers default to `min(5, cpus // 4)` and are capped
+at five. Both sweeps reserve only the remaining slots. Historical measurement on the 32-cpu machine:
 300 seeds in 19 minutes with 8 workers (median seed 16 s, slowest 172 s); the rows
 are identical at any worker count. Gate: `tests/test_v2_plan_sweep.py`
 (one full seed, three early seeds, failure counts pinned as upper bounds; lower the

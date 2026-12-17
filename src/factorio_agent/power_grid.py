@@ -241,17 +241,31 @@ def _connect_on_grid(game, builder, obs, destination, reserved, sources, anchors
         min(start[1], goal[1]) - 12,
         max(start[1], goal[1]) + 12,
     )
-    points = {
-        (goal[0] + x * pitch, goal[1] + y * pitch)
-        for x in range(math.ceil((bounds[0] - goal[0]) / pitch), math.floor((bounds[1] - goal[0]) / pitch) + 1)
-        for y in range(math.ceil((bounds[2] - goal[1]) / pitch), math.floor((bounds[3] - goal[1]) / pitch) + 1)
-    }
+    xs = range(math.ceil((bounds[0] - goal[0]) / pitch), math.floor((bounds[1] - goal[0]) / pitch) + 1)
+    ys = range(math.ceil((bounds[2] - goal[1]) / pitch), math.floor((bounds[3] - goal[1]) / pitch) + 1)
     starts = {
         (e["position"]["x"], e["position"]["y"]): e
         for e in sources
         if bounds[0] <= e["position"]["x"] <= bounds[1] and bounds[2] <= e["position"]["y"] <= bounds[3]
     }
-    points.update(starts)
+    points = set(starts)
+    if len(xs) * len(ys) <= 2500:
+        points.update((goal[0] + x * pitch, goal[1] + y * pitch) for x in xs for y in ys)
+    else:
+        # A distant diagonal well can cost tens of thousands of points. Sample a strip
+        # along the longest axis, still subject to every native placement and hop check.
+        vertical = len(ys) > len(xs)
+        major, minor = (ys, xs) if vertical else (xs, ys)
+        width = ((2500 - len(starts)) // len(major) - 1) // 2
+        if width < 2:
+            return {"ok": False, "reason": "power_connection_survey_budget_exceeded"}
+        dx, dy = start[0] - goal[0], start[1] - goal[1]
+        slope = dx / dy if vertical else dy / dx
+        for i in major:
+            center = round(i * slope)
+            for j in range(max(minor.start, center - width), min(minor.stop, center + width + 1)):
+                x, y = (j, i) if vertical else (i, j)
+                points.add((goal[0] + x * pitch, goal[1] + y * pitch))
     points.add(goal)
     if len(points) > 2500:
         return {"ok": False, "reason": "power_connection_survey_budget_exceeded"}

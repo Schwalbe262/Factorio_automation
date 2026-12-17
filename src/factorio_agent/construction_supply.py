@@ -342,10 +342,41 @@ class V2Bootstrap(DeterministicBootstrap):
             )
             for key, plate in points.items():
                 ownership[key] = ownership[key] | {plate}
-            self._stock_ownership_cache = (version, ownership, points, surplus)
+            steel_rows = {
+                name
+                for name, block in groups
+                if name.startswith("production_row_")
+                and any(
+                    p.get("direction") == "input" and p.get("item") == "steel-plate" for p in block.get("ports", [])
+                )
+            }
+            feeds = {
+                k: next(iter(v))
+                for k, v in owners.items()
+                if k[0] == "transport-belt" and len(v) == 1 and v <= steel_rows
+            }
+            self._stock_ownership_cache = (version, ownership, points, surplus, feeds)
         ownership = self._stock_ownership_cache[1]
         self._collection_points = self._stock_ownership_cache[2]
         surplus = self._stock_ownership_cache[3]
+
+        # A long consumer belt may buffer hundreds of steel before any piles up in
+        # the furnaces. Offer two packed tiles from a single row, leaving at least
+        # three packed tiles untouched. Never borrow from shared belts or hidden claims.
+        borrow = set()
+        if item == "steel-plate":
+            feeds = self._stock_ownership_cache[4]
+            packed = {}
+            for e in observation.get("entities", []):
+                p = e.get("position")
+                if e.get("name") != "transport-belt" or not _position(p):
+                    continue
+                key = (e["name"], p["x"], p["y"])
+                if key in feeds and (e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}).get(item) == 8:
+                    packed.setdefault(feeds[key], set()).add(key)
+            fullest = max(packed.values(), key=len, default=set())
+            if len(fullest) >= 5:
+                borrow.update(sorted(fullest)[:2])
 
         def available(entity):
             p = entity.get("position")
@@ -353,7 +384,7 @@ class V2Bootstrap(DeterministicBootstrap):
                 return True  # ordinary candidate validation still rejects malformed rows
             key = (entity.get("name"), p["x"], p["y"])
             allowed = ownership.get(key)
-            if allowed is None or item in allowed:
+            if allowed is None or item in allowed or key in borrow:
                 return True
             held = (entity.get("output_inventory") or {}).get(item, 0)
             return item in surplus.get(key, ()) and isinstance(held, (int, float)) and held >= SURPLUS_OUTPUT_STOCK

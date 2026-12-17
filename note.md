@@ -252394,3 +252394,8 @@ Goal: normally harden recurring losses and maintain radar/research/repairs. Hypo
 - result: s3-1114 (4c316b9: plate suppliers critical while a critical job claims the plate, steam bank slot keepout) was stopped at ~12 game min: NOT measured. Only signal: power median 8.8 vs 7.5 (expected cost of iron cells first).
 - unmerged: worktree-agent-ae7b26c5eb9d4daf8 @ 4c316b9 (gate PASS, unmeasured; model predicts district 26.8 -> ~23.6); worktree-agent-a99e712b92c152b7f (brick replan / orphan belts / full-frame row growth / lane without coal / reserved_area KeyError; was told to commit only finished parts, report pending at the pause).
 - next: measure 4c316b9 on the 12 seeds (same seeds as 0930) before merging; read the a99e branch report; rerun the three steel branches; owner decision still open: one seed first / construction robots earlier / lower enemy pressure for the first clear.
+
+## 2026-12-17 14:25 KST Part 62 - resume and prove oil
+- Goal: first rocket on eval-2344837350, current settings. Shared server/sweep cap five, measured four free with GUI live.
+- Hypothesis and actions: 112 candidates at seven wells hit the 2500-point power survey budget. Switched oversized rectangles to a bounded strip. Same-world what-if fit in 2.71 s, retried via CLI. Blocked at 37 actions despite ~480 steel on belts. Allowed two packed tiles on a single consumer feed with at least five full, exclusive tiles.
+- Result: five steel fetched, pumpjack built, oil_gathering succeeded and natural oil-processing verified at tick 737639 (+7.30 game min). Next: refinery, gas and chemical supply. Tests and risks in experiments/part62-oil.md. Measured 5,886,894 tokens including cached input, account weekly +1.0 pp, exact share unavailable.

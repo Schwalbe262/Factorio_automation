@@ -40,7 +40,10 @@ Not yet: a rail alternative for a very far field. Local output
 geometry comes from the installed catalog's four rotated internal fluid-port
 positions plus their outward direction. Each candidate includes one pumpjack,
 three ordinary pipe tiles and one local pole. A bounded ordinary pole bridge
-connects the local service pole to an existing supplied network. Whole native
+connects the local service pole to an existing supplied network. When a rectangular
+grid exceeds 2,500 points, the planner samples a strip along the source-to-goal
+line within that budget. The usual placement, reservation and seven-tile wire
+checks still apply. Large detours outside this strip may remain unreachable. Whole native
 footprints, resource keepouts, reservations and defense coverage must pass.
 The initial pipes are a finite commissioning buffer; no sustained extraction
 or refinery supply rate is claimed.

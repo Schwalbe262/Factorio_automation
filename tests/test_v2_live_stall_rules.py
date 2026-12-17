@@ -132,6 +132,7 @@ class PowerBridgeLeavesDeepBlockPolesTests(unittest.TestCase):
         def query(lua):
             payload = lua.split("helpers.json_to_table(", 1)[1].split(");local clear", 1)[0]
             points = json.loads(json.loads(payload))["points"]
+            self.assertLessEqual(len(points), 2500)
             return {"ok": True, "clear": list(range(1, len(points) + 1))}
 
         game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=root), query=query)
@@ -160,6 +161,20 @@ class PowerBridgeLeavesDeepBlockPolesTests(unittest.TestCase):
         self.assertEqual(result["source_unit_number"], 2)
         for e in result["entities"]:
             self.assertFalse(0 <= e["position"]["x"] <= 40 and -20 <= e["position"]["y"] <= 20, e)
+
+        # eval-2344837350: all 112 layouts for seven wells exceeded the rectangular survey.
+        import math
+
+        obs["entities"] = [engine, outside]
+        goal = {"x": -287.5, "y": -328.5}
+        result = plan_connection(game, builder, obs, goal)
+        self.assertTrue(result["ok"], result.get("reason"))
+        previous = (30.5, 40.5)
+        for pole_spec in result["entities"]:
+            here = tuple(pole_spec["position"][k] for k in ("x", "y"))
+            self.assertLessEqual(math.dist(previous, here), 7)
+            previous = here
+        self.assertEqual(previous, (-287.5, -328.5))
 
 
 class SharedErrorClassTests(unittest.TestCase):
