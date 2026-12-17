@@ -486,13 +486,14 @@ function belt(q,items)
   if gap and q.is_outlet then return{}end
   local result={};for _,name in ipairs(items[wrong_lane and 3-index or index]or{})do
    if empty_output and name=="chemical-science-pack"then return{}end
+   if empty_engines and name=="engine-unit"then return{}end
    result[#result+1]={name=foreign_item and"copper-plate"or name,quality=wrong_quality and"uncommon"or"normal",count=1}end
   return result end}end;entities[k(q)]=q;return q
 end
 function machine(q)
  q.force=f;q.surface=s;q.energy=100;q.products_finished=1;q.is_connected_to_electric_network=function()return powered end
  q.get_recipe=function()return{name=wrong_recipe and"electronic-circuit"or"chemical-science-pack"}end
- q.get_inventory=function()return{{valid_for_read=true,name=foreign_item and"copper-plate"or"engine-unit",quality={name=wrong_quality and"uncommon"or"normal"}}}end
+ q.get_inventory=function()return{{valid_for_read=not empty_input,count=2,name=foreign_item and"copper-plate"or"engine-unit",quality={name=wrong_quality and"uncommon"or"normal"}}}end
  q.get_output_inventory=function()return{{valid_for_read=true,name="chemical-science-pack",quality={name="normal"}}}end
  entities[k(q)]=q;return q
 end
@@ -560,6 +561,12 @@ end""")
         self.assertEqual(flowing["outlet_count"], 0)
         self.assertGreater(flowing["blue_science"], 0)
         lua.execute("gap=false")
+        lua.execute("empty_engines=true")
+        self.assertEqual(self.c.proof(self.obs)["native"]["normal_core_items"]["engine-unit"], 4)
+        lua.execute("empty_input=true")
+        self.assertIsNone(self.c.proof(self.obs))
+        self.assertEqual(self.c.last_proof_failure["reason"], "blue_ingredient_buffers_empty")
+        lua.execute("empty_engines=false;empty_input=false")
         for change, restore in (
             ("powered=false", "powered=true"),
             ("wrong_recipe=true", "wrong_recipe=false"),

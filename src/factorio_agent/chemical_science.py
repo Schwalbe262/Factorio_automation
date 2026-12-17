@@ -1085,7 +1085,9 @@ for _,q in ipairs(args.machines)do local e=exact(q);local r=e and e.get_recipe()
  local input,output=e.get_inventory(defines.inventory.crafter_input),e.get_output_inventory()
  if not input or not output then return {ok=false,reason="blue_native_machine_inventory_missing"}end
  for i=1,#input do local t=input[i];if t.valid_for_read and(not args.ingredients[t.name]or t.quality.name~="normal")then
-  return {ok=false,reason="blue_machine_input_contaminated",position=q.position}end end
+  return {ok=false,reason="blue_machine_input_contaminated",position=q.position}end
+  if t.valid_for_read then stock[t.name]=(stock[t.name]or 0)+t.count end
+ end
  for i=1,#output do local t=output[i];if t.valid_for_read and(t.name~=product or t.quality.name~="normal")then
   return {ok=false,reason="blue_machine_output_contaminated",position=q.position}end end
  finished[#finished+1]={unit_number=e.unit_number,products_finished=e.products_finished}
