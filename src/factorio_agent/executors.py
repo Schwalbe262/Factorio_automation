@@ -1303,7 +1303,8 @@ class StarterExecutors:
         cleanup = pending_repair(obs)
         if cleanup:
             return cleanup
-        if capability == "research" and getattr(self, "queue_turn", None) == (
+        is_research = capability == "research"
+        if is_research and getattr(self, "queue_turn", None) == (
             obs.get("tick"),
             (parameters or {}).get("technology"),
         ):
@@ -1328,6 +1329,12 @@ class StarterExecutors:
         if capability == "starter_research" and obs.get("technologies", {}).get((parameters or {}).get("technology")):
             return self.research.step(obs, parameters or {})
         gun_bridge = capability == "bootstrap_research" and (parameters or {}).get("technology") == "gun-turret"
+        if is_research:
+            from .handlers.research import silo_supply_turn
+
+            supply = silo_supply_turn(self, obs)
+            if supply:
+                return supply
         # The sweep handler services bastions and uses wait time for perimeter
         # refills. Adaptive rebuilding here can spend every gun it is staging.
         if capability not in ("defense_perimeter", "nest_sweep") and not gun_bridge:

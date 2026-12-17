@@ -83,6 +83,33 @@ class ConstructionSupplyTests(unittest.TestCase):
         green["unit_number"] = 3
         self.assertIsNone(_circuit_iron(ex, obs))
 
+    def test_engine_pipe_supply_requires_live_recipe_verified_row_and_steel(self):
+        from factorio_agent.handlers.research import _engine_iron
+
+        pipe = dict(entity(1, 0, "assembling-machine-1"), recipe="pipe", inventory={}, electric_network_connected=True)
+        engine = dict(
+            pipe, unit_number=2, position={"x": 5.5, "y": 1.5}, recipe="engine-unit", inventory={"steel-plate": 2}
+        )
+        state = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            key="engine-unit__belt",
+            item="engine-unit",
+            line=dict(entities=deepcopy([pipe, engine])),
+        )
+        ex = SimpleNamespace(
+            production_rows=SimpleNamespace(state=lambda key: state), catalog=SimpleNamespace(fingerprint="c")
+        )
+        obs = dict(world_id="w", research="rocket-silo", entities=[pipe, engine], inventory={"iron-plate": 50})
+        self.assertEqual(_engine_iron(ex, obs)["position"], pipe["position"])
+        self.assertIsNone(_engine_iron(ex, dict(obs, world_id="other")))
+        pipe["recipe"] = "iron-gear-wheel"
+        self.assertIsNone(_engine_iron(ex, obs))
+        pipe["recipe"] = "pipe"
+        engine["inventory"].clear()
+        self.assertIsNone(_engine_iron(ex, obs))
+
     def test_steel_for_pumpjack_only_from_backed_up_single_owner_feed(self):
         from pathlib import Path
         import json

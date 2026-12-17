@@ -153,19 +153,76 @@ def _circuit_iron(ex, obs):
             or inv.get("copper-cable", 0) < 3
         ):
             continue
-        held = obs.get("inventory", {}).get("iron-plate", 0)
-        if held < 20:
-            collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
-            return collect if collect and collect.get("type") in ("take", "take_many") else None
-        return dict(
-            type="insert",
-            name=e["name"],
-            position=e["position"],
-            inventory="crafter_input",
-            item="iron-plate",
-            count=min(held, 50),
-            reason="batch iron for the bound advanced circuit supplier",
-        )
+        return _batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
+    return None
+
+
+def _batch_iron(ex, obs, e, reason):
+    held = obs.get("inventory", {}).get("iron-plate", 0)
+    if held < 20:
+        collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
+        return collect if collect and collect.get("type") in ("take", "take_many") else None
+    return dict(
+        type="insert",
+        name=e["name"],
+        position=e["position"],
+        inventory="crafter_input",
+        item="iron-plate",
+        count=min(held, 50),
+        reason=reason,
+    )
+
+
+def _engine_iron(ex, obs):
+    """Keep the two engine lines supplied from real iron during silo research."""
+    if obs.get("research") != "rocket-silo" or not getattr(ex, "production_rows", None):
+        return None
+    from ..advanced_circuits import _key
+
+    live = {
+        _key(e): e
+        for e in obs["entities"]
+        if e.get("unit_number") and e.get("recipe") and e.get("electric_network_connected")
+    }
+    for key in ("engine-unit__belt", "engine-unit"):
+        state = ex.production_rows.state(key)
+        if (
+            state.get("phase") != "verified"
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+            or state.get("item") != "engine-unit"
+            or state.get("key") != key
+        ):
+            continue
+        machines = [
+            live[_key(spec)]
+            for spec in state["line"]["entities"]
+            if spec.get("recipe") and live.get(_key(spec), {}).get("recipe") == spec["recipe"]
+        ]
+        engines = [e["inventory"] for e in machines if e["recipe"] == "engine-unit"]
+        for part, needed in (("pipe", 2), ("iron-gear-wheel", 1)):
+            if not any(
+                inv.get("steel-plate") and inv.get(part, 0) < needed and not inv.get("engine-unit") for inv in engines
+            ):
+                continue
+            for e in machines:
+                if (
+                    e["recipe"] == part
+                    and not e["inventory"].get(part)
+                    and e["inventory"].get("iron-plate", 0) < (2 if part == "iron-gear-wheel" else 1)
+                ):
+                    return _batch_iron(ex, obs, e, "batch iron for engine component " + part)
+    return None
+
+
+def silo_supply_turn(ex, obs):
+    """Reserve two turns for collection and delivery before optional refills."""
+    if obs.get("research") != "rocket-silo":
+        return None
+    turn = getattr(ex, "silo_courier_turn", 0)
+    ex.silo_courier_turn = (turn + 1) % 3
+    if turn < 2:
+        return _engine_iron(ex, obs) or _circuit_iron(ex, obs)
     return None
 
 
@@ -181,7 +238,12 @@ def research_step(ex, obs, parameters):
         from ..electric_engine_supply import supply as engine_supply
 
         ex.next_electric_engine_supply = obs["tick"] + 180
-        delivery = _circuit_iron(ex, obs) or engine_supply(ex.production_rows, obs) or concrete_supply(ex, obs)
+        delivery = (
+            _engine_iron(ex, obs)
+            or _circuit_iron(ex, obs)
+            or engine_supply(ex.production_rows, obs)
+            or concrete_supply(ex, obs)
+        )
         if delivery:
             return delivery
     early, _ = shared_upkeep(ex, obs, "research")

@@ -739,6 +739,11 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 deploy = False
             if not live.get("missing"):
                 continue
+            # Only the funded sweep can rebuild exposed approach posts.
+            if str(spec.get("coverage_scope", "")).startswith("pollution:") and spec["name"] not in (
+                required_posts or ()
+            ):
+                continue
             policy = self.state.get("adaptive_policy")
             selected = policy and spec["name"] in policy["active_posts"]
             urgent = spec["name"] in intercept

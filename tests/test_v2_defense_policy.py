@@ -515,6 +515,15 @@ class AdaptivePerimeterTests(unittest.TestCase):
         self.assertIsNone(self.c.proof(self.obs))
         self.c._save.assert_not_called()
 
+    def test_only_explicit_sweep_can_replace_lost_staging_post(self):
+        self.c.step(self.obs)
+        post = next(p for p in self.c.state["posts"] if p["name"] == "future_lab")
+        post["coverage_scope"] = "pollution:15"
+        self.c._intercept = Mock(return_value=["future_lab"])
+        self.obs["inventory"]["gun-turret"] = 1
+        self.assertNotEqual(self.c.step(self.obs).get("type"), "build")
+        self.assertEqual(self.c.step(self.obs, required_posts={"future_lab"})["type"], "build")
+
     def test_explicit_factory_scope_can_build_its_guard_outside_the_small_adaptive_target(self):
         self.assertEqual(self.c.step(self.obs)["status"], "succeeded")
         self.obs["inventory"]["gun-turret"] = 1
