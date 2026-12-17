@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 
 from factorio_agent.concrete_supply import supplement
+from factorio_agent.construction_supply import validate_take_many
 
 
 class ConcreteSupplyTests(TestCase):
@@ -40,6 +41,11 @@ class ConcreteSupplyTests(TestCase):
     def test_collection_reserves_two_batches_and_excludes_dedicated_mines(self):
         action = supplement(self.ex, self.obs)
         self.assertEqual((action["type"], action["count"], len(action["sources"])), ("take_many", 10, 5))
+        validate_take_many(action)
+        with self.assertRaises(ValueError):
+            validate_take_many(dict(action, count=11))
+        with self.assertRaises(ValueError):
+            validate_take_many(dict(action, sources=[dict(action["sources"][0], name="steel-chest", kind="chest")]))
         self.bank["material_supply_id"] = "other"
         self.assertIsNone(supplement(self.ex, self.obs))
         self.bank.pop("material_supply_id")
