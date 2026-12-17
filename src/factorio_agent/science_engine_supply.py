@@ -22,7 +22,19 @@ def science_gears(ex, obs, feed):
         ):
             continue
         stats = obs.get("production", {}).get(pack, {})
-        if not stats.get("produced") or stats["produced"] - stats.get("consumed", 0) >= 100:
+        if not stats.get("produced"):
+            continue
+        # Production statistics still count packs lost in raids. Use the
+        # material actually available to labs whenever a live lab is visible.
+        entities = obs["entities"]
+        available = stats["produced"] - stats.get("consumed", 0)
+        if any(e.get("name") == "lab" for e in entities):
+            available = sum(
+                (e.get("belt_inventory") or {}).get(pack, 0)
+                + ((e.get("inventory") or {}).get(pack, 0) if e["name"] == "lab" else 0)
+                for e in entities
+            )
+        if available >= 100:
             continue
         gears = {(e["name"], xy(e)) for e in state["plan"]["entities"] if e.get("recipe") == "iron-gear-wheel"}
         for e in obs["entities"]:

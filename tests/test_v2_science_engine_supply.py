@@ -28,6 +28,18 @@ class EngineSupply(unittest.TestCase):
         self.assertIs(science_gears(self.ex, self.obs, lambda e: e), gear)
         stats["consumed"] = 100
         self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+        self.obs["entities"].extend(
+            [
+                dict(name="lab", inventory={"automation-science-pack": 2}),
+                dict(name="transport-belt", belt_inventory={"automation-science-pack": 2}),
+            ]
+        )
+        self.assertIs(science_gears(self.ex, self.obs, lambda e: e), gear)
+        self.obs["entities"].extend(
+            dict(name="transport-belt", belt_inventory={"automation-science-pack": 8}) for _ in range(12)
+        )
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+        del self.obs["entities"][-14:]
         stats["consumed"] = 160
         self.ex.science.state["world_id"] = "other"
         self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
