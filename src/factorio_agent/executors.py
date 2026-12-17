@@ -601,6 +601,16 @@ class StarterExecutors:
             return None
         if self._mall_pending():
             return self._mall_queue_upkeep(obs, pending_only=True)
+        # Recheck completed coverage as the factory grows. A rejected site
+        # before construction (e.g. insufficient power) must leave jobs free
+        # to build the missing infrastructure.
+        if getattr(self, "radar_auto_enabled", False):
+            factory = self._coverage_factory()
+            if factory.state.get("phase") == "verified":
+                result = self._radar_upkeep(obs)
+                if factory.state.get("phase") == "verified":
+                    return None
+                return result
         return self._radar_upkeep(obs, active_only=True)
 
     def _coal_recovery(self):

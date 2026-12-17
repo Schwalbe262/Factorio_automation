@@ -469,7 +469,9 @@ class DefensePolicy:
                     return {"ok": False, "reason": found["error"], "risk": risk, "focus_unit": found["focus_unit"]}
                 # When the first focus has no site, another ranked focus may
                 # already be protected. Do not buy a duplicate at that focus.
-                alternatives = [found["focus"]] if found.get("site") else spread[1:FOCUS_TRIES]
+                # Only native site surveys need the FOCUS_TRIES budget. Checking
+                # existing live guns against the remaining producers is local.
+                alternatives = [found["focus"]] if found.get("site") else spread[1:]
                 for focus in alternatives:
                     guards = [
                         p for p in paid if p not in chosen and _distance(p["position"], focus["position"]) <= radius - 3

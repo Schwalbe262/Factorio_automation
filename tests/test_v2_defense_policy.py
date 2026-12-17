@@ -180,12 +180,17 @@ class AdditivePlanningTests(unittest.TestCase):
         self.assertIn(3, result["policy"]["uncovered_producer_units"])
 
     def test_no_free_site_reuses_live_guard_at_another_ranked_focus(self):
+        self.f["assets"].extend(asset(i, i - 10) for i in range(10, 20))
+        self.f["assets"].append(asset(30, 90))
+        self.f["targets"] = [threat(x=-55)]
         post = dict(name="remote", unit_number=100, position={"x": 60, "y": 6}, commissioned=True)
-        self.f["guns"] = [dict(unit_number=100, position=post["position"])]
-        with patch.object(self.engine, "_first_site", return_value={}):
-            result = self.engine.prepare(self.obs, {"posts": [post]}, [])
+        other = dict(name="far", unit_number=101, position={"x": 90, "y": 6}, commissioned=True)
+        self.f["guns"] = [dict(unit_number=p["unit_number"], position=p["position"]) for p in (post, other)]
+        with patch.object(self.engine, "_first_site", return_value={}) as survey:
+            result = self.engine.prepare(self.obs, {"posts": [post, other]}, [])
+        self.assertNotIn(3, [a["unit_number"] for a in survey.call_args_list[0].args[0]])
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["policy"]["active_posts"], ["remote"])
+        self.assertEqual(result["policy"]["active_posts"], ["remote", "far"])
         self.assertFalse(result["new_posts"])
 
     def test_fresh_early_site_uses_current_producers_native_resource_and_access_survey(self):

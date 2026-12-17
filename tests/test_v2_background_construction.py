@@ -52,6 +52,22 @@ class BackgroundConstructionTests(unittest.TestCase):
         self.assertIsNone(ex._continue_background_construction({"tick": 100}, "power"))
         ex.radar_coverage.upkeep.assert_not_called()
 
+    def test_verified_radar_rechecks_growth_without_holding_work_for_power(self):
+        ex = self.executor()
+        radar = ex.radar_coverage
+        radar.state["phase"] = "verified"
+        radar.upkeep.return_value = {"status": "blocked", "reason": "insufficient power"}
+        for tick in (100, 101):
+            self.assertIsNone(ex._continue_background_construction({"tick": tick}, "chemical_science"))
+        radar.upkeep.assert_called_once()
+
+        def expand(obs):
+            radar.state["phase"] = "build"
+            return {"type": "build_many"}
+
+        radar.upkeep.side_effect = expand
+        self.assertEqual(ex._continue_background_construction({"tick": 2000}, "chemical_science")["type"], "build_many")
+
     def test_watch_builds_radar_before_starting_an_unrelated_mall_cell(self):
         ex = self.executor()
         with patch("factorio_agent.upgrades.next_upgrade", return_value=None):
