@@ -139,6 +139,15 @@ class ElectricSupply(unittest.TestCase):
             line=dict(tail=dict(chest=chest), entities=[machine]),
         )
         self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        machine["status_name"] = "working"
+        self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        pu = self.states["processing-unit"]
+        pu["plan"] = dict(entities=[entity("transport-belt", i + 0.5, 42.5) for i in range(24)])
+        self.obs["entities"].extend(
+            dict(e, unit_number=200 + i, belt_inventory={CIRCUIT: 8}) for i, e in enumerate(pu["plan"]["entities"])
+        )
+        self.assertIsNone(processing_iron(ex, self.obs))
+        pu["plan"]["entities"] = []
         ex.reserve_mine_iron = True
         self.assertIsNone(processing_iron(ex, self.obs))
         ex.reserve_mine_iron = False
@@ -147,6 +156,36 @@ class ElectricSupply(unittest.TestCase):
         chest["inventory"].clear()
         self.states["processing-unit"]["sources"].clear()
         self.assertIsNone(processing_iron(ex, self.obs))
+
+    def test_only_bound_chemical_science_surplus_above_reserve_can_feed_processing(self):
+        from factorio_agent.advanced_circuits import _key
+        from factorio_agent.electric_engine_supply import _red_surplus
+
+        item = "advanced-circuit"
+        belts = [
+            dict(entity("transport-belt", i + 0.5, 42.5), unit_number=i + 201, belt_inventory={item: 8})
+            for i in range(21)
+        ]
+        blue = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            sources={item: {}},
+            bindings={_key(e): e["unit_number"] for e in belts},
+        )
+        ex = SimpleNamespace(catalog=self.rows.catalog, blue=SimpleNamespace(state=blue))
+        self.obs["entities"].extend(belts)
+        target = dict(entity("assembling-machine-2", 55.5, 4.5), electric_network_connected=True)
+        pu = dict(sources=[dict(item=item, block="advanced_circuit_production", kind="route_tap")])
+        action = _red_surplus(ex, self.obs, pu, target)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 18)
+        blue["bindings"].clear()
+        self.assertIsNone(_red_surplus(ex, self.obs, pu, target))
+        self.obs["inventory"][item] = 18
+        self.assertEqual(_red_surplus(ex, self.obs, pu, target)["type"], "insert")
+        pu["sources"].clear()
+        self.assertIsNone(_red_surplus(ex, self.obs, pu, target))
 
     def test_world_and_power(self):
         self.obs["world_id"] = "other"

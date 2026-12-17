@@ -206,12 +206,77 @@ def processing_iron(ex, obs):
     chest = find(pu["line"]["tail"]["chest"])
     if not chest or chest["inventory"].get("processing-unit", 0) + obs["inventory"].get("processing-unit", 0) >= 270:
         return None
-    if not any(
-        (machine := find(spec)).get("recipe") == "processing-unit"
-        and machine.get("status_name") == "item_ingredient_shortage"
-        and machine["inventory"].get(CIRCUIT, 0) < 20
+    machines = [
+        machine
         for spec in pu["line"]["entities"]
         if spec.get("recipe") == "processing-unit"
-    ):
+        and (machine := find(spec)).get("recipe") == "processing-unit"
+        and machine.get("status_name") in ("working", "item_ingredient_shortage")
+    ]
+    if not machines:
+        return None
+    for machine in machines:
+        if machine["inventory"].get("advanced-circuit", 0) < 2 and machine["inventory"].get(CIRCUIT, 0) >= 20:
+            action = _red_surplus(ex, obs, pu, machine)
+            if action:
+                return action
+    # Refill before a long belt empties. Two minutes of input at the verified
+    # row rate includes the material already travelling to the assemblers.
+    in_transit = sum(
+        (find(spec).get("belt_inventory") or {}).get(CIRCUIT, 0)
+        for spec in pu.get("plan", {}).get("entities", ())
+        if spec["name"] == "transport-belt"
+    )
+    if in_transit >= 40 * pu["line"].get("main", {}).get("rated_per_minute", pu.get("rate", 4.5)):
         return None
     return feed_circuit_machine(src, find, lambda e: _batch_iron(ex, obs, e, "supply launch processing unit circuits"))
+
+
+def _red_surplus(ex, obs, pu, machine):
+    from .advanced_circuits import _key
+
+    item = "advanced-circuit"
+    blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or item not in blue.get("sources", {})
+        or dict(item=item, block="advanced_circuit_production", kind="route_tap") not in pu["sources"]
+        or not machine.get("electric_network_connected")
+    ):
+        return None
+    held = obs["inventory"].get(item, 0)
+    if held >= COLLECT_BATCH:
+        return dict(
+            type="insert",
+            item=item,
+            count=min(held, 30),
+            name=machine["name"],
+            position=machine["position"],
+            inventory="crafter_input",
+            reason="carry surplus red circuits to the processing row",
+        )
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and set(e.get("belt_inventory") or {}) == {item}
+        and blue["bindings"].get(_key(e)) == e["unit_number"]
+    ]
+    total = sum(e["belt_inventory"][item] for e in belts)
+    chosen = sorted(belts, key=lambda e: -e["belt_inventory"][item])[:MAX_SOURCES]
+    count = min(30, total - 150, sum(e["belt_inventory"][item] for e in chosen))
+    if count < COLLECT_BATCH:
+        return None
+    return dict(
+        type="take_many",
+        item=item,
+        count=count,
+        world_id=obs["world_id"],
+        sources=[
+            dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt") for e in chosen
+        ],
+        reason="collect surplus advanced circuits above the science reserve",
+    )
