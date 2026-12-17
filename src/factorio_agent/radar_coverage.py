@@ -473,6 +473,13 @@ class RadarCoverage:
         area = core["reserved_area"]
         if any(overlap(area, q) for q in areas):
             return {"ok": False, "reason": "radar_coverage_reserved_area_conflict"}
+        # A later route may use the outer margin of a commissioned, bound radar.
+        # Keep the radar footprint plus one access tile clear and recheck native access.
+        if ignore and any(
+            row["block"] == ignore and row["core"] == core and row.get("bindings", {}).get(_key(core["radar"]))
+            for row in self.state.get("radars", [])
+        ):
+            area = [[area[0][0] + 1, area[0][1] + 1], [area[1][0] - 1, area[1][1] - 1]]
         if any(
             area[0][0] < x + 0.49 and x - 0.49 < area[1][0] and area[0][1] < y + 0.49 and y - 0.49 < area[1][1]
             for x, y in cells

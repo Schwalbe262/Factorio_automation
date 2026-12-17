@@ -263,6 +263,19 @@ class ControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.p.coverage_report(self.obs)["reason"], "radar_coverage_context_invalid")
 
+    def test_only_bound_radar_can_share_outer_margin_with_later_transport(self):
+        from factorio_agent.radar_coverage import _key
+
+        core = radar_core(self.cat, 4.5, 4.5)
+        row = dict(block="r", core=core, bindings={})
+        self.p.state = {"radars": [row]}
+        with patch.object(self.p, "_keepouts", return_value=({(7.5, 4.5)}, [])):
+            self.assertFalse(self.p._geometry(self.obs, self.board, [], core, ignore="r")["ok"])
+            row["bindings"][_key(core["radar"])] = 123
+            self.assertTrue(self.p._geometry(self.obs, self.board, [], core, ignore="r")["ok"])
+        with patch.object(self.p, "_keepouts", return_value=({(6.5, 4.5)}, [])):
+            self.assertFalse(self.p._geometry(self.obs, self.board, [], core, ignore="r")["ok"])
+
     def test_registered_future_transport_and_fixed_apron_are_hard_for_new_radar(self):
         core = radar_core(self.cat, 4.5, 4.5)
         self.board["blocks"]["future"] = {"ports": [dict(position={"x": 4.5, "y": 4.5}, facing=4, direction="output")]}

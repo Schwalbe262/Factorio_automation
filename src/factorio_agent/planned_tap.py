@@ -746,7 +746,7 @@ def publish(root, world_id: str, taps) -> dict | None:
     return None
 
 
-def released_tiles(root, world_id: str) -> dict:
+def released_tiles(root, world_id: str, *, include_pending=False) -> dict:
     """Tile -> splitter of every built bus tap that replaced a trunk belt there (``remove``).
 
     A consumer's plan may hold trunk belts (the lane extension its own tap laid); a later tap
@@ -761,7 +761,7 @@ def released_tiles(root, world_id: str) -> dict:
     tiles = {}
     for tap in state.get("taps", []):
         splitter = tap.get("splitter")
-        if not tap.get("built") or not isinstance(splitter, dict):
+        if (not include_pending and not tap.get("built")) or not isinstance(splitter, dict):
             continue
         for p in tap.get("remove") or ():
             tiles[_tile(p)] = {k: splitter[k] for k in ("name", "position", "direction")}
@@ -817,6 +817,53 @@ def _mark_built(root, world_id, taps) -> None:
         publish(root, world_id, [t for t in state["taps"] if t["name"] in names])
 
 
+def _paid_coal_repair(root, obs, tap, old):
+    """Recognize only a paid restoration on an already published cutover tile."""
+    if not root or not obs.get("world_id") or not isinstance(old.get("unit_number"), int):
+        return False
+    root = Path(root)
+    try:
+        board = _read(root / "pcb-board.json")
+        jobs = _read(root / "jobs.json")
+        bus = _read(root / STATE_FILE)
+        if any(d.get("world_id") != obs["world_id"] for d in (board, jobs, bus)) or tap not in bus.get("taps", []):
+            return False
+        if not any(
+            e["name"] == "transport-belt" and xy(e) == xy(old) and e["direction"] == old["direction"]
+            for e in board["blocks"]["bus_lane:coal"]["entities"]
+        ):
+            return False
+        with (root / "job-events.jsonl").open("rb") as stream:
+            size = stream.seek(0, 2)
+            if size > 4_000_000:
+                stream.seek(-4_000_000, 2)
+                stream.readline()
+            else:
+                stream.seek(0)
+            pending = None
+            for line in stream:
+                event = json.loads(line)
+                if event.get("event") == "action_intent":
+                    pending = event
+                elif event.get("event") == "action_result" and pending:
+                    result = event["result"]
+                    action = pending["action"]
+                    if (
+                        result.get("ok")
+                        and result.get("unit_number") == old["unit_number"]
+                        and event["key"] == pending["key"]
+                        and jobs["jobs"][event["key"]]["world_id"] == obs["world_id"]
+                        and pending["tick"] == event["tick"] <= obs["tick"]
+                        and action.get("type") == "build"
+                        and all(action.get(k) == old.get(k) for k in ("name", "position", "direction"))
+                    ):
+                        return True
+                    pending = None
+    except (ValueError, KeyError, TypeError, OSError):
+        return False
+    return False
+
+
 def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
     """Build the consumer's taps first: stock, mine the exact trunk belts, build; None once all stand.
 
@@ -851,7 +898,9 @@ def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
             if old is None or (old.get("unit_number") != unit and (*_tile(position), old.get("direction")) in own):
                 continue
             if old.get("unit_number") != unit:
-                return {"status": "blocked", "reason": "planned_bus_tap_trunk_identity_changed", "tap": tap["name"]}
+                if not _paid_coal_repair(root, obs, tap, old):
+                    return {"status": "blocked", "reason": "planned_bus_tap_trunk_identity_changed", "tap": tap["name"]}
+                unit = old["unit_number"]
             return {
                 "type": "mine",
                 "name": old["name"],

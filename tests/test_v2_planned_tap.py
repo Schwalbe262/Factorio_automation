@@ -86,6 +86,31 @@ def follow(entities, pairs, start, goal, limit=80):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_pending_tap_blocks_coal_upkeep_and_requires_exact_paid_repair_receipt(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            e = pt.entity("transport-belt", 2.5, 3.5, 8)
+            live = dict(e, unit_number=33)
+            tap = dict(built=False, remove=[e["position"]], splitter=pt.entity("splitter", 2, 3.5, 8))
+            obs = dict(world_id="w", tick=100)
+            for name, fields in [
+                (pt.STATE_FILE, dict(taps=[tap])),
+                ("jobs.json", dict(jobs={"j": obs})),
+                ("pcb-board.json", dict(blocks={"bus_lane:coal": dict(entities=[e])})),
+            ]:
+                (root / name).write_text(json.dumps(dict(fields, world_id="w")))
+            self.assertFalse(pt.released_tiles(root, "w"))
+            self.assertIn(xy(e), pt.released_tiles(root, "w", include_pending=True))
+            self.assertFalse(pt._paid_coal_repair(root, obs, tap, live))
+            events = [
+                dict(event="action_intent", action=dict(e, type="build")),
+                dict(event="action_result", result=dict(ok=True, unit_number=33)),
+            ]
+            (root / "job-events.jsonl").write_text("\n".join(json.dumps(dict(d, key="j", tick=80)) for d in events))
+            self.assertTrue(pt._paid_coal_repair(root, obs, tap, live))
+            self.assertFalse(pt._paid_coal_repair(root, obs, tap, dict(live, unit_number=34)))
+            self.assertFalse(pt._paid_coal_repair(root, dict(obs, world_id="other"), tap, live))
+
     def test_upstream_tap_leaves_verified_head_row_and_requires_window_gap(self):
         view = pt.BusView(published("S"))
         rows, _ = pt.candidates(view, "iron-plate", "right", -30, 0, 1, span=SPAN, verified_head=True)

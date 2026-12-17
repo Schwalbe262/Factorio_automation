@@ -1081,6 +1081,12 @@ class StarterExecutors:
             if not plan.get("ok") or plan.get("clearance_world_id") != obs["world_id"]:
                 continue
             missing = [e for e in plan["entities"] if (e["position"]["x"], e["position"]["y"]) not in live]
+            if missing and name == "bus_lane:coal":
+                from .planned_tap import released_tiles
+                from .transport import xy
+
+                released = released_tiles(path.parent, obs["world_id"], include_pending=True)
+                missing = [e for e in missing if e["name"] != "transport-belt" or xy(e) not in released]
             if missing:
                 action = self.builder.ensure_plan(obs, {"ok": True, "entities": missing})
                 if action.get("type"):
