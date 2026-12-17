@@ -117,6 +117,18 @@ class ProductionRowsTests(unittest.TestCase):
         enabled.update({"small-electric-pole": True, "iron-chest": True, "long-handed-inserter": True})
         return {"world_id": "w", "tick": 600, "enabled_recipes": enabled, "entities": list(entities), **extra}
 
+    def test_circuit_rate_is_limited_by_cable_subrow(self):
+        self.board(ports=(IRON_PORT, dict(IRON_PORT, item="copper-plate")))
+        board = json.loads((self.root / "pcb-board.json").read_text())
+        obs = self.obs()
+        obs["enabled_recipes"].update({"fast-inserter": True, "assembling-machine-2": True})
+        request = dict(item="electronic-circuit", output="belt", rate_per_minute=114.7)
+        result = self.rows.design(obs, board, request)
+        self.assertTrue(result["ok"])
+        self.assertEqual(request["rate_per_minute"], 114.7)
+        self.assertEqual(result["rate"], 100)
+        self.assertEqual(result["arguments"]["rate"], result["rate"])
+
     def live(self, plan, item, stock=5):
         rows = []
         for index, e in enumerate(plan["entities"], 1):

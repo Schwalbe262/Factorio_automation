@@ -208,9 +208,18 @@ class ProductionRows:
             chest=needs["chest"],
             output=output_mode(parameters),
         )
-        ranked, found, demand = self._candidates(obs, item, arguments, needs["enabled"])
         try:
-            line = ranked[0]["line"] if ranked else design_line(self.catalog, **arguments)
+            # A sub-row can saturate its belt before the output inserter saturates.
+            # Re-score smaller lines at their actual rate, preserving the original request.
+            for attempt in range(5):
+                ranked, found, demand = self._candidates(obs, item, arguments, needs["enabled"])
+                try:
+                    line = ranked[0]["line"] if ranked else design_line(self.catalog, **arguments)
+                    break
+                except ValueError as error:
+                    if attempt == 4 or "split into several rows" not in str(error) or rate <= 1:
+                        raise
+                    rate = arguments["rate"] = max(1, int(rate * 0.875))
         except ValueError as exc:
             missing = unsourced_raw(self.catalog, needs["recipe"], sourced)
             for name in self.catalog.recipes[needs["recipe"]]["ingredients"]:
