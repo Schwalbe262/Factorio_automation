@@ -1030,6 +1030,8 @@ end;return {ok=true}"""
         return None
 
 
+# Cracking can expose both physical outlets (3 and 4) as one storage.
+# Require the native prototype group itself to witness the alias.
 ADVANCED_ENTITIES_LUA = r"""
 local x=helpers.json_to_table(PAYLOAD)
 local changed=false
@@ -1068,6 +1070,10 @@ for _,q in ipairs(specs)do local k=key(q);local e=target(q.position,q.name)
     local ps=proto.index and{proto}or proto;local expected=nil
     for _,p in pairs(ps)do
      local fluid=physical[p.index]
+     if not fluid and q.name=="chemical-plant"and q.direction==0 and p.index==4 and not physical[4]and
+      ((q.recipe=="heavy-oil-cracking"and physical[3]=="light-oil")or(q.recipe=="light-oil-cracking"and physical[3]=="petroleum-gas"))then
+      for _,other in pairs(ps)do if other.index==3 then fluid=physical[3]end end
+     end
      if not fluid or(expected and fluid~=expected)or mapping[p.index]then return reject("advanced_native_storage_mapping_changed")end
      expected=fluid;mapping[p.index]=index
     end
@@ -1162,6 +1168,17 @@ for _,q in ipairs(x.edges)do local a=live[key(q.a)];local b=live[key(q.b)]
   local ai=maps[a.unit_number][q.a.fluidbox_index];local bi=maps[b.unit_number][q.b.fluidbox_index]
   if not ai or not bi or not edge(a,ai,b,bi)then return reject("advanced_reciprocal_typed_edge_missing")end
  elseif not x.cold then return reject("advanced_native_edge_endpoint_missing")end
+end
+for _,q in ipairs(x.core.machines)do local plant=live[key(q)]
+ if plant and q.name=="chemical-plant"and maps[plant.unit_number][4]and maps[plant.unit_number][4]==maps[plant.unit_number][3]then
+  local fluid=q.recipe=="heavy-oil-cracking"and"light-oil"or"petroleum-gas"
+  for _,n in ipairs(x.nodes)do
+   if n.name=="pipe"and n.fluid==fluid and n.position.x==q.position.x+1 and n.position.y==q.position.y+2 then
+    local pipe=live[key(n)]
+    if not pipe or not edge(plant,maps[plant.unit_number][3],pipe,1)then return reject("advanced_reciprocal_typed_edge_missing")end
+   end
+  end
+ end
 end
 for _,h in ipairs(x.handoffs or{})do local q=h.first_neighbor;local source=live[key(h.source)];local e=target(q.position,q.name)
  if not source or not e or e.force~=f or e.surface~=s or e.unit_number~=q.unit_number or e.position.x~=q.position.x or e.position.y~=q.position.y

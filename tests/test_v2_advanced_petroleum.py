@@ -589,6 +589,24 @@ end
     def run_lua(self):
         return self.lua.execute(ADVANCED_INSPECT_LUA.replace("helpers.json_to_table(PAYLOAD)", "X"))
 
+    def test_shared_cracker_outlets_require_native_alias_and_reciprocal_pipe(self):
+        self.lua.execute(r"""
+local q=X.core.machines[2]
+plant=E[key(q)]
+local original=plant.get_fluid_box_prototype
+plant.get_fluid_box_prototype=function(i)
+ if i==3 then return {{index=4},{index=3}} end
+ return original(i)
+end
+pipe=E[key({name="pipe",position={x=q.position.x+1,y=q.position.y+2}})]
+table.insert(plant.peers[3],{entity=pipe,index=1})
+""")
+        self.assertEqual(self.run_lua()["reason"], "advanced_reciprocal_typed_edge_missing")
+        self.lua.execute("table.insert(pipe.peers[1],{entity=plant,index=3})")
+        self.assertTrue(self.run_lua()["ok"])
+        self.lua.execute("plant.get_fluid_box_prototype=function(i)return {index=i}end")
+        self.assertEqual(self.run_lua()["reason"], "advanced_native_storage_mapping_changed")
+
     def test_actual_code_configures_two_independent_tank_reserve_circuits_before_any_fluids(self):
         r = self.run_lua()
         self.assertTrue(r["ok"], r["reason"])
