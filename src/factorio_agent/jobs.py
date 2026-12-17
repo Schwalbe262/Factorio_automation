@@ -1399,6 +1399,29 @@ def _critical_split(ledger: Ledger, obs: dict, executors, order: list[str]):
     return critical, slack
 
 
+def _production_poll_delay(obs, jobs, acted):
+    """Back off only after every job on a large map has returned a passive wait."""
+    if acted or obs.get("repair_pending") or len(obs.get("entities", ())) < 5000:
+        return 0.0
+    passive = {
+        "rocket_silo": "rocket_silo_waits_for_processing_unit",
+        "rocket_parts": "rocket_parts_waits_for_processing_unit",
+        "rocket_launch": "rocket_launch_waits_for_processing_unit",
+        "starter_retirement": "starter_retirement_waits_for_cells_to_cool",
+        "steam_expansion": "sampling native generation from the new engine pair for thirty game seconds",
+    }
+    active = set()
+    for job in jobs:
+        cap = job["capability"]
+        if job.get("status") != "waiting" or cap not in passive or job.get("reason") != passive[cap]:
+            return 0.0
+        active.add(cap)
+    if not any(cap.startswith("rocket_") for cap in active):
+        return 0.0
+    # Keep the steam sample gap under ten game seconds.
+    return 3.0 if "steam_expansion" in active else 6.0
+
+
 def _research_poll_delay(obs, jobs):
     """Give the simulation time between full factory surveys during native research."""
     if not obs.get("research") or obs.get("repair_pending") or len(obs.get("entities", ())) < 5000:
@@ -1540,7 +1563,8 @@ def run_jobs(root: Path, game, executors, *, seconds: float = 25) -> dict:
             if not acted and _perform_idle_action(game, executors, ledger, obs):
                 idle_actions += 1
                 acted = True
-            interval = _research_poll_delay(obs, (ledger.data["jobs"][key] for key in order))
+            jobs = [ledger.data["jobs"][key] for key in order]
+            interval = _production_poll_delay(obs, jobs, acted) or _research_poll_delay(obs, jobs)
             if interval:
                 until = min(deadline, time.monotonic() + interval)
                 while not (root / "stop.json").exists():

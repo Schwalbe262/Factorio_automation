@@ -1,10 +1,29 @@
 import unittest
 
 from factorio_agent.core.deterministic_game import _expand_transport_rows
-from factorio_agent.jobs import _research_poll_delay
+from factorio_agent.jobs import _production_poll_delay, _research_poll_delay
 
 
 class ResearchPollTests(unittest.TestCase):
+    def test_production_backoff_only_for_passive_pass(self):
+        obs = dict(entities=[None] * 5000)
+        jobs = [dict(capability="rocket_silo", status="waiting", reason="rocket_silo_waits_for_processing_unit")]
+        self.assertEqual(_production_poll_delay(obs, jobs, False), 6)
+        self.assertEqual(_production_poll_delay(obs, jobs, True), 0)
+        self.assertEqual(_production_poll_delay(dict(obs, repair_pending=True), jobs, False), 0)
+        self.assertEqual(_production_poll_delay({}, jobs, False), 0)
+        jobs.append(
+            dict(
+                capability="steam_expansion",
+                status="waiting",
+                reason="sampling native generation from the new engine pair for thirty game seconds",
+            )
+        )
+        self.assertEqual(_production_poll_delay(obs, jobs, False), 3)
+        self.assertEqual(_production_poll_delay(obs, jobs[1:], False), 0)
+        jobs.append(dict(capability="nest_sweep", status="waiting"))
+        self.assertEqual(_production_poll_delay(obs, jobs, False), 0)
+
     def test_large_research_only_and_no_pending_repairs(self):
         obs = dict(research="rocket-silo", entities=[None] * 12591)
         jobs = [dict(capability="research"), dict(capability="starter_retirement")]
