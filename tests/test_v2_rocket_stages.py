@@ -35,6 +35,30 @@ def catalog():
     return cat
 
 
+class LaunchUpkeep(unittest.TestCase):
+    def test_every_launch_stage_can_restore_starved_processing_inputs(self):
+        from factorio_agent.handlers import rocket
+
+        ex = Mock()
+        wait = dict(status="waiting", evidence=dict(item="processing-unit"))
+        with (
+            patch.object(rocket, "growth_turn", return_value=True),
+            patch.object(rocket, "shared_upkeep") as upkeep,
+            patch.object(rocket, "defense_upkeep_while_waiting", side_effect=lambda ex, obs, result: result),
+            patch("factorio_agent.electric_engine_supply.processing_iron", return_value=None),
+            patch("factorio_agent.handlers.research._circuit_iron", return_value=dict(type="insert")) as feed,
+        ):
+            for name in ("rocket_silo", "rocket_parts", "rocket_launch"):
+                stage = getattr(ex, "_" + name).return_value.step
+                stage.return_value = wait
+                step = getattr(rocket, name + "_step")
+                self.assertEqual(step(ex, {}, {})["type"], "insert")
+                stage.return_value = dict(type="craft")
+                self.assertEqual(step(ex, {}, {})["type"], "craft")
+            self.assertEqual(feed.call_count, 3)
+            upkeep.assert_not_called()
+
+
 class FakeSite:
     def __init__(self, count=1):
         self.count, self.kept, self.allocated = count, [], []

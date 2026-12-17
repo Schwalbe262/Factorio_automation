@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..capability_registry import register
-from .upkeep import defense_upkeep_while_waiting, shared_upkeep
+from .upkeep import defense_upkeep_while_waiting, growth_turn, shared_upkeep
 
 
 def _no_parameters(parameters):
@@ -11,16 +11,23 @@ def _no_parameters(parameters):
         raise ValueError("this capability accepts no parameters")
 
 
-def rocket_silo_step(ex, obs, parameters):
-    early, _ = shared_upkeep(ex, obs, "rocket_silo")
-    if early is not None:
-        return early
-    result = ex._rocket_silo().step(obs, parameters or {})
-    if result.get("status") == "waiting" and result.get("evidence", {}).get("item") == "processing-unit":
+def _stage_step(ex, obs, parameters, capability, controller):
+    # Urgent perimeter work and pending repair cleanup already ran in executors.
+    if not growth_turn(ex, obs):
+        early, _ = shared_upkeep(ex, obs, capability)
+        if early is not None:
+            return early
+    result = controller().step(obs, parameters or {})
+    if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
         from ..electric_engine_supply import processing_iron
+        from .research import _circuit_iron
 
-        result = processing_iron(ex, obs) or result
+        result = processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
     return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def rocket_silo_step(ex, obs, parameters):
+    return _stage_step(ex, obs, parameters, "rocket_silo", ex._rocket_silo)
 
 
 def rocket_silo_proof(ex, obs, result, parameters):
@@ -28,10 +35,7 @@ def rocket_silo_proof(ex, obs, result, parameters):
 
 
 def rocket_parts_step(ex, obs, parameters):
-    early, _ = shared_upkeep(ex, obs, "rocket_parts")
-    if early is not None:
-        return early
-    return defense_upkeep_while_waiting(ex, obs, ex._rocket_parts().step(obs, parameters or {}))
+    return _stage_step(ex, obs, parameters, "rocket_parts", ex._rocket_parts)
 
 
 def rocket_parts_proof(ex, obs, result, parameters):
@@ -39,10 +43,7 @@ def rocket_parts_proof(ex, obs, result, parameters):
 
 
 def rocket_launch_step(ex, obs, parameters):
-    early, _ = shared_upkeep(ex, obs, "rocket_launch")
-    if early is not None:
-        return early
-    return defense_upkeep_while_waiting(ex, obs, ex._rocket_launch().step(obs, parameters or {}))
+    return _stage_step(ex, obs, parameters, "rocket_launch", ex._rocket_launch)
 
 
 def rocket_launch_proof(ex, obs, result, parameters):

@@ -121,9 +121,9 @@ def bootstrap_logistics_record_action(ex, obs, action, receipt, parameters):
         ex.industry.record_action(action, receipt)
 
 
-def _circuit_iron(ex, obs):
+def _circuit_iron(ex, obs, *, launch=False):
     """Feed the bound green assembler when the advanced circuit row runs dry."""
-    if obs.get("research") != "rocket-silo":
+    if obs.get("research") != "rocket-silo" and not (launch and obs.get("technologies", {}).get("rocket-silo")):
         return None
     from ..advanced_circuits import _key
 
