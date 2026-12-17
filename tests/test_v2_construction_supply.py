@@ -182,6 +182,16 @@ class ConstructionSupplyTests(unittest.TestCase):
         one = {"world_id": "world", "entities": [chest(1, 9)]}
         self.assertEqual(self.bootstrap._take_output(one, "coal", 40)["type"], "take")  # one chest: ordinary take
 
+    def test_fast_plate_line_can_collect_from_six_exposed_belts(self):
+        obs = {"world_id": "world", "tick": 3600, "production": {"iron-plate": {"produced": 180}}}
+        obs["entities"] = [entity(i, 8) for i in range(1, 5)] + [entity(5, 7)]
+        self.assertIsNone(self.bootstrap._take_output(obs, "iron-plate", 52))
+        obs["entities"].append(entity(6, 5))
+        take = self.bootstrap._take_output(obs, "iron-plate", 52)
+        self.assertEqual((take["count"], len(take["sources"])), (44, 6))
+        obs["entities"] = [entity(7, 44, "iron-chest", "inventory")]
+        self.assertIsNone(self.bootstrap._take_output(obs, "iron-plate", 52))
+
     def test_plate_trips_grow_with_measured_production(self):
         # Seed 2099054105: 110 trips of 10 iron plates in 28 minutes. A trip
         # carries half a minute of production, between 10 and 50.

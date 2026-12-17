@@ -806,7 +806,15 @@ class V2Bootstrap(DeterministicBootstrap):
             batch = haul_batch(self.production_rate(observation, item), COLLECT_BATCH, PLATE_BATCH)
         # A plate trip is never tiny (SMALL_TRANSFER): with plates being made it waits for a few more.
         least = max(count, SMALL_TRANSFER + 1) if item in PLATES else count
-        if on_hand < min(least, batch) and all(row[0] for row in candidates):
+        threshold = min(least, batch)
+        # Six exposed yellow belts can hold only 48 plates even at a 50-plate
+        # haul rate. Accept a nearly full belt-only trip, keeping the haul size
+        # as the target when more stock is available.
+        if item in PLATES and all(source["kind"] == "belt" for source in sources):
+            threshold = min(threshold, max(COLLECT_BATCH, (4 * batch + 4) // 5))
+            if on_hand < batch:
+                count = min(count, on_hand)
+        if on_hand < threshold and all(row[0] for row in candidates):
             return None
         if any(not row[1] for row in candidates):
             count = max(count, batch)  # surplus on the permanent supply: one full trip, not just the shortfall
