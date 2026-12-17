@@ -174,6 +174,15 @@ class DefensePerimeterTests(unittest.TestCase):
         self.assertEqual(action["expected_entity_world_id"], "w")
         self.assertEqual((action["item"], action["inventory"]), ("firearm-magazine", "turret_ammo"))
 
+    def test_low_red_stack_never_receives_yellow_but_empty_post_can_fall_back(self):
+        c, obs, report = self.perimeter(ammo=4)
+        for post in report["posts"]:
+            post["ammo_item"] = "piercing-rounds-magazine"
+        self.assertIsNone(c._refill(obs, report))
+        report["posts"][0].pop("ammo_item")
+        report["posts"][0]["full_magazines"] = 0
+        self.assertEqual(c._refill(obs, report)["item"], "firearm-magazine")
+
     def test_upkeep_refills_below_five_to_ten(self):
         c, obs, _ = self.perimeter(ammo=4)
         action = c.upkeep(obs)

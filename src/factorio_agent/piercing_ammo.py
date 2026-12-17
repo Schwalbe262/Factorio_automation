@@ -349,6 +349,7 @@ class PiercingAmmo:
                                 preserved_poles=preserved,
                                 scheduled_watts=planned_power_watts(self.catalog, obs, board),
                                 additional_watts=watts,
+                                defense_ammo=True,
                             )
                         ),
                     )
@@ -439,6 +440,7 @@ class PiercingAmmo:
                         preserved_poles=self.state["preserved_poles"],
                         scheduled_watts=planned_power_watts(self.catalog, obs, copy),
                         additional_watts=0,
+                        defense_ammo=True,
                     )
                 ),
             )
@@ -476,6 +478,8 @@ class PiercingAmmo:
         if not self.state:
             prepared = self.prepare(obs)
             if not prepared.get("ok"):
+                if "radar_measured_power_headroom_insufficient" in prepared.get("failures", []):
+                    return {"status": "waiting", "reason": "piercing_native_power_margin_changed", "evidence": prepared}
                 return {"status": "blocked", **prepared}
             self.state = prepared
             self._save()
@@ -501,6 +505,8 @@ class PiercingAmmo:
             return defense
         power = self._power(obs, board)
         if not power.get("ok"):
+            if power.get("reason") == "radar_measured_power_headroom_insufficient":
+                return {"status": "waiting", "reason": "piercing_native_power_margin_changed", "evidence": power}
             return {"status": "blocked", "reason": "piercing_native_power_margin_changed", "evidence": power}
         if self.state["phase"] == "build":
             ready = self.builder.ensure_plan(obs, self.state["plan"])

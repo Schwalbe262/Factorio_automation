@@ -745,7 +745,7 @@ local flow=net.flow_last_tick;local offered=(flow.primary_output+flow.secondary_
 local demand=flow.maximum_consumption*60;local stats=net.statistics;local input=0;local output=0
 for name in pairs(stats.input_counts)do input=input+stats.get_flow_count{name=name,category="input",precision_index=defines.flow_precision_index.five_seconds}*60 end
 for name in pairs(stats.output_counts)do output=output+stats.get_flow_count{name=name,category="output",precision_index=defines.flow_precision_index.five_seconds}*60 end
-local measured=math.max(input,output);local reserve=math.max(300000,offered*.2)
+local measured=math.max(input,output);local reserve=math.max(300000,offered*(args.defense_ammo and .05 or .2))
 local headroom=offered-math.max(demand,measured)-args.scheduled_watts-args.additional_watts
 if offered<=0 or flow.consumption_satisfaction<.999 or headroom<reserve then
  return {ok=false,reason="radar_measured_power_headroom_insufficient",offered_watts=offered,demand_watts=demand,

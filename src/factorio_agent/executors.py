@@ -797,6 +797,26 @@ class StarterExecutors:
             factory = self._piercing_factory()
         return factory.upkeep(obs) if getattr(factory, "commissioned", False) else None
 
+    def _red_ammo_upkeep(self, obs):
+        path = getattr(self, "piercing_path", None)
+        if path is None or not path.exists() or obs.get("tick", 0) < getattr(self, "next_red_tick", 0):
+            return None
+        factory = self._piercing_factory()
+        if not factory.commissioned:
+            return None
+        from .defense_ammo_policy import DefenseAmmoPolicy
+
+        self.next_red_tick = obs["tick"] + 120
+        policy = DefenseAmmoPolicy(self.game, self.catalog, self.perimeter, factory)
+        upgrade = policy.step(obs)
+        if upgrade and upgrade.get("type"):
+            return upgrade
+        if upgrade and upgrade.get("status") == "blocked":
+            self.ammo_diagnostic = upgrade
+            return None
+        supply = factory.upkeep(obs)
+        return supply if supply and supply.get("type") else None
+
     def _infrastructure_upkeep(self, obs):
         """Survey registered pipes without making a failed survey stop defenses."""
         if obs.get("tick", 0) < getattr(self, "infrastructure_retry_tick", 0):
@@ -1127,6 +1147,9 @@ class StarterExecutors:
         if not any(job.get("status") in known and job.get("parameters") == {} for job in rows):
             return None
         # Background: urgent risk builds now; a quiet-to-approaching growth waits for defense_growth.
+        upgrade = self._red_ammo_upkeep(obs)
+        if upgrade:
+            return upgrade
         result = perimeter.step(obs, background=True) if adaptive or not armed else perimeter.upkeep(obs)
         if (
             adaptive

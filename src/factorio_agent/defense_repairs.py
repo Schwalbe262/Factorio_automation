@@ -47,7 +47,7 @@ for _,q in ipairs(x.posts)do
   if quiet then
    local function armed(g)
     local inv=g.get_inventory(defines.inventory.turret_ammo);local rounds=0
-    if inv then for i=1,#inv do local st=inv[i];if st.valid_for_read and st.name=="firearm-magazine"
+    if inv then for i=1,#inv do local st=inv[i];if st.valid_for_read and (st.name=="firearm-magazine"or st.name=="piercing-rounds-magazine")
      and st.quality.name=="normal"then rounds=rounds+(st.count-1)*st.prototype.magazine_size+st.ammo end end end
     return rounds>0 end
    local protected=q.name~="stone-wall"and armed(e)

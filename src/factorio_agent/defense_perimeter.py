@@ -386,7 +386,8 @@ for _,spec in ipairs(specs) do
   row.health=e.health;row.max_health=e.max_health;row.status=e.status;row.ammo=0;row.ammo_rounds=0;row.full_magazines=0
   local inv=e.get_inventory(defines.inventory.turret_ammo)
   if inv then for i=1,#inv do local stack=inv[i]
-   if stack.valid_for_read and stack.name=="firearm-magazine" and stack.quality.name=="normal" then
+   if stack.valid_for_read and (stack.name=="firearm-magazine" or stack.name=="piercing-rounds-magazine") and stack.quality.name=="normal" then
+    row.ammo_item=stack.name
     row.ammo=row.ammo+stack.count;row.ammo_rounds=row.ammo_rounds+(stack.count-1)*stack.prototype.magazine_size+stack.ammo
     row.full_magazines=row.full_magazines+stack.count-(stack.ammo<stack.prototype.magazine_size and 1 or 0)
    end
@@ -440,6 +441,10 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             if not spec.get("unit_number"):
                 spec["unit_number"] = live["unit_number"]
                 changed = True
+            item = live.get("ammo_item")
+            if item and item != spec.get("ammo_item", "firearm-magazine"):
+                spec["ammo_item"] = item
+                changed = True
             if live.get("full_magazines", -1) >= AMMO_TARGET and not spec.get("commissioned"):
                 spec["commissioned"] = True
                 changed = True
@@ -476,7 +481,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             full = live.get("full_magazines")
             if type(full) is not int or full < 0:
                 return _result("blocked", "native_full_magazine_count_required")
-            if full >= threshold:
+            if full >= threshold or live.get("ammo_item") == "piercing-rounds-magazine":
                 continue
             needed = goal - full
             held = report["actor_full_magazines"]
@@ -593,7 +598,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             or sum(
                 e["name"] == "gun-turret"
                 and covers(e["position"])
-                and bool(e.get("inventory", {}).get("firearm-magazine"))
+                and any(e.get("inventory", {}).get(k) for k in ("firearm-magazine", "piercing-rounds-magazine"))
                 for e in entities
             )
             >= 2
@@ -1131,7 +1136,7 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
                 if "full_magazines" not in live:
                     return _result("blocked", "native_full_normal_magazine_evidence_required", post=spec["name"])
                 needed = AMMO_TARGET - live["full_magazines"]
-                if needed <= 0:
+                if needed <= 0 or live.get("ammo_item") == "piercing-rounds-magazine":
                     continue
                 held = report["actor_full_magazines"]
                 if not held:

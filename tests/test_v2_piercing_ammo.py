@@ -52,6 +52,14 @@ def catalog():
 
 
 class PiercingTests(unittest.TestCase):
+    def test_temporary_peak_before_site_selection_waits_without_publishing(self):
+        self.p.state = {}
+        self.p.prepare = Mock(return_value=dict(ok=False, failures=["radar_measured_power_headroom_insufficient"]))
+        self.assertEqual(self.p.step({})["status"], "waiting")
+        self.assertEqual(self.p.state, {})
+        self.p.prepare.return_value = dict(ok=False, reason="world_changed")
+        self.assertEqual(self.p.step({})["status"], "blocked")
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

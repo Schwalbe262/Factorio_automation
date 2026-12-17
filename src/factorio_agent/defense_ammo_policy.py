@@ -85,7 +85,7 @@ class DefenseAmmoPolicy:
         ):
             raise ValueError("ammunition policy perimeter world or catalog changed")
         posts = perimeter.get("posts", [])
-        if not isinstance(posts, list) or len(posts) > 128 or len({p.get("name") for p in posts}) != len(posts):
+        if not isinstance(posts, list) or len(posts) > 256 or len({p.get("name") for p in posts}) != len(posts):
             raise ValueError("bounded unique registered defensive posts required")
         state = (
             json.loads(self.path.read_text(encoding="utf-8"))

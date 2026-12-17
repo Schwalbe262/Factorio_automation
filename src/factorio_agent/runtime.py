@@ -107,6 +107,10 @@ class WorldBoundGame(DeterministicGame):
             from .nest_sweep import execute_start_sweep
 
             return self._record_action(action, execute_start_sweep(self, action))
+        if action.get("type") == "upgrade_post_ammunition":
+            from .post_ammo_transfer import execute_upgrade_post_ammunition
+
+            return self._record_action(action, execute_upgrade_post_ammunition(self, action))
         if action.get("type") == "take_factory_magazines":
             from .factory_ammo_transfer import execute_take_factory_magazines
 

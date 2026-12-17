@@ -147,7 +147,7 @@ for _,q in ipairs(x.entities)do local e=target(q.position,q.name)
   or e.position.x~=q.position.x or e.position.y~=q.position.y or e.quality.name~="normal"or e.health<=0 then return {ok=false,reason="hardening_owned_asset_missing_or_changed",entity=q}end
  if q.name=="gun-turret"then local inv=e.get_inventory(defines.inventory.turret_ammo);local full=0
   for i=1,#inv do local st=inv[i];if st.valid_for_read then
-   if st.name~="firearm-magazine"or st.quality.name~="normal"or st.health~=1 or st.spoil_tick~=0
+   if (st.name~="firearm-magazine"and st.name~="piercing-rounds-magazine")or st.quality.name~="normal"or st.health~=1 or st.spoil_tick~=0
     or st.is_item_with_tags or st.is_item_with_inventory or st.is_item_with_entity_data
     or st.ammo<1 or st.ammo>magazine or st.ammo%1~=0 then return {ok=false,reason="hardening_magazine_metadata_or_type_changed"}end
    full=full+st.count-(st.ammo<magazine and 1 or 0)
