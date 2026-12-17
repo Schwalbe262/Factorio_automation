@@ -54,6 +54,48 @@ class FakeSite:
         self.released.append(name)
 
 
+class FluidRowTests(unittest.TestCase):
+    def test_header_pairs_follow_turn_and_reject_unmatched_mouths(self):
+        from factorio_agent.production_fluids import _header_pairs
+
+        def mouth(x, y, d):
+            return {"name": "pipe-to-ground", "position": {"x": x, "y": y}, "direction": d}
+
+        header = [mouth(0, 0, 0), mouth(0, 2, 8), mouth(-3, 4, 12), mouth(-1, 4, 4), mouth(8, 8, 4)]
+        self.assertEqual(
+            _header_pairs(header),
+            [
+                {"first": [0, 0], "last": [0, 2], "direction": 8, "span": 2},
+                {"first": [-3, 4], "last": [-1, 4], "direction": 4, "span": 2},
+            ],
+        )
+
+    def test_only_pipe_only_rows_can_use_remote_outlet_land(self):
+        from factorio_agent.production_site import _fluid_blocks
+
+        design = dict(
+            inputs=[dict(kind="fluid", item="petroleum-gas")],
+            fluid_source="gas",
+            spec=dict(product="solid-fuel"),
+            reserved_area=[[0, 0], [7, 9]],
+        )
+        game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir="test"))
+        args = game, {}, None, Mock(), design
+        with (
+            patch(
+                "factorio_agent.production_fluids.source",
+                return_value=dict(ok=True, source={"position": {"x": -16.5, "y": -16.5}}),
+            ),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(-10.5, -20.5)]) as survey,
+        ):
+            (block,) = _fluid_blocks(*args)
+            self.assertEqual(block.rect, Rect(-11, -21, -4, -12))
+            self.assertIsNone(block.name)
+            design["inputs"].append(IRON_PORT)
+            self.assertEqual(_fluid_blocks(*args), [])
+            survey.assert_called_once()
+
+
 class ForeignKeepoutTests(unittest.TestCase):
     def test_the_pole_bridge_keeps_off_the_unbuilt_bus_and_other_blocks(self):
         # auto-1113-1758 seed 4101796979: the row's bridge pole was planned on a bus belt

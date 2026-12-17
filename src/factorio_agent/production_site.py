@@ -355,12 +355,51 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     return dict(result, layout_failures=tried[-6:])
 
 
+def _fluid_blocks(game, obs, catalog, site, design):
+    """Rows fed solely by a published pipe can live beside that outlet without bus taps."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from . import production_fluids
+    from .block_sites import fluid_sites
+    from .site.geometry import Rect
+
+    inputs = design.get("inputs", [])
+    if not design.get("fluid_source") or len(inputs) != 1 or inputs[0].get("kind") != "fluid":
+        return []
+    found = production_fluids.source(
+        Path(game.cfg.runtime_dir), obs, catalog, design["fluid_source"], inputs[0]["item"], design["spec"]["product"]
+    )
+    if not found["ok"]:
+        return []
+    x, y = xy(found["source"])
+    w, h = footprint_size(design)
+
+    def probe(i, j):
+        return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
+
+    blocks = []
+    for i, j in fluid_sites(site, obs, probe, (x + 6, y - h // 2)):
+        left, top = int(i - 0.5), int(j - 0.5)
+        blocks.append(
+            SimpleNamespace(
+                name=None,
+                rect=Rect(left, top, left + w, top + h),
+                tap_rect=Rect(int(x - 0.5), int(y - 0.5), int(x + 0.5), int(y + 0.5)),
+                input_side="",
+                output_side="",
+                output_point=(x + 2 * w, y),
+            )
+        )
+    return blocks
+
+
 def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner: str, returns_to_bus: bool = False):
     """``place_line`` for one canonical line (module doc)."""
     product = design["spec"]["product"]
     size = footprint_size(design)
     try:
-        blocks = site.allocate_candidates(
+        blocks = _fluid_blocks(game, obs, catalog, site, design) or site.allocate_candidates(
             "production",
             size[0],
             size[1],

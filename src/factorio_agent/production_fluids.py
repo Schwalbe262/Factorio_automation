@@ -78,6 +78,21 @@ def source(root, obs, catalog, key: str | None, fluid: str, item: str) -> dict:
     return {"ok": True, "source": deepcopy(found)}
 
 
+def _header_pairs(header):
+    """Each fluid assembler in blocks.row bridges its input belt with a two-tile hop."""
+    from .chemical_production import VECTORS
+
+    mouths = {xy(e): e["direction"] for e in header if e["name"] == "pipe-to-ground"}
+    pairs = []
+    for (x, y), facing in mouths.items():
+        dx, dy = VECTORS[facing]
+        end = (x - 2 * dx, y - 2 * dy)
+        direction = (facing + 8) % 16
+        if (x, y) < end and mouths.get(end) == direction:
+            pairs.append({"first": [x, y], "last": list(end), "direction": direction, "span": 2})
+    return pairs
+
+
 def route(game, builder, obs, line: dict, entities: list[dict], port: dict, found: dict) -> dict:
     """The typed pipe route and its isolation check, or a failure with ``source``/``destination``."""
     from .chemical_production import chemical_plan_isolation, plan_typed_fluid_connection
@@ -102,6 +117,7 @@ def route(game, builder, obs, line: dict, entities: list[dict], port: dict, foun
         }
     nodes = header + [e for e in result["entities"] if (e["name"], *xy(e)) not in {(h["name"], *xy(h)) for h in header}]
     machine = next(e for e in line["main"]["entities"] if e.get("recipe"))
+    result = dict(result, underground_pairs=result["underground_pairs"] + _header_pairs(header))
     plans = {fluid: {"source": found, "nodes": nodes, "route": result}}
     isolation = chemical_plan_isolation(game, plans, {"machine": machine})
     if not isolation.get("ok"):
