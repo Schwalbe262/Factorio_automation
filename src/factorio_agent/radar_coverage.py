@@ -1041,6 +1041,36 @@ class RadarCoverage:
             self.state["foreign_board_revision"] = foreign
         return None
 
+    def _refresh_unpublished_pair(self, obs, row):
+        defense = row["defense"]
+        if (
+            not defense.get("new_pair")
+            or row.get("bindings")
+            or defense.get("publication_intent")
+            or defense.get("published")
+            or not self._identity(obs, defense["base_state"])
+            or _hash(defense["base_state"]) != defense["base_revision"]
+        ):
+            return False
+        # A raid can change the perimeter while earlier radars are built.
+        # Replan only an entirely new pair. The original publication checks
+        # still run against a second read of the on-disk perimeter.
+        disk = json.loads((self.path.parent / "defense-perimeter.json").read_text())
+        if not self._identity(obs, disk) or disk != self.perimeter.state or disk == defense["base_state"]:
+            return False
+        if defense["scope_id"] in disk.get("coverage_scopes", {}):
+            return False
+        fresh = self._new_pair(self.game, obs, row["core"], row["plan"], defense["scope_id"])
+        if not fresh.get("ok") or fresh["base_state"] != disk:
+            return False
+        if any(fresh[k] != defense[k] for k in ("new_posts", "plan", "requirements")):
+            return False
+        scopes = [{k: v for k, v in q["scope"].items() if k != "prepared_tick"} for q in (fresh, defense)]
+        if scopes[0] != scopes[1]:
+            return False
+        row["defense"] = fresh
+        return True
+
     def _adopt_pair(self, obs, row):
         defense = row.get("defense", {})
         if not defense.get("required"):
@@ -1200,6 +1230,7 @@ class RadarCoverage:
                                 "reason": "radar_coverage_restore_exact_original_armed_anchor_first",
                                 "evidence": anchor,
                             }
+                    self._refresh_unpublished_pair(obs, row)
                     result = self._adopt_pair(obs, row)
                     if result:
                         return result

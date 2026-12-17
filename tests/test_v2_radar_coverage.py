@@ -496,6 +496,34 @@ class PairAdoptionTests(unittest.TestCase):
         self.assertEqual(self.perimeter.state, self.base)
         self.assertEqual(json.loads(self.path.read_text()), self.base)
 
+    def test_remote_pair_rechecks_moving_enemies_only_if_both_positions_still_fit(self):
+        from factorio_agent.radar_coverage import _hash
+
+        defense = self.row["defense"]
+        defense.update(new_pair=True, requirements={"gun-turret": 2})
+        base = defense["base_state"]
+        base["adaptive_policy"] = dict(active_posts=["a"], risk=dict(nearest_unit=70, level=2))
+        defense["base_revision"] = _hash(base)
+        disk = deepcopy(base)
+        disk["adaptive_policy"]["risk"]["nearest_unit"] = 60
+        self.perimeter.state = disk
+        self.path.write_text(json.dumps(disk))
+        preview = dict(deepcopy(defense), base_state=disk, base_revision=_hash(disk))
+        preview["scope"]["prepared_tick"] = 900
+        self.p._new_pair = Mock(return_value=preview)
+        self.assertTrue(self.p._refresh_unpublished_pair(self.obs, self.row))
+        self.assertIs(self.row["defense"], preview)
+        self.row["defense"] = defense
+        self.assertEqual(base["adaptive_policy"]["risk"]["nearest_unit"], 70)
+        preview["scope"]["cells"] = []
+        self.assertFalse(self.p._refresh_unpublished_pair(self.obs, self.row))
+        preview["scope"] = deepcopy(defense["scope"])
+        defense["publication_intent"] = {"old_hash": "pending"}
+        self.assertFalse(self.p._refresh_unpublished_pair(self.obs, self.row))
+        del defense["publication_intent"]
+        preview["new_posts"][0]["position"]["x"] += 1
+        self.assertFalse(self.p._refresh_unpublished_pair(self.obs, self.row))
+
     def test_radar_pair_preserves_new_survey_and_rejects_changed_guard_decisions(self):
         from factorio_agent.radar_coverage import _hash
 
