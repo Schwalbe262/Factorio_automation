@@ -611,7 +611,16 @@ class StarterExecutors:
                 if factory.state.get("phase") == "verified":
                     return None
                 return result
-        return self._radar_upkeep(obs, active_only=True)
+        result = self._radar_upkeep(obs, active_only=True)
+        # A paid extension can finish while new factory chunks still need a
+        # separate site. Keep that diagnostic on the radar, not the caller.
+        if (
+            result
+            and result.get("reason") == "radar_coverage_remaining_factory_chunks_need_more_safe_service_sites"
+            and self.radar_coverage.state.get("phase") == "verified"
+        ):
+            return None
+        return result
 
     def _coal_recovery(self):
         if self.base_coal_recovery is None:
@@ -960,6 +969,24 @@ class StarterExecutors:
         plan = self.research_queue_plan(obs, jobs=jobs)
         return queue_action(obs, plan, reason="keep the native research queue filled") if plan else None
 
+    def research_turn(self, obs, jobs, order):
+        """Give an unqueued research owner a periodic turn even during continuous maintenance."""
+        from .research_queue import native_queue
+
+        owners = [k for k in order if _owns_research(jobs[k]["capability"])]
+        if len(owners) != 1 or jobs[owners[0]]["capability"] != "research":
+            return None
+        name = jobs[owners[0]]["parameters"].get("technology")
+        if not name or name in native_queue(obs) or obs.get("technologies", {}).get(name):
+            return None
+        if obs["tick"] < getattr(self, "next_queue_turn", 0) or _unresolved_world_effect(jobs.values()):
+            return None
+        if any(jobs[k]["capability"] == "nest_sweep" for k in order) or self._funded_startup_owner(obs):
+            return None
+        self.next_queue_turn = obs["tick"] + IDLE_RESEARCH_INTERVAL_TICKS
+        self.queue_turn = (obs["tick"], name)
+        return owners[0]
+
     def research_queue_plan(self, obs, *, first=None, jobs=None):
         """``research_queue.plan_queue`` steered by the roadmap; ``first`` leads the wanted technologies.
 
@@ -1261,6 +1288,17 @@ class StarterExecutors:
         cleanup = pending_repair(obs)
         if cleanup:
             return cleanup
+        if capability == "research" and getattr(self, "queue_turn", None) == (
+            obs.get("tick"),
+            (parameters or {}).get("technology"),
+        ):
+            self.queue_turn = None
+            name = parameters["technology"]
+            plan = self.research_queue_plan(obs, first=name)
+            if name in plan:
+                action = self.normal_research.step(obs, parameters, plan=plan)
+                if action.get("type") == "research_queue":
+                    return action
         # Retired and not in CAPABILITIES; an old ledger row gets this stable answer.
         if capability == "nest_assault":
             return {"status": "blocked", "reason": "staged_assault_retired_use_concentrated_nest_sweep"}

@@ -1487,6 +1487,12 @@ def run_jobs(root: Path, game, executors, *, seconds: float = 25) -> dict:
             stopped = False
             critical, slack = _critical_split(ledger, obs, executors, order)
             order = [key for key in order if key in critical] + [key for key in order if key not in critical]
+            queue_turn = getattr(executors, "research_turn", None)
+            if callable(queue_turn):
+                owner = queue_turn(obs, ledger.data["jobs"], order)
+                if owner in order:
+                    order.remove(owner)
+                    order.insert(0, owner)
             for key in order:
                 job = ledger.data["jobs"][key]
                 before = job["actions"]

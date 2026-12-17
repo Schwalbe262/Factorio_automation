@@ -189,6 +189,20 @@ class BackgroundConstructionTests(unittest.TestCase):
         ex.construction_mall.step.assert_not_called()
         ex.radar_coverage.upkeep.assert_not_called()
 
+    def test_finished_radar_extension_does_not_block_smelting_on_next_site(self):
+        ex = self.executor()
+        radar = ex.radar_coverage
+        radar.state["phase"] = "build"
+        reason = "radar_coverage_remaining_factory_chunks_need_more_safe_service_sites"
+
+        def finish(obs):
+            radar.state["phase"] = "verified"
+            return {"status": "blocked", "reason": reason}
+
+        radar.upkeep.side_effect = finish
+        self.assertIsNone(ex._continue_background_construction({"tick": 100}, "smelting_capacity"))
+        self.assertEqual(ex.radar_diagnostic["reason"], reason)
+
     def test_power_recovery_is_not_deadlocked_behind_a_radar_wait(self):
         ex = self.executor()
         self.assertIsNone(ex._continue_background_construction({"tick": 100}, "power"))

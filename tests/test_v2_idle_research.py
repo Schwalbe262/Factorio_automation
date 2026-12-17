@@ -244,6 +244,23 @@ class IdleActionTests(unittest.TestCase):
         self.assertEqual(action["type"], "research_queue")
         self.assertEqual(action["technologies"], ["cheap", "drill-tech"])
 
+    def test_busy_factory_gives_approved_research_a_bounded_turn(self):
+        rows = {
+            "build": dict(capability="produce", status="waiting", parameters={}),
+            "labs": dict(capability="research", status="waiting", parameters={"technology": "drill-tech"}),
+        }
+        ex = self.executors
+        obs = self.obs(research="cheap", research_queue=["cheap"])
+        self.assertEqual(ex.research_turn(obs, rows, list(rows)), "labs")
+        self.assertEqual(ex.step("research", obs, rows["labs"]["parameters"])["type"], "research_queue")
+        self.assertIsNone(ex.research_turn(obs, rows, list(rows)))
+        obs["tick"] += 1000
+        rows["build"]["pending_action"] = {"type": "build"}
+        self.assertIsNone(ex.research_turn(obs, rows, list(rows)))
+        del rows["build"]["pending_action"]
+        obs["research_queue"].append("drill-tech")
+        self.assertIsNone(ex.research_turn(obs, rows, list(rows)))
+
     def test_queue_holding_every_planned_technology_gives_none(self):
         self.assertIsNone(
             self.executors.idle_action(self.obs(research="cheap", research_queue=["cheap", "drill-tech"]))
