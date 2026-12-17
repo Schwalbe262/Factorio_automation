@@ -342,30 +342,30 @@ class V2Bootstrap(DeterministicBootstrap):
             )
             for key, plate in points.items():
                 ownership[key] = ownership[key] | {plate}
-            steel_rows = {
-                name
-                for name, block in groups
-                if name.startswith("production_row_")
-                and any(
-                    p.get("direction") == "input" and p.get("item") == "steel-plate" for p in block.get("ports", [])
-                )
-            }
-            feeds = {
-                k: next(iter(v))
-                for k, v in owners.items()
-                if k[0] == "transport-belt" and len(v) == 1 and v <= steel_rows
-            }
+            feeds = {}
+            for material in ("steel-plate", "copper-plate"):
+                consumers = {
+                    name
+                    for name, block in groups
+                    if name.startswith("production_row_")
+                    and any(p.get("direction") == "input" and p.get("item") == material for p in block.get("ports", []))
+                }
+                feeds[material] = {
+                    k: next(iter(v))
+                    for k, v in owners.items()
+                    if k[0] == "transport-belt" and len(v) == 1 and v <= consumers
+                }
             self._stock_ownership_cache = (version, ownership, points, surplus, feeds)
         ownership = self._stock_ownership_cache[1]
         self._collection_points = self._stock_ownership_cache[2]
         surplus = self._stock_ownership_cache[3]
 
-        # A long consumer belt may buffer hundreds of steel before any piles up in
+        # A long consumer belt may buffer hundreds of plates before any pile up in
         # the furnaces. Offer two packed tiles from a single row, leaving at least
         # three packed tiles untouched. Never borrow from shared belts or hidden claims.
         borrow = set()
-        if item == "steel-plate":
-            feeds = self._stock_ownership_cache[4]
+        if item in self._stock_ownership_cache[4]:
+            feeds = self._stock_ownership_cache[4][item]
             packed = {}
             for e in observation.get("entities", []):
                 p = e.get("position")

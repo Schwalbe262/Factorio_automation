@@ -59,6 +59,30 @@ class ConstructionSupplyTests(unittest.TestCase):
             path.write_text(json.dumps(board))
             self.assertIsNone(self.bootstrap._take_output(obs, "steel-plate", 5))
 
+    def test_copper_trip_leaves_three_full_tiles_and_never_borrows_from_the_bus(self):
+        from pathlib import Path
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.game.cfg.runtime_dir = Path(tmp)
+            self.bootstrap.catalog = SimpleNamespace(items={}, fingerprint="c")
+            belts = [dict(entity(i, 0), belt_inventory={"copper-plate": 8}) for i in range(1, 7)]
+            block = {"entities": belts, "ports": [{"direction": "input", "item": "copper-plate"}]}
+            board = {
+                "world_id": "world",
+                "catalog_fingerprint": "c",
+                "blocks": {"production_row_low-density-structure": block},
+                "shared_main_bus": {"entities": belts[:1]},
+            }
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board))
+            obs = {"world_id": "world", "entities": belts}
+            take = self.bootstrap._take_output(obs, "copper-plate", 5)
+            self.assertEqual(len(take["sources"]), 2)
+            self.assertNotIn(belts[0]["unit_number"], [p["unit_number"] for p in take["sources"]])
+            belts[-1]["belt_inventory"]["copper-plate"] = 7
+            self.assertIsNone(self.bootstrap._take_output(obs, "copper-plate", 5))
+
     def test_commissioned_mall_stock_and_wait_precede_generic_collection_or_handcraft(self):
         obs = {"inventory": {"transport-belt": 150}, "entities": []}
         pickup = {"type": "take_mall_stock", "item": "transport-belt", "count": 50}
