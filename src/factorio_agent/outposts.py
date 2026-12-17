@@ -861,6 +861,21 @@ class MiningOutposts:
             found.append(bank)
         return found
 
+    def supply_proofs(self, obs, resource, pairs):
+        """Keep isolated banks eligible for growth without counting stranded output.
+
+        The first new belt makes the port look connected before the rest of the
+        route exists. Count that bank only after the extension passes bank_proof.
+        """
+        isolated = {id(b) for b in self.dead_end_banks(obs, resource)}
+        return [
+            proof
+            for bank, proof in pairs
+            if proof
+            and id(bank) not in isolated
+            and not (bank.get("pending_extension") or {}).get("dead_end_connection")
+        ]
+
     def prepare_dead_end_connection(self, obs, bank, primaries) -> dict:
         """Belts from a standing dead-end bank's port onto a same-item trunk (``dead_end_banks``): the
         bank's plan with the route added and its ``consumer_connection``, built as an extension."""
@@ -1331,7 +1346,7 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
                 if coverage is not None:
                     return coverage
         active = [b for b, p in active_proofs if p]
-        rate = sum(p["nominal_rate_per_minute"] for _, p in active_proofs if p)
+        rate = sum(p["nominal_rate_per_minute"] for p in self.supply_proofs(obs, resource, active_proofs))
         if rate >= target:
             _atomic_json(self.path, self.state)
             return {
@@ -1433,12 +1448,12 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
         return {"status": "waiting", "reason": "waiting for real electric drill output onto aligned collector"}
 
     def proof(self, obs, parameters):
-        proofs = [
-            self.bank_proof(obs, b)
+        pairs = [
+            (b, self.bank_proof(obs, b))
             for b in self.state.get("banks", [])
             if b.get("ready") and b["plan"]["resource"] == parameters["resource"] and not b.get("material_supply_id")
         ]
-        proofs = [p for p in proofs if p]
+        proofs = self.supply_proofs(obs, parameters["resource"], pairs)
         total = sum(p["nominal_rate_per_minute"] for p in proofs)
         if total < parameters["rate_per_minute"]:
             return None

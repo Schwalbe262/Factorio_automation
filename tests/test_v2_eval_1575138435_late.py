@@ -160,6 +160,18 @@ class DeadEndBankTests(unittest.TestCase):
         fed = dict(OBS, entities=self.entities + [belt(47.5, -26.5, 0)])
         self.assertEqual(self.found.dead_end_banks(fed, "iron-ore"), [])
 
+    def test_capacity_excludes_isolated_bank_until_connection_is_commissioned(self):
+        obs = dict(OBS, entities=self.entities)
+        target = {"resource": "iron-ore", "rate_per_minute": 120}
+        with patch.object(MiningOutposts, "bank_proof", return_value={"nominal_rate_per_minute": 60}):
+            self.assertIsNone(self.found.proof(obs, target))
+            self.dead["pending_extension"] = {"dead_end_connection": {"tick": 1}}
+            obs["entities"] = self.entities + [belt(47.5, -26.5, 0)]
+            self.assertIsNone(self.found.proof(obs, target))
+            self.dead.pop("pending_extension")
+            self.dead["consumer_connection"] = {"target": {"unit_number": 1719}}
+            self.assertEqual(self.found.proof(obs, target)["nominal_rate_per_minute"], 120)
+
     def test_a_port_another_block_takes_is_not_a_dead_end(self):
         import json
 

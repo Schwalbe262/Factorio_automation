@@ -297,16 +297,16 @@ def _outpost_prepare(ex, obs, parameters):
     per_drill = meta.get("rate") if isinstance(meta, dict) else None
     if not isinstance(per_drill, (int, float)) or per_drill <= 0:
         return {"ok": False, "reason": "mining_rate_query_failed", "receipt": meta}
-    rate, active, pending = 0.0, [], False
+    pairs, pending = [], False
     for bank in ex.outposts.state.get("banks", []):
         if bank["plan"]["resource"] != resource or bank.get("material_supply_id"):
             continue
         if not bank.get("ready"):
             pending = True
             continue
-        proof = ex.outposts.bank_proof(obs, bank)
-        rate += proof["nominal_rate_per_minute"] if proof else 0
-        active += [bank] if proof else []
+        pairs.append((bank, ex.outposts.bank_proof(obs, bank)))
+    active = [bank for bank, proof in pairs if proof]
+    rate = sum(p["nominal_rate_per_minute"] for p in ex.outposts.supply_proofs(obs, resource, pairs))
     if active and not pending and rate < target and not any(b.get("pending_extension") for b in active):
         # The step grows a proven bank in place or connects a new module to a trunk
         # (MiningOutposts.plan_growth); a new standalone bank plan would fit where the step blocks.
