@@ -1020,13 +1020,11 @@ class StarterExecutors:
         names = ["smelting_district"]
         if "basic_petroleum" in completed:
             names.append("basic_petroleum")
-        if any(
-            j.get("status") == "succeeded"
-            and j.get("capability") == "bus_lane"
-            and j.get("parameters", {}).get("item") == "coal"
-            for j in jobs
-        ):
-            names.append("bus_lane:coal")
+        for job in jobs:
+            if job.get("status") == "succeeded" and job.get("capability") == "bus_lane":
+                item = job.get("parameters", {}).get("item")
+                if item and ":" not in item:
+                    names.append("bus_lane:" + item)
         live = {(e["position"]["x"], e["position"]["y"]) for e in obs["entities"]}
         if "automation_science" in completed:
             from .science_growth import build_plan
@@ -1081,11 +1079,13 @@ class StarterExecutors:
             if not plan.get("ok") or plan.get("clearance_world_id") != obs["world_id"]:
                 continue
             missing = [e for e in plan["entities"] if (e["position"]["x"], e["position"]["y"]) not in live]
-            if missing and name == "bus_lane:coal":
+            if missing and name.startswith("bus_lane:"):
+                from .bus_lane import route_tap_tiles
                 from .planned_tap import released_tiles
                 from .transport import xy
 
                 released = released_tiles(path.parent, obs["world_id"], include_pending=True)
+                released.update(route_tap_tiles(path.parent, obs["world_id"]))
                 missing = [e for e in missing if e["name"] != "transport-belt" or xy(e) not in released]
             if missing:
                 action = self.builder.ensure_plan(obs, {"ok": True, "entities": missing})

@@ -91,6 +91,34 @@ class BackgroundConstructionTests(unittest.TestCase):
             self.assertEqual(ex._restore_district(obs, jobs), {"type": "build"})
             ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[belt]))
 
+    def test_steel_lane_repair_skips_pending_tap_and_unfinished_lane(self):
+        from factorio_agent.planned_tap import STATE_FILE
+
+        ex = self.executor()
+        ex.catalog = SimpleNamespace(fingerprint="cat")
+        ex.builder.ensure_plan = Mock(return_value={"type": "build"})
+        belts = [dict(name="transport-belt", position=dict(x=2, y=i)) for i in (1, 2)]
+        plan = dict(ok=True, clearance_world_id="w", entities=belts)
+        board = dict(world_id="w", catalog_fingerprint="cat", blocks={"bus_lane:steel-plate": plan})
+        jobs = [
+            dict(capability="smelting_district", status="succeeded"),
+            dict(capability="bus_lane", status="running", parameters=dict(item="steel-plate")),
+        ]
+        with TemporaryDirectory() as folder:
+            ex.game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=folder))
+            (Path(folder) / "pcb-board.json").write_text(json.dumps(board))
+            tap = dict(
+                remove=[belts[0]["position"]],
+                splitter=dict(name="splitter", position=dict(x=2.5, y=1), direction=8),
+                built=False,
+            )
+            (Path(folder) / STATE_FILE).write_text(json.dumps(dict(world_id="w", taps=[tap])))
+            obs = dict(world_id="w", entities=[])
+            self.assertIsNone(ex._restore_district(obs, jobs))
+            jobs[1]["status"] = "succeeded"
+            self.assertEqual(ex._restore_district(obs, jobs), {"type": "build"})
+            ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=belts[1:]))
+
     def test_green_repair_respects_released_tiles_and_restores_machine_recipe(self):
         ex = self.executor()
         ex.catalog = SimpleNamespace(fingerprint="cat")

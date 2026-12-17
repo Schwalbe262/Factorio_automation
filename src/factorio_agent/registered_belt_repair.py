@@ -725,6 +725,8 @@ class RegisteredBeltRepair:
         )
 
 
+# Repeated surface queries return different Lua wrappers for one native entity.
+# first_stack buckets by position, then uses == to retain distinct stacks.
 BELT_GUARD_LUA = r"""
 local marker=nil
 local function reject(reason)return {ok=false,status="blocked",reason=reason,effects_started=marker~=nil,paid_belts=marker and marker.paid_belts or 0,replacements=marker and marker.replacements or nil}end
@@ -782,7 +784,14 @@ for _,pair in ipairs(x.pairs)do
  if not first or not last or first.underground_belt_neighbour~=last or last.underground_belt_neighbour~=first then return reject("registered_belt_underground_pair_changed")end
 end
 local debris={};local corpses={}
+local function first_stack(seen,e)
+ local k=e.position.x..":"..e.position.y
+ local bucket=seen[k]or{}
+ for _,old in ipairs(bucket)do if old==e then return false end end
+ bucket[#bucket+1]=e;seen[k]=bucket;return true
+end
 local function site_checks()
+ local seen={}
  for i,q in ipairs(x.repairs)do local spec=x.specs[i];local p=q.entity.position
   local why=resource_violation(spec,x.zones,{},x.specs);if why then return false,why end
   if target(p,"transport-belt")or not s.can_place_entity{name="transport-belt",position=p,direction=q.entity.direction,force=f}then return false,"registered_belt_missing_site_occupied"end
@@ -795,7 +804,9 @@ local function site_checks()
      or st.is_item_with_tags or st.is_item_with_inventory or st.is_item_with_entity_data then return false,"registered_belt_spill_metadata_unsupported"end
     local allowed=false;for _,item in ipairs(x.typed[key(q.entity)]or{})do if st.name==item then allowed=true end end
     if not allowed then return false,"registered_belt_spill_wrong_typed_item"end
-    debris[#debris+1]={entity=e,item=st.name,count=st.count,position={x=e.position.x,y=e.position.y}}
+    if first_stack(seen,e)then
+     debris[#debris+1]={entity=e,item=st.name,count=st.count,position={x=e.position.x,y=e.position.y}}
+    end
    end
   end
   local vectors={[0]={0,-1},[4]={1,0},[8]={0,1},[12]={-1,0}};local out=vectors[q.entity.direction]
@@ -837,7 +848,7 @@ local function observe_goods()
  local seen={}
  for _,q in ipairs(x.repairs)do local p=q.entity.position
   for _,e in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}},type="item-entity"})do
-   if e.type=="item-entity"and not seen[e]then local st=e.stack;seen[e]=true
+   if e.type=="item-entity"and first_stack(seen,e)then local st=e.stack
     if not st or not st.valid_for_read or st.prototype.type~="item"or st.quality.name~="normal"or st.health~=1 or st.spoil_tick~=0
      or st.is_item_with_tags or st.is_item_with_inventory or st.is_item_with_entity_data then return nil end
     add(floor,st.name,st.count);add(combined,st.name,st.count)

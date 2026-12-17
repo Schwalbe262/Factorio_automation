@@ -143,6 +143,32 @@ end
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.root.glob("*.json")})
         self.assertEqual(self.lua.eval("spills[1].stack.count"), 4)
 
+    def test_overlapping_surveys_count_equal_wrappers_once_and_distinct_coincident_stacks_twice(self):
+        self.lua.execute("""
+auto_pickup=true
+local extra={};for k,v in pairs(spills[1])do extra[k]=v end
+spills[#spills+1]=extra
+local query=s.find_entities_filtered
+local mt={__eq=function(a,b)return a.native==b.native end}
+local function wrap(e)
+ local copy={native=e};for k,v in pairs(e)do copy[k]=v end
+ return setmetatable(copy,mt)
+end
+s.find_entities_filtered=function(q)
+ local result={}
+ for _,e in ipairs(query(q))do
+  if e.type=="item-entity"then
+   result[#result+1]=wrap(e);result[#result+1]=wrap(e)
+  else result[#result+1]=e end
+ end
+ return result
+end""")
+        receipt = execute_repair_registered_belts(self.game, self.ctrl.step(self.obs))
+        self.assertTrue(receipt["ok"], receipt)
+        self.assertEqual(receipt["preserved_spill_stacks"], 4)
+        self.assertEqual(receipt["before_goods"]["floor"], {"plastic-bar": 16})
+        self.assertEqual(receipt["before_goods"]["combined"], receipt["after_goods"]["combined"])
+
     def test_normal_engine_pickup_conserves_combined_floor_and_lines_with_durable_before(self):
         self.lua.execute("auto_pickup=true")
         action = self.ctrl.step(self.obs)
