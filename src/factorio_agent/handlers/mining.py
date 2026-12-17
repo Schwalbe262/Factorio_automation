@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..capability_registry import register
-from .upkeep import defense_upkeep_while_waiting, shared_upkeep
+from .upkeep import defense_upkeep_while_waiting, growth_turn, shared_upkeep
 
 
 def electric_coal_step(ex, obs, parameters):
@@ -166,10 +166,7 @@ def chemical_coal_supply_proof(ex, obs, result, parameters):
 def steam_expansion_step(ex, obs, parameters):
     # Executor already handled pending repairs, urgent perimeter work and restoration.
     # Allow one expansion step between rounds of quiet repairs and mall maintenance.
-    tick = obs.get("tick", 0)
-    if (parameters or {}).get("stage", 1) > 1 and tick >= getattr(ex, "next_steam_turn", 0):
-        ex.next_steam_turn = tick + 180
-        ex.builder._sync(obs)
+    if (parameters or {}).get("stage", 1) > 1 and growth_turn(ex, obs):
         return ex._steam_stage(parameters).step(obs)
     early, _ = shared_upkeep(ex, obs, "steam_expansion")
     if early is not None:

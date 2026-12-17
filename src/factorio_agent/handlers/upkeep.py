@@ -19,6 +19,16 @@ INFRASTRUCTURE_REPAIR_CAPABILITIES = (
 NO_UPGRADE_CAPABILITIES = ("research", "bootstrap_research", "defense_perimeter")
 
 
+def growth_turn(ex, obs):
+    """Share one construction turn per three game seconds after urgent defense and repair cleanup."""
+    tick = obs.get("tick")
+    if type(tick) is not int or tick < getattr(ex, "next_growth_turn", 0):
+        return False
+    ex.next_growth_turn = tick + 180
+    ex.builder._sync(obs)
+    return True
+
+
 def shared_upkeep(ex, obs, capability):
     """Starter upkeep, background construction, pipe/belt repair and upgrades before a capability's own step.
 

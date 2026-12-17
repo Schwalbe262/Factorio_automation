@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..capability_registry import register
-from .upkeep import defense_upkeep_while_waiting, shared_upkeep
+from .upkeep import defense_upkeep_while_waiting, growth_turn, shared_upkeep
 
 
 def main_bus_factory_step(ex, obs, parameters):
@@ -62,6 +62,8 @@ def steel_production_proof(ex, obs, result, parameters):
 
 
 def steel_capacity_step(ex, obs, parameters):
+    if growth_turn(ex, obs):
+        return ex._steel_capacity().step(obs, parameters or {})
     early, _ = shared_upkeep(ex, obs, "steel_capacity")
     if early is not None:
         return early

@@ -9,6 +9,18 @@ from factorio_agent.jobs import Request, StarterExecutors
 
 
 class BackgroundConstructionTests(unittest.TestCase):
+    def test_steel_and_steam_share_the_same_turn(self):
+        from factorio_agent.handlers.bus_and_industry import steel_capacity_step
+        from factorio_agent.handlers.mining import steam_expansion_step
+
+        ex = self.executor()
+        ex._steel_capacity = Mock()
+        ex._steel_capacity.return_value.step.return_value = {"type": "build"}
+        obs = {"tick": 500}
+        self.assertEqual(steel_capacity_step(ex, obs, {"rate_per_minute": 45})["type"], "build")
+        with patch("factorio_agent.handlers.mining.shared_upkeep", return_value=({"type": "repair"}, None)):
+            self.assertEqual(steam_expansion_step(ex, obs, {"stage": 2})["type"], "repair")
+
     def test_steam_growth_gets_one_turn_between_quiet_repairs(self):
         from factorio_agent.handlers.mining import steam_expansion_step
 

@@ -579,6 +579,21 @@ def _lengths(state):
 
 
 class StepTests(unittest.TestCase):
+    def test_growth_respects_only_standing_replacement_taps(self):
+        with TemporaryDirectory() as directory:
+            world = World(Path(directory), None)
+            steel = controller(world, "steel", Mock())
+            belt = dict(name="transport-belt", position=dict(x=0.5, y=0.5), direction=8)
+            splitter = dict(name="splitter", position=dict(x=2, y=0.5), direction=8)
+            plan = dict(entities=[belt])
+            obs = dict(world_id="w", entities=[splitter])
+            with patch.object(pt, "released_tiles", return_value={(0.5, 0.5): splitter}):
+                self.assertEqual(steel._retained_entities(obs, plan, steel._live(obs)), [])
+                self.assertTrue(steel._standing(obs, plan, steel._live(obs)))
+                self.assertFalse(steel._standing(obs, plan, {}))
+                self.assertEqual(steel._retained_entities(obs, plan, {}), [belt])
+                self.assertEqual(plan["entities"], [belt])
+
     def test_steel_supply_publishes_the_whole_plan_before_building_the_tap(self):
         with TemporaryDirectory() as directory:
             world = World(Path(directory), None)
@@ -664,6 +679,18 @@ class StepTests(unittest.TestCase):
             done = steel.production_step(obs)
             self.assertEqual(done["status"], "succeeded", (done, steel.last_proof_failure))
             self.assertEqual(done["evidence"]["product_on_port_belt"], 4)
+            gap = self.built_obs(world, steel)
+            port = next(e for e in gap["entities"] if e["position"] == done["evidence"]["product_port"])
+            port["belt_inventory"] = {}
+            sample = (port["unit_number"], done["evidence"])
+            self.assertIsNone(steel.proof(gap))
+            proof = steel.proof(gap, port_sample=sample)
+            self.assertEqual(proof["product_on_port_belt"], 0)
+            self.assertEqual(proof["recent_port_delivery"]["count"], 4)
+            self.assertIsNone(steel.proof(dict(gap, tick=gap["tick"] + 121), port_sample=sample))
+            self.assertIsNone(steel.proof(gap, port_sample=(-1, done["evidence"])))
+            port["belt_inventory"] = {"iron-plate": 1}
+            self.assertIsNone(steel.proof(gap, port_sample=sample))
             self.assertEqual(steel.coal_supply_step(obs)["status"], "succeeded")
             # Contaminated output or mixed feed lanes fail the proof.
             self.assertIsNone(steel.proof(self.built_obs(world, steel, output={"steel-plate": 2, "iron-plate": 1})))

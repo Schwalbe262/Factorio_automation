@@ -806,7 +806,9 @@ class PlannedFurnaces:
         pending = self._prepared(obs)
         if pending is not None:
             return pending
-        result = self.builder.ensure_plan(obs, self.state["plan"])
+        plan = self.state["plan"]
+        retained = self._retained_entities(obs, plan, self._live(obs))
+        result = self.builder.ensure_plan(obs, dict(plan, entities=retained))
         if result.get("status") != "succeeded":
             return result
         evidence = self.proof(obs)
@@ -845,11 +847,20 @@ class PlannedFurnaces:
         elif self.state.get("capacity_target", 0) < rate:
             self.state["capacity_target"] = rate
             self._save()
-        return self.production_step(obs)
+        self._port_sample = None
+        result = self.production_step(obs)
+        if result.get("status") == "succeeded":
+            proof = result["evidence"]
+            port = self._live(obs).get(("transport-belt", *xy({"position": proof["product_port"]})), {})
+            if port.get("unit_number"):
+                self._port_sample = (port["unit_number"], proof)
+        return result
 
     def capacity_proof(self, obs) -> dict | None:
         """The production proof with every furnace for the saved capacity target built and producing."""
-        evidence = self.proof(obs)
+        sample = getattr(self, "_port_sample", None)
+        self._port_sample = None
+        evidence = self.proof(obs, port_sample=sample)
         target = self.state.get("capacity_target") if self.state else None
         if evidence is None or target is None:
             return None
@@ -882,17 +893,25 @@ class PlannedFurnaces:
     def _live(self, obs):
         return {(e["name"], *xy(e)): e for e in obs["entities"]}
 
+    def _retained_entities(self, obs, plan, actual):
+        """A later commissioned tap owns its released tiles during both growth and proof."""
+        from .bus_lane import route_tap_tiles, tapped_belt_stands
+
+        tapped = route_tap_tiles(self.root, obs.get("world_id"))
+        released = planned_tap.released_tiles(self.root, obs.get("world_id"))
+        return [
+            e
+            for e in plan["entities"]
+            if (e["name"], *xy(e)) in actual
+            or not (tapped_belt_stands(actual, tapped, e) or planned_tap.released_belt_stands(actual, released, e))
+        ]
+
     def _standing(self, obs, plan, actual) -> bool:
         if not underground_proof(obs, plan):
             self.last_proof_failure = {"reason": "underground_pair_unverified"}
             return False
-        from .bus_lane import route_tap_tiles, tapped_belt_stands
-
-        tapped = route_tap_tiles(self.root, obs.get("world_id"))
-        for wanted in plan["entities"]:
+        for wanted in self._retained_entities(obs, plan, actual):
             live = actual.get((wanted["name"], *xy(wanted)))
-            if live is None and tapped_belt_stands(actual, tapped, wanted):
-                continue  # a bus lane's route tap replaced this belt (bus_lane.record_route_tap)
             if live is None:
                 self.last_proof_failure = {"reason": "planned_entity_missing", "entity": wanted["name"]}
                 return False
@@ -927,7 +946,7 @@ class PlannedFurnaces:
             "scope": "tap-fed raw item reached the furnace block's raw port; no sustained rate",
         }
 
-    def proof(self, obs) -> dict | None:
+    def proof(self, obs, *, port_sample=None) -> dict | None:
         self.last_proof_failure = None
         if not self._current(obs):
             return None
@@ -970,7 +989,22 @@ class PlannedFurnaces:
                 return None
         out_port = bank["ports"][2]
         output = self._belt_items(actual, out_port["position"])
-        if set(output) - {kind.product} or output.get(kind.product, 0) <= 0:
+        # A single plate can clear the port between the action-free step and its fresh postcondition.
+        # Keep both ticks distinct and require the same working furnaces and same empty belt.
+        sampled = None
+        if not output and port_sample:
+            unit, prior = port_sample
+            belt = actual.get(("transport-belt", *xy(out_port)), {})
+            if (
+                unit == belt.get("unit_number")
+                and 0 <= obs["tick"] - prior["tick"] <= 120
+                and prior["product"] == kind.product
+                and prior["product_port"] == out_port["position"]
+                and prior["furnace_units"] == [f.get("unit_number") for f in furnaces]
+                and prior["product_on_port_belt"] > 0
+            ):
+                sampled = {"tick": prior["tick"], "count": prior["product_on_port_belt"], "unit": unit}
+        if set(output) - {kind.product} or (output.get(kind.product, 0) <= 0 and not sampled):
             self.last_proof_failure = {"reason": "product_port_without_pure_product", "items": output}
             return None
         lanes = native_feed_lanes(self.game, [bank])
@@ -982,7 +1016,8 @@ class PlannedFurnaces:
             "product": kind.product,
             "furnace_units": [f.get("unit_number") for f in furnaces],
             "products_finished": [f.get("products_finished") for f in furnaces],
-            "product_on_port_belt": output[kind.product],
+            "product_on_port_belt": output.get(kind.product, 0),
+            "recent_port_delivery": sampled,
             "product_port": out_port["position"],
             "native_feed_lanes": lanes["banks"],
             "rated": self.state["rated"],
