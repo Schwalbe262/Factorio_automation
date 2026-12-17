@@ -74,7 +74,17 @@ def _stage_step(ex, obs, parameters, capability, controller):
         early, _ = shared_upkeep(ex, obs, capability)
         if early is not None:
             return early
+    launch = obs.get("launch") or {}
+    if (
+        capability == "rocket_launch"
+        and not launch.get("ordered")
+        and any(row.get("recipe") == "space-platform-starter-pack" for row in obs.get("crafting_queue") or ())
+    ):
+        wait = dict(status="waiting", reason="rocket_launch_starter_pack_crafting")
+        return defense_upkeep_while_waiting(ex, obs, wait)
     result = controller().step(obs, parameters or {})
+    if capability == "rocket_launch" and launch.get("ordered"):
+        return defense_upkeep_while_waiting(ex, obs, result)
     if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
         from ..electric_engine_supply import processing_iron
         from .research import _circuit_iron

@@ -82,6 +82,25 @@ class LaunchUpkeep(unittest.TestCase):
         machine["electric_network_connected"] = True
         self.assertIsNone(_foundation_steel(ex, dict(obs, world_id="other")))
 
+    def test_no_second_payload_during_craft_or_after_order(self):
+        from factorio_agent.handlers import rocket
+
+        ex = Mock()
+        stage = ex._rocket_launch.return_value.step
+        with (
+            patch.object(rocket, "growth_turn", return_value=True),
+            patch.object(rocket, "defense_upkeep_while_waiting", side_effect=lambda ex, obs, result: result),
+            patch.object(rocket, "_foundation_steel") as steel,
+        ):
+            obs = dict(crafting_queue=[dict(recipe="space-platform-starter-pack")])
+            self.assertEqual(rocket.rocket_launch_step(ex, obs, {})["reason"], "rocket_launch_starter_pack_crafting")
+            stage.assert_not_called()
+            obs = dict(launch=dict(ordered=True), crafting_queue=None)
+            for status in ("waiting", "succeeded"):
+                stage.return_value = dict(status=status)
+                self.assertEqual(rocket.rocket_launch_step(ex, obs, {}), stage.return_value)
+            steel.assert_not_called()
+
     def test_every_launch_stage_can_restore_starved_processing_inputs(self):
         from factorio_agent.handlers import rocket
 
