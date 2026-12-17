@@ -128,7 +128,12 @@ def _foreign_areas(root, board, own, world, catalog):
             if pair.get("direction") not in VECTORS:
                 raise ValueError("foreign prospective tunnel heading invalid")
             dx, dy = VECTORS[pair["direction"]]
-            a, c = pair["input"], pair["output"]
+            if "input" in pair and "output" in pair:
+                a, c = pair["input"], pair["output"]
+            elif "first" in pair and "last" in pair and "input" not in pair and "output" not in pair:
+                a, c = pair["first"], pair["last"]
+            else:
+                raise ValueError("foreign prospective tunnel endpoints invalid")
             span = abs(c[0] - a[0]) + abs(c[1] - a[1])
             if span % 1 or not 1 <= span <= 32 or (a[0] + span * dx, a[1] + span * dy) != tuple(c):
                 raise ValueError("foreign prospective tunnel span invalid")

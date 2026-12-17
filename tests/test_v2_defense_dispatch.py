@@ -60,6 +60,30 @@ class EmergencyDispatchTests(unittest.TestCase):
         path.write_text(json.dumps(ledger), encoding="utf-8")
         return ex, obs, ledger, path
 
+    def test_live_sweep_preserves_ten_guns_but_refills_existing_posts(self):
+        ex, obs, ledger, path = self.approved_initial()
+        job = dict(world_id="w", status="waiting", capability="nest_sweep")
+        ledger["jobs"]["wave"] = job
+        path.write_text(json.dumps(ledger), encoding="utf-8")
+        wave = path.parent / "nest-sweep.json"
+        wave.write_text(json.dumps(dict(world_id="w", phase="stock")), encoding="utf-8")
+        ex.perimeter.upkeep = Mock(return_value={"type": "insert"})
+        obs["inventory"] = {"gun-turret": 10}
+        self.assertEqual(ex._approved_initial_defense(obs)["type"], "insert")
+        ex.perimeter.step.assert_not_called()
+        ex.perimeter.adaptive_enabled = True
+        wave.write_text(json.dumps(dict(world_id="w", phase="deploy", started_tick=42)), encoding="utf-8")
+        ex.perimeter.upkeep.return_value = None
+        ex._restore_steam = Mock(return_value=None)
+        ex._restore_district = Mock(return_value=None)
+        self.assertIsNone(ex._approved_initial_defense(obs))
+        obs["inventory"]["gun-turret"] = 11
+        self.assertEqual(ex._approved_initial_defense(obs)["type"], "build")
+        obs["inventory"]["gun-turret"] = 2
+        job["status"] = "blocked"
+        path.write_text(json.dumps(ledger), encoding="utf-8")
+        self.assertEqual(ex._approved_initial_defense(obs)["type"], "build")
+
     def test_explicit_perimeter_build_bypasses_damaged_starter_and_remote_power(self):
         ex = self.executor()
         ex.builder.ensure_power = Mock(side_effect=AssertionError("no power needed for guns"))
@@ -296,6 +320,18 @@ class EmergencyDispatchTests(unittest.TestCase):
         self.assertEqual(ex.step("defense_hardening", obs)["type"], "finish_repair")
         ex.hardening.step.assert_not_called()
         ex.builder._sync.assert_not_called()
+
+    def test_sweep_stages_guns_while_exposed_bastion_is_unfinished(self):
+        from factorio_agent.jobs import CAPABILITIES
+
+        self.assertEqual(set(CAPABILITIES["nest_sweep"]["requires"]), {"defense_perimeter", "piercing_ammo"})
+        ex = self.executor()
+        ex._approved_initial_defense = Mock(return_value={"type": "build", "name": "gun-turret"})
+        ex.nest_sweep.step.return_value = {"type": "craft", "recipe": "gun-turret"}
+        self.assertEqual(ex.step("nest_sweep", {})["type"], "craft")
+        ex._approved_initial_defense.assert_not_called()
+        ex.bastion_maintenance.step.assert_called_once()
+        self.assertEqual(ex.step("smelting_capacity", {})["type"], "build")
 
     def test_concentrated_sweep_converts_reserved_precursors_before_base_topoff(self):
         ex = self.executor()

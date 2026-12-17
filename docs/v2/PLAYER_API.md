@@ -130,7 +130,7 @@ Current capabilities:
 | base_coal_recovery | none | steam_expansion and defense_perimeter; normally fork a verified shared coal bank into both existing boiler feeds after native original-source depletion; prove four loaded engines |
 | water_distribution | none | water_gathering, gas_distribution and defense_perimeter; paid protected water header, complete prospective sulfur input pair and real bound water output before source publication |
 | defense_hardening | none | defense_perimeter and naturally researched walls; add two/three mutually covering paid turrets and open-rear wall bastions at an observed loss hotspot |
-| nest_sweep | none | defense_hardening; one prepared concentrated wave, armed rear cover, multiple normally paid guns placed rapidly within actual spawner range; [contract](NEST_SWEEP.md) |
+| nest_sweep | none | defense_perimeter and piercing_ammo with live armed rear cover. One prepared wave places paid guns within actual spawner range. [Contract](NEST_SWEEP.md) |
 | piercing_ammo | none | ammo_production and defense_perimeter; capped ordinary assembler factory with its own yellow-magazine precursors; real batch-fed machine production for bulk red ammunition |
 | construction_mall | product=transport-belt or gun-turret | main_bus_factory and defense_perimeter; capped belt-fed construction cells, actual native output and guarded pickup for recurring builds |
 | radar_network | none | defense_perimeter and naturally researched radar; one paid defended base radar with measured power headroom and native scan proof |

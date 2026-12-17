@@ -231,7 +231,9 @@ CAPABILITIES = {
     },
     "nest_sweep": {
         "parameters": {},
-        "requires": ["defense_hardening"],
+        # The threatened bastion can fall before its walls are finished. The sweep
+        # checks its own live rear guns and exact factory stock before committing.
+        "requires": ["defense_perimeter", "piercing_ammo"],
         "effect": "prestock one concentrated paid turret wave, retain armed rear cover and rapidly deploy multiple guns in actual spawner range despite reviewed worm fire; no incremental harassment or offensive rebuild loop",
     },
     "piercing_ammo": {

@@ -1150,9 +1150,28 @@ class StarterExecutors:
         upgrade = self._red_ammo_upkeep(obs)
         if upgrade:
             return upgrade
-        result = perimeter.step(obs, background=True) if adaptive or not armed else perimeter.upkeep(obs)
+        staging = False
+        if any(
+            j.get("capability") == "nest_sweep" and j.get("status") in ("pending", "running", "waiting")
+            for j in same_world
+        ):
+            from .nest_sweep import POST_COUNT
+
+            path = Path(self.game.cfg.runtime_dir) / "nest-sweep.json"
+            wave = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+            staging = (
+                wave.get("world_id") == obs["world_id"]
+                and wave.get("phase") in ("stock", "register", "deploy")
+                and not wave.get("wave", {}).get("group_id")
+                and obs.get("inventory", {}).get("gun-turret", 0) <= POST_COUNT
+            )
+        # Keep refilling existing guns while the active wave collects its paid batch.
+        result = (
+            perimeter.step(obs, background=True) if (adaptive or not armed) and not staging else perimeter.upkeep(obs)
+        )
         if (
             adaptive
+            and result is not None
             and result.get("status") == "blocked"
             and str(result.get("reason", "")).startswith("adaptive_defense_")
         ):
@@ -1248,7 +1267,9 @@ class StarterExecutors:
         if capability == "starter_research" and obs.get("technologies", {}).get((parameters or {}).get("technology")):
             return self.research.step(obs, parameters or {})
         gun_bridge = capability == "bootstrap_research" and (parameters or {}).get("technology") == "gun-turret"
-        if capability != "defense_perimeter" and not gun_bridge:
+        # The sweep handler services bastions and uses wait time for perimeter
+        # refills. Adaptive rebuilding here can spend every gun it is staging.
+        if capability not in ("defense_perimeter", "nest_sweep") and not gun_bridge:
             initial_defense = self._approved_initial_defense(obs, maintain_armed=capability == "bootstrap_research")
             if initial_defense:
                 return initial_defense

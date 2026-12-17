@@ -112,6 +112,14 @@ class DeploymentContextTests(DeploymentFixture):
         self.game.query.reset_mock()
         with self.assertRaises(ValueError):
             execute_bastion_deployment(self.game, self.action)
+        tunnel = board["blocks"]["future-trunk"]["underground_pairs"][0]
+        tunnel["first"] = tunnel.pop("input")
+        tunnel["last"] = tunnel.pop("output")
+        tunnel["fluid"] = "water"
+        path.write_text(json.dumps(board))
+        with self.assertRaises(ValueError):
+            execute_bastion_deployment(self.game, self.action)
+        self.game.query.assert_not_called()
         board["blocks"].pop("future-trunk")
         path.write_text(json.dumps(board))
         (self.root / "fluid-sources.json").write_text(
