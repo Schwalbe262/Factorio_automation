@@ -6741,3 +6741,4 @@ The short trunk search for a standing coal bank stopped before the first eligibl
 
 ## Part 63c - sequential bus tap replacement and lane proofs
 On 2344837350 the advanced copper branch replaced an engine tap extension with a dive and perpendicular belt. Filtering the initial trunk alone left the old extension in the merge. Applying each removal before its own hardware restored the shared bus. The planned station and both live splitters must match. All straight mixer feed tiles now supply lane evidence because pickup cells alone intermittently emptied between successful production and verification. The four-machine plan passed at 1286878. Unknown collisions and contaminated lanes still fail.
+63d 2026-12-17 | When steam fallback cannot route coal, widen to all rotations and rank by water length. Same seed 2344837350 went from no route to a registered stage 5 plan with 3 water tiles. Build and fuel still need proof.

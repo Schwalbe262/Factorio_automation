@@ -229,6 +229,7 @@ class FallbackTests(unittest.TestCase):
                 list(candidate_layouts(None, self.builder, self.obs, site, board))
                 self.assertEqual(steam_siting._limits(), (64, steam_siting.FALLBACK_SITES_LIMIT))
             self.assertEqual(sites.call_args.kwargs["limit"], steam_siting.FALLBACK_SITES_LIMIT)
+            self.assertEqual(sites.call_count, 5)  # normal orientation, then all four for the wider search
         self.assertEqual(rejected.get("degraded_free_site:no_free_site"), 1)
         self.assertIn("adjacent_bank:slot_meets_known_hardware_or_water", rejected)
 

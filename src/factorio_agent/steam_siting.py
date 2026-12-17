@@ -235,7 +235,17 @@ def candidate_layouts(game, builder, obs, site, board: dict, rejected=None):
     live = [kept for layout in adjacent if (kept := _live(game, builder, obs, layout, areas, rejected))]
     yield from _side_order(live, origin)
     rotation = frame["rotation"] if frame else old_boilers[0].get("direction", 0) % 16
-    for layout in fallback_layouts(builder, obs, site, rotation, old_boilers, existing, rejected):
+    layouts = fallback_layouts(builder, obs, site, rotation, old_boilers, existing, rejected)
+    _, limit = _limits()
+    if limit > FALLBACK_SITES:
+        # The existing plant's orientation can leave every coal inlet behind
+        # occupied belts. Survey the other footprint and prefer short water runs.
+        for turn in (4, 8, 12):
+            layouts.extend(
+                fallback_layouts(builder, obs, site, (rotation + turn) % 16, old_boilers, existing, rejected)
+            )
+        layouts.sort(key=lambda row: row["water_run_tiles"])
+    for layout in layouts[:limit]:
         kept = _live(game, builder, obs, layout, areas, rejected)
         if kept:
             yield kept
