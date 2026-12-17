@@ -406,7 +406,11 @@ class V2Bootstrap(DeterministicBootstrap):
                             remaining -= acid_stock[key]
                     if sum(acid_stock[k] for k in borrow) < PLATE_BATCH:
                         borrow.clear()
-            elif item == "steel-plate" and observation.get("research") == "rocket-silo" and len(fullest) >= 31:
+            elif (
+                item == "steel-plate"
+                and (observation.get("research") == "rocket-silo" or observation.get("feeding_foundation"))
+                and len(fullest) >= 31
+            ):
                 # One 50-plate haul from a backed-up line, with 24 packed tiles left.
                 borrow.update(sorted(fullest)[:7])
             elif len(fullest) >= 5:

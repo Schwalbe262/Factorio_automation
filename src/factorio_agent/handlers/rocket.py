@@ -11,6 +11,63 @@ def _no_parameters(parameters):
         raise ValueError("this capability accepts no parameters")
 
 
+def _foundation_steel(ex, obs):
+    """Use a backed-up steel feed to finish the paid launch payload."""
+    from ..transport import xy
+
+    item, steel = "space-platform-foundation", "steel-plate"
+    if not obs.get("technologies", {}).get("rocket-silo") or obs.get("crafting_queue"):
+        return None
+    row = ex.production_rows.state(item) or {}
+    if (
+        row.get("phase") != "verified"
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or row.get("item") != item
+    ):
+        return None
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    tail = row["line"]["tail"]["chest"]
+    chest = live.get((tail["name"], xy(tail)))
+    pack = "space-platform-starter-pack"
+    if not chest or obs["inventory"].get(pack):
+        return None
+    recipe = ex.catalog.recipe_for_product(pack) or {}
+    needs = {i["name"]: int(i["amount"]) for i in recipe.get("ingredients", [])}
+    missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
+    if missing <= 0:
+        return None
+    for spec in row["line"]["entities"]:
+        if spec.get("recipe") != item:
+            continue
+        machine = live.get((spec["name"], xy(spec)), {})
+        inv = machine.get("inventory", {})
+        if (
+            machine.get("recipe") != item
+            or machine.get("status_name") != "item_ingredient_shortage"
+            or not machine.get("electric_network_connected")
+            or inv.get(steel, 0) >= 20
+            or inv.get("copper-cable", 0) < 20
+        ):
+            continue
+        spare = obs["inventory"].get(steel, 0) - needs.get(steel, 0)
+        if spare < 20:
+            action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
+            if action and action.get("type") == "take_many" and action["count"] == 50:
+                return action
+            return None
+        return dict(
+            type="insert",
+            item=steel,
+            count=min(spare, 50, missing * 20),
+            name=machine["name"],
+            position=machine["position"],
+            inventory="crafter_input",
+            reason="supply steel for the launch foundation row",
+        )
+    return None
+
+
 def _stage_step(ex, obs, parameters, capability, controller):
     # Urgent perimeter work and pending repair cleanup already ran in executors.
     if not growth_turn(ex, obs):
@@ -23,6 +80,8 @@ def _stage_step(ex, obs, parameters, capability, controller):
         from .research import _circuit_iron
 
         result = processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
+    if capability != "rocket_silo" and result.get("status") == "waiting":
+        result = _foundation_steel(ex, obs) or result
     return defense_upkeep_while_waiting(ex, obs, result)
 
 

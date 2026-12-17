@@ -36,6 +36,52 @@ def catalog():
 
 
 class LaunchUpkeep(unittest.TestCase):
+    def test_foundation_steel_leaves_payload_reserve_and_stops_at_target(self):
+        from factorio_agent.handlers.rocket import _foundation_steel
+
+        item, steel = "space-platform-foundation", "steel-plate"
+        chest = dict(name="steel-chest", unit_number=1, position=dict(x=0, y=0), inventory={item: 47})
+        machine = dict(
+            name="assembling-machine-1",
+            unit_number=2,
+            position=dict(x=2, y=0),
+            recipe=item,
+            electric_network_connected=True,
+            inventory={"copper-cable": 40, steel: 1},
+            status_name="item_ingredient_shortage",
+        )
+        row = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            item=item,
+            line=dict(tail=dict(chest=chest), entities=[machine]),
+        )
+        ex = Mock()
+        ex.catalog.fingerprint = "c"
+        ex.catalog.recipe_for_product.return_value = dict(
+            ingredients=[dict(name=item, amount=60), dict(name=steel, amount=20)]
+        )
+        ex.production_rows.state.return_value = row
+        obs = dict(world_id="w", inventory={steel: 56}, technologies={"rocket-silo": True}, entities=[chest, machine])
+        action = _foundation_steel(ex, obs)
+        self.assertEqual((action["type"], action["count"]), ("insert", 36))
+        obs["inventory"][steel] = 20
+        ex.bootstrap._take_output.return_value = dict(type="take_many", count=50)
+        self.assertEqual(_foundation_steel(ex, obs)["type"], "take_many")
+        self.assertTrue(ex.bootstrap._take_output.call_args.args[0]["feeding_foundation"])
+        ex.bootstrap._take_output.return_value["count"] = 16
+        self.assertIsNone(_foundation_steel(ex, obs))
+        obs["inventory"][steel] = 100
+        obs["inventory"][item] = 13
+        self.assertIsNone(_foundation_steel(ex, obs))
+        obs["inventory"][item] = 12
+        self.assertEqual(_foundation_steel(ex, obs)["count"], 20)
+        machine["electric_network_connected"] = False
+        self.assertIsNone(_foundation_steel(ex, obs))
+        machine["electric_network_connected"] = True
+        self.assertIsNone(_foundation_steel(ex, dict(obs, world_id="other")))
+
     def test_every_launch_stage_can_restore_starved_processing_inputs(self):
         from factorio_agent.handlers import rocket
 
