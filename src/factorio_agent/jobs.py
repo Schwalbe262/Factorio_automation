@@ -1401,12 +1401,13 @@ def _critical_split(ledger: Ledger, obs: dict, executors, order: list[str]):
 
 def _research_poll_delay(obs, jobs):
     """Give the simulation time between full factory surveys during native research."""
-    if (
-        not obs.get("research")
-        or obs.get("repair_pending")
-        or len(obs.get("entities", ())) < 5000
-        or any(job["capability"] not in {"research", "starter_retirement"} for job in jobs)
-    ):
+    if not obs.get("research") or obs.get("repair_pending") or len(obs.get("entities", ())) < 5000:
+        return 0.0
+    active = {job["capability"] for job in jobs} - {"research", "starter_retirement"}
+    if active == {"nest_sweep"} and any(row.get("recipe") == "gun-turret" for row in obs.get("crafting_queue") or ()):
+        # The paid wave cannot start until the turret queue drains.
+        return 3.0
+    if active:
         return 0.0
     return min(6.0, len(obs["entities"]) / 2000)
 

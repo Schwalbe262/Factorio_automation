@@ -815,7 +815,9 @@ class StarterExecutors:
             return None
         from .defense_ammo_policy import DefenseAmmoPolicy
 
-        self.next_red_tick = obs["tick"] + 120
+        # Let science courier actions run between optional ammunition topoffs
+        # even when a large factory goes six seconds between observations.
+        self.next_red_tick = obs["tick"] + (900 if obs.get("research") == "rocket-silo" else 120)
         policy = DefenseAmmoPolicy(self.game, self.catalog, self.perimeter, factory)
         upgrade = policy.step(obs)
         if upgrade and upgrade.get("type"):

@@ -13,6 +13,14 @@ class ResearchPollTests(unittest.TestCase):
         self.assertEqual(_research_poll_delay(dict(obs, repair_pending=True), jobs), 0)
         self.assertEqual(_research_poll_delay(dict(obs, entities=[]), jobs), 0)
 
+    def test_only_throttle_sweep_while_crafting_guns(self):
+        obs = dict(research="rocket-silo", entities=[None] * 5000, crafting_queue=[dict(recipe="gun-turret")])
+        jobs = [dict(capability="nest_sweep")]
+        self.assertEqual(_research_poll_delay(obs, iter(jobs)), 3)
+        self.assertEqual(_research_poll_delay(dict(obs, repair_pending=True), jobs), 0)
+        self.assertEqual(_research_poll_delay(dict(obs, crafting_queue=None), jobs), 0)
+        self.assertEqual(_research_poll_delay(obs, jobs + [dict(capability="power")]), 0)
+
     def test_expand_native_rows_preserves_order_status_and_contents(self):
         other = {"name": "lab"}
         rows = [
