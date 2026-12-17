@@ -9,6 +9,17 @@ from factorio_agent.jobs import Request, StarterExecutors
 
 
 class BackgroundConstructionTests(unittest.TestCase):
+    def test_launch_material_row_has_a_bounded_turn(self):
+        from factorio_agent.handlers.bus_and_industry import produce_step
+
+        ex = self.executor()
+        ex.production_rows = Mock()
+        ex.production_rows.step.return_value = {"type": "build"}
+        with patch("factorio_agent.handlers.bus_and_industry.shared_upkeep", return_value=({"type": "repair"}, None)):
+            self.assertEqual(produce_step(ex, {"tick": 500}, {"item": "pipe"})["type"], "repair")
+            self.assertEqual(produce_step(ex, {"tick": 500}, {"item": "electric-engine-unit"})["type"], "build")
+            self.assertEqual(produce_step(ex, {"tick": 501}, {"item": "processing-unit"})["type"], "repair")
+
     def test_steel_and_steam_share_the_same_turn(self):
         from factorio_agent.handlers.bus_and_industry import steel_capacity_step
         from factorio_agent.handlers.mining import steam_expansion_step

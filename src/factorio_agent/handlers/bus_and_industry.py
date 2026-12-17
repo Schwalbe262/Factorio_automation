@@ -152,6 +152,15 @@ def advanced_circuit_production_proof(ex, obs, result, parameters):
 
 
 def produce_step(ex, obs, parameters):
+    # Finish paid launch-material rows even when quiet maintenance is continuous.
+    if (parameters or {}).get("item") in {
+        "electric-engine-unit",
+        "processing-unit",
+        "concrete",
+        "rocket-fuel",
+        "low-density-structure",
+    } and growth_turn(ex, obs):
+        return ex.production_rows.step(obs, parameters)
     early, _ = shared_upkeep(ex, obs, "produce")
     if early is not None:
         return early

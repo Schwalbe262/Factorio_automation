@@ -969,6 +969,11 @@ class StarterExecutors:
         plan = self.research_queue_plan(obs, jobs=jobs)
         return queue_action(obs, plan, reason="keep the native research queue filled") if plan else None
 
+    def _last_silo_prerequisite(self, obs, name):
+        silo = self.catalog.technologies.get("rocket-silo", {})
+        done = obs.get("technologies") or {}
+        return not done.get("rocket-silo") and {p for p in silo.get("prerequisites", []) if not done.get(p)} == {name}
+
     def research_turn(self, obs, jobs, order):
         """Give unqueued or completed research a turn even during continuous maintenance."""
         from .research_queue import native_queue
@@ -977,7 +982,8 @@ class StarterExecutors:
         if len(owners) != 1 or jobs[owners[0]]["capability"] != "research":
             return None
         name = jobs[owners[0]]["parameters"].get("technology")
-        if not name or name in native_queue(obs):
+        queue = native_queue(obs)
+        if not name or (name in queue and ("rocket-silo" in queue or not self._last_silo_prerequisite(obs, name))):
             return None
         if obs["tick"] < getattr(self, "next_queue_turn", 0) or _unresolved_world_effect(jobs.values()):
             return None
@@ -1003,6 +1009,8 @@ class StarterExecutors:
         wanted = progression.roadmap_wanted_technologies(jobs, obs.get("technologies") or {})
         if first:
             wanted = [first] + [name for name in wanted if name != first]
+            if self._last_silo_prerequisite(obs, first):
+                wanted = [first, "rocket-silo"] + [n for n in wanted if n not in (first, "rocket-silo")]
         return plan_queue(
             self.catalog,
             obs,

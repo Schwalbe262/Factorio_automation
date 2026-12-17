@@ -6,6 +6,36 @@ from factorio_agent.normal_research import NormalResearch, ready_options
 
 
 class EngineResearchTests(unittest.TestCase):
+    def test_queue_silo_after_last_prerequisite_even_when_it_is_already_running(self):
+        with TemporaryDirectory() as directory:
+            obj = NormalResearch.__new__(NormalResearch)
+            obj.path = Path(directory) / "research.json"
+            obj.state = {}
+            obj.catalog = SimpleNamespace(
+                fingerprint="f",
+                technologies={
+                    "logistic-robotics": dict(
+                        prerequisites=[], ingredients=[dict(name="automation-science-pack", amount=1)]
+                    ),
+                    "rocket-silo": dict(prerequisites=["logistic-robotics"]),
+                },
+            )
+            obj.science = SimpleNamespace(proof=lambda o: {"science_units": [1]})
+            obs = dict(
+                world_id="w",
+                tick=10,
+                technologies={},
+                research="logistic-robotics",
+                research_queue=["logistic-robotics", "filler"],
+                production={"automation-science-pack": {"consumed": 55}},
+            )
+            parameters = {"technology": "logistic-robotics"}
+            self.assertEqual(obj.step(obs, parameters, plan=["logistic-robotics", "filler"])["status"], "waiting")
+            plan = ["logistic-robotics", "rocket-silo", "filler"]
+            self.assertEqual(obj.step(obs, parameters, plan=plan)["technologies"], ["rocket-silo", "filler"])
+            obs["research_queue"] = plan
+            self.assertEqual(obj.step(obs, parameters, plan=plan)["status"], "waiting")
+
     def test_observation_exposes_ready_natural_trigger_without_offering_science_research(self):
         catalog = SimpleNamespace(
             technologies={

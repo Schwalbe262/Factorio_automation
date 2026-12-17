@@ -200,10 +200,16 @@ class NormalResearch:
         from factorio_agent.research_queue import native_queue, queue_action
 
         queue = native_queue(obs)
-        if name not in queue:
-            # Not queued yet: enqueue it right after the running research,
-            # followed by the rest of the policy plan (research_queue.py).
-            technologies = list(plan or ())
+        technologies = list(plan or ())
+        # The last prerequisite can already be running with a full queue of optional research.
+        follow = (
+            name in queue
+            and (name, "rocket-silo") in zip(technologies, technologies[1:])
+            and "rocket-silo" not in queue
+            and name in self.catalog.technologies.get("rocket-silo", {}).get("prerequisites", [])
+        )
+        if name not in queue or follow:
+            # Keep the running technology and follow the pack-checked plan.
             if name not in technologies:
                 technologies = [name]
             action = queue_action(
