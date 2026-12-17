@@ -170,8 +170,9 @@ world={};next_unit=1000;built_calls=0;ore=false;water=false;blocked=false;failed
 function stack(name,count,ammo)
  local data={name=name,count=count or 0,ammo=ammo or 10,quality={name="normal"},health=1,spoil_tick=0,
   is_item_with_tags=false,is_item_with_inventory=false,is_item_with_entity_data=false,prototype=prototypes.item[name]}
+ data.drain_ammo=function(n)if not ignore_drain then data.ammo=data.ammo-n end end
  return setmetatable({},{__index=function(_,k)if k=="valid_for_read"then return data.count>0 end;return data[k]end,
-  __newindex=function(_,k,v)data[k]=v;if k=="count"and auto_sort and main then sort_main()end end})end
+  __newindex=function(_,k,v)data[k]=v;if k=="count"and reset_partial then data.ammo=10 end;if k=="count"and auto_sort and main then sort_main()end end})end
 function inventory(rows)
  local inv=rows;inv.valid=true
  inv.get_item_count=function(q)local n=0;for i=1,#inv do local st=inv[i];if st.valid_for_read and(not q or(st.name==q.name and st.quality.name==(q.quality or"normal")))then n=n+st.count end end;return n end
@@ -290,6 +291,31 @@ s.create_entity=function(q)
         self.assertEqual(result["reason"], "bastion_known_loss_must_be_recovered_before_build")
         self.assertEqual(self.lua.globals().built_calls, 0)
         self.assertEqual(self.lua.globals().main[1].count, 2)
+
+    def test_count_assignment_reset_drains_only_the_native_round_surplus(self):
+        self.lua.execute('main[2]=stack("firearm-magazine",60,8);main[3]=stack(nil,0);reset_partial=true')
+        r = execute_bastion_deployment(self.game, self.action)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["rounds_before"], r["rounds_after"]), (598, 598))
+        self.assertEqual(self.lua.globals().main[2].ammo, 8)
+
+    def test_partial_reconciliation_never_builds_or_double_debits(self):
+        recover = dict(self.action, type="reconcile_bastion_rounds")
+        self.assertFalse(execute_bastion_deployment(self.game, recover)["ok"])
+        self.lua.execute(
+            'main[2]=stack("firearm-magazine",60,8);main[3]=stack(nil,0);reset_partial=true;ignore_drain=true'
+        )
+        r = execute_bastion_deployment(self.game, self.action)
+        self.assertEqual(r["reason"], "bastion_payment_or_round_conservation_failed")
+        self.lua.execute("ignore_drain=false;main[2].count=41")
+        self.assertFalse(execute_bastion_deployment(self.game, recover)["ok"])
+        self.lua.execute("main[2].count=40")
+        fixed = execute_bastion_deployment(self.game, recover)
+        self.assertTrue(fixed["ok"], fixed)
+        self.assertEqual((fixed["drained_excess"], fixed["rounds_after"], fixed["paid_this_call"]), (2, 598, 0))
+        self.assertTrue(execute_bastion_deployment(self.game, recover)["reused_receipt"])
+        self.assertEqual(self.lua.globals().main[2].ammo, 8)
+        self.assertEqual(self.lua.globals().built_calls, 1)
 
     def test_partial_first_magazine_is_preserved_and_auto_sort_cannot_break_source_slots(self):
         self.lua.execute(

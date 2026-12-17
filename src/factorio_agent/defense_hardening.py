@@ -186,6 +186,7 @@ class DefenseHardening:
         _atomic_json(self.path, self.state)
 
     def _receipts(self):
+        self._partial_transfers = {}
         path = self.path.parent / "job-events.jsonl"
         if not path.exists():
             return []
@@ -203,13 +204,23 @@ class DefenseHardening:
                     pending[key] = (row, hashlib.sha256(raw).hexdigest())
                 elif row.get("event") == "action_result" and key in pending:
                     before, digest = pending.pop(key)
+                    action = before["action"]
+                    if (
+                        before.get("tick") == row.get("tick")
+                        and action.get("type") == "build_and_arm_bastion_post"
+                        and action.get("owner_kind") == "hardening"
+                        and row.get("result", {}).get("reason") == "bastion_payment_or_round_conservation_failed"
+                    ):
+                        self._partial_transfers[action["post_name"]] = action
                     if before.get("tick") != row.get("tick") or not row.get("result", {}).get("ok"):
                         continue
+                    if action.get("type") in ("build_and_arm_bastion_post", "reconcile_bastion_rounds"):
+                        self._partial_transfers.pop(action.get("post_name"), None)
                     rows.append(
                         dict(
                             key=key,
                             tick=row["tick"],
-                            action=before["action"],
+                            action=action,
                             result=row["result"],
                             intent_sha256=digest,
                             result_sha256=hashlib.sha256(raw).hexdigest(),
@@ -234,6 +245,15 @@ class DefenseHardening:
         from .defense_deployment import validate_bastion_deployment, _hash, SCOPE_FIELDS
 
         a, r = row["action"], row["result"]
+        reconciled = a.get("type") == "reconcile_bastion_rounds"
+        if reconciled:
+            if (
+                type(r.get("reconciled_tick")) is not int
+                or not 1 <= r.get("drained_excess", 0) < 10
+                or r.get("rounds_before") != r.get("rounds_after")
+            ):
+                return False
+            a = dict(a, type="build_and_arm_bastion_post")
         try:
             validate_bastion_deployment(a, self.state["world_id"])
         except (ValueError, KeyError, TypeError):
@@ -252,8 +272,8 @@ class DefenseHardening:
             or not r.get("ok")
             or r.get("reused")
             or r.get("reused_receipt")
-            or r.get("paid_this_call") != 1
-            or r.get("loaded_this_call") != 20
+            or r.get("paid_this_call") != (0 if reconciled else 1)
+            or r.get("loaded_this_call") != (0 if reconciled else 20)
             or r.get("paid_turrets") != 1
             or r.get("loaded_magazines") != 20
             or r.get("loaded_rounds") != 200
@@ -290,7 +310,7 @@ if r[k]~=q[k]then return {ok=false}end end;return {ok=true}"""
 
     def _paid_build(self, unit, spec, receipts):
         prior = self.state.get("unit_build_receipts", {}).get(str(unit))
-        if prior and prior["action"].get("type") == "build_and_arm_bastion_post":
+        if prior and prior["action"].get("type") in ("build_and_arm_bastion_post", "reconcile_bastion_rounds"):
             if self._atomic_paid_build(prior, unit, spec):
                 return prior
         if (
@@ -303,7 +323,8 @@ if r[k]~=q[k]then return {ok=false}end end;return {ok=true}"""
         atomic = [
             r
             for r in receipts
-            if r["action"].get("type") == "build_and_arm_bastion_post" and self._atomic_paid_build(r, unit, spec)
+            if r["action"].get("type") in ("build_and_arm_bastion_post", "reconcile_bastion_rounds")
+            and self._atomic_paid_build(r, unit, spec)
         ]
         atomic = {r["action"]["deployment_id"]: r for r in atomic}
         if len(atomic) == 1:
@@ -326,7 +347,7 @@ if r[k]~=q[k]then return {ok=false}end end;return {ok=true}"""
         for row in receipts:
             a, r = row["action"], row["result"]
             moved = r.get("moved")
-            if a.get("type") == "build_and_arm_bastion_post" and self._atomic_paid_build(
+            if a.get("type") in ("build_and_arm_bastion_post", "reconcile_bastion_rounds") and self._atomic_paid_build(
                 row, unit, dict(post, name="gun-turret")
             ):
                 saved["deployment:" + a["deployment_id"]] = {
@@ -504,6 +525,17 @@ end;return {ok=e==nil}"""
             ):
                 paid = self._paid_build(live["unit_number"], spec, receipts)
                 if not paid:
+                    failed = getattr(self, "_partial_transfers", {}).get(post["name"])
+                    if (
+                        failed
+                        and failed["position"] == spec["position"]
+                        and post.get("unit_number") == live["unit_number"]
+                    ):
+                        return dict(
+                            failed,
+                            type="reconcile_bastion_rounds",
+                            reason="reconcile recorded partial magazine transfer without rebuilding",
+                        )
                     return {"status": "blocked", "reason": "hardening_new_post_paid_build_proof_missing"}
                 if post.get("unit_number") not in (None, live["unit_number"]):
                     return {"status": "blocked", "reason": "hardening_canonical_post_identity_changed"}

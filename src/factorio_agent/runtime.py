@@ -91,7 +91,7 @@ class WorldBoundGame(DeterministicGame):
             from .infrastructure_repair import execute_repair_registered_infrastructure
 
             return self._record_action(action, execute_repair_registered_infrastructure(self, action))
-        if action.get("type") == "build_and_arm_bastion_post":
+        if action.get("type") in ("build_and_arm_bastion_post", "reconcile_bastion_rounds"):
             from .defense_deployment import execute_bastion_deployment
 
             return self._record_action(action, execute_bastion_deployment(self, action))

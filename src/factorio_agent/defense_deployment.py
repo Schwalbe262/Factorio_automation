@@ -494,18 +494,58 @@ local function totals(inv)
   if normal(st)then if not plain(st)then return nil end;count=count+st.count;rounds=rounds+(st.count-1)*size+st.ammo;full=full+st.count-(st.ammo<size and 1 or 0)end
  end end
  return {guns=guns,magazines=count,rounds=rounds,full_magazines=full}end
+local function restore_partial(before,after,loaded,transfers)
+ if not before or not after or not loaded or not transfers or loaded.magazines~=20 or loaded.rounds~=20*size
+  or loaded.guns~=0 or after.guns~=before.guns-1 or after.magazines+20~=before.magazines then return false end
+ local excess=after.rounds+loaded.rounds-before.rounds
+ if excess<=0 or excess>=size or after.full_magazines~=after.magazines or before.full_magazines~=before.magazines-1 then return false end
+ for _,t in ipairs(transfers)do
+  if t.partial_preserved and t.before>t.moved then
+   for i=1,#main do local st=main[i]
+    if normal(st)and plain(st)and st.count==t.before-t.moved and st.ammo==size then
+     st.drain_ammo(excess);return excess
+    end
+   end
+  end
+ end
+ return false
+end
 local p=x.position;local existing=target(p,"gun-turret");local marker=d.defense_deployments and d.defense_deployments[x.deployment_id]
+if x.reconcile_only and not marker then return reject("bastion_reconciliation_marker_missing")end
 if marker then
  if marker.world_id~=x.expected_world_id or marker.catalog_fingerprint~=x.catalog_fingerprint
   or marker.owner_kind~=x.owner_kind or marker.authority_revision~=x.authority_revision or marker.ammo_item~=x.ammo_item
   or marker.actor_unit~=a.unit_number or marker.post_name~=x.post_name
   or marker.scope_id~=x.scope_id or marker.plan_revision~=x.plan_revision or marker.scope_revision~=x.scope_revision
   or marker.position.x~=p.x or marker.position.y~=p.y or marker.expected_lost_unit~=x.expected_lost_unit then return reject("bastion_deployment_marker_identity_changed")end
- if marker.phase~="complete"then return reject("bastion_deployment_incomplete_intent_requires_recovery")end
+ if marker.phase~="complete"and not(x.reconcile_only and marker.phase=="built")then return reject("bastion_deployment_incomplete_intent_requires_recovery")end
  if not existing or existing.force~=f or existing.surface~=s or existing.unit_number~=marker.unit_number
   or existing.position.x~=p.x or existing.position.y~=p.y or existing.quality.name~="normal"
   or(x.registered_unit and x.registered_unit~=marker.unit_number)
   or(x.bound_unit and x.bound_unit~=marker.unit_number and not x.prior_binding_authorized)then return reject("paid_bastion_missing_or_replaced")end
+ if x.reconcile_only and marker.phase=="built"then
+  local sources=marker.sources or{};local transfers=marker.source_transfers or{}
+  local src=sources[1];local t=transfers[1];local before=marker.before
+  if x.owner_kind~="hardening"or marker.receipt or marker.paid_turrets~=1 or marker.loaded_magazines~=20
+   or #sources~=1 or #transfers~=1 or src.count~=20 or t.moved~=20 or not t.partial_preserved
+   or src.before~=t.before or src.before~=before.magazines or src.ammo<1 or src.ammo>=size
+   or before.rounds~=(before.magazines-1)*size+src.ammo or marker.start_tick>game.tick then
+   return reject("bastion_partial_transfer_evidence_missing")end
+  local dest=existing.get_inventory(defines.inventory.turret_ammo)
+  local loaded=dest and dest.valid and totals(dest)
+  local drained=restore_partial(before,totals(main),loaded,transfers)
+  local after=totals(main)
+  if not drained or not after or after.rounds+loaded.rounds~=before.rounds or after.magazines+20~=before.magazines then
+   return reject("bastion_partial_reconciliation_mismatch")end
+  marker.phase="complete";marker.receipt={ok=true,status="succeeded",deployment_id=x.deployment_id,world_id=x.expected_world_id,
+   owner_kind=x.owner_kind,authority_revision=x.authority_revision,ammo_item=x.ammo_item,magazine_size=size,ammo_category=proto.ammo_category.name,
+   catalog_fingerprint=x.catalog_fingerprint,plan_revision=x.plan_revision,scope_revision=x.scope_revision,
+   actor_unit=a.unit_number,post_name=x.post_name,scope_id=x.scope_id,unit_number=existing.unit_number,position=p,
+   paid_turrets=1,loaded_magazines=20,loaded_rounds=loaded.rounds,paid_this_call=0,loaded_this_call=0,
+   rounds_before=before.rounds,rounds_after=after.rounds+loaded.rounds,before=before,after=after,
+   start_tick=marker.start_tick,armed_tick=marker.start_tick,quality="normal",reconciled_tick=game.tick,drained_excess=drained}
+  return marker.receipt
+ end
  local result={};for k,v in pairs(marker.receipt)do result[k]=v end
  result.reused_receipt=true;result.paid_this_call=0;result.loaded_this_call=0;return result
 end
@@ -573,6 +613,7 @@ while moved<20 do
  if inserted~=amount then return reject("bastion_native_ammo_transfer_incomplete")end
 end
 local after=totals(main);local loaded=totals(dest)
+if moved==20 and restore_partial(before,after,loaded,marker.source_transfers)then after=totals(main)end
 if not after or not loaded or moved~=20 or loaded.magazines~=20 or loaded.rounds~=20*size or loaded.guns~=0
  or after.guns~=before.guns-1 or before.magazines~=after.magazines+loaded.magazines
  or before.rounds~=after.rounds+loaded.rounds or game.tick~=marker.start_tick then return reject("bastion_payment_or_round_conservation_failed")end
@@ -608,7 +649,12 @@ def _native_body(owner_kind):
 
 
 def execute_bastion_deployment(game, action):
-    payload = _context(game, action)
+    reconcile = action.get("type") == "reconcile_bastion_rounds"
+    payload = _context(game, dict(action, type=ACTION) if reconcile else action)
+    if reconcile:
+        if action["owner_kind"] != "hardening":
+            raise ValueError("only a defensive bastion can reconcile a partial stack")
+        payload["reconcile_only"] = True
     if action["owner_kind"] == "nest_sweep":
         raise ValueError("committed nest sweep requires its complete registered wave in one group")
     body = _native_body(action["owner_kind"])
