@@ -47,7 +47,7 @@ import time
 from factorio_agent.core.deterministic_builder import _plan
 from factorio_agent.core.deterministic_state import _atomic_json
 
-from . import mine_trunk, planned_tap
+from . import mine_trunk, planned_tap, remedy
 from .board import blocks_without_bus, foreign_belts, surface_conflict
 from .planned_bus import FACING, STATE_FILE as BUS_FILE, lane_tile, publication, trunk_plan
 from .planning import preflight
@@ -55,7 +55,7 @@ from .production_sources import free_board_ports, route_tap_sites, tapped_board_
 from .site.busframe import Bus
 from .site.planmodel import Lane
 from .smelting import merge_entities
-from .transport import compile_crossings, plan_connection, xy
+from .transport import VECTORS, compile_crossings, plan_connection, xy
 
 CAPABILITY = "bus_lane"
 OWNER = "bus_lane"
@@ -72,6 +72,23 @@ ACROSS_BAND = "item_source_across_bus_band"
 OFF_BUS = "shared_material_not_on_bus"
 TRIGGER_REASONS = frozenset({ACROSS_BAND, OFF_BUS})
 OPEN = ("pending", "ready", "running", "blocked", "waiting", "submitted")
+
+
+def detour_guide(source, end):
+    """Survey room for an outward branch to turn around intervening production blocks."""
+    if remedy.option("route_relax", 0) != 2:
+        return None
+    dx, dy = VECTORS[source["facing"]]
+    x, y = xy(source)
+    u, v = xy(end)
+    if (u - x) * dx + (v - y) * dy >= 0:
+        return None
+    # A round trip out and back must fit the relaxed 2x detour bound.
+    reach = min(40, int((abs(u - x) + abs(v - y)) / 2))
+    if reach <= 16:
+        return None
+    x, y = int(x // 1) + dx * reach, int(y // 1) + dy * reach
+    return x, y, x + 1, y + 1
 
 
 def state_file(item: str) -> str:
@@ -370,8 +387,21 @@ class BusLane:
             p = row[1]["position"]
             return abs(p["x"] - head["position"]["x"]) + abs(p["y"] - head["position"]["y"])
 
+        ranked = sorted(rows, key=distance)
+        if remedy.option("route_relax", 0) == 2:
+            # Adjacent sites can all be trapped behind the same reservation.
+            # Sample outward turns along the feed within the existing source budget.
+            outward = [
+                row
+                for row in rows
+                if row[0] == "route_tap"
+                and row[1]["facing"] != row[2]["splitter"]["direction"]
+                and detour_guide(row[1], head)
+            ]
+            samples = [outward[len(outward) * i // 4] for i in (1, 2, 3)] if len(outward) >= 4 else outward
+            ranked = samples + [row for row in ranked if row not in samples]
         chosen = []
-        for row in sorted(rows, key=distance):
+        for row in ranked:
             if len(chosen) >= SOURCES:
                 break
             tap = row[2]
@@ -388,7 +418,18 @@ class BusLane:
 
     def _feed_route(self, obs, source, end, reserved, ignored) -> dict:
         """Source -> lane head or a head approach's waypoint (a bus route)."""
-        return self.route(self.game, self.builder, obs, source, end, reserved, ignored_units=ignored, bus_route=True)
+        guide = detour_guide(source, end) if ignored else None
+        return self.route(
+            self.game,
+            self.builder,
+            obs,
+            source,
+            end,
+            reserved,
+            ignored_units=ignored,
+            bus_route=True,
+            **({"guide": guide} if guide else {}),
+        )
 
     def prepare(self, obs, side: str | None = None) -> dict:
         """Pure planning: lane, trunk, feed source and route, whole preflight (no ``act``)."""
@@ -805,9 +846,17 @@ def release_owner_plan(root, world_id: str, tap: dict) -> bool:
     from .remote_smelting import OWNER_PREFIX, state_file as remote_state_file
 
     owner = str(tap.get("tapped_owner") or "")
-    if not owner.startswith(OWNER_PREFIX):
+    from .production_rows import BLOCK_PREFIX, STATE_PREFIX
+
+    if owner.startswith(BLOCK_PREFIX):
+        name = owner[len(BLOCK_PREFIX) :]
+        if not name or "/" in name or "\\" in name:
+            return False
+        path = Path(root) / f"{STATE_PREFIX}{name}.json"
+    elif owner.startswith(OWNER_PREFIX):
+        path = Path(root) / remote_state_file(owner[len(OWNER_PREFIX) :])
+    else:
         return False
-    path = Path(root) / remote_state_file(owner[len(OWNER_PREFIX) :])
     state = _read(path)
     if state.get("world_id") != world_id or not isinstance(state.get("plan"), dict):
         return False

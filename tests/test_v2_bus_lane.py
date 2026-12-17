@@ -330,6 +330,33 @@ class LaneBuild(unittest.TestCase):
 
 
 class RouteTaps(unittest.TestCase):
+    def test_only_relaxed_outward_feed_widens_the_survey(self):
+        from factorio_agent import remedy
+
+        source = {"position": {"x": -20.5, "y": 100.5}, "facing": 12}
+        end = {"position": {"x": -7.5, "y": 27.5}}
+        self.assertIsNone(bus_lane.detour_guide(source, end))
+        with remedy.applied({"route_relax": 2}):
+            self.assertEqual(bus_lane.detour_guide(source, end), (-61, 100, -60, 101))
+            self.assertIsNone(bus_lane.detour_guide(dict(source, facing=4), end))
+            self.assertIsNone(bus_lane.detour_guide(source, {"position": {"x": -5.5, "y": 100.5}}))
+
+    def test_lane_releases_exact_belt_in_production_row_before_cutover(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "production-row-engine-unit.json"
+            belt = entity("transport-belt", 7.5, 12.5, 8)
+            keep = entity("transport-belt", 7.5, 13.5, 8)
+            path.write_text(json.dumps({"world_id": "w", "plan": {"entities": [belt, keep]}}))
+            tap = {
+                "name": "bus_lane:steel-plate",
+                "tapped_owner": "production_row_engine-unit",
+                "remove": [belt["position"]],
+            }
+            self.assertFalse(bus_lane.release_owner_plan(temp, "other", tap))
+            self.assertTrue(bus_lane.release_owner_plan(temp, "w", tap))
+            self.assertFalse(bus_lane.release_owner_plan(temp, "w", tap))
+            self.assertEqual(json.loads(path.read_text())["plan"]["entities"], [keep])
+
     def test_a_recorded_route_tap_stands_for_the_belt_it_replaced_and_leaves_the_remote_plan(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
