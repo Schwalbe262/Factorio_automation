@@ -231,6 +231,48 @@ class DefenseCoverageTests(unittest.TestCase):
         for effect in (".create_entity", ".insert(", ".destroy(", ".mine_entity", "request_path"):
             self.assertNotIn(effect, flattened)
 
+    def test_single_post_recheck_matches_forward_survey_and_stops_early(self):
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("lupa not installed")
+        lua = LuaRuntime()
+        game = Mock()
+        point = dict(x=10, y=10)
+        lua.execute("""
+            prototypes={entity={["gun-turret"]={tile_width=2,tile_height=2,attack_parameters={range=18}}},
+                        item={["firearm-magazine"]={magazine_size=10}}}
+            s={count_entities_filtered=function() return ore end,can_place_entity=function(q)
+                if q.name=="character" then probes=probes+1 end
+                return true
+            end}
+            helpers={json_to_table=function()return args end}
+        """)
+
+        def survey(count, reserved, ore=0):
+            args = dict(
+                candidates=[dict(point) for _ in range(count)],
+                areas=[[[13, 9], [14, 11]]],
+                reserved=reserved,
+                bounds=[[0, 0], [30, 30]],
+            )
+            lua.globals().args = lua.table_from(args, recursive=True)
+            lua.globals().ore = ore
+            lua.globals().probes = 0
+            native_candidate_survey(game, args["candidates"], args["areas"], reserved, args["bounds"])
+            result = lua.execute(game.query.call_args.args[0])
+            return len(result.candidates), lua.globals().probes
+
+        direct, probes = survey(1, [])
+        batch, full = survey(2, [])
+        self.assertEqual((direct, batch), (1, 2))
+        self.assertLess(probes, full // 10)
+        self.assertEqual(survey(1, [], 1), (0, 0))
+        self.assertEqual(survey(1, [[[9, 9], [10, 10]]]), (0, 0))
+        for count in (1, 2):
+            self.assertEqual(survey(count, [[[11, 0], [13, 31]]])[0], 0)
+            self.assertEqual(survey(count, [[[11, 0], [13, 20]]])[0], count)
+
     def test_planned_site_access_is_rechecked_before_emitting_build(self):
         c, obs = self.controller()
         self.install(c, obs)

@@ -132,17 +132,30 @@ local function walk(x,y)
  local legal=not reserved(area) and s.can_place_entity{name="character",position={x=x+.5,y=y+.5},force=f}
  cache[k]=legal;return legal
 end
-for x=b[1][1],b[2][1]do for y=b[1][2],b[2][2]do
- local near=false;for _,area in ipairs(args.areas)do
+local function near(x,y)
+ for _,area in ipairs(args.areas)do
   local dx=math.max(area[1][1]-(x+.5),0,(x+.5)-area[2][1]);local dy=math.max(area[1][2]-(y+.5),0,(y+.5)-area[2][2])
-  if dx*dx+dy*dy<=4 then near=true;break end
+  if dx*dx+dy*dy<=4 then return true end
  end
- if near and walk(x,y)then local k=key(x,y);reachable[k]=true;queue[#queue+1]={x,y}end
-end end
-while head<=#queue do local p=queue[head];head=head+1
- for _,v in ipairs{{1,0},{-1,0},{0,1},{0,-1}}do local x=p[1]+v[1];local y=p[2]+v[2];local k=key(x,y)
-  if not reachable[k] and walk(x,y)then reachable[k]=true;queue[#queue+1]={x,y}end
+ return false
+end
+local function enqueue(x,y)
+ local k=key(x,y)
+ if not reachable[k] and walk(x,y)then reachable[k]=true;queue[#queue+1]={x,y}end
+end
+local reverse=#args.candidates==1 and b[1][1]%1==0 and b[1][2]%1==0
+local function search()
+ while head<=#queue do local p=queue[head];head=head+1
+  if reverse and near(p[1],p[2])then return true end
+  enqueue(p[1]+1,p[2]);enqueue(p[1]-1,p[2]);enqueue(p[1],p[2]+1);enqueue(p[1],p[2]-1)
  end
+ return false
+end
+if not reverse then
+ for x=b[1][1],b[2][1]do for y=b[1][2],b[2][2]do
+  if near(x,y)then enqueue(x,y)end
+ end end
+ search()
 end
 local legal={}
 for _,p in ipairs(args.candidates)do
@@ -151,8 +164,12 @@ for _,p in ipairs(args.candidates)do
   and s.can_place_entity{name="gun-turret",position=p,direction=0,force=f}then
   local access=false
   for x=math.floor(area[1][1])-1,math.ceil(area[2][1])do for y=math.floor(area[1][2])-1,math.ceil(area[2][2])do
-   local tile={{x,y},{x+1,y+1}};if not overlaps(tile,area)and reachable[key(x,y)]then access=true end
+   local tile={{x,y},{x+1,y+1}}
+   if not overlaps(tile,area)then
+    if reverse then enqueue(x,y) elseif reachable[key(x,y)]then access=true end
+   end
   end end
+  if reverse then access=search()end
   if access then legal[#legal+1]={position=p,local_walk_access=true}end
  end
 end
