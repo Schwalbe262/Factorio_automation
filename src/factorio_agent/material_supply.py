@@ -31,6 +31,23 @@ def validate_material(parameters):
 TRUNK_MODE = "trunk_tap"  # the supply is a splitter tap on the patch bank's trunk (mine_trunk.py)
 
 
+def _active_coal_side(native):
+    """Identify a live lane when all drills on the opposite lane are proven exhausted."""
+    exhausted = set(native.get("exhausted_drill_units") or ())
+    units = set(native["drill_units"])
+    if not exhausted or not exhausted < units or not (native.get("nominal_rate_per_minute") or 0) > 0:
+        return None
+    lanes = native["native_producer_lanes"]
+    rows = lanes.get("producer_rows") or {}
+    sides = {side: {e.get("unit_number") for e in rows.get(side, ())} for side in ("left", "right")}
+    if sides["left"] | sides["right"] != units or sides["left"] & sides["right"]:
+        return None
+    for active, dry in (("left", "right"), ("right", "left")):
+        if sides[dry] and sides[dry] <= exhausted and lanes.get(active, {}).get("coal", 0) > 0:
+            return active
+    return None
+
+
 def _same_plan(a, b):
     return a["plan"] == b["plan"] and a.get("reserved_area") == b.get("reserved_area")
 
@@ -800,7 +817,12 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         if all(lanes.get(side, {}).get(item, 0) > 0 for side in ("left", "right")):
             entry["lane_witness"] = {"tick": obs["tick"], "drill_units": drill_units}
         witness = entry.get("lane_witness")
-        if not witness or witness["drill_units"] != drill_units or not 0 <= obs["tick"] - witness["tick"] <= 600:
+        # A later chemistry tap may join a working trunk after one entire side
+        # depleted. Require fresh coal on the surviving lane AND the exact outlet below.
+        active = _active_coal_side(native) if trunk and self.purpose == "chemistry" and item == "coal" else None
+        if active:
+            witness = None
+        elif not witness or witness["drill_units"] != drill_units or not 0 <= obs["tick"] - witness["tick"] <= 600:
             return None
         if trunk:
             ports = entry["ports"]
@@ -826,7 +848,9 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
                 unit_number=live["unit_number"],
                 world_id=obs["world_id"],
                 material_supply_id=entry["material_supply_id"],
-                nominal_shared_rate_per_minute=bank["nominal_rate_per_minute"],
+                nominal_shared_rate_per_minute=native["nominal_rate_per_minute"]
+                if active
+                else bank["nominal_rate_per_minute"],
                 capacity_scope="shared bank capacity; separate outlets do not multiply production",
             )
         if self.purpose:
@@ -848,6 +872,11 @@ return {ok=count>0,coal=count,tick=game.tick}"""
             "sources": sources,
             "native_bank": native,
             "both_lane_witness": deepcopy(witness),
+            **(
+                {"active_lane_witness": {"side": active, "tick": obs["tick"], "drill_units": drill_units}}
+                if active
+                else {}
+            ),
             "defense_coverage": defense,
             "scope": "normal independent extraction and typed output commissioning; nominal rates are not measured throughput",
         }

@@ -45,6 +45,7 @@ from .research_capacity import (
     ResearchHardware,
     ResearchMaterials,
     expansion_costs,
+    hardware_from_observation,
     hardware_option,
     lab_pack_rate,
     plan_research_capacity,
@@ -747,8 +748,16 @@ def growth_decision(catalog, state, observation, targets, evidence, *, expected=
     costs = expansion_costs(catalog, RED_PACK, current_assemblers=machines)
     row["pack_rate_per_machine"] = costs["pack_rate_per_assembler"]
     stock = sum(activity["lab_packs"]) + activity["belt_packs"]
+    # Other staged packs share these labs. Their observed capacity constrains
+    # the queue even though their expansion belongs to pack_growth.
+    other = hardware_from_observation(
+        catalog, observation, sorted({p for t in targets for p in t.packs_per_unit} - {RED_PACK})
+    )
     hardware = ResearchHardware(
-        {RED_PACK: machines}, {RED_PACK: costs["pack_rate_per_assembler"]}, labs, pack_stock={RED_PACK: stock}
+        {**other.assemblers, RED_PACK: machines},
+        {**other.pack_rate_per_assembler, RED_PACK: costs["pack_rate_per_assembler"]},
+        labs,
+        pack_stock={**other.pack_stock, RED_PACK: stock},
     )
     materials = ResearchMaterials(
         evidence=evidence or {},

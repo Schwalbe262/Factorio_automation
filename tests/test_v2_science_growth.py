@@ -276,6 +276,23 @@ class GrowthRuleTests(unittest.TestCase):
         self.assertEqual([t.technology for t in ok], ["weapon-shooting-speed-1", "lamp", "heavy-armor"])
         self.assertEqual(blocked, [{"technology": "advanced-material-processing", "pack": green}])
 
+    def test_running_green_supply_counts_toward_lab_expansion(self):
+        # GUI 2344837350: two busy labs and both packs backed up, but green was costed at zero machines.
+        row = state(machines=2)
+        obs = self.live(row, ["working", "working"], [2, 2], 128)
+        obs["research"] = "plastics"
+        obs["entities"].append(
+            {"name": "assembling-machine-1", "recipe": rc.GREEN_PACK, "position": {"x": 80.5, "y": 16.5}}
+        )
+        batch = [rc.ResearchTarget("plastics", 300, 60, {RED: 1, rc.GREEN_PACK: 1})]
+        from test_v2_research_capacity import recipe
+
+        cat = catalog()
+        cat.recipes[rc.GREEN_PACK] = recipe(rc.GREEN_PACK, 6, [])
+        decision = sg.growth_decision(cat, row, obs, batch, deepcopy(AMPLE))
+        self.assertNotIn("inf", decision["reason"])
+        self.assertEqual((decision["target_labs"], decision["target_machines"]), (4, 2))
+
     def test_full_output_furnaces_lift_the_plate_limit(self):
         # Measured net = produced - consumed stays ~0 while district furnaces hold full output: the
         # unclaimed district capacity is the headroom, not the counter.

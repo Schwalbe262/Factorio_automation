@@ -21,7 +21,16 @@ packet at the exact new outlet are proven, the material registry gains only
 `plastic-coal`. Existing `coal`, `brick-coal`, `steel-coal`, stone and other entries
 remain unchanged. The hub's second `chemical-coal-reserve` outlet and its clear
 apron are reserved internally and remain unpublished. Both outputs share one
-**60 coal/min catalog nominal bank**, rather than multiplying its production.
+**60 coal/min catalog nominal bank** when both drills are active.
+
+For a new chemistry tap on an existing trunk, one entire collector side may
+already be exhausted. Only when producer rows partition the exact drill IDs
+and the inactive side is proven exhausted, a fresh packet on the surviving
+side and another at the exact outlet can commission the tap. This records
+`active_lane_witness` with `both_lane_witness` null. The shared rate is then
+the bank's active rate (30/min on 2344837350). Defense, unit identity and
+normal-quality checks still apply. A temporarily empty lane cannot qualify.
+
 No measured sustained output is claimed. Missing/replaced bound chemistry poles,
 drills, belts or the splitter block recovery/reconstruction instead of silently
 adopting another unit.

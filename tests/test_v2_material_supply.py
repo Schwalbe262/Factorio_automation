@@ -341,6 +341,25 @@ s.can_place_entity=function()return true end
         self.assertEqual(result["banks"][:2], latest["banks"])
         self.assertEqual(len(result["banks"]), 3)
 
+    def test_depleted_chemistry_trunk_needs_live_packet_from_every_remaining_side(self):
+        from factorio_agent.material_supply import _active_coal_side
+
+        lanes = dict(
+            ok=True,
+            left={"coal": 1},
+            right={},
+            producer_rows={"left": [{"unit_number": 967}], "right": [{"unit_number": 976}]},
+        )
+        native = dict(
+            drill_units=[967, 976], exhausted_drill_units=[976], nominal_rate_per_minute=30, native_producer_lanes=lanes
+        )
+        self.assertEqual(_active_coal_side(native), "left")
+        for exhausted in ([], [967], [967, 976], [123]):
+            self.assertIsNone(_active_coal_side(dict(native, exhausted_drill_units=exhausted)))
+        self.assertIsNone(_active_coal_side(dict(native, nominal_rate_per_minute=0)))
+        lanes["left"] = {}
+        self.assertIsNone(_active_coal_side(native))
+
     def test_collector_lanes_need_both_witnesses_but_not_a_packet_on_each_output_tile(self):
         self.build("coal")
         self.outposts.bank_proof.side_effect = None

@@ -531,6 +531,12 @@ with two labs, and the district's splitters waited for logistics. Pinned by
 
 ## Staged red science (`science_growth.py`, capability `science_growth`)
 
+The shared lab expansion decision uses the staged red hardware plus observed
+assemblers, rates and stock for every other producible pack in the queue.
+Counting green as producible while pricing it at zero assemblers made the
+research duration infinite on 2344837350. Only the pack's own growth planner
+can add non-red assemblers.
+
 `automation_science` reserves the whole growth frame on the board (machine slots,
 eight lab slots, belts for the full row) but builds only a start:
 

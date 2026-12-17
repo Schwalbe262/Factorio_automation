@@ -6732,3 +6732,6 @@ Improvement: distinguish a sole perpendicular belt corner from true side loading
 
 ## 2026-12-17 Part 62 - bounded diagonal pole corridors and steel surplus
 On seed 2344837350 the rectangular survey rejected 112/112 candidates before placement. Sampling a strip along the major axis under the same 2500-point and 7-tile bounds produced an 84-entity plan at distance 551. A long steel feed can store hundreds before furnaces back up. Reserving three packed tiles and offering at most two more released five steel for the pumpjack. Native oil research unlocked at tick 737639. Detours outside the strip and other seeds remain unverified.
+
+## Part 63a - shared lab sizing and partially exhausted coal
+On 2344837350 a working green assembler absent from the time model made every mixed queue infinite. Using observed non-red rates led to four working labs instead of two. When drill 976 exhausted, native producer rows showed only 967 feeding coal. An exact outlet plus active lane check restored chemistry with active capacity 30/min, never claiming two lanes. Future depletion still needs replacement.

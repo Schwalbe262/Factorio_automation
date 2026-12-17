@@ -252399,3 +252399,7 @@ Goal: normally harden recurring losses and maintain radar/research/repairs. Hypo
 - Goal: first rocket on eval-2344837350, current settings. Shared server/sweep cap five, measured four free with GUI live.
 - Hypothesis and actions: 112 candidates at seven wells hit the 2500-point power survey budget. Switched oversized rectangles to a bounded strip. Same-world what-if fit in 2.71 s, retried via CLI. Blocked at 37 actions despite ~480 steel on belts. Allowed two packed tiles on a single consumer feed with at least five full, exclusive tiles.
 - Result: five steel fetched, pumpjack built, oil_gathering succeeded and natural oil-processing verified at tick 737639 (+7.30 game min). Next: refinery, gas and chemical supply. Tests and risks in experiments/part62-oil.md. Measured 5,886,894 tokens including cached input, account weekly +1.0 pp, exact share unavailable.
+
+## 2026-12-17 14:45 KST Part 63a - refinery, chemistry feed and labs
+- Goal: enable chemical science. A depleted drill prevented both lanes ever filling, while lab planning counted zero green capacity. Required surviving lane + exact outlet for a depleted chemistry trunk, costed observed green capacity. No new mining bank required for the tap.
+- Result: refinery tick 768673, coal 779278 at 30/min, gas manifold 783404, water 785961, four working labs 789458. 3530 tests, 8 skipped. Next address north water header terrain and extra coal after owner radar. Usage through 14:45 incl radar planning: 15,591,093 tokens incl cached, account meter 1% unchanged from Part 62.
