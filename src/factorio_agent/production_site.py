@@ -630,6 +630,89 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     return blocks
 
 
+def _structure_blocks(site, obs, board, owner, size, blocks):
+    """Keep both dedicated feeders on their side of the bus. Only copper needs a bus tap."""
+    import math
+    from types import SimpleNamespace
+
+    from .site.geometry import Rect
+    from .site.worldmap import UnsurveyedError
+
+    product = "low-density-structure"
+    bus = planned_tap.published(board, obs["world_id"])
+    if (
+        not bus
+        or not hasattr(site, "world")
+        or resolve(board, product, "copper-plate", owner=owner).get("kind") != "planned_bus_tap"
+    ):
+        return blocks
+    view = planned_tap.BusView(bus)
+    sources = []
+    for item in ("steel-plate", "plastic-bar"):
+        feed = resolve(board, product, item, owner=owner)
+        if feed.get("kind") != ROUTE_TAP:
+            return blocks
+        x, y = xy(feed["source"])
+        sources.append(view.bus.local_tile(math.floor(x), math.floor(y)))
+    if all(offset < -view.bus.half for _, offset in sources):
+        side, sign = "left", -1
+    elif all(offset >= view.bus.half for _, offset in sources):
+        side, sign = "right", 1
+    else:
+        return blocks
+    if any(b.side == side for b in blocks):
+        return sorted(blocks, key=lambda b: b.side != side)
+    # Probe beyond the occupied production strip, near the short steel branch.
+    # Route, power, reservations and native placement still pass through _place_one.
+    world = site.world(obs["world_id"])
+    occupied = {xy(m) for m in obs["entities"]}
+    areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+    w, h = size
+    length, depth = (h, w) if view.facing in (0, 8) else (w, h)
+    center = sources[0][0] - length // 2
+    edge = view.bus.half if sign > 0 else -view.bus.half - 1
+    step = max(2, depth // 4)
+    candidates = sorted(
+        (abs(row - center) + dist, row, dist)
+        for row in range(0, view.bus.length - length + 1, 4)
+        if abs(row - center) <= 64
+        for dist in range(step, 81, step)
+    )
+    nearby = []
+    for _, row, dist in candidates:
+        near = edge + sign * dist
+        corners = [view.world(row, near), view.world(row + length - 1, near + sign * (depth - 1))]
+        x, y = (math.floor(min(c[k] for c in corners)) for k in ("x", "y"))
+        if any(overlap([[x, y], [x + w, y + h]], area) for area in areas):
+            continue
+        if any((i + 0.5, j + 0.5) in occupied for i in range(x, x + w) for j in range(y, y + h)):
+            continue
+        try:
+            free = world.free_rect(x, y, x + w, y + h)
+        except UnsurveyedError:
+            continue
+        if not free.free or free.resources:
+            continue
+        tap = view.world(row + length // 2, edge)
+        u, v = math.floor(tap["x"]), math.floor(tap["y"])
+        nearby.append(
+            SimpleNamespace(
+                name=None,
+                side=side,
+                along0=row,
+                along1=row + length,
+                rect=Rect(x, y, x + w, y + h),
+                tap_rect=Rect(u, v, u + 1, v + 1),
+                input_side="",
+                output_side="",
+                output_point=(x + w, y + h),
+            )
+        )
+        if len(nearby) >= 2:
+            break
+    return nearby or blocks
+
+
 def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner: str, returns_to_bus: bool = False):
     """``place_line`` for one canonical line (module doc)."""
     product = design["spec"]["product"]
@@ -646,6 +729,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         )
     except Exception as exc:  # noqa: BLE001 - the allocator reports, never crashes the job
         return {"ok": False, "reason": "production_row_site_allocation_failed", "detail": str(exc)[:200]}
+    if product == "low-density-structure" and not returns_to_bus:
+        blocks = _structure_blocks(site, obs, board, owner, size, blocks)
     build = builder_for(catalog, design)
     failures = []
     keepouts = foreign_keepouts(builder, obs, board, owner)

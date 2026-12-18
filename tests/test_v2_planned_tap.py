@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from factorio_agent import planned_bus as pb
 from factorio_agent import planned_tap as pt
@@ -816,6 +816,41 @@ class ProduceTests(unittest.TestCase):
 
 
 class BandTests(unittest.TestCase):
+    def test_structure_row_prefers_dedicated_supply_side_and_clear_survey(self):
+        for facing in "NESW":
+            for sign, side in [(-1, "left"), (1, "right")]:
+                bus = published(facing)
+                view = pt.BusView(bus)
+                board = dict(shared_main_bus=bus, blocks={})
+                obs = dict(world_id="w", entities=[])
+                fallback = [SimpleNamespace(side="right" if sign < 0 else "left")]
+                world = Mock()
+                world.free_rect.return_value = SimpleNamespace(free=True, resources=False)
+                site = SimpleNamespace(world=lambda _: world)
+                sources = {"copper-plate": dict(kind="planned_bus_tap")}
+                for item, along in (("steel-plate", 60), ("plastic-bar", 110)):
+                    sources[item] = dict(
+                        kind=production_site.ROUTE_TAP, source=dict(position=view.world(along, sign * 30))
+                    )
+
+                def choose():
+                    with patch.object(production_site, "resolve", side_effect=lambda b, p, item, owner: sources[item]):
+                        return production_site._structure_blocks(site, obs, board, "row", (16, 12), fallback)
+
+                first = choose()[0]
+                self.assertEqual(first.side, side)
+                r = first.rect
+                self.assertEqual((r.x1 - r.x0, r.y1 - r.y0), (16, 12))
+                for x, y in ((r.x0, r.y0), (r.x1 - 1, r.y1 - 1)):
+                    self.assertGreaterEqual(sign * view.bus.local_tile(x, y)[1], view.bus.half)
+                obs["entities"] = [dict(name="pipe", position=dict(x=r.x0 + 0.5, y=r.y0 + 0.5))]
+                self.assertNotEqual(choose()[0].rect, r)
+                world.free_rect.return_value.resources = True
+                self.assertEqual(choose(), fallback)
+                world.free_rect.return_value.resources = False
+                sources["plastic-bar"]["source"]["position"] = view.world(110, -sign * 30)
+                self.assertEqual(choose(), fallback)
+
     def test_routes_keep_out_of_the_bus_band(self):
         with TemporaryDirectory() as root:
             bus = Bus((0, 0), "N", 28, 160, lane_table(28, ORDER, 4, 2))
