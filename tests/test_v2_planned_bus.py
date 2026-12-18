@@ -184,6 +184,34 @@ class Harness:
 
 
 class ControllerTests(unittest.TestCase):
+    def test_recover_commissioned_bus_belts_only_with_matching_live_splitters_and_publication(self):
+        with TemporaryDirectory() as root:
+            h = Harness(root, PLANS[2])
+            state = h.bus.prepare(h.obs())
+            state["phase"] = "verified"
+            h.bus.state = state
+            h.bus._publish(h.obs())
+            entities = [dict(e, unit_number=i) for i, e in enumerate(state["plan"]["entities"], 1)]
+            obs = dict(h.obs(), tick=100, entities=entities)
+            h.builder.ensure_plan.return_value = dict(type="build")
+            self.assertIsNone(h.bus.restore_feed(obs))
+            belt = next(e for e in entities if e["name"] == "transport-belt")
+            entities.remove(belt)
+            obs["tick"] += 200
+            self.assertEqual(h.bus.restore_feed(obs)["type"], "build")
+            splitter = next(e for e in entities if e["name"] == "splitter")
+            entities.remove(splitter)
+            obs["tick"] += 200
+            self.assertIsNone(h.bus.restore_feed(obs))
+            entities.append(splitter)
+            obs["tick"] += 200
+            self.assertIsNone(h.bus.restore_feed(dict(obs, world_id="other")))
+            board = h.bus._board()
+            board["shared_main_bus"]["entities"].pop()
+            (h.root / "pcb-board.json").write_text(json.dumps(board))
+            self.assertIsNone(h.bus.restore_feed(obs))
+            h.builder.ensure_plan.assert_called_once()
+
     def test_prepare_plans_trunks_feeds_and_a_staged_plan_without_splitters(self):
         with TemporaryDirectory() as root:
             h = Harness(root, PLANS[1])

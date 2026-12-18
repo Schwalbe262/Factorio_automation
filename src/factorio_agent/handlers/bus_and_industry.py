@@ -69,8 +69,10 @@ def steel_capacity_step(ex, obs, parameters):
     result = ex._steel_capacity().step(obs, parameters or {})
     if result.get("status") == "waiting" and not result.get("type"):
         from ..iron_recovery import restore
+        from ..planned_bus import PlannedBus
 
-        return restore(ex, obs) or result
+        bus = getattr(ex, "planned_bus", None)
+        return restore(ex, obs) or (bus.restore_feed(obs) if isinstance(bus, PlannedBus) else None) or result
     return result
 
 

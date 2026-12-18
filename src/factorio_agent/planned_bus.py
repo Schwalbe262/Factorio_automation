@@ -890,6 +890,47 @@ class PlannedBus:
             }
         return None
 
+    def restore_feed(self, obs):
+        """Replace lost belts only on a commissioned, still published bus."""
+        state = self.state
+        if (
+            state.get("phase") != "verified"
+            or not obs.get("world_id")
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != self.catalog.fingerprint
+            or obs.get("tick", 0) < getattr(self, "next_feed_repair", 0)
+        ):
+            return None
+        self.next_feed_repair = obs["tick"] + 180
+        board = self._board()
+        if (
+            board.get("world_id") != obs["world_id"]
+            or board.get("catalog_fingerprint") != self.catalog.fingerprint
+            or board.get("shared_main_bus") != publication(state)
+        ):
+            return None
+        plan = build_plan(state, state["plan"], obs)
+        if plan["entities"] != board["shared_main_bus"]["entities"]:
+            return None
+        live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+        missing = False
+        for spec in plan["entities"]:
+            old = live.get((spec["name"], xy(spec)))
+            if old:
+                if old.get("direction") != spec.get("direction", 0):
+                    return None
+            elif spec["name"] in ("transport-belt", "underground-belt"):
+                missing = True
+            else:
+                return None
+        if not missing:
+            return None
+        action = self.builder.ensure_plan(obs, plan)
+        if action.get("type"):
+            self.next_feed_repair = obs["tick"] + 30
+            return action
+        return None
+
     def step(self, obs, parameters=None) -> dict:
         if not self.state:
             moved = self._relocate_pole(obs, None)
