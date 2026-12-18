@@ -1001,6 +1001,29 @@ class ChemicalControllerTests(unittest.TestCase):
         )
         game.query.assert_not_called()
 
+    def test_plastic_receiver_precedes_coal_arm_even_after_resume(self):
+        entry = self.install()
+        arm, machine = entry["core"]["input_arm"], entry["core"]["machine"]
+        self.c.step(self.obs, self.params)
+        partial = self.builder.ensure_plan.call_args.args[1]
+        self.assertIn(machine, partial["entities"])
+        self.assertNotIn(arm, partial["entities"])
+        self.assertIn(arm, entry["plan"]["entities"])
+        self.obs["entities"] = [dict(arm, unit_number=72)]
+        mine = self.c.step(self.obs, self.params)
+        self.assertEqual(
+            (mine["type"], mine["expected_entity_unit"], mine["expected_entity_world_id"]), ("mine", 72, "w")
+        )
+        self.obs["entities"] = [dict(arm, unit_number=73)]
+        self.assertEqual(self.c.step(self.obs, self.params)["reason"], "chemical_owned_asset_missing_or_replaced")
+        self.obs["entities"] = []
+        self.c.step(self.obs, self.params)
+        self.assertNotIn("retiring_input_arm", entry)
+        self.assertNotIn(arm, self.builder.ensure_plan.call_args.args[1]["entities"])
+        self.obs["entities"] = [dict(machine, unit_number=74)]
+        self.c.step(self.obs, self.params)
+        self.assertIn(arm, self.builder.ensure_plan.call_args.args[1]["entities"])
+
     def test_defense_gate_then_declaration_before_any_builder_action(self):
         self.install()
         self.perimeter.ensure_coverage.return_value = {"status": "waiting", "reason": "arm post"}

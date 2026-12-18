@@ -1550,6 +1550,12 @@ end;return {ok=true,snapshots=snapshots}"""
         for spec in entry["plan"]["entities"]:
             live = actual.get((spec["name"], *xy(spec)))
             old = entry["bindings"].get(_key(spec))
+            retiring = entry.get("retiring_input_arm")
+            if retiring and old == retiring and spec == entry["core"].get("input_arm") and not live:
+                del entry["bindings"][_key(spec)]
+                del entry["retiring_input_arm"]
+                changed = True
+                continue
             if old and (not live or live.get("unit_number") != old):
                 return {"status": "blocked", "reason": "chemical_owned_asset_missing_or_replaced", "entity": spec}
             if live:
@@ -1671,6 +1677,30 @@ end;return {ok=true,snapshots=snapshots}"""
                 self._save()
             if cut is not None:
                 return cut
+        # Build-ahead can place an affordable inserter while the chemical plant is
+        # still being crafted. An energized arm then refills the cleared footprint.
+        arm = entry["core"].get("input_arm")
+        machine = entry["core"]["machine"]
+        if arm and not entry["bindings"].get(_key(machine)):
+            unit = entry["bindings"].get(_key(arm))
+            if unit:
+                if not entry.get("retiring_input_arm"):
+                    entry["retiring_input_arm"] = unit
+                    self._save()
+                return dict(
+                    type="mine",
+                    name=arm["name"],
+                    position=arm["position"],
+                    count=1,
+                    expected_entity_world_id=obs["world_id"],
+                    expected_entity_unit=unit,
+                    reason="recover the coal arm until its chemical plant can receive the fuel",
+                )
+            partial = dict(entry["plan"], entities=[e for e in entry["plan"]["entities"] if e != arm])
+            action = self.builder.ensure_plan(obs, partial)
+            if action.get("status") == "succeeded":
+                return {"status": "waiting", "reason": "chemical_receiver_observation_pending"}
+            return action
         result = self.builder.ensure_plan(obs, entry["plan"])
         if result.get("status") != "succeeded":
             return result
