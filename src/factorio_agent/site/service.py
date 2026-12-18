@@ -82,6 +82,11 @@ class SiteService:
 
         return self.game.query(OBSERVE)
 
+    def solar_site(self):
+        from ..core.deterministic_collector import OBSERVE_SOLAR
+
+        return self.game.query(OBSERVE_SOLAR)
+
     # ----- loading ---------------------------------------------------------
     def _identity(self) -> tuple[object, tuple[int, int]]:
         reply = self.game.query(IDENTITY_LUA)

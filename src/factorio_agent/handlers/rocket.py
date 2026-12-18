@@ -141,25 +141,32 @@ def orbital_proof(ex, obs, result, parameters):
 
 def collector_step(ex, obs, parameters):
     result = ex.site.collector_site()
+    solar = result.get("ok") and result.get("status") == "succeeded"
+    if solar:
+        result = ex.site.solar_site()
     if not result.get("ok"):
         return dict(status="blocked", reason=result.get("reason", "platform_survey_failed"))
     if result["status"] == "ready":
         site = result["site"]
         return dict(
-            type="orbital_collector",
+            type="orbital_solar" if solar else "orbital_collector",
             position=site["position"],
             platform_index=site["platform_index"],
             direction=site["direction"],
             reason="request native platform construction from delivered stock",
         )
     if result["status"] == "succeeded":
-        return dict(status="succeeded", reason="platform collector built and space science unlocked", evidence=result)
+        return dict(status="succeeded", reason="platform collector powered and space science unlocked", evidence=result)
     return defense_upkeep_while_waiting(ex, obs, result)
 
 
 def collector_proof(ex, obs, result, parameters):
     current = ex.site.collector_site()
-    return current if current.get("ok") and current.get("status") == "succeeded" else None
+    if current.get("ok") and current.get("status") == "succeeded":
+        panel = ex.site.solar_site()
+        if panel.get("ok") and panel.get("status") == "succeeded" and panel.get("collector_energy", 0) > 0:
+            return dict(current, solar=panel)
+    return None
 
 
 register("orbital_collector", step=collector_step, proof=collector_proof, validate=_no_parameters)

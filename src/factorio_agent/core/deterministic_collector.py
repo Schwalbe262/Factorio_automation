@@ -1,6 +1,6 @@
 """Plan on the live hub perimeter. Only construction ghosts are requested."""
 
-SURVEY = r"""
+_SURVEY = r"""
 local first=d and d.first_rocket_launch
 local p=first and first.platform
 if not p or not p.valid or not p.hub or not p.hub.valid then return failure("platform_missing") end
@@ -12,7 +12,15 @@ local h=p.hub
 local surface=h.surface
 local inventory=h.get_inventory(defines.inventory.hub_main)
 local function count(name) return inventory.get_item_count{name=name,quality="normal"} end
-local collector="asteroid-collector"
+local collector=solar and "solar-panel" or "asteroid-collector"
+local key=solar and "orbital_solar" or "orbital_collector"
+local built=nil
+if solar then
+ local prior=d.orbital_collector
+ if not prior or not prior.ordered or prior.site.platform_index~=p.index then return failure("platform_collector_missing") end
+ built=surface.find_entity("asteroid-collector",prior.site.position)
+ if not built or not built.valid or built.force~=f then return failure("platform_collector_missing") end
+end
 local tile="space-platform-foundation"
 local function plan(dx,dy,dir,offset)
  local box=h.bounding_box
@@ -25,21 +33,22 @@ local function plan(dx,dy,dir,offset)
  local y=edge(box.left_top.y,box.right_bottom.y,dy,h.position.y)
  local missing={}
  for i=-1,1 do
-  for j=-1,4 do
+  for j=-1,(solar and 1 or 4) do
    local pos={x=x+dx*j-dy*i,y=y+dy*j+dx*i}
    local t=surface.get_tile(pos).name
-   if j>=1 then
+   if not solar and j>=1 then
     if t~="empty-space" then return nil end
-   elseif t=="empty-space" and j==0 then
+   elseif t=="empty-space" and (j==0 or solar and j==1) then
     table.insert(missing,pos)
    elseif t~=tile then return nil end
   end
  end
  local area={{x-1.4,y-1.4},{x+1.4,y+1.4}}
+ if solar and surface.count_entities_filtered{area=area,force=f}>0 then return nil end
  if surface.count_entities_filtered{area=area,type={"resource","entity-ghost","tile-ghost"}}>0 then return nil end
  local pos={x=x,y=y}
  if #missing==0 and not surface.can_place_entity{name=collector,position=pos,direction=dir,force=f} then return nil end
- return {position=pos,direction=dir,missing=missing,platform_index=p.index}
+ return {position=pos,direction=solar and 0 or dir,missing=missing,platform_index=p.index}
 end
 local function best()
  local choice=nil
@@ -51,7 +60,7 @@ local function best()
  end
  return choice
 end
-local project=d.orbital_collector
+local project=d[key]
 local function view()
  if not project then
   local site=best()
@@ -78,18 +87,16 @@ local function view()
   if not f.technologies["space-science-pack"].researched then
    return success{status="waiting",reason="platform_collector_trigger_pending"}
   end
-  return success{status="succeeded",unit=e.unit_number,site=site,tick=game.tick,foundation_used=#site.missing}
+  if solar and not (built.energy>0) then return success{status="waiting",reason="collector_power_pending"} end
+  return success{status="succeeded",unit=e.unit_number,site=site,tick=game.tick,foundation_used=#site.missing,
+    collector_energy=solar and built.energy or nil}
  end
  if project.ordered then return success{status="waiting",reason="platform_collector_pending"} end
  return success{status="ready",site=site}
 end
 """
 
-OBSERVE = SURVEY + "return view()"
-
-BUILD = (
-    SURVEY
-    + r"""
+_BUILD = r"""
 local q=view()
 if not q.ok or q.status~="ready" then return q end
 local site=q.site
@@ -97,7 +104,7 @@ if site.platform_index~=x.platform_index or site.direction~=x.direction or
  site.position.x~=x.position.x or site.position.y~=x.position.y then return failure("platform_site_changed") end
 if not project then
  project={site=site,before=count(collector),tiles_before=count(tile)}
- d.orbital_collector=project
+ d[key]=project
  q=view()
  if not q.ok or q.status~="ready" then return q end
 end
@@ -111,6 +118,11 @@ if count(collector)<1 or not surface.can_place_entity{name=collector,position=si
 local ghost=surface.create_entity{name="entity-ghost",inner_name=collector,position=site.position,direction=site.direction,force=f,expires=false}
 if not ghost then return failure("platform_collector_ghost_rejected") end
 project.ordered=true
-return success{status="running",reason="platform_collector_ordered"}
+return success{status="running",reason=solar and "platform_panel_ordered" or "platform_collector_ordered"}
 """
-)
+
+SURVEY = "local solar=false;" + _SURVEY
+OBSERVE = SURVEY + "return view()"
+BUILD = SURVEY + _BUILD
+OBSERVE_SOLAR = "local solar=true;" + _SURVEY + "return view()"
+BUILD_SOLAR = "local solar=true;" + _SURVEY + _BUILD

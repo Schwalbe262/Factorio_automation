@@ -31,7 +31,9 @@ def step(ex, obs):
     if trip.get("ordered"):
         evidence = proof(obs)
         if evidence:
-            return dict(status="succeeded", reason="platform received collector and crusher", evidence=evidence)
+            return dict(
+                status="succeeded", reason="platform received collector, crusher and solar panel", evidence=evidence
+            )
         return dict(status="waiting", reason="orbital_in_transit")
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != launch.get("silo_unit_number"):

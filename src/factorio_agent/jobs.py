@@ -465,13 +465,13 @@ CAPABILITIES = {
         "parameters": {},
         "requires": ["orbital_delivery"],
         "native_recipes": ["asteroid-collector"],
-        "effect": "request foundation and collector ghosts on the hub edge and prove native construction and the space science trigger",
+        "effect": "build collector and solar panel from hub inventory and prove powered collection hardware and the space science trigger",
     },
     "orbital_delivery": {
         "parameters": {},
         "requires": ["rocket_launch"],
-        "native_recipes": ["asteroid-collector", "crusher"],
-        "effect": "feed a second rocket, transfer a paid collector and crusher and prove both arrive in the same platform hub",
+        "native_recipes": ["asteroid-collector", "crusher", "solar-panel"],
+        "effect": "feed a second rocket and prove paid collector, crusher and solar panel arrive in the same hub",
     },
     "rocket_launch": {
         "parameters": {},

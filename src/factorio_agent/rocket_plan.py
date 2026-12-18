@@ -1185,7 +1185,15 @@ def receipt(
     bill = rocket_bill(catalog, researched=researched, minutes=minutes, capabilities=capabilities)
     rows = tail(bill, existing=[step.id for step in ROADMAP], researched_by=roadmap_research())
     if orbit:
-        rows.append(dict(id="orbital_delivery", capability="orbital_delivery", parameters={}, after=[STAGE_LAUNCH]))
+        after = [STAGE_LAUNCH]
+        if "solar-energy" not in researched:
+            solar = research_id("solar-energy")
+            if not any(r["id"] == solar for r in rows):
+                rows.append(
+                    dict(id=solar, capability="research", parameters={"technology": "solar-energy"}, after=after)
+                )
+            after = [STAGE_LAUNCH, solar]
+        rows.append(dict(id="orbital_delivery", capability="orbital_delivery", parameters={}, after=after))
         if "orbital_collector" in capabilities:
             rows.append(
                 dict(id="orbital_collector", capability="orbital_collector", parameters={}, after=["orbital_delivery"])

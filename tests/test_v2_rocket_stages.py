@@ -688,6 +688,9 @@ class OrbitalTests(unittest.TestCase):
         self.assertEqual(step(ex, obs)["type"], "craft")
         supply.next.assert_called_once_with(obs, "crusher", 1, stage="orbital_delivery", collect_top=True)
         obs["inventory"]["crusher"] = 1
+        self.assertEqual(step(ex, obs)["type"], "craft")
+        supply.next.assert_called_with(obs, "solar-panel", 1, stage="orbital_delivery", collect_top=True)
+        obs["inventory"]["solar-panel"] = 1
         self.assertEqual(step(ex, obs)["platform_index"], 4)
 
 
@@ -892,7 +895,7 @@ platform.hub={valid=true}
 hub_stock={crusher=2}
 function platform.hub.get_inventory(i) return {get_item_count=function(v) return hub_stock[v.name] or 0 end} end
 f.rockets_launched=1
-carried={["asteroid-collector"]=1,crusher=1}
+carried={["asteroid-collector"]=1,crusher=1,["solar-panel"]=1}
 cargo_items={}
 function inv.get_item_count(i) return carried[i.name] or 0 end
 function cargo.get_item_count(i) return cargo_items[i.name] or 0 end
@@ -915,6 +918,7 @@ end
         self.lua.execute("cargo_items={}")
         self.assertEqual(send(), "orbital_item_loaded")
         self.assertEqual(send(), "orbital_item_loaded")
+        self.assertEqual(send(), "orbital_item_loaded")
         self.assertEqual(self.decode(self.lua.eval("carried")), dict.fromkeys(orbital_delivery.PAYLOAD, 0))
         self.assertEqual(send(), "orbital_launch_ordered")
         self.assertEqual(send(), "orbital_in_transit")
@@ -924,6 +928,8 @@ end
         self.assertIsNone(orbital_delivery.proof(observe()))
         self.assertEqual(orbital_delivery.step(None, observe())["status"], "waiting")
         self.lua.execute("hub_stock.crusher=3")
+        self.assertIsNone(orbital_delivery.proof(observe()))
+        self.lua.execute('hub_stock["solar-panel"]=1')
         self.assertEqual(orbital_delivery.step(None, observe())["status"], "succeeded")
         self.lua.execute("platform.index=5")
         self.assertIsNone(orbital_delivery.proof(observe()))

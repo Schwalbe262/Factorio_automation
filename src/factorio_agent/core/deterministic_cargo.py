@@ -1,6 +1,6 @@
 """Second launch to the existing hub, using the silo and ordinary actor stock."""
 
-PAYLOAD = ("asteroid-collector", "crusher")
+PAYLOAD = ("asteroid-collector", "crusher", "solar-panel")
 
 CARGO_LUA = r"""
 local first=d.first_rocket_launch
@@ -21,7 +21,7 @@ for _,name in ipairs({"rocket_silo_rocket","rocket_silo_attached_cargo_unit"}) d
  if index then local ok,v=pcall(function() return silo.get_inventory(index) end);if ok and v then cargo=v;break end end
 end
 if not hub or not cargo or not cargo.valid then return failure("orbital_inventory_missing") end
-local items={"asteroid-collector","crusher"}
+local items={"asteroid-collector","crusher","solar-panel"}
 trip=trip or {loaded={},platform_index=p.index}
 for _,v in pairs(cargo.get_contents()) do
  if not trip.loaded[v.name] or v.count~=1 or v.quality~="normal" then return failure("orbital_cargo_conflict") end

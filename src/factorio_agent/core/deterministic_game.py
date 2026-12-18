@@ -938,6 +938,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD
 
             body += BUILD
+        elif kind == "orbital_solar":
+            from .deterministic_collector import BUILD_SOLAR
+
+            body += BUILD_SOLAR
         elif kind == "orbital_delivery":
             from .deterministic_cargo import CARGO_LUA
 

@@ -2,21 +2,27 @@
 
 import unittest
 
-from factorio_agent.core.deterministic_collector import BUILD, OBSERVE
+from factorio_agent.core.deterministic_collector import BUILD, BUILD_SOLAR, OBSERVE, OBSERVE_SOLAR
 from test_v2_rocket_stages import LuaRuntime, _one_line
 
 SETUP = """
 local tiles={}
-local stock={["asteroid-collector"]=1,["space-platform-foundation"]=10}
+local stock={["asteroid-collector"]=1,["space-platform-foundation"]=10,["solar-panel"]=1}
 local function key(pos) return pos.x..","..pos.y end
 local s={}
 function s.get_tile(pos)
  local placed=tiles[key(pos)] or (math.abs(pos.x)<5 and math.abs(pos.y)<5)
  return {name=placed and "space-platform-foundation" or "empty-space"}
 end
-function s.count_entities_filtered(q) return ghost and 1 or 0 end
+function s.count_entities_filtered(q)
+ if q.area and collector and q.area[1][2]<-4 then return 1 end
+ return ghost and 1 or 0
+end
 function s.can_place_entity(q) return true end
-function s.find_entity(name,pos) return collector end
+function s.find_entity(name,pos)
+ if name=="solar-panel" then return panel end
+ return collector
+end
 function s.create_entity(q)
  assert(q.name=="tile-ghost" or q.name=="entity-ghost")
  assert(not ghost)
@@ -27,7 +33,8 @@ function finish()
  local q=ghost
  stock[q.inner_name]=stock[q.inner_name]-1
  if q.name=="tile-ghost" then tiles[key(q.position)]=true
- else collector={valid=true,unit_number=19,direction=q.direction,force=f} end
+ elseif q.inner_name=="solar-panel" then panel={valid=true,unit_number=20,direction=q.direction,force=f}
+ else collector={valid=true,unit_number=19,direction=q.direction,force=f,energy=0} end
  ghost=nil
 end
 function success(t) t.ok=true;return t end
@@ -72,6 +79,27 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.view().foundation_used, 3)
         self.lua.execute("change(10)")
         self.assertEqual(self.view().reason, "platform_payment_unproven")
+
+    def test_solar_uses_six_remaining_edge_tiles_and_proves_collector_energy(self):
+        def solar():
+            return self.lua.execute(_one_line(OBSERVE_SOLAR))
+
+        self.assertEqual(solar().reason, "platform_collector_missing")
+        for _ in range(4):
+            self.order()
+            self.lua.execute("finish()")
+        self.lua.execute('f.technologies["space-science-pack"].researched=true')
+        self.assertEqual(solar().site.position.x, 5.5)
+        for index in range(7):
+            self.lua.globals().x = solar().site
+            result = self.lua.execute(_one_line(BUILD_SOLAR))
+            self.assertEqual(result.reason, "platform_foundation_ordered" if index < 6 else "platform_panel_ordered")
+            self.lua.execute("finish()")
+        self.assertEqual(solar().reason, "collector_power_pending")
+        self.lua.execute("collector.energy=250")
+        self.assertEqual(solar().collector_energy, 250)
+        self.assertEqual(solar().foundation_used, 6)
+        self.assertEqual(self.view().status, "succeeded")
 
     def test_prefers_existing_tiles_and_refuses_unsupported_orders(self):
         self.lua.execute("change(0)")
