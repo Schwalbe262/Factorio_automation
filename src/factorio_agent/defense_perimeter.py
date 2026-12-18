@@ -989,6 +989,35 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             )
             if chosen is not None:
                 break
+        # A deferred post reserves its site but provides no protection. If
+        # ordinary placement fails, fund surveyed deferred sites explicitly.
+        # Smaller cells still require every corner inside one turret disk.
+        activated = []
+        if chosen is None and self.state.get("adaptive_policy") and not scope_id.startswith("pollution:"):
+            sites = {
+                (p["position"]["x"], p["position"]["y"])
+                for p in native.get("candidates", [])
+                if outside_plan(p["position"], relaxed)
+            }
+            deferred = [
+                p
+                for p in self.state["posts"]
+                if p.get("deferred_by_policy")
+                and not p.get("commissioned")
+                and not p.get("unit_number")
+                and not p.get("lost_unit_number")
+                and not p.get("coverage_scope")
+                and live.get(p["name"], {}).get("missing")
+                and (p["position"]["x"], p["position"]["y"]) in sites
+            ]
+            if deferred:
+                try:
+                    fine = coverage_cells(areas, cell_size=2)
+                except ValueError:
+                    fine = cells
+                fallback = select_cover(fine, existing, deferred, radius)
+                if fallback:
+                    cells, activated, chosen = fine, fallback, []
         if chosen is None:
             return {
                 "ok": False,
@@ -1006,7 +1035,9 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                     "commissioned": False,
                 }
             )
-        cover = select_cover(cells, [], existing + new_posts, radius, maximum_new_posts=len(existing) + len(new_posts))
+        deployments = new_posts + activated
+        guards = existing + deployments
+        cover = select_cover(cells, [], guards, radius, maximum_new_posts=len(guards))
         if cover is None:
             return {"ok": False, "reason": "defense_coverage_selection_failed"}
         scope = {
@@ -1018,17 +1049,17 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             "magazine_size": native["magazine_size"],
             "prepared_tick": obs.get("tick"),
             "covering_posts": [p["name"] for p in cover],
-            "new_posts": [p["name"] for p in new_posts],
+            "new_posts": [p["name"] for p in deployments],
             "commissioned": False,
             "access_scope": native.get("access_scope"),
             "survey_bounds": bounds,
-            "geometry": coverage_report(cells, existing + new_posts, radius),
+            "geometry": coverage_report(cells, guards, radius),
         }
         return {
             "ok": True,
             "scope": scope,
             "new_posts": new_posts,
-            "requirements": {"gun-turret": len(new_posts), "firearm-magazine": AMMO_TARGET * len(new_posts)},
+            "requirements": {"gun-turret": len(deployments), "firearm-magazine": AMMO_TARGET * len(deployments)},
         }
 
     def _coverage_evidence(self, report, scope, *, initial=False):

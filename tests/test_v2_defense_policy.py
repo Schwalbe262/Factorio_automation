@@ -563,6 +563,31 @@ class AdaptivePerimeterTests(unittest.TestCase):
         self.assertEqual(prepared["new_posts"][0]["position"], {"x": 104, "y": -100})
         self.assertNotIn("future_lab", prepared["scope"]["covering_posts"])
 
+    def test_deferred_positions_can_be_funded_once_for_finer_complete_industrial_cover(self):
+        self.c.step(self.obs)
+        left = self.c.state["posts"][1]
+        left["deferred_by_policy"] = True
+        right = dict(left, name="other", position={"x": 130, "y": -100})
+        self.c.state["posts"].append(right)
+        self.report["posts"].append(dict(name="other", missing=True, full_magazines=0))
+        areas = [[[113, -101], [117, -99]]]
+        native = dict(
+            ok=True, range=18, magazine_size=10, candidates=[dict(position=p["position"]) for p in (left, right)]
+        )
+        with patch("factorio_agent.defense_perimeter.native_candidate_survey", return_value=native):
+            prepared = self.c.prepare_coverage(self.obs, "mine", areas)
+            self.assertTrue(prepared["ok"], prepared)
+            self.assertEqual(prepared["new_posts"], [])
+            self.assertEqual(set(prepared["scope"]["new_posts"]), {"future_lab", "other"})
+            self.assertEqual(prepared["requirements"], {"gun-turret": 2, "firearm-magazine": 20})
+            self.assertEqual(len(prepared["scope"]["cells"]), 2)
+            self.assertIsNone(self.c._local_coverage(self.report, prepared["scope"]))
+            right["lost_unit_number"] = 987
+            self.assertFalse(self.c.prepare_coverage(self.obs, "mine", areas)["ok"])
+            right.pop("lost_unit_number")
+            native["candidates"].pop()
+            self.assertFalse(self.c.prepare_coverage(self.obs, "mine", areas)["ok"])
+
     def test_adaptive_success_cannot_hide_a_missing_or_unarmed_factory_scope_guard(self):
         self.c.step(self.obs)
         self.c.state["posts"].append(
