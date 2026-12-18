@@ -1011,6 +1011,42 @@ def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
     return configure(builder, obs, taps, root=root)
 
 
+def restore_science_iron(root, builder, obs, fingerprint):
+    """Migrate a commissioned bus whose science taps predate downstream red circuits."""
+    from .planned_bus import publication, shares_science_iron
+
+    state = _read(root / STATE_FILE)
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != fingerprint
+    ):
+        return None
+    taps = state.get("taps", [])
+    live = {xy(e): e for e in obs["entities"] if e["name"] == "splitter" and e.get("unit_number")}
+    standing = [
+        t
+        for t in taps
+        if t.get("built")
+        and t.get("item") == "iron-plate"
+        and live.get(xy(t["splitter"]), {}).get("direction") == t["splitter"]["direction"]
+    ]
+    rows = [(t["splitter"], tap_priorities(t, standing)) for t in standing if shares_science_iron(t, standing)]
+    if not rows or all(live[xy(spec)].get("splitter_output_priority") == "none" for spec, _ in rows):
+        return None
+    board = _read(root / "pcb-board.json")
+    if (
+        board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != fingerprint
+        or board.get("shared_main_bus") != publication(state)
+    ):
+        return None
+    circuits = [t for t in standing if t.get("owner") == "advanced_circuit_production"]
+    if publish(root, obs["world_id"], circuits) is None:
+        return configure_action(builder, obs, rows)
+    return None
+
+
 def configure(builder, obs, taps, *, root=None) -> dict | None:
     """The next ``configure_splitter`` for a built tap splitter whose priorities differ (idempotent), else None."""
     from .planned_bus import SCIENCE_IRON_BRANCHES, shares_science_iron

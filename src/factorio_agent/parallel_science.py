@@ -178,11 +178,21 @@ def grow(ex, obs):
 def expand(ex, obs, *, feed_pipe):
     """Reserve every third opportunity for feed work and ordinary research."""
     from .gas_link_build import build
+    from .planned_tap import restore_science_iron
 
     turn = getattr(ex, "science_build_turn", 0)
     ex.science_build_turn = (turn + 1) % 3
     if turn == 2:
         return None
     if turn == 0:
+        red = getattr(getattr(ex, "advanced_circuits", None), "state", None) or {}
+        if (
+            red.get("phase") == "verified"
+            and red.get("world_id") == obs["world_id"]
+            and red.get("catalog_fingerprint") == ex.catalog.fingerprint
+        ):
+            action = restore_science_iron(ex.production_rows.root, ex.builder, obs, ex.catalog.fingerprint)
+            if action:
+                return action
         return grow(ex, obs) or build(ex, obs, feed_pipe=feed_pipe)
     return build(ex, obs, feed_pipe=feed_pipe) or grow(ex, obs)

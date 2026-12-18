@@ -569,6 +569,41 @@ class ConsumerTests(unittest.TestCase):
             for t in (green, circuit):
                 self.assertIsNone(pt.cutover(h.root, h.builder, h.obs(live), [t]))
 
+    def test_research_repairs_already_built_bus_without_a_new_cutover(self):
+        with TemporaryDirectory() as root:
+            h = Harness(root, direction="W")
+            green = self.connect(h, owner="logistic_science", ports=(("iron-plate", 15),))["taps"][0]
+            green["built"] = True
+            pt.publish(h.root, "w", [green])
+            circuit = self.connect(h, owner="advanced_circuit_production", ports=(("iron-plate", 35),))["taps"][0]
+            pt.publish(h.root, "w", [circuit])
+            state = pt._read(h.root / pt.STATE_FILE)
+            state["catalog_fingerprint"] = "c"
+            state["taps"][-1]["built"] = True
+            (h.root / pt.STATE_FILE).write_text(json.dumps(state))
+            board = dict(h.board(), catalog_fingerprint="c", shared_main_bus=pb.publication(state))
+            path = h.root / "pcb-board.json"
+            path.write_text(json.dumps(board))
+            live = [dict(green["splitter"], unit_number=123), dict(circuit["splitter"], unit_number=456)]
+            h.builder._move.return_value = None
+
+            def restore():
+                return pt.restore_science_iron(h.root, h.builder, h.obs(live), "c")
+
+            self.assertIsNone(pt.restore_science_iron(h.root, h.builder, h.obs(live[:1]), "c"))
+            self.assertIsNone(pt.restore_science_iron(h.root, h.builder, h.obs(live), "stale"))
+            path.write_text(json.dumps(dict(board, shared_main_bus={})))
+            self.assertIsNone(restore())
+            path.write_text(json.dumps(board))
+            action = restore()
+            self.assertEqual(
+                (action["type"], action["expected_splitter_unit"], action["output_priority"]),
+                ("configure_splitter", 123, "none"),
+            )
+            self.assertEqual(h.board()["shared_main_bus"], pb.publication(pt._read(h.root / pt.STATE_FILE)))
+            live[0]["splitter_output_priority"] = "none"
+            self.assertIsNone(restore())
+
     def test_cutover_configures_each_built_tap_splitter_once(self):
         with TemporaryDirectory() as root:
             h = Harness(root, direction="W")
