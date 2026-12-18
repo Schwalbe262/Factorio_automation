@@ -37,6 +37,47 @@ def batch_iron(ex, obs, e, reason):
     )
 
 
+def circuit_iron(ex, obs, *, launch=False, requested=None):
+    """Refill before the green assembler runs out during sustained silo research."""
+    if not uses_pack(ex, obs, requested=requested) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
+        return None
+    from .advanced_circuits import _key
+
+    state = getattr(getattr(ex, "advanced_circuits", None), "state", {}) or {}
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    machines = [
+        e
+        for e in obs["entities"]
+        if e.get("recipe") in ("electronic-circuit", "advanced-circuit")
+        and e.get("unit_number")
+        and e.get("electric_network_connected")
+        and state.get("bindings", {}).get(_key(e)) == e["unit_number"]
+    ]
+    # At one green circuit per second, waiting until both inventories are
+    # empty loses a full collection trip. Cover 20 seconds of travel while
+    # two or more consumers are below the two circuits needed per craft.
+    levels = [e["inventory"].get("electronic-circuit", 0) for e in machines if e["recipe"] == "advanced-circuit"]
+    preload = obs.get("research") == "rocket-silo" and sum(n < 2 for n in levels) >= 2
+    if not preload and 0 not in levels:
+        return None
+    for e in machines:
+        inv = e["inventory"]
+        if (
+            e["recipe"] != "electronic-circuit"
+            or inv.get("iron-plate", 0) > (20 if preload else 0)
+            or inv.get("electronic-circuit")
+            or inv.get("copper-cable", 0) < 3
+        ):
+            continue
+        return batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
+    return None
+
+
 def science_gears(ex, obs, feed):
     """Top up paid gear assemblers when red or green science is nearly exhausted."""
     from .transport import xy

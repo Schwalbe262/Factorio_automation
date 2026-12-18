@@ -218,6 +218,17 @@ class ConstructionSupplyTests(unittest.TestCase):
         self.assertTrue({"expected_entity_unit", "expected_entity_world_id"}.isdisjoint(delivery))
         red["inventory"]["electronic-circuit"] = 4
         self.assertIsNone(_circuit_iron(ex, obs))
+        other = dict(red, unit_number=5, position={"x": 8.5, "y": 0.5}, inventory={"electronic-circuit": 1})
+        state["bindings"]["assembling-machine-1:8.5:0.5"] = 5
+        busy = dict(obs, entities=[green, red, other])
+        green["inventory"]["iron-plate"] = 20
+        self.assertIsNone(_circuit_iron(ex, busy))
+        red["inventory"]["electronic-circuit"] = 1
+        self.assertEqual(_circuit_iron(ex, busy)["count"], 50)
+        self.assertIsNone(_circuit_iron(ex, dict(busy, research="fuel")))
+        green["inventory"]["iron-plate"] = 21
+        self.assertIsNone(_circuit_iron(ex, busy))
+        del green["inventory"]["iron-plate"]
         red["inventory"].clear()
         green["unit_number"] = 3
         self.assertIsNone(_circuit_iron(ex, obs))

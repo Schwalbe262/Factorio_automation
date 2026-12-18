@@ -9,7 +9,7 @@ armed perimeter (and skips it entirely for ``gun-turret``).
 from __future__ import annotations
 
 from ..capability_registry import register
-from ..science_engine_supply import batch_iron as _batch_iron, uses_pack
+from ..science_engine_supply import batch_iron as _batch_iron, circuit_iron as _circuit_iron, uses_pack
 from .upkeep import shared_upkeep
 
 
@@ -120,42 +120,6 @@ def bootstrap_logistics_record_action(ex, obs, action, receipt, parameters):
         batch.record_action(action, receipt)
     else:
         ex.industry.record_action(action, receipt)
-
-
-def _circuit_iron(ex, obs, *, launch=False, requested=None):
-    """Feed the bound green assembler when the advanced circuit row runs dry."""
-    if not uses_pack(ex, obs, requested=requested) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
-        return None
-    from ..advanced_circuits import _key
-
-    state = getattr(getattr(ex, "advanced_circuits", None), "state", {}) or {}
-    if (
-        state.get("phase") != "verified"
-        or state.get("world_id") != obs["world_id"]
-        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
-    ):
-        return None
-    machines = [
-        e
-        for e in obs["entities"]
-        if e.get("recipe") in ("electronic-circuit", "advanced-circuit")
-        and e.get("unit_number")
-        and e.get("electric_network_connected")
-        and state.get("bindings", {}).get(_key(e)) == e["unit_number"]
-    ]
-    if not any(e["recipe"] == "advanced-circuit" and not e["inventory"].get("electronic-circuit") for e in machines):
-        return None
-    for e in machines:
-        inv = e["inventory"]
-        if (
-            e["recipe"] != "electronic-circuit"
-            or inv.get("iron-plate")
-            or inv.get("electronic-circuit")
-            or inv.get("copper-cable", 0) < 3
-        ):
-            continue
-        return _batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
-    return None
 
 
 def _engine_iron(ex, obs, *, requested=None):
