@@ -668,7 +668,12 @@ def plan_typed_fluid_connection(
     detour = max(PIPE_DETOUR, relax["max_detour_ratio"] or PIPE_DETOUR)
     # Leaving the endpoint rectangle by n tiles costs at least 2*n extra steps.
     margin = max(12, math.floor(((detour - 1) * distance + 4) / 2))
-    if remote_acid or acid_feed or remote_water:
+    # A distant water header can fit the survey with the same narrow corridor
+    # used for remote intakes even when its full detour envelope cannot.
+    width = abs(a["x"] - b["x"]) + 1
+    height = abs(a["y"] - b["y"]) + 1
+    narrow_water = source["item"] == "water" and (width + 2 * margin) * (height + 2 * margin) > 40000
+    if remote_acid or acid_feed or remote_water or narrow_water:
         margin = 12
     bounds = {
         "min_x": min(a["x"], b["x"]) - margin,
@@ -898,7 +903,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         minimum_start_run=minimum_start_run,
         **(
             {"long_route_turns": 20, "crossing": (soft, maximum)}
-            if acid_feed or remote_water
+            if acid_feed or remote_water or narrow_water
             else {"long_route_turns": 12}
             if remote_acid
             else {}

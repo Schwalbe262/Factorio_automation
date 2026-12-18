@@ -496,6 +496,19 @@ class ChemicalApronTests(unittest.TestCase):
             (expected["max_x"] - expected["min_x"] + 1) * (expected["max_y"] - expected["min_y"] + 1), 17388
         )
 
+    def test_distant_water_header_uses_surveyed_corridor_inside_cell_budget(self):
+        with patch(
+            "factorio_agent.chemical_production.route_trunks", return_value={"ok": False, "reason": "fixture"}
+        ) as route:
+            _, _, _, game = self.water_crossing(core_position=(179.5, -241.5))
+        args = route.call_args.kwargs
+        bounds = {"min_x": 78.5, "max_x": 185.5, "min_y": -257.5, "max_y": -13.5}
+        self.assertEqual(args["bounds"], bounds)
+        self.assertEqual(args["crossing"][1], 10)
+        script = game.query.call_args.args[0]
+        raw = script.split("local args=helpers.json_to_table(", 1)[1].split(")\n", 1)[0]
+        self.assertEqual(json.loads(json.loads(raw))["bounds"], bounds)
+
     def test_survey_cell_budget_rejects_before_any_native_query_or_router(self):
         with patch("factorio_agent.chemical_production.route_trunks") as route:
             result, _, _, game = self.water_crossing(core_position=(500.5, -500.5))
