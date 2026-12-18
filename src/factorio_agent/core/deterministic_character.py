@@ -100,7 +100,20 @@ def _identity(pid: int) -> int | None:
         kernel.CloseHandle(handle)
 
 
-def _hide_client_windows(pid: int) -> None:
+def _park_window(user32, hwnd, title):
+    # SW_HIDE alone leaves Factorio drawing every frame. Minimize without
+    # activation first so halt-rendering-when-minimized takes effect.
+    if (title == "Factorio" or title.startswith("Factorio:")) and not user32.IsIconic(hwnd):
+        # The first request on a hidden window only makes it visible.
+        if not user32.IsWindowVisible(hwnd):
+            user32.ShowWindowAsync(hwnd, 7)
+        user32.ShowWindowAsync(hwnd, 7)
+        user32.ShowWindowAsync(hwnd, 0)
+    elif user32.IsWindowVisible(hwnd):
+        user32.ShowWindowAsync(hwnd, 0)
+
+
+def _hide_client_windows(pid: int, created: int) -> None:
     """Only windows belonging to the exact spawned client PID are hidden."""
     if os.name != "nt":
         return
@@ -109,12 +122,16 @@ def _hide_client_windows(pid: int) -> None:
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, ctypes.c_wchar_p, ctypes.c_int]
 
     def visit(hwnd, _):
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and user32.IsWindowVisible(hwnd):
-            user32.ShowWindowAsync(hwnd, 0)
+        if owner.value == pid and created and _identity(pid) == created:
+            title = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(hwnd, title, len(title))
+            _park_window(user32, hwnd, title.value)
         return True
 
     callback = callback_type(visit)
@@ -273,7 +290,7 @@ def set_client_visibility(cfg: Any, *, visible: bool = True, activate: bool = Tr
         if not shown:
             return {"status": "running", "reason": "client_window_not_ready", "pid": pid}
     elif _identity(pid) == created:
-        _hide_client_windows(pid)
+        _hide_client_windows(pid, created)
     return {"status": "ready", "pid": pid, "visible": visible, "address": f"{cfg.rcon_host}:{cfg.server_port}"}
 
 
@@ -418,7 +435,7 @@ def ensure_crafting_player(game: Any) -> dict[str, Any]:
         and _identity(int(state["pid"])) == state["creation_time"]
     )
     if owned and not _view_requested(root, state):
-        _hide_client_windows(int(state["pid"]))
+        _hide_client_windows(int(state["pid"]), state["creation_time"])
     if result.get("status") == "ready":
         return dict(result, pid=state.get("pid"))
     if result.get("status") == "blocked":

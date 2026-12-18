@@ -249,6 +249,27 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(json.loads((self.root / PAUSE).read_text())["phase"], "paused")
         self.assertTrue(any(q == ("cli", ("checkpoint",)) for q in self.calls))
 
+    def test_park_hidden_renderer_without_activation_or_repeated_window_changes(self):
+        from factorio_agent.core.deterministic_character import _park_window
+
+        for visible, iconic, modes in (
+            (False, False, [7, 7, 0]),
+            (True, False, [7, 0]),
+            (False, True, []),
+            (True, True, [0]),
+        ):
+            api = Mock()
+            api.IsIconic.return_value = iconic
+            api.IsWindowVisible.return_value = visible
+            _park_window(api, 12, "Factorio: Space Age")
+            self.assertEqual([c.args for c in api.ShowWindowAsync.call_args_list], [(12, mode) for mode in modes])
+            api.SetForegroundWindow.assert_not_called()
+        api.reset_mock()
+        api.IsWindowVisible.return_value = False
+        api.IsIconic.return_value = False
+        _park_window(api, 12, "background helper")
+        api.ShowWindowAsync.assert_not_called()
+
     def test_gui_preserves_visible_window_and_only_restores_minimized_asynchronously(self):
         from factorio_agent.core.deterministic_character import _reveal_window
 
