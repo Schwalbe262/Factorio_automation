@@ -25,6 +25,39 @@ def main(d):
 
 
 class EngineGrowth(unittest.TestCase):
+    @patch.object(pe, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_outlet_feeds_existing_science_belt_in_every_orientation(self, check):
+        for d in pe.VECTORS:
+            m = main(d)
+            plan = pe.layout(m, outlet=True)
+            _, mixed, steel_start, steel, machine, short, long, output = plan["entities"]
+            receiver = plan["interfaces"][-1]
+            for arm, reach, belt in ((short, 1, steel), (long, 2, mixed), (output, -1, receiver)):
+                x, y = pe.xy(arm)
+                dx, dy = pe.VECTORS[arm["direction"]]
+                self.assertEqual((x + reach * dx, y + reach * dy), pe.xy(belt))
+            dx, dy = pe.VECTORS[d]
+            for src, dest in zip([*plan["interfaces"][:2], steel_start], [mixed, steel_start, steel]):
+                x, y = pe.xy(src)
+                self.assertEqual((x + dx, y + dy), pe.xy(dest))
+            row = dict(line=dict(main=m), plan=dict(entities=m["entities"] + plan["interfaces"][:2]))
+            board = dict(blocks={pe.OWNER: row["plan"]})
+            live = [
+                dict(e, unit_number=i, electric_network_connected=True, products_finished=1)
+                for i, e in enumerate(row["plan"]["entities"] + [receiver], 1)
+            ]
+            obs = dict(world_id="w", entities=live)
+            builder = FactoryBuilder.__new__(FactoryBuilder)
+            self.assertIsNone(pe.prepare(None, builder, obs, board, row, outlet=True))
+            board["blocks"][pe.BLUE_OWNER] = dict(entities=[receiver])
+            ready = pe.prepare(None, builder, obs, board, row, outlet=True)
+            self.assertEqual(ready["interface_units"][pe._key(receiver)], 4)
+            live[-1]["direction"] = (d + 4) % 16
+            self.assertIsNone(pe.prepare(None, builder, obs, board, row, outlet=True))
+            live[-1]["direction"] = d
+            live.append(dict(machine, unit_number=99))
+            self.assertIsNone(pe.prepare(None, builder, obs, board, row, outlet=True))
+
     def test_rotated_pickups_and_output_belt(self):
         for d in pe.VECTORS:
             row = main(d)

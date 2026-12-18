@@ -281,6 +281,7 @@ def expand(ex, obs, *, feed_pipe):
                 return action
         return (
             grow_belt_engine(ex, obs)
+            or grow_belt_engine(ex, obs, outlet=True)
             or grow_labs(ex, obs)
             or grow_engines(ex, obs)
             or grow(ex, obs)

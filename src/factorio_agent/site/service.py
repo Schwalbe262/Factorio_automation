@@ -92,6 +92,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, state)
 
+    def engine_outlet(self, builder, obs, board, state):
+        from ..parallel_engines import prepare
+
+        return prepare(self.game, builder, obs, board, state, outlet=True)
+
     def parallel_foundation(self, builder, obs, board, row):
         from ..parallel_foundation import prepare
 

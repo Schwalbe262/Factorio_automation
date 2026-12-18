@@ -13,10 +13,12 @@ from .transport import VECTORS, xy
 KEY = "engine-unit__belt"
 OWNER = "production_row_" + KEY
 NAME = "parallel_engine_belt"
+OUTLET = "parallel_engine_outlet"
+BLUE_OWNER = "chemical_science_production"
 ITEM = "engine-unit"
 
 
-def layout(main):
+def layout(main, *, outlet=False):
     if main.get("layout_policy") != "recipe-row-main-bus-v1" or main.get("count") != 1:
         return None
     source = next((e for e in main["entities"] if e.get("recipe") == ITEM), None)
@@ -38,6 +40,21 @@ def layout(main):
         ):
             return None
     direction = (facing + 12) % 16
+    if outlet:
+        # Beyond the input ends, the existing science belt carries the output.
+        # Stop the mixed extension one tile early to clear the feed's pole.
+        interfaces = [at("transport-belt", i, j, facing) for i, j in ((-4, -2), (-3, -2), (3, -3))]
+        rows = [
+            at("small-electric-pole", 0, -6),
+            at("transport-belt", -4, -3, facing),
+            at("transport-belt", -3, -3, facing),
+            at("transport-belt", -3, -4, facing),
+            at(MACHINE, 0, -4, recipe=ITEM),
+            at("fast-inserter", -2, -4, direction),
+            at("long-handed-inserter", -2, -3, direction),
+            at("fast-inserter", 2, -3, direction),
+        ]
+        return _plan(rows, [], interfaces=interfaces, source=source, layout_policy=OUTLET)
     interfaces = [at("transport-belt", i, j, facing) for i, j in ((-4, 3), (-3, 5), (3, 2))]
     rows = [
         at("small-electric-pole", 0, 6),
@@ -51,7 +68,7 @@ def layout(main):
     return _plan(rows, [], interfaces=interfaces, source=source, layout_policy=NAME)
 
 
-def _interfaces(obs, plan, state):
+def _interfaces(obs, plan, state, board=None):
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
     published = {_key(e): e for e in state["plan"]["entities"]}
     source = live.get(_key(plan["source"]), {})
@@ -62,6 +79,13 @@ def _interfaces(obs, plan, state):
     ):
         return None
     units = {_key(plan["source"]): source["unit_number"]}
+    if plan.get("layout_policy") == OUTLET:
+        receiver = plan["interfaces"][-1]
+        science = (board or {}).get("blocks", {}).get(BLUE_OWNER, {})
+        belts = {_key(e): e for e in science.get("entities", []) if e["name"] == "transport-belt"}
+        if _key(receiver) not in belts:
+            return None
+        published[_key(receiver)] = belts[_key(receiver)]
     for q in plan["interfaces"]:
         k = _key(q)
         if any(index.get(k, {}).get("direction") != q["direction"] for index in (live, published)):
@@ -70,11 +94,11 @@ def _interfaces(obs, plan, state):
     return units
 
 
-def prepare(game, builder, obs, board, state):
-    plan = layout(state["line"]["main"])
+def prepare(game, builder, obs, board, state, *, outlet=False):
+    plan = layout(state["line"]["main"], outlet=outlet)
     if not plan:
         return None
-    units = _interfaces(obs, plan, state)
+    units = _interfaces(obs, plan, state, board)
     if not units:
         return None
     cells = builder._occupied_by_plan(plan["entities"])
@@ -97,12 +121,20 @@ def prepare(game, builder, obs, board, state):
     return None
 
 
-def grow(ex, obs, *, continuing=False):
-    if obs.get("research") != "rocket-silo" or not obs.get("enabled_recipes", {}).get(MACHINE):
+def grow(ex, obs, *, continuing=False, outlet=False):
+    if not obs.get("enabled_recipes", {}).get(MACHINE):
         return None
-    if not continuing and obs["tick"] < getattr(ex, "next_belt_engine", 0):
+    if outlet:
+        from .science_engine_supply import uses_pack
+
+        if not uses_pack(ex, obs) or not getattr(getattr(ex, "site", None), "engine_outlet", None):
+            return None
+    elif obs.get("research") != "rocket-silo":
         return None
-    ex.next_belt_engine = obs["tick"] + 180
+    cooldown = "next_engine_outlet" if outlet else "next_belt_engine"
+    if not continuing and obs["tick"] < getattr(ex, cooldown, 0):
+        return None
+    setattr(ex, cooldown, obs["tick"] + 180)
     row = ex.production_rows.state(KEY) or {}
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
     if (
@@ -120,24 +152,26 @@ def grow(ex, obs, *, continuing=False):
     board = ex.production_rows._board(obs)
     if not board or board["blocks"].get(OWNER) != row["plan"]:
         return None
-    plan = board["blocks"].get(NAME)
+    name = OUTLET if outlet else NAME
+    plan = board["blocks"].get(name)
     if not plan:
         if continuing or obs.get("research_progress", 1) >= 0.95:
             return None
-        plan = ex.site.parallel_engine(ex.builder, obs, board, row)
+        locate = ex.site.engine_outlet if outlet else ex.site.parallel_engine
+        plan = locate(ex.builder, obs, board, row)
         if not plan:
-            ex.next_belt_engine = obs["tick"] + 18000
+            setattr(ex, cooldown, obs["tick"] + 18000)
             return None
-        board["blocks"][NAME] = plan
+        board["blocks"][name] = plan
         _atomic_json(root / "pcb-board.json", board)
     if (
-        plan.get("layout_policy") != NAME
+        plan.get("layout_policy") != name
         or plan.get("clearance_world_id") != obs["world_id"]
         or not plan.get("interface_units")
-        or plan["interface_units"] != _interfaces(obs, plan, row)
+        or plan["interface_units"] != _interfaces(obs, plan, row, board)
     ):
         return None
-    path = root / "parallel-engine.json"
+    path = root / ("parallel-engine-outlet.json" if outlet else "parallel-engine.json")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
@@ -145,8 +179,8 @@ def grow(ex, obs, *, continuing=False):
     )
     if state["world_id"] != obs["world_id"] or state["catalog_fingerprint"] != ex.catalog.fingerprint:
         return None
-    action = commission(ex, obs, plan, path, state, ITEM, 1, "next_belt_engine")
-    if not continuing and action and action.get("type") in ("take", "take_many"):
+    action = commission(ex, obs, plan, path, state, ITEM, 1, cooldown)
+    if not outlet and not continuing and action and action.get("type") in ("take", "take_many"):
         ex.engine_collection_steps = 4
     return action
 
