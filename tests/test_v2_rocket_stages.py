@@ -963,7 +963,12 @@ function target(p,name) return silo end
         self.run_launch()
         self.lua.execute("""
 defines.inventory.hub_main=6
+defines.cargo_destination.station=1
 platform.hub={valid=true}
+function silo.launch_rocket(dest)
+ calls.launch=calls.launch+1;calls.dest=dest
+ return dest.type==defines.cargo_destination.station and dest.station==platform.hub
+end
 hub_stock={crusher=2}
 function platform.hub.get_inventory(i) return {get_item_count=function(v) return hub_stock[v.name] or 0 end} end
 f.rockets_launched=1

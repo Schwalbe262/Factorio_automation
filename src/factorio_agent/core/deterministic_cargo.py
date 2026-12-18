@@ -51,7 +51,7 @@ end
 trip.before={}
 for _,item in ipairs(items) do trip.before[item.name]=hub.get_item_count{name=item.name,quality="normal"} end
 trip.baseline=f.rockets_launched
-if not silo.launch_rocket({type=defines.cargo_destination.space_platform,space_platform=p}) then
+if not silo.launch_rocket({type=defines.cargo_destination.station,station=p.hub}) then
  return success{status="waiting",reason="orbital_launch_not_ready"}
 end
 trip.ordered=true
