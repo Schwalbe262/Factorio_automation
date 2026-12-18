@@ -161,6 +161,20 @@ class LiveReceiptTests(unittest.TestCase):
         spared = self.decide(SHORT, plate_spare={"iron-plate": 200.0, "copper-plate": 60.0})
         self.assertTrue(spared["grow"], spared["reason"])
 
+    def test_normal_lab_buffers_allow_growth_unless_route_stock_covers_research(self):
+        for lab in (e for e in self.obs["entities"] if e["name"] == "lab"):
+            lab.update(status_name="working", inventory={RED: 5, GREEN: 2})
+        row = self.decide()
+        self.assertTrue(row["grow"], row["reason"])
+        self.assertEqual(row["stock_before_shortage"], 16)
+        self.assertFalse(self.decide(SHORT)["grow"])
+        self.obs["entities"].append(
+            dict(name="transport-belt", position=dict(x=300, y=400), belt_inventory={GREEN: 10000})
+        )
+        row = self.decide()
+        self.assertFalse(row["grow"])
+        self.assertEqual(row["undeclared_plate_draw_per_minute"]["iron-plate"], 0)
+
     def test_backed_up_green_is_not_the_limit(self):
         for lab in (e for e in self.obs["entities"] if e["name"] == "lab"):
             lab.update(status_name="working", inventory={RED: 5, GREEN: 4})

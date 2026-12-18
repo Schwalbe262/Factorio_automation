@@ -343,6 +343,20 @@ def growth_decision(
     hardware = hardware_from_observation(
         catalog, observation, sorted({p for t in targets for p in t.packs_per_unit} | {pack})
     )
+    # Two packs per lab are the normal inserter buffer. Price a new slot
+    # before that buffer empties, including the stock on the entire route.
+    forecast = (
+        not starving
+        and busy
+        and wanted > machines
+        and hardware.assemblers.get(pack) == machines
+        and all(s == "working" for s in labs["lab_status"])
+        and max(labs["lab_packs"]) <= 2
+    )
+    stock = sum(labs["lab_packs"]) + labs["belt_packs"]
+    if forecast:
+        stock = hardware.pack_stock[pack] + sum((e.get("belt_inventory") or {}).get(pack, 0) for e in actual.values())
+        row["stock_before_shortage"] = stock
     bill = unit_bill(catalog, view)
     costs = expansion_costs(catalog, pack, current_assemblers=machines, unit_bill=bill)
     row["unit"] = {
@@ -360,7 +374,7 @@ def growth_decision(
         dict(hardware.pack_rate_per_assembler, **{pack: each}),
         hardware.labs,
         hardware.lab_speed,
-        dict(hardware.pack_stock, **{pack: float(sum(labs["lab_packs"]) + labs["belt_packs"])}),
+        dict(hardware.pack_stock, **{pack: float(stock)}),
     )
     from .progression import raw_cost
 
@@ -382,14 +396,14 @@ def growth_decision(
         "machine_limit": min(room, plates),
         "plate_spare_per_minute": {k: round(v, 2) for k, v in (plate_spare or {}).items()},
     }
-    if not starving:
+    if not starving and not (forecast and free > 0):
         why = (
             f"{pack} backs up (lab belt {labs['belt_packs']}, labs {labs['lab_packs']}): not the limit"
             if backlog
             else f"no lab misses {pack}"
         )
         return finish(dict(row, reason=why))
-    # From here the labs starve for this pack: its labs' draw is real demand, declared now.
+    # Only a measured shortage warrants declaring extra plate demand before a purchase.
     if short:
         return finish(
             dict(
@@ -437,6 +451,10 @@ def growth_decision(
             )
     row.update(target_machines=max(machines, min(target, machines + free)), reason=reason)
     row["grow"] = row["target_machines"] > machines
+    if forecast:
+        if row["grow"]:
+            row["chain"] = "packs"
+        return finish(row)
     return finish(row, declare=wanted)
 
 
