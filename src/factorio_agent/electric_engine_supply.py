@@ -237,8 +237,7 @@ def processing_iron(ex, obs):
     src = rows.state(CIRCUIT + "__belt") or {}
     for row, item in ((pu, "processing-unit"), (src, CIRCUIT)):
         if (
-            row.get("phase") != "verified"
-            or row.get("item") != item
+            row.get("item") != item
             or row.get("world_id") != obs["world_id"]
             or row.get("catalog_fingerprint") != ex.catalog.fingerprint
         ):
@@ -250,6 +249,10 @@ def processing_iron(ex, obs):
     def find(spec):
         return live.get((spec["name"], *xy(spec)), {})
 
+    if src.get("phase") != "verified" or (
+        pu.get("phase") != "verified" and not _running_processor_extension(rows, obs, pu, find)
+    ):
+        return None
     chest = find(pu["line"]["tail"]["chest"])
     if not chest or chest["inventory"].get("processing-unit", 0) + obs["inventory"].get("processing-unit", 0) >= 270:
         return None
@@ -263,6 +266,38 @@ def processing_iron(ex, obs):
     if not machines:
         return None
     for machine in machines:
+        if (
+            obs.get("technologies", {}).get("rocket-silo")
+            and machine.get("products_finished", 0) > 0
+            and machine.get("electric_network_connected")
+            and machine.get("status_name") == "item_ingredient_shortage"
+            and machine["inventory"].get(CIRCUIT, 0) < 20
+            and machine["inventory"].get("advanced-circuit", 0) >= 2
+        ):
+            held = obs["inventory"].get(CIRCUIT, 0)
+            if held >= COLLECT_BATCH:
+                return dict(
+                    type="insert",
+                    item=CIRCUIT,
+                    count=min(held, 30),
+                    name=machine["name"],
+                    position=machine["position"],
+                    inventory="crafter_input",
+                    reason="batch circuits to the operating launch processor",
+                )
+            # A long feed can hold hundreds while its pickup tile is empty.
+            # Keep two crafts on the original belt for the next assembler.
+            belts = [
+                e
+                for spec in pu.get("plan", {}).get("entities", [])
+                if spec["name"] == "transport-belt"
+                and (e := find(spec))
+                and e.get("direction", 0) == spec.get("direction", 0)
+                and set(e.get("belt_inventory") or {}) == {CIRCUIT}
+            ]
+            action = _collect_surplus(obs, belts, CIRCUIT, 40, "shorten the processor circuit delivery trip")
+            if action:
+                return action
         if machine["inventory"].get("advanced-circuit", 0) < 2 and machine["inventory"].get(CIRCUIT, 0) >= 20:
             action = _red_surplus(ex, obs, pu, machine)
             if not action and obs.get("technologies", {}).get("rocket-silo"):

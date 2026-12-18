@@ -241,7 +241,24 @@ class ElectricSupply(unittest.TestCase):
             dict(e, unit_number=200 + i, belt_inventory={CIRCUIT: 8}) for i, e in enumerate(pu["plan"]["entities"])
         )
         self.assertIsNone(processing_iron(ex, self.obs))
+        machine.update(status_name="item_ingredient_shortage", products_finished=3, electric_network_connected=True)
+        machine["inventory"]["advanced-circuit"] = 2
+        trip = processing_iron(ex, self.obs)
+        validate_take_many(trip)
+        self.assertEqual(trip["count"], 30)
+        self.obs["inventory"][CIRCUIT] = 30
+        self.assertEqual(processing_iron(ex, self.obs)["position"], machine["position"])
+        del self.obs["inventory"][CIRCUIT]
+        pu["plan"]["entities"] = pu["plan"]["entities"][:5]
+        self.assertNotEqual((processing_iron(ex, self.obs) or {}).get("type"), "take_many")
         pu["plan"]["entities"] = []
+        pu.update(key="processing-unit", phase="build", extended=1)
+        self.rows._board = lambda obs: dict(blocks={"production_row_processing-unit": pu["plan"]})
+        machine.update(products_finished=0, electric_network_connected=True)
+        self.assertIsNone(processing_iron(ex, self.obs))
+        machine["products_finished"] = 2
+        self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        pu["phase"] = "verified"
         ex.reserve_mine_iron = True
         self.assertIsNone(processing_iron(ex, self.obs))
         ex.reserve_mine_iron = False
