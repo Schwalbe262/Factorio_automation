@@ -461,6 +461,12 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_workshop": {
+        "parameters": {},
+        "requires": ["orbital_collection"],
+        "native_recipes": ["inserter", "assembling-machine-2", "solar-panel", "space-platform-foundation"],
+        "effect": "deliver paid transfer arms, power, assembly equipment and initial iron to the same platform",
+    },
     "orbital_collection": {
         "parameters": {},
         "requires": ["orbital_crusher"],

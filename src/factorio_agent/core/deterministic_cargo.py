@@ -1,16 +1,27 @@
 """Second launch to the existing hub, using the silo and ordinary actor stock."""
 
 PAYLOAD = {"asteroid-collector": 1, "crusher": 1, "solar-panel": 1, "space-platform-foundation": 27, "inserter": 1}
-_MANIFEST = ",".join(f'{{name="{name}",count={count}}}' for name, count in PAYLOAD.items())
+WORKSHOP = {
+    "inserter": 6,
+    "assembling-machine-2": 1,
+    "solar-panel": 5,
+    "space-platform-foundation": 27,
+    "iron-plate": 100,
+}
 
-CARGO_LUA = r"""
+
+def _manifest(payload):
+    return ",".join(f'{{name="{name}",count={count}}}' for name, count in payload.items())
+
+
+_CARGO = r"""
 local first=d.first_rocket_launch
 local p=first and first.platform
 if not first or not first.ordered or not p or not p.valid or p.index~=x.platform_index or
  not p.hub or not p.hub.valid or f.rockets_launched<=first.baseline then return failure("orbital_destination_changed") end
 local silo=target(x.position,"rocket-silo")
 if not silo or silo.force~=f or silo.unit_number~=first.silo_unit_number then return failure("orbital_silo_changed") end
-local trip=d.orbital_delivery
+local trip=d.PROJECT
 if trip and trip.ordered then return success{status="waiting",reason="orbital_in_transit"} end
 if silo.rocket_silo_status~=defines.rocket_silo_status.rocket_ready then
  return success{status="waiting",reason="orbital_rocket_not_ready"}
@@ -44,7 +55,7 @@ for _,item in ipairs(items) do
   end
   if inv.remove(stack)~=n then cargo.remove(stack);return failure("orbital_payment_failed") end
   trip.loaded[name]=true
-  d.orbital_delivery=trip
+  d.PROJECT=trip
   return success{status="running",reason="orbital_item_loaded",item=name}
  end
 end
@@ -56,10 +67,16 @@ if not silo.launch_rocket({type=defines.cargo_destination.station,station=p.hub}
 end
 trip.ordered=true
 return success{status="running",reason="orbital_launch_ordered"}
-""".replace("MANIFEST", _MANIFEST)
+"""
+CARGO_LUA = _CARGO.replace("PROJECT", "orbital_delivery").replace("MANIFEST", _manifest(PAYLOAD))
+WORKSHOP_LUA = r"""
+local previous=d.orbital_delivery
+if not previous or not previous.ordered or previous.platform_index~=x.platform_index
+ or not d.orbital_collection or d.orbital_collection.site.platform_index~=x.platform_index
+ or f.rockets_launched<=previous.baseline then return failure("workshop_previous_delivery_missing") end
+""" + _CARGO.replace("PROJECT", "orbital_workshop").replace("MANIFEST", _manifest(WORKSHOP))
 
 OBSERVE_CARGO_LUA = r"""
-local trip=d.orbital_delivery
 if not trip then return nil end
 local stock={}
 if hub and hub.valid and platform.index==trip.platform_index then

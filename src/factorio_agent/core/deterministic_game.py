@@ -960,10 +960,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD_SOLAR
 
             body += BUILD_SOLAR
-        elif kind == "orbital_delivery":
-            from .deterministic_cargo import CARGO_LUA
+        elif kind in ("orbital_delivery", "orbital_workshop"):
+            from .deterministic_cargo import CARGO_LUA, WORKSHOP_LUA
 
-            body += CARGO_LUA
+            body += WORKSHOP_LUA if kind == "orbital_workshop" else CARGO_LUA
         elif kind == "launch":
             from .deterministic_launch import LAUNCH_LUA
 

@@ -1191,7 +1191,8 @@ def receipt(
     from .rocket_feed import launch_verified
 
     orbit = "orbital_delivery" in capabilities and launch_verified(observation)
-    key = (catalog.fingerprint, researched, frozenset(capabilities), float(minutes), orbit)
+    delivered = orbit and bool((observation["launch"].get("delivery") or {}).get("ordered"))
+    key = (catalog.fingerprint, researched, frozenset(capabilities), float(minutes), orbit, delivered)
     if key in _CACHE:
         return _CACHE[key]
     from .progression import ROADMAP
@@ -1226,6 +1227,15 @@ def receipt(
                             after=["orbital_crusher"],
                         )
                     )
+                    if delivered and "orbital_workshop" in capabilities:
+                        rows.append(
+                            dict(
+                                id="orbital_workshop",
+                                capability="orbital_workshop",
+                                parameters={},
+                                after=["orbital_collection"],
+                            )
+                        )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

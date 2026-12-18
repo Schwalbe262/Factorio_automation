@@ -1019,6 +1019,26 @@ end
         self.assertIsNone(orbital_delivery.proof(observe()))
         self.lua.execute('hub_stock["space-platform-foundation"]=27;hub_stock.inserter=1')
         self.assertEqual(orbital_delivery.step(None, observe())["status"], "succeeded")
+        self.assertIsNone(orbital_delivery.proof(observe(), workshop=True))
+
+        def workshop():
+            return self.run_launch("orbital_workshop", platform_index=4)["reason"]
+
+        self.assertEqual(workshop(), "workshop_previous_delivery_missing")
+        self.lua.execute(
+            'd.orbital_collection={site={platform_index=4}};cargo_items={};carried={inserter=6,["assembling-machine-2"]=1,["solar-panel"]=5,["space-platform-foundation"]=27,["iron-plate"]=100}'
+        )
+        for _ in orbital_delivery.WORKSHOP:
+            self.assertEqual(workshop(), "orbital_item_loaded")
+        self.assertEqual(workshop(), "orbital_launch_ordered")
+        self.assertEqual(workshop(), "orbital_in_transit")
+        self.assertEqual(observe()["launch"]["delivery"]["baseline"], 1)
+        self.lua.execute(
+            'f.rockets_launched=3;hub_stock.inserter=7;hub_stock["assembling-machine-2"]=1;hub_stock["solar-panel"]=6;hub_stock["space-platform-foundation"]=54'
+        )
+        self.assertIsNone(orbital_delivery.proof(observe(), workshop=True))
+        self.lua.execute('hub_stock["iron-plate"]=100')
+        self.assertEqual(orbital_delivery.step(None, observe(), workshop=True)["status"], "succeeded")
         self.lua.execute("platform.index=5")
         self.assertIsNone(orbital_delivery.proof(observe()))
 

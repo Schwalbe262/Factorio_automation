@@ -36,12 +36,12 @@ def _foundation_steel(ex, obs, *, orbital=False):
     if not chest:
         return None
     if orbital:
-        from ..core.deterministic_cargo import PAYLOAD
+        from ..core.deterministic_cargo import PAYLOAD, WORKSHOP
 
-        trip = obs["launch"].get("delivery") or {}
+        trip = obs["launch"].get("workshop" if orbital == "orbital_workshop" else "delivery") or {}
         if trip.get("ordered") or (trip.get("loaded") or {}).get(item):
             return None
-        needs = PAYLOAD
+        needs = WORKSHOP if orbital == "orbital_workshop" else PAYLOAD
     else:
         if obs["inventory"].get(pack):
             return None
@@ -115,8 +115,9 @@ def _stage_step(ex, obs, parameters, capability, controller):
 
 def _supply_wait(ex, obs, result, capability):
     """Keep the second rocket and its paid payload supplied during production waits."""
-    orbital = capability == "orbital_delivery"
-    if orbital and ((obs.get("launch") or {}).get("delivery") or {}).get("ordered"):
+    orbital = capability in ("orbital_delivery", "orbital_workshop")
+    key = "workshop" if capability == "orbital_workshop" else "delivery"
+    if orbital and ((obs.get("launch") or {}).get(key) or {}).get("ordered"):
         return result
     if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
         from ..circuit_split import share
@@ -145,7 +146,7 @@ def _supply_wait(ex, obs, result, capability):
             or result
         )
     if capability != "rocket_silo" and result.get("status") == "waiting":
-        result = _foundation_steel(ex, obs, orbital=orbital) or result
+        result = _foundation_steel(ex, obs, orbital=capability if orbital else False) or result
     return result
 
 
@@ -177,14 +178,15 @@ def rocket_launch_record(ex, obs, action, receipt, parameters):
     ex._rocket_launch().record_action(obs, action, receipt)
 
 
-def orbital_step(ex, obs, parameters):
+def orbital_step(ex, obs, parameters, *, workshop=False):
     from ..orbital_delivery import step
 
+    capability = "orbital_workshop" if workshop else "orbital_delivery"
     if not growth_turn(ex, obs):
-        early, _ = shared_upkeep(ex, obs, "orbital_delivery")
+        early, _ = shared_upkeep(ex, obs, capability)
         if early is not None:
             return early
-    result = _supply_wait(ex, obs, step(ex, obs), "orbital_delivery")
+    result = _supply_wait(ex, obs, step(ex, obs, workshop=workshop), capability)
     return defense_upkeep_while_waiting(ex, obs, result)
 
 
@@ -192,6 +194,16 @@ def orbital_proof(ex, obs, result, parameters):
     from ..orbital_delivery import proof
 
     return proof(obs)
+
+
+def workshop_proof(ex, obs, result, parameters):
+    from ..orbital_delivery import proof
+
+    return proof(obs, workshop=True)
+
+
+def workshop_step(ex, obs, parameters):
+    return orbital_step(ex, obs, parameters, workshop=True)
 
 
 def collector_step(ex, obs, parameters):
@@ -267,6 +279,7 @@ def collection_proof(ex, obs, result, parameters):
     return None
 
 
+register("orbital_workshop", step=workshop_step, proof=workshop_proof, validate=_no_parameters)
 register("orbital_collection", step=collection_step, proof=collection_proof, validate=_no_parameters)
 register("orbital_crusher", step=crusher_step, proof=crusher_proof, validate=_no_parameters)
 register("orbital_collector", step=collector_step, proof=collector_proof, validate=_no_parameters)

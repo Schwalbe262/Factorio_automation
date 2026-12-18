@@ -88,12 +88,13 @@ local platform=state.platform
 local valid=platform and platform.valid or false
 local hub=valid and platform.hub
 local complete=state.ordered and hub and hub.valid and f.rockets_launched>state.baseline or false
-local function delivery()
+local function delivery(trip)
 """
     + OBSERVE_CARGO_LUA
     + r"""
 end
-return {delivery=delivery(),status=complete and "succeeded" or state.ordered and "running" or "waiting",
+return {delivery=delivery(d.orbital_delivery),workshop=delivery(d.orbital_workshop),
+ status=complete and "succeeded" or state.ordered and "running" or "waiting",
  baseline=state.baseline,ordered=state.ordered or false,platform_valid=valid,
  platform_index=valid and platform.index or nil,platform_hub_valid=hub and hub.valid or false,
  rockets_launched=f.rockets_launched,silo_unit_number=state.silo_unit_number,
