@@ -305,6 +305,51 @@ class LayoutTests(unittest.TestCase):
             pt.layout(view, "copper-plate", "right", 20, span=4)["reason"], "tap_branch_cannot_tunnel_under_lanes"
         )
 
+    def test_trunk_tail_supplies_straight_approach_only_with_live_upstream_pair(self):
+        for facing in "NESW":
+            view = pt.BusView(published(facing, length=120))
+            lane = view.lanes[2]
+            start = view.lengths[lane.index]
+
+            def at(delta):
+                return view.world(start + delta, lane.offset)
+
+            tail = dict(name="transport-belt", direction=view.facing, position=at(-1), unit_number=11)
+            pole = dict(name="small-electric-pole", position=at(1))
+            exit_belt = dict(
+                name="underground-belt",
+                position=at(-SPAN),
+                direction=view.facing,
+                belt_to_ground_type="output",
+                underground_pair_verified=True,
+                unit_number=10,
+                underground_neighbour=dict(
+                    position=at(-SPAN - 2),
+                    direction=view.facing,
+                    belt_to_ground_type="input",
+                    reciprocal=True,
+                    unit_number=9,
+                ),
+            )
+
+            def extend(*foreign):
+                return pt._extension(view, lane, start + 10, [pole, *foreign], SPAN)
+
+            for bad in (
+                [],
+                [dict(tail, direction=(view.facing + 4) % 16)],
+                [tail, dict(exit_belt, underground_pair_verified=False)],
+                [tail, dict(exit_belt, position=at(4))],
+                [tail, dict(exit_belt, belt_to_ground_type="input")],
+            ):
+                self.assertFalse(extend(*bad)["ok"])
+            result = extend(tail, exit_belt)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["entities"][0]["position"], at(0))
+            self.assertEqual(result["entities"][0]["belt_to_ground_type"], "input")
+            self.assertEqual(result["required_items"], {"transport-belt": 7, "underground-belt": 2})
+            self.assertNotIn(at(-1), [e["position"] for e in result["entities"]])
+
     def test_trunk_extension_dives_under_pole_but_never_buries_splitter(self):
         for facing in "NESW":
             view = pt.BusView(published(facing, length=120))

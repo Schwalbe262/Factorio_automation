@@ -190,7 +190,49 @@ def _extension(view: BusView, lane, target: int, foreign, span: int) -> dict:
         return {"ok": True, "entities": [], "underground_pairs": []}
     segments = [{"position": view.world(a, lane.offset), "direction": view.facing} for a in range(start, target)]
     route = {"ok": True, "segments": segments, "metrics": {"length": len(segments), "turns": 0}}
-    return compile_crossings(route, foreign, maximum_span=span)
+    result = compile_crossings(route, foreign, maximum_span=span)
+    if result.get("reason") != "crossing_has_no_clear_straight_mouths_or_exceeds_span" or start < 1:
+        return result
+    # The first new tile can be an entrance if the previous straight belt
+    # belongs to this trunk and is still present. Never pay for it twice.
+    previous = view.tiles.get(_tile(view.world(start - 1, lane.offset)))
+    if not previous or previous["name"] != "transport-belt" or previous["direction"] != view.facing:
+        return result
+    tail = [e for e in foreign if xy(e) == xy(previous)]
+    if (
+        len(tail) != 1
+        or not tail[0].get("unit_number")
+        or tail[0]["name"] != previous["name"]
+        or tail[0].get("direction") != view.facing
+    ):
+        return result
+
+    def paired_behind(e):
+        # A reciprocal output whose input lies still farther upstream
+        # cannot pair with a downstream entrance in the same direction.
+        if e["name"] != "underground-belt" or not e.get("underground_pair_verified"):
+            return False
+        peer = e.get("underground_neighbour") or {}
+        if not peer.get("reciprocal") or not peer.get("position"):
+            return False
+        row = view.along_of(e["position"])
+        other = view.along_of(peer["position"])
+        return (
+            e.get("direction") == peer.get("direction") == view.facing
+            and e.get("belt_to_ground_type") == "output"
+            and peer.get("belt_to_ground_type") == "input"
+            and other < row < start - 1
+            and xy(e) == _tile(view.world(row, lane.offset))
+            and xy(peer) == _tile(view.world(other, lane.offset))
+        )
+
+    obstacles = [e for e in foreign if e is not tail[0] and not paired_behind(e)]
+    crossing = compile_crossings(dict(route, segments=[previous, *segments]), obstacles, maximum_span=span)
+    if not crossing.get("ok") or crossing["entities"][1].get("belt_to_ground_type") != "input":
+        return result
+    crossing["entities"].pop(0)
+    crossing["required_items"]["transport-belt"] -= 1
+    return crossing
 
 
 def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreign=(), verified_head=False) -> dict:
