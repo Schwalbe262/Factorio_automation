@@ -1779,8 +1779,18 @@ end;return {ok=true,snapshots=snapshots}"""
             edges += p["edges"]
         core = entry["core"]
         machine = dict(core["machine"], unit_number=bindings[_key(core["machine"])])
+        prior = (entry.get("proof") or {}).get("native") or {}
+        commissioned = entry.get("phase") == "verified" and prior.get("machine_unit") == machine["unit_number"]
         arms = [core["output_arm"]] + ([core["input_arm"]] if core["input_arm"] else [])
         args = {
+            "commissioned_count": prior.get("products_finished") if commissioned else None,
+            "output_run": [
+                dict(e, unit_number=bindings[_key(e)])
+                for e in core["entities"]
+                if e["name"] == "transport-belt"
+                and xy(e)[1] == xy(core["output_port"])[1]
+                and xy(e) != xy(core["output_port"])
+            ],
             "product": entry["product"],
             "groups": groups,
             "edges": edges,
@@ -1833,10 +1843,10 @@ for fluid,nodes in pairs(args.groups)do local amount=0;for _,q in ipairs(nodes)d
  local extent=e.get_fluid_segment_extent_bounding_box(1)
  if extent.right_bottom.x-extent.left_top.x>limit or extent.right_bottom.y-extent.left_top.y>limit then return {ok=false,reason="chemical_pipeline_extent_exceeded"}end
  live[key(q)]=e
-end;if amount<=0 then return {ok=false,reason="chemical_actual_input_fluid_required",fluid=fluid}end;fluid_amounts[fluid]=amount end
+end;fluid_amounts[fluid]=amount end
 local machine=exact(args.machine);if not machine or machine.direction~=0 or not machine.is_connected_to_electric_network()or machine.energy<=0 then return {ok=false,reason="chemical_machine_missing_or_unpowered"}end
 local recipe=machine.get_recipe();if not recipe or recipe.name~=args.product or machine.products_finished<=0 then return {ok=false,reason="native_chemical_product_required"}end
-local runtime_indices={};local physical_to_runtime={};local active_boxes={}
+local runtime_indices={};local physical_to_runtime={};local active_boxes={};local machine_inputs={}
 for index=1,args.prototype_box_count do local good,prototype=pcall(function()return machine.get_fluid_box_prototype(index)end)
  if good and prototype then local allowed=nil;local indices={};local prototypes=prototype.index and{prototype}or prototype
   for _,p in pairs(prototypes)do
@@ -1848,10 +1858,17 @@ for index=1,args.prototype_box_count do local good,prototype=pcall(function()ret
   if #indices==0 then return {ok=false,reason="chemical_empty_active_fluidbox_prototype"}end
   local fluid=machine.get_fluid(index)
   if fluid and fluid.amount>0 and fluid.name~=allowed then return {ok=false,reason="chemical_wrong_physical_fluidbox",index=index}end
+  if fluid and fluid.amount>0 then machine_inputs[allowed]=(machine_inputs[allowed]or 0)+fluid.amount end
   runtime_indices[#runtime_indices+1]=index;active_boxes[#active_boxes+1]={runtime_index=index,prototype_indices=indices,fluid=allowed}
  end
 end
 for physical in pairs(args.physical_boxes)do if not physical_to_runtime[physical]then return {ok=false,reason="chemical_required_physical_fluidbox_inactive",prototype_index=physical}end end
+for fluid,amount in pairs(fluid_amounts)do
+ if amount<=0 then
+  if type(args.commissioned_count)~="number" or args.commissioned_count<1 or machine.products_finished<=args.commissioned_count
+   or (machine_inputs[fluid]or 0)<=0 then return {ok=false,reason="chemical_actual_input_fluid_required",fluid=fluid} end
+ end
+end
 live[key(args.machine)]=machine
 local function actual_index(q,index)if key(q)==key(args.machine)then return physical_to_runtime[tostring(index)]end;return index end
 for _,edge in ipairs(args.edges)do local a=live[key(edge.a)];local b=live[key(edge.b)];local ai=actual_index(edge.a,edge.a.fluidbox_index);local bi=actual_index(edge.b,edge.b.fluidbox_index)
@@ -1887,6 +1904,17 @@ local outlet=exact(args.output);if not outlet or outlet.direction~=4 then return
 local amount=0;for index=1,2 do for _,item in pairs(outlet.get_transport_line(index).get_contents())do
  if item.name~=args.product then return {ok=false,reason="chemical_solid_output_contaminated"}end;amount=amount+item.count
 end end
-if amount<=0 then return {ok=false,reason="chemical_actual_solid_output_required"}end
-return {ok=true,tick=game.tick,output_unit=outlet.unit_number,count=amount,machine_unit=machine.unit_number,products_finished=machine.products_finished,reciprocal_edges=#args.edges,fluid_amounts=fluid_amounts,active_machine_fluidboxes=active_boxes}
+local moving=0
+if type(args.commissioned_count)=="number" and args.commissioned_count>0 and machine.products_finished>args.commissioned_count then
+ for _,q in ipairs(args.output_run or {})do
+  local belt=exact(q)
+  if not belt or belt.direction~=4 then return {ok=false,reason="chemical_output_run_changed"}end
+  for i=1,2 do for _,item in pairs(belt.get_transport_line(i).get_contents())do
+   if item.name~=args.product then return {ok=false,reason="chemical_solid_output_contaminated"}end
+   moving=moving+item.count
+  end end
+ end
+end
+if amount+moving<=0 then return {ok=false,reason="chemical_actual_solid_output_required"}end
+return {ok=true,tick=game.tick,output_unit=outlet.unit_number,count=amount,on_route=moving,machine_unit=machine.unit_number,products_finished=machine.products_finished,reciprocal_edges=#args.edges,fluid_amounts=fluid_amounts,machine_inputs=machine_inputs,active_machine_fluidboxes=active_boxes}
 """

@@ -1348,7 +1348,7 @@ for _,q in ipairs(specs)do
   error("runtime storage out of bounds")end
  q.get_fluid=function(index)
   if wrong_box then return{name="water",amount=1}end
-  if index==runtime(q,1)then return{name="petroleum-gas",amount=10}end
+  if index==runtime(q,1)then return{name="petroleum-gas",amount=empty_box and 0 or 10}end
   if not(shift and index==1)then error("runtime storage out of bounds")end end
  q.get_fluid_contents=function()if dry then return{}end;return{[contaminated and"water"or"petroleum-gas"]=10}end
  q.has_fluid_segment=function()return true end
@@ -1374,6 +1374,34 @@ function target(p,name)return entities[name..":"..p.x..":"..p.y]end""")
             + " end)()"
         )
         return dict(result.items())
+
+    def test_empty_outlet_only_accepts_live_output_on_the_bound_run_after_commissioning(self):
+        self.lua.globals().entities[_key(self.args["output"])].get_transport_line = self.lua.eval(
+            "function()return {get_contents=function()return{}end}end"
+        )
+        belt = next(e for e in self.lua.globals().specs.values() if e.name == "transport-belt" and e.position.y == 13.5)
+        self.args["output_run"] = [dict(name=belt.name, position=dict(belt.position), unit_number=belt.unit_number)]
+        self.assertEqual(self.run_proof()["reason"], "chemical_actual_solid_output_required")
+        self.args["commissioned_count"] = 1
+        self.lua.globals().entities[_key(self.machine)].products_finished = 2
+        result = self.run_proof()
+        self.assertEqual((result["count"], result["on_route"]), (0, 4))
+        self.args["output_run"][0]["unit_number"] += 1
+        self.assertEqual(self.run_proof()["reason"], "chemical_output_run_changed")
+
+    def test_dry_pipe_requires_matching_machine_input_and_progress_since_commissioning(self):
+        self.lua.execute("dry=true")
+        self.args["commissioned_count"] = 1
+        self.assertEqual(self.run_proof()["reason"], "chemical_actual_input_fluid_required")
+        self.lua.globals().entities[_key(self.machine)].products_finished = 2
+        result = self.run_proof()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["fluid_amounts"]["petroleum-gas"], 0)
+        self.assertEqual(result["machine_inputs"]["petroleum-gas"], 10)
+        for problem in ("empty_box", "wrong_box", "one_way", "foreign"):
+            self.lua.globals()[problem] = True
+            self.assertFalse(self.run_proof()["ok"])
+            self.lua.globals()[problem] = False
 
     def test_flattened_native_proof_requires_actual_product_fluid_recipe_and_reciprocal_edges(self):
         self.assertTrue(self.run_proof()["ok"])
