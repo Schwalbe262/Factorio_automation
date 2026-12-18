@@ -317,9 +317,10 @@ def silo_supply_turn(ex, obs):
 
 def research_step(ex, obs, parameters):
     from ..lab_lane_recovery import supply
+    from ..oil_speed import upgrade
     from ..science_engine_supply import supplement
 
-    carried = supply(ex, obs) or supplement(ex, obs)
+    carried = supply(ex, obs) or supplement(ex, obs) or upgrade(ex, obs)
     if carried:
         return carried
     if getattr(ex, "production_rows", None) and obs.get("tick", 0) >= getattr(ex, "next_electric_engine_supply", 0):
@@ -346,7 +347,9 @@ def research_step(ex, obs, parameters):
     plan = None
     if hasattr(ex, "research_queue_plan") and isinstance(parameters.get("technology"), str):
         plan = ex.research_queue_plan(obs, first=parameters["technology"])
-        if parameters["technology"] == obs.get("research"):
+        # The roadmap target may be waiting for blue while a different
+        # technology runs. Red/green oil upgrades can still unblock blue.
+        if parameters["technology"] == obs.get("research") or (plan and plan[1:2] in (["modules"], ["speed-module"])):
             from ..research_queue import refinery_queue_action
 
             priority = refinery_queue_action(obs, plan)

@@ -81,6 +81,13 @@ def plan_queue(
     current = obs.get("research")
     if isinstance(current, str) and current not in done:
         plan.append(current)
+    if "advanced-oil-processing" in done and "circuit-network" in done and "rocket-silo" not in native_queue(obs):
+        from .oil_speed import gas_limited
+
+        if "speed-module" not in done and gas_limited(obs):
+            for upgrade in ("modules", "speed-module"):
+                if len(plan) < size and _queueable(catalog, upgrade, done, plan, supplied):
+                    plan.append(upgrade)
     # A full working row can use a speed upgrade without replacing the shared
     # lab belts. Keep the cracking and final silo unlocks ahead of it.
     if plan and "circuit-network" in done and "rocket-silo" not in native_queue(obs):
@@ -120,6 +127,23 @@ def refinery_queue_action(obs, plan):
     """Move an already queued refinery prerequisite up, preserving all other slots."""
     queue = native_queue(obs)
     current = obs.get("research")
+    from .oil_speed import gas_limited
+
+    if (
+        current
+        and plan
+        and plan[0] == current
+        and queue[:1] == [current]
+        and "rocket-silo" not in queue
+        and gas_limited(obs)
+    ):
+        upgrades = []
+        for tech in plan[1:3]:
+            if tech not in ("modules", "speed-module"):
+                break
+            upgrades.append(tech)
+        if upgrades and queue[1 : 1 + len(upgrades)] != upgrades and "circuit-network" not in queue:
+            return dict(type="research_queue", technologies=upgrades, reason="speed up crude for gas-limited plastic")
     if (
         current
         and len(plan or []) > 1
