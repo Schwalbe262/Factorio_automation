@@ -258,6 +258,26 @@ class ControllerTests(unittest.TestCase):
                 (result["failed_entity"], result["position"]), ("underground-belt", {"x": 0.5, "y": -16.5})
             )
 
+    def test_turns_the_feed_outlet_only_when_both_route_orders_fail(self):
+        with TemporaryDirectory() as root:
+            h = Harness(root, PLANS[4])
+            original = next(p for p in h.plan["ports"] if p["item"] == "iron-plate")
+            first = pb.feed_branch(h.plan, original)
+
+            def route(game, builder, obs, source, destination, reserved, **kwargs):
+                if source["item"] == "iron-plate" and source["facing"] == first["source"]["facing"]:
+                    return {"ok": False, "reason": "no_clean_trunk_corridor"}
+                return Harness._route(game, builder, obs, source, destination, reserved)
+
+            h.bus.route = route
+            plan = h.bus.prepare(h.obs())
+            self.assertTrue(plan["ok"], plan)
+            iron = next(f for f in plan["feeds"] if f["item"] == "iron-plate")
+            self.assertEqual(iron["anchor"], first["anchor"])
+            self.assertNotEqual(iron["source"]["facing"], first["source"]["facing"])
+            self.assertEqual(iron["belts"][-1]["direction"], iron["source"]["facing"])
+            self.assertIn(iron["belts"][-1], plan["staged_plan"]["entities"])
+
     def test_second_route_order_is_tried_when_the_first_fails(self):
         with TemporaryDirectory() as root:
             h = Harness(root, PLANS[4])

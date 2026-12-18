@@ -229,6 +229,21 @@ def lane_band(bus: Bus, item: str) -> list[list[int]]:
     return [[rect.x0, rect.y0], [rect.x1, rect.y1]]
 
 
+def _outlet_turns(feeds, failure):
+    failures = failure.get("failures") or []
+    items = {f.get("item") for f in failures}
+    if len(items) != 1 or any(f.get("reason") != "no_clean_trunk_corridor" for f in failures):
+        return
+    for i, feed in enumerate(feeds):
+        if feed["item"] not in items:
+            continue
+        for turn in (-4, 4):
+            facing = (feed["source"]["facing"] + turn) % 16
+            belts = [*feed["belts"][:-1], dict(feed["belts"][-1], direction=facing)]
+            changed = dict(feed, belts=belts, source=dict(feed["source"], facing=facing))
+            yield [*feeds[:i], changed, *feeds[i + 1 :]]
+
+
 def feed_branch(district_plan: dict, port: dict, upstream: int = 3) -> dict:
     """Splitter, branch belts, feed source and anchor for one district plate port (see module doc).
 
@@ -567,24 +582,34 @@ class PlannedBus:
             if not feeds["ok"]:
                 failure = failure or feeds
                 continue
-            entities = merge_entities(trunk_entities, *([f["splitter"], *f["belts"]] for f in feeds["feeds"]))
             anchors = [f["anchor_unit"] for f in feeds["feeds"]]
             guide = corridor_box(master.corridor(HEADER_CORRIDOR))
-            routed = self._route_feeds(obs, bus, lanes, feeds["feeds"], entities, guide)
-            if not routed["ok"]:
-                failure = failure or routed
+            # Anchor offsets leave the last belt at the same position. When
+            # every route order fails on the same plate, turn its outlet before
+            # moving the splitter. The whole plan still needs native preflight.
+            choices = [feeds["feeds"]]
+            for selected in choices:
+                entities = merge_entities(trunk_entities, *([f["splitter"], *f["belts"]] for f in selected))
+                routed = self._route_feeds(obs, bus, lanes, selected, entities, guide)
+                if not routed["ok"]:
+                    failure = failure or routed
+                    if first == 0 and len(choices) == 1:
+                        choices.extend(_outlet_turns(selected, routed))
+                    continue
+                whole = self.check(self.game, self.builder, obs, routed["entities"], ignored_units=anchors)
+                if not whole.get("ok"):
+                    failure = failure or {
+                        "ok": False,
+                        "reason": "planned_bus_whole_preflight_failed",
+                        "detail": whole,
+                        **failure_scalars(whole),
+                    }
+                    continue
+                feeds, entities = selected, routed["entities"]
+                pairs += routed["pairs"]
+                break
+            else:
                 continue
-            whole = self.check(self.game, self.builder, obs, routed["entities"], ignored_units=anchors)
-            if not whole.get("ok"):
-                failure = failure or {
-                    "ok": False,
-                    "reason": "planned_bus_whole_preflight_failed",
-                    "detail": whole,
-                    **failure_scalars(whole),
-                }
-                continue
-            feeds, entities = feeds["feeds"], routed["entities"]
-            pairs += routed["pairs"]
             break
         else:
             return failure
