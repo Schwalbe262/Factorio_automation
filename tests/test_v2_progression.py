@@ -63,6 +63,27 @@ class RoadmapConsistencyTests(unittest.TestCase):
 
 
 class AutopilotTests(unittest.TestCase):
+    def test_sulfur_water_alternatives_are_bounded_to_verified_intakes(self):
+        jobs = done_through("advanced_circuit_production")
+        blocked = job("water_distribution", "blocked")
+        jobs.append(blocked)
+        blocked["reason"] = "water_header_terrain_obstruction"
+        obs = {"technologies": {"sulfur-processing": True}}
+
+        def names():
+            return ids(self.propose(jobs, observation=obs, limit=40))
+
+        self.assertIn("auto_sulfur_intake", names())
+        self.assertNotIn("auto_chemical_production_sulfur", names())
+        jobs.append(dict(capability="water_gathering", parameters={"source_key": "sulfur-intake"}, status="succeeded"))
+        self.assertNotIn("auto_sulfur_intake", names())
+        self.assertIn("auto_chemical_production_sulfur", names())
+        jobs.pop()
+        blocked["reason"] = "water_header_complete_sulfur_preview_required"
+        self.assertIn("auto_chemical_production_sulfur", names())
+        blocked["reason"] = "water_distribution_world_changed"
+        self.assertNotIn("auto_chemical_production_sulfur", names())
+
     def test_radar_sequence_after_steam_and_defense(self):
         jobs = [dict(capability="steam_expansion", status="succeeded")]
         obs = dict(enabled_recipes=["radar"])

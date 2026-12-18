@@ -1072,6 +1072,8 @@ class ChemicalProduction:
             source_key = SOURCE_KEYS[item]
             if item == "water" and product == "sulfur" and "sulfur-water" in registry.get("sources", {}):
                 source_key = "sulfur-water"
+            elif item == "water" and product == "sulfur" and "sulfur-intake" in registry.get("sources", {}):
+                source_key = "sulfur-intake"
             if item == "petroleum-gas":
                 preferred = "plastic-gas" if product == "plastic-bar" else "sulfur-gas"
                 if preferred in registry.get("sources", {}):

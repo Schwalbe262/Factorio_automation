@@ -829,6 +829,25 @@ class PlannedWorldAdvancedTests(unittest.TestCase):
         patch("factorio_agent.transport.plan_connection", side_effect=tap_route).start()
         self.addCleanup(patch.stopall)
 
+    def test_interior_defense_reserves_full_circuit_growth_and_taps(self):
+        self.defense.prepare_coverage.side_effect = [
+            dict(ok=False, reason="no_clear_accessible_complete_defense_coverage"),
+            dict(ok=True),
+        ]
+        ready = self.c.prepare(self.obs)
+        self.assertTrue(ready["ok"], ready)
+        owner, areas = self.defense.prepare_coverage.call_args.kwargs["interior"]
+        self.assertEqual(owner, "advanced_circuit_production")
+        self.assertEqual(ready["guard_space"], areas)
+        cells = {
+            (x, y) for (x0, y0), (x1, y1) in areas for x in range(int(x0), int(x1)) for y in range(int(y0), int(y1))
+        }
+        core = ready["core"]
+        future = advanced_circuit_core(self.c.catalog, core["anchor"]["x"], core["anchor"]["y"], 4)
+        rows = future["entities"] + core["output_access"] + [e for tap in ready["taps"] for e in tap["entities"]]
+        for e in rows:
+            self.assertIn((int(e["position"]["x"] // 1), int(e["position"]["y"] // 1)), cells)
+
     def test_prepare_sites_the_block_and_taps_both_plates_from_the_planned_bus(self):
         ready = self.c.prepare(self.obs)
         self.assertTrue(ready["ok"], ready)

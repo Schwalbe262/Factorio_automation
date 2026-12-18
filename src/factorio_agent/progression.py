@@ -819,6 +819,7 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     proposed += steel_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += radar_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += refinery_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
+    proposed += sulfur_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     from .early_start import early_ready
     from .supply_cell import supply_cell_nodes  # temporary hand-fed cell: build once, retire once
 
@@ -872,7 +873,13 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
         early = ""
         if (
             not set(capabilities[step.capability].get("requires", [])) <= succeeded
-            or not all(progress.satisfied(steps[name]) for name in step.after)
+            or not all(
+                progress.satisfied(steps[name])
+                or (
+                    step.id == "chemical_production_sulfur" and name == "water_distribution" and sulfur_feed_ready(jobs)
+                )
+                for name in step.after
+            )
             or not _recipes_ready(step, capabilities, observation)
         ):
             # Early start (early_start.py): inputs planned, prerequisites in flight.
@@ -989,6 +996,54 @@ def _science_growth_node(jobs, queue_nodes, parameters, suffix, row) -> dict | N
         "depends_on": [],
         "reason": f"science growth to {target}: {row.get('reason', '')}"[:300],
     }
+
+
+def sulfur_feed_ready(jobs):
+    """Only the sulfur step can substitute an independently proved water outlet."""
+    if any(
+        j.get("capability") == "water_gathering"
+        and j.get("status") == "succeeded"
+        and j.get("parameters") == {"source_key": "sulfur-intake"}
+        for j in jobs
+    ):
+        return True
+    # A prospective branch may fail where the existing outlet can feed the
+    # cell directly. ChemicalProduction still proves the complete live route.
+    return any(
+        j.get("capability") == "water_distribution"
+        and j.get("status") == "blocked"
+        and j.get("reason") == "water_header_complete_sulfur_preview_required"
+        for j in jobs
+    ) and any(
+        j.get("capability") == "water_gathering" and j.get("status") == "succeeded" and not j.get("parameters")
+        for j in jobs
+    )
+
+
+def sulfur_intake_nodes(jobs, queue_nodes, capabilities):
+    if "water_gathering" not in capabilities or not any(
+        j.get("capability") == "water_distribution"
+        and j.get("status") == "blocked"
+        and j.get("reason") == "water_header_terrain_obstruction"
+        for j in jobs
+    ):
+        return []
+    done = {j.get("capability") for j in jobs if j.get("status") == "succeeded"}
+    if not {"gas_distribution", "power", "water_gathering"} <= done or "water_distribution" in done:
+        return []
+    params = {"source_key": "sulfur-intake"}
+    if any(j.get("capability") == "water_gathering" and j.get("parameters") == params for j in (*jobs, *queue_nodes)):
+        return []
+    return [
+        dict(
+            id=NODE_PREFIX + "sulfur_intake",
+            capability="water_gathering",
+            parameters=params,
+            priority=PRODUCE_PRIORITY,
+            depends_on=[],
+            reason="Find a separate shore near the sulfur gas outlet",
+        )
+    ]
 
 
 def refinery_intake_nodes(jobs, queue_nodes, capabilities):

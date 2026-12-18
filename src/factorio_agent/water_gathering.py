@@ -151,8 +151,13 @@ class WaterGathering:
             if industrial
             else {"x": 0, "y": 0}
         )
-        local_intake = self.source_key in ("refinery-water", "brick-water")
-        if self.source_key == "brick-water":
+        local_intake = self.source_key in ("refinery-water", "brick-water", "sulfur-intake")
+        if self.source_key == "sulfur-intake":
+            gas = registry.get("sources", {}).get("sulfur-gas", {})
+            if gas.get("world_id") != obs["world_id"] or gas.get("item") != "petroleum-gas" or not gas.get("position"):
+                return {"ok": False, "reason": "sulfur_intake_requires_published_gas"}
+            goal = gas["position"]
+        elif self.source_key == "brick-water":
             from .transport import bus_band
 
             brick = board.get("blocks", {}).get("brick_production", {}).get("reserved_area")
@@ -175,7 +180,14 @@ class WaterGathering:
         sites = budget.game.query(
             WATER_SITES_LUA.replace(
                 "PAYLOAD",
-                _payload({"goal": goal, "local_intake": local_intake, "refinery": self.source_key == "refinery-water"}),
+                _payload(
+                    {
+                        "goal": goal,
+                        "local_intake": local_intake,
+                        "refinery": self.source_key == "refinery-water",
+                        "sulfur": self.source_key == "sulfur-intake",
+                    }
+                ),
             )
         )
         if not sites.get("ok"):
@@ -411,7 +423,7 @@ for _,e in pairs(pumps)do local peers={};for _,p in pairs(e.get_fluid_box_neighb
  preserved[#preserved+1]={name=e.name,position=pos(e.position),direction=e.direction,unit_number=e.unit_number,peers=peers};anchors[#anchors+1]=e.position end
 if #anchors==0 then anchors={{x=0,y=0}}end
 local radius=32
-if args.local_intake then anchors={args.goal};radius=args.refinery and 160 or 64 end
+if args.local_intake then anchors={args.goal};radius=args.refinery and 160 or args.sulfur and 128 or 64 end
 local seen={};local rows={};local vectors={{0,-1,0},{1,0,4},{0,1,8},{-1,0,12}}
 for _,origin in ipairs(anchors)do for _,tile in pairs(s.find_tiles_filtered{area={{origin.x-radius,origin.y-radius},{origin.x+radius,origin.y+radius}},name={"water","deepwater","water-green","deepwater-green"},limit=5000})do
  for _,v in ipairs(vectors)do local p={x=tile.position.x+.5-v[1],y=tile.position.y+.5-v[2]};local key=p.x..":"..p.y..":"..v[3]

@@ -1024,6 +1024,16 @@ class AdvancedCircuitProduction:
                 clearance_world_id=obs["world_id"],
             )
             defense = self.perimeter.prepare_coverage(obs, SCOPE_ID, [core["reserved_area"]])
+            guard_space = None
+            if defense.get("reason") == "no_clear_accessible_complete_defense_coverage" and not defense.get("ok"):
+                from .defense_perimeter import tile_rectangles
+
+                # Keep all future machine slots, tap hardware and belt exits
+                # free even when perimeter guns must stand inside this block.
+                guard_space = tile_rectangles(self.builder._occupied_by_plan(combined + future["entities"]))
+                defense = self.perimeter.prepare_coverage(
+                    obs, SCOPE_ID, [core["reserved_area"]], interior=(OWNER, guard_space)
+                )
             if not defense.get("ok"):
                 block_sites.keep(self.site, obs, OWNER, None)
                 return {"ok": False, "reason": "advanced_circuit_defense_preflight_failed", "evidence": defense}
@@ -1039,6 +1049,7 @@ class AdvancedCircuitProduction:
                 "phase": "build",
                 "bus_kind": "planned",
                 "site_allocation": block.name,
+                "guard_space": guard_space,
                 "core": core,
                 "plan": plan,
                 "audit": audit_advanced_circuit_core(core, self.catalog),
@@ -1516,7 +1527,8 @@ class AdvancedCircuitProduction:
         result = self._bind(obs)
         if result:
             return result
-        result = self.perimeter.ensure_coverage(obs, SCOPE_ID, [s["core"]["reserved_area"]])
+        options = {"interior": (OWNER, s["guard_space"])} if s.get("guard_space") else {}
+        result = self.perimeter.ensure_coverage(obs, SCOPE_ID, [s["core"]["reserved_area"]], **options)
         if result is not None:
             return result
         if not s.get("construction_authorized"):
