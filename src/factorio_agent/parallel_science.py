@@ -175,6 +175,66 @@ def grow(ex, obs):
     return None
 
 
+def producing_units(ex, obs):
+    root = getattr(ex.production_rows, "root", None)
+    if not root or not (path := root / "parallel-science.json").exists():
+        return set()
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != ex.catalog.fingerprint:
+        return set()
+    return {
+        e["unit_number"]
+        for e in obs["entities"]
+        if e.get("recipe") == PACK
+        and e["name"] == MACHINE
+        and e.get("unit_number")
+        and e.get("products_finished", 0) > 0
+        and e.get("electric_network_connected")
+        and state["bindings"].get(_key(e)) == e["unit_number"]
+    }
+
+
+def grow_engines(ex, obs):
+    """Use the stock row's free slots once commissioned blue machines need engines."""
+    from .planned_products import ENGINE_ROW
+
+    rows = getattr(ex, "production_rows", None)
+    blue = getattr(getattr(ex, "blue", None), "state", None) or {}
+    if not rows or blue.get("phase") != "verified" or not obs.get("research"):
+        return None
+    item = ENGINE_ROW["item"]
+    state = rows.state(item)
+    if not state or state.get("key") != item or state.get("item") != item or state.get("refit") or state.get("sibling"):
+        return None
+    if any(
+        s.get("world_id") != obs["world_id"] or s.get("catalog_fingerprint") != ex.catalog.fingerprint
+        for s in (state, blue)
+    ):
+        return None
+    target = 2 * ENGINE_ROW["rate_per_minute"]
+    if state["phase"] == "verified":
+        main = state["line"]["main"]
+        slots = main["growth"]["remaining_slots"]
+        if state["requested_rate"] >= target or main["rated_per_minute"] * (1 + slots / main["count"]) < target:
+            return None
+        units = blue.get("commissioning_proof", {}).get("science_units", [])
+        if not producing_units(ex, obs) and not any(
+            e.get("recipe") == PACK
+            and e.get("unit_number") in units
+            and e.get("electric_network_connected")
+            and e.get("status_name") == "item_ingredient_shortage"
+            and e["inventory"].get(item, 0) < 2
+            and e["inventory"].get("advanced-circuit", 0) >= 3
+            and e["inventory"].get("sulfur")
+            for e in obs["entities"]
+        ):
+            return None
+    elif state["phase"] != "build" or not state.get("extended") or state["requested_rate"] != target:
+        return None
+    result = rows.step(obs, dict(ENGINE_ROW, rate_per_minute=target))
+    return result if result.get("type") else None
+
+
 def expand(ex, obs, *, feed_pipe):
     """Reserve every third opportunity for feed work and ordinary research."""
     from .gas_link_build import build
@@ -194,5 +254,5 @@ def expand(ex, obs, *, feed_pipe):
             action = restore_science_iron(ex.production_rows.root, ex.builder, obs, ex.catalog.fingerprint)
             if action:
                 return action
-        return grow(ex, obs) or build(ex, obs, feed_pipe=feed_pipe)
+        return grow_engines(ex, obs) or grow(ex, obs) or build(ex, obs, feed_pipe=feed_pipe)
     return build(ex, obs, feed_pipe=feed_pipe) or grow(ex, obs)

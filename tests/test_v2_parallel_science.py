@@ -11,6 +11,46 @@ from factorio_agent.transport import xy
 
 
 class ParallelScienceTests(unittest.TestCase):
+    def test_engine_extension_after_parallel_output_uses_free_slots_and_resumes(self):
+        machine = dict(
+            name=row.MACHINE,
+            position=dict(x=1, y=2),
+            recipe=row.PACK,
+            unit_number=7,
+            products_finished=1,
+            electric_network_connected=True,
+        )
+        self.obs["entities"].append(machine)
+        meta = dict(world_id="w", catalog_fingerprint="f")
+        state = dict(
+            meta,
+            phase="verified",
+            key="engine-unit",
+            item="engine-unit",
+            requested_rate=6,
+            line=dict(main=dict(count=2, rated_per_minute=6, growth=dict(remaining_slots=2))),
+        )
+        rows = SimpleNamespace(root=self.root, state=lambda k: state, step=Mock(return_value=dict(type="build")))
+        ex = SimpleNamespace(
+            production_rows=rows, blue=SimpleNamespace(state=self.blue), catalog=SimpleNamespace(fingerprint="f")
+        )
+        self.assertIsNone(row.grow_engines(ex, self.obs))
+        path = self.root / "parallel-science.json"
+        path.write_text(json.dumps(dict(meta, bindings={row._key(machine): 7})))
+        self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+        rows.step.assert_called_once_with(self.obs, dict(item="engine-unit", rate_per_minute=12))
+        machine["unit_number"] = 8
+        self.assertIsNone(row.grow_engines(ex, self.obs))
+        machine["unit_number"] = 7
+        state["line"]["main"]["growth"]["remaining_slots"] = 1
+        self.assertIsNone(row.grow_engines(ex, self.obs))
+        state.update(phase="build", extended=2, requested_rate=12)
+        self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+        state["phase"] = "verified"
+        self.assertIsNone(row.grow_engines(ex, self.obs))
+        state.update(phase="build", world_id="other")
+        self.assertIsNone(row.grow_engines(ex, self.obs))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

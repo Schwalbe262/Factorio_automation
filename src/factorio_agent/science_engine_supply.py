@@ -121,7 +121,9 @@ def supplement(ex, obs):
     chest = source.get("line", {}).get("tail", {}).get("chest")
     if not chest or source.get("item") != ENGINE:
         return None
-    units = set(blue.get("commissioning_proof", {}).get("science_units", []))
+    from .parallel_science import producing_units
+
+    units = set(blue.get("commissioning_proof", {}).get("science_units", [])) | producing_units(ex, obs)
     targets = []
     available = 0
     for e in obs["entities"]:
