@@ -1350,6 +1350,87 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
             return {"status": "waiting", "reason": "verify restored mining power before extending"}
         return result
 
+    def connect_idle_bank(self, obs, resource):
+        """Finish a stranded ore collector without ordering any more drills."""
+        state = self.state or {}
+        if (
+            not obs.get("world_id")
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != self.builder.catalog.fingerprint
+            or obs["tick"] < getattr(self, "next_collector", 0)
+        ):
+            return None
+        self.next_collector = obs["tick"] + 180
+        banks = [b for b in state["banks"] if b["plan"]["resource"] == resource and not b.get("material_supply_id")]
+        if any(not b.get("ready") for b in banks):
+            return None
+        bank = next((b for b in banks if b.get("pending_extension") is not None), None)
+        if bank is None:
+            self.next_collector = obs["tick"] + 3600
+            bank = next(iter(self.dead_end_banks(obs, resource)), None)
+        if (
+            not bank
+            or bank.get("world_id") != obs["world_id"]
+            or bank.get("catalog_fingerprint") != state["catalog_fingerprint"]
+        ):
+            return None
+        extension = bank.get("pending_extension")
+        if extension is None:
+            # Confirm the previously installed units before reserving a route.
+            if not bank.get("native_drill_bindings") or any(
+                self.find(obs, e) is None for e in bank["plan"]["entities"]
+            ):
+                return None
+            for spec in bank["native_drill_bindings"]:
+                live = self.find(obs, dict(name="electric-mining-drill", position=spec["position"]))
+                if (
+                    not live
+                    or live.get("unit_number") != spec["unit_number"]
+                    or live.get("direction") != spec["direction"]
+                ):
+                    return None
+            extension = self.prepare_dead_end_connection(obs, bank, self._trunk_primaries(obs, resource, bank))
+            if not extension.get("ok"):
+                return None
+            extension.pop("ok")
+            bank["pending_extension"] = extension
+            _atomic_json(self.path, state)
+            self.next_collector = obs["tick"] + 180
+        if (
+            not extension.get("dead_end_connection")
+            or extension.get("world_id") != obs["world_id"]
+            or extension.get("catalog_fingerprint") != state["catalog_fingerprint"]
+        ):
+            return None
+        action = self._advance_extension(obs, resource, bank, extension)
+        if action.get("status") == "blocked":
+            self.next_collector = obs["tick"] + 3600
+        return action if action.get("type") else None
+
+    def _advance_extension(self, obs, resource, bank, extension):
+        reservation = self.publish_reservations(obs, resource)
+        if reservation:
+            return reservation
+        from .mining_layout_policy import validate_retained_units
+
+        retained = validate_retained_units(obs, extension)
+        if not retained.get("ok"):
+            return dict(retained, status="blocked")
+        coverage = self._construction_coverage(obs, extension)
+        if coverage is not None:
+            return coverage
+        result = self.builder.ensure_plan(obs, extension["plan"])
+        if result.get("status") != "succeeded":
+            return result
+        proof = self.bank_proof(obs, extension)
+        if not proof:
+            return {"status": "waiting", "reason": "waiting for expanded powered bank output"}
+        bank.pop("pending_extension")
+        bank.update(extension)
+        bank["ready"] = True
+        _atomic_json(self.path, self.state)
+        return {"status": "waiting", "reason": "upstream mining extension proved; remeasure absolute target"}
+
     def step(self, obs, parameters):
         validate_parameters(parameters)
         from .early_start import deferral, ledger_jobs, technologies_coming
@@ -1428,28 +1509,7 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
                 bank, extension = growth["bank"], growth["extension"]
                 bank["pending_extension"] = extension
                 _atomic_json(self.path, self.state)
-            reservation = self.publish_reservations(obs, resource)
-            if reservation:
-                return reservation
-            from .mining_layout_policy import validate_retained_units
-
-            retained = validate_retained_units(obs, extension)
-            if not retained.get("ok"):
-                return dict(retained, status="blocked")
-            coverage = self._construction_coverage(obs, extension)
-            if coverage is not None:
-                return coverage
-            result = self.builder.ensure_plan(obs, extension["plan"])
-            if result.get("status") != "succeeded":
-                return result
-            proof = self.bank_proof(obs, extension)
-            if not proof:
-                return {"status": "waiting", "reason": "waiting for expanded powered bank output"}
-            bank.pop("pending_extension")
-            bank.update(extension)
-            bank["ready"] = True
-            _atomic_json(self.path, self.state)
-            return {"status": "waiting", "reason": "upstream mining extension proved; remeasure absolute target"}
+            return self._advance_extension(obs, resource, bank, extension)
         if pending is None:
             metadata = self.game.query(
                 'return {rate=prototypes.entity["electric-mining-drill"].mining_speed*60/prototypes.entity['

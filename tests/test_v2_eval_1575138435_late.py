@@ -180,6 +180,32 @@ class DeadEndBankTests(unittest.TestCase):
         )
         self.assertEqual(self.found.dead_end_banks(dict(OBS, entities=self.entities), "iron-ore"), [])
 
+    def test_background_connection_only_advances_its_own_verified_collector(self):
+        self.found.builder = SimpleNamespace(catalog=SimpleNamespace(fingerprint="c"))
+        self.found.state["catalog_fingerprint"] = "c"
+        self.dead.update(world_id="w", catalog_fingerprint="c")
+        drill = dict(self.dead["plan"]["entities"][0], unit_number=50, direction=0)
+        self.dead["native_drill_bindings"] = [drill]
+        obs = dict(OBS, entities=self.entities + [dict(drill, unit_number=51)])
+        wired = dict(self.dead, ok=True, dead_end_connection=dict(tick=1))
+        with (
+            patch.object(MiningOutposts, "prepare_dead_end_connection", return_value=wired) as connect,
+            patch.object(MiningOutposts, "_advance_extension", return_value=dict(type="build")) as advance,
+        ):
+            self.assertIsNone(self.found.connect_idle_bank(obs, "iron-ore"))
+            connect.assert_not_called()
+            obs["entities"][-1] = drill
+            obs["tick"] += 3600
+            self.assertEqual(self.found.connect_idle_bank(obs, "iron-ore")["type"], "build")
+            self.assertTrue(self.found.path.exists())
+            obs["tick"] += 180
+            self.assertEqual(self.found.connect_idle_bank(obs, "iron-ore")["type"], "build")
+            connect.assert_called_once()
+            self.dead["pending_extension"] = dict(self.dead["pending_extension"], dead_end_connection=None)
+            obs["tick"] += 180
+            self.assertIsNone(self.found.connect_idle_bank(obs, "iron-ore"))
+            self.assertEqual(advance.call_count, 2)
+
     def test_growth_connects_the_dead_end_bank_before_extending_or_adding_a_module(self):
         obs = dict(OBS, entities=self.entities)
         wired = dict(self.dead, consumer_connection={"target": {"unit_number": 1719}}, ok=True)

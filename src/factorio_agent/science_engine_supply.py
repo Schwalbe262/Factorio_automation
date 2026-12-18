@@ -78,6 +78,26 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
     return None
 
 
+def connect_science_copper(ex, obs):
+    from .outposts import MiningOutposts
+
+    mines = getattr(ex, "outposts", None)
+    if not isinstance(mines, MiningOutposts) or not uses_pack(ex, obs):
+        return None
+    pending = any(
+        b["plan"]["resource"] == "copper-ore" and (b.get("pending_extension") or {}).get("dead_end_connection")
+        for b in (mines.state or {}).get("banks", [])
+    )
+    if pending or any(
+        e.get("recipe") == "copper-cable"
+        and e.get("status_name") == "item_ingredient_shortage"
+        and not e.get("inventory", {}).get("copper-plate")
+        for e in obs.get("entities", ())
+    ):
+        return mines.connect_idle_bank(obs, "copper-ore")
+    return None
+
+
 def native_science_turn(ex, obs, result):
     """Keep native research supplied between jobs after a verified launch."""
     from .rocket_feed import launch_verified
@@ -99,6 +119,9 @@ def native_science_turn(ex, obs, result):
 
         rows = getattr(ex, "production_rows", None)
         if rows:
+            copper = connect_science_copper(ex, obs)
+            if copper:
+                return copper
             engine = grow_engine(ex, obs, outlet=True)
             if engine:
                 return engine
