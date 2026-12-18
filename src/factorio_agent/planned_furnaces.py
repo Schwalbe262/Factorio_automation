@@ -296,6 +296,36 @@ def per_row_for(state: dict, rate: float) -> int:
     return max(1, math.ceil(rate / (2 * furnace_rate(state)) - 1e-9))
 
 
+def _port_demand(connections, product, out):
+    """Count each feed once, following splitter references back to this product outlet."""
+
+    def point(p):
+        if isinstance(p, dict) and all(isinstance(p.get(k), (int, float)) for k in ("x", "y")):
+            return p["x"], p["y"]
+        return None
+
+    def key(row):
+        if not isinstance(row, dict) or not isinstance(row.get("owner"), str):
+            return None
+        start, end = point(row.get("source")), point(row.get("destination"))
+        return (row["owner"], start, end) if start and end else None
+
+    origin = point(out)
+    feeds = {}
+    for row in connections:
+        if not isinstance(row, dict) or row.get("item") != product or not point(row.get("source")):
+            continue
+        # Legacy direct claims can lack an owner or destination. Such rows
+        # still count but cannot serve as the parent of another route.
+        feeds[key(row) or len(feeds)] = row
+    linked = {k for k, row in feeds.items() if point(row["source"]) == origin}
+    while True:
+        children = {k for k, row in feeds.items() if key(row.get("tapped_connection")) in linked} - linked
+        if not children:
+            return sum(float(row.get("demand_per_minute") or 0) for k, row in feeds.items() if k in linked)
+        linked.update(children)
+
+
 def furnace_block_claims(root, obs) -> dict:
     """Observe receipt ``furnace_block_claims``: per verified furnace block, nameplate built and
     full (every reserved slot) rate and the demand consumers declared on its product port
@@ -317,14 +347,7 @@ def furnace_block_claims(root, obs) -> dict:
             continue
         bank, per = state["bank"], furnace_rate(state)
         out = bank["ports"][2]["position"]
-        claimed = sum(
-            float(row.get("demand_per_minute") or 0)
-            for row in board.get("connections", [])
-            if isinstance(row, dict)
-            and row.get("item") == kind.product
-            and isinstance(row.get("source"), dict)
-            and (row["source"].get("x"), row["source"].get("y")) == (out["x"], out["y"])
-        )
+        claimed = _port_demand(board.get("connections", []), kind.product, out)
         rows.append(
             {
                 "kind": kind.name,

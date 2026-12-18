@@ -315,6 +315,31 @@ class AmmoRowTests(unittest.TestCase):
 
 
 class SteelGrowthTests(unittest.TestCase):
+    def test_port_demand_follows_live_splitter_parents_once_even_out_of_order(self):
+        from factorio_agent.planned_furnaces import _port_demand
+
+        def feed(owner, x, rate, parent=None):
+            row = dict(
+                owner=owner,
+                source=dict(x=x, y=1),
+                destination=dict(x=x, y=9),
+                item="steel-plate",
+                demand_per_minute=rate,
+            )
+            if parent:
+                row["tapped_connection"] = {k: parent[k] for k in ("owner", "source", "destination")}
+            return row
+
+        main = feed("engines", 0, 6)
+        branch = feed("blue", 1, 3.3, main)
+        second = feed("structure", 2, 2, branch)
+        orphan = feed("old", 3, 99, dict(main, destination=dict(x=5, y=9)))
+        other = dict(feed("foreign", 4, 99, main), item="copper-plate")
+        rows = [second, branch, branch, main, orphan, other]
+        self.assertAlmostEqual(_port_demand(rows, "steel-plate", main["source"]), 11.3)
+        self.assertEqual(_port_demand([second, main], "steel-plate", main["source"]), 6)
+        self.assertEqual(_port_demand([second, branch], "steel-plate", main["source"]), 0)
+
     def test_claims_trigger_growth_in_reserved_slots_and_the_capacity_proof(self):
         c = catalog()
         with TemporaryDirectory() as directory:
