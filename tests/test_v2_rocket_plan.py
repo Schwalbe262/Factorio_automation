@@ -293,6 +293,18 @@ class BusLaneTests(unittest.TestCase):
 
 
 class RocketTailTests(unittest.TestCase):
+    def test_refinery_controls_lead_without_losing_dependencies_or_moving_source_jobs(self):
+        rows = [
+            dict(id="processing", capability="research", after=["chemical_science"]),
+            dict(id="wire", capability="research", after=["chemical_science"]),
+            dict(id="concrete", capability="research", after=["processing"]),
+            dict(id="controls", capability="research", after=["wire"]),
+            dict(id="oil", capability="oil_gathering", after=["chemical_science"]),
+            dict(id="cracking", capability="advanced_petroleum", after=["controls", "oil"]),
+        ]
+        self.assertEqual(rp._refinery_first(rows), [rows[i] for i in (1, 3, 0, 2, 4, 5)])
+        self.assertEqual(rp._refinery_first(rows[:-1]), rows[:-1])
+
     def tail(self, **kwargs):
         return rp.tail(bill(**kwargs), existing=[s.id for s in pg.ROADMAP], researched_by=rp.roadmap_research())
 

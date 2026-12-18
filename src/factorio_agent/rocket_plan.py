@@ -1010,7 +1010,21 @@ def tail(bill: Mapping, *, existing: Iterable[str] = (), researched_by: Mapping[
     add({"id": STAGE_SILO, "capability": STAGE_SILO, "parameters": {}, "after": silo_after})
     add({"id": STAGE_PARTS, "capability": STAGE_PARTS, "parameters": {}, "after": [STAGE_SILO]})
     add({"id": STAGE_LAUNCH, "capability": STAGE_LAUNCH, "parameters": {}, "after": [STAGE_PARTS]})
-    return rows
+    return _refinery_first(rows)
+
+
+def _refinery_first(rows):
+    """Start cracking and acid production while the labs research processing units."""
+    # Move the refinery's research and all its prerequisites together, retaining
+    # the catalog's topological order and every original dependency edge.
+    research = {row["id"] for row in rows if row["capability"] == "research"}
+    early = {
+        dep for row in rows if row["capability"] == "advanced_petroleum" for dep in row["after"] if dep in research
+    }
+    for row in reversed(rows):
+        if row["id"] in early:
+            early.update(dep for dep in row["after"] if dep in research)
+    return sorted(rows, key=lambda row: row["id"] not in early)
 
 
 def fluid_inputs(capability: str, parameters: Mapping) -> dict[str, str]:

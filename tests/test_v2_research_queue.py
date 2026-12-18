@@ -15,6 +15,7 @@ from factorio_agent.research_queue import (
     native_queue,
     plan_queue,
     queue_action,
+    refinery_queue_action,
     validate_queue_action,
 )
 
@@ -94,6 +95,18 @@ class PlanTests(unittest.TestCase):
 
 
 class ActionTests(unittest.TestCase):
+    def test_refinery_priority_keeps_current_and_only_promotes_supplied_existing_entry(self):
+        names = ["processing-unit", "concrete", "battery", "circuit-network", "other"]
+        plan = [names[0], names[3], names[1], names[2], names[4]]
+        state = dict(research=names[0], research_queue=names, technologies={"advanced-oil-processing": True})
+        action = refinery_queue_action(state, plan)
+        validate_queue_action(action)
+        self.assertEqual(action["technologies"], ["circuit-network"])
+        self.assertIsNone(refinery_queue_action(state, names))
+        self.assertIsNone(refinery_queue_action(dict(state, research_queue=plan), plan))
+        self.assertIsNone(refinery_queue_action(dict(state, research_queue=names[:2]), plan))
+        self.assertIsNone(refinery_queue_action(dict(state, technologies={}), plan))
+
     def test_no_duplicate_enqueue(self):
         observation = obs(research="a", research_queue=["a", "b"])
         self.assertIsNone(queue_action(observation, ["a", "b"], reason="r"))

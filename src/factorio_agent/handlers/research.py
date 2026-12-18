@@ -346,6 +346,12 @@ def research_step(ex, obs, parameters):
     plan = None
     if hasattr(ex, "research_queue_plan") and isinstance(parameters.get("technology"), str):
         plan = ex.research_queue_plan(obs, first=parameters["technology"])
+        if parameters["technology"] == obs.get("research"):
+            from ..research_queue import refinery_queue_action
+
+            priority = refinery_queue_action(obs, plan)
+            if priority:
+                return priority
     result = ex.normal_research.step(obs, parameters, plan=plan)
     if result.get("status") == "waiting" and str(result.get("reason", "")).endswith(": lab_lane_mixed"):
         from ..lab_lane_recovery import proposal

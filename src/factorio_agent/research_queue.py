@@ -107,6 +107,28 @@ def plan_queue(
     return plan[:size]
 
 
+def refinery_queue_action(obs, plan):
+    """Move an already queued refinery prerequisite up, preserving all other slots."""
+    queue = native_queue(obs)
+    current = obs.get("research")
+    if (
+        current
+        and obs.get("technologies", {}).get("advanced-oil-processing")
+        and plan
+        and plan[:2] == [current, "circuit-network"]
+        and queue[:1] == [current]
+        and "circuit-network" in queue[2:]
+    ):
+        # The native action retains current research and appends the previous
+        # queue in order. The pack-checked plan already validated the unlock.
+        return {
+            "type": "research_queue",
+            "technologies": ["circuit-network"],
+            "reason": "unlock cracking controls before processing-unit acid demand",
+        }
+    return None
+
+
 def queue_action(obs: Mapping[str, Any], plan: list[str], *, reason: str, require_room: bool = True) -> dict | None:
     """A ``research_queue`` action adding the planned technologies missing from the native queue, or None.
 
