@@ -122,20 +122,45 @@ def feed_priorities(feed: dict) -> dict:
     return branch_priorities(feed["splitter"], feed["source"]["position"])
 
 
-def tap_priorities(tap: dict) -> dict:
+SCIENCE_IRON_BRANCHES = {"logistic_science", "production_row_engine-unit", "production_row_engine-unit__belt"}
+
+
+def shares_science_iron(tap, peers):
+    """Green packs and engines can drain the lane before the red circuits needed for blue packs."""
+    return (
+        tap.get("owner") in SCIENCE_IRON_BRANCHES
+        and tap.get("item") == "iron-plate"
+        and tap.get("built")
+        and "lane" in tap
+        and "along" in tap
+        and any(
+            other.get("owner") == "advanced_circuit_production"
+            and other.get("item") == "iron-plate"
+            and other.get("built")
+            and other.get("lane") == tap["lane"]
+            and other.get("along", -1) > tap["along"]
+            for other in peers
+        )
+    )
+
+
+def tap_priorities(tap: dict, peers=()) -> dict:
     """Tap splitter: its consumer branch (towards the tap port) first, the surplus continues down the bus.
 
     A feed (``planned_tap.feed_layout``, kind ``feed``) carries its own: output to the trunk side,
     no input priority."""
     if tap.get("kind") == "feed":
         return {k: tap["splitter"][k] for k in PRIORITY_KEYS}
+    if shares_science_iron(tap, peers):
+        return {k: "none" for k in PRIORITY_KEYS}
     return branch_priorities(tap["splitter"], tap["port"]["position"])
 
 
 def wanted_splitters(state: dict) -> list[tuple[dict, dict]]:
     """``(splitter spec, wanted priorities)`` of every feed and recorded tap splitter."""
     rows = [(f["splitter"], feed_priorities(f)) for f in state.get("feeds", [])]
-    return rows + [(t["splitter"], tap_priorities(t)) for t in state.get("taps", [])]
+    taps = state.get("taps", [])
+    return rows + [(t["splitter"], tap_priorities(t, taps)) for t in taps]
 
 
 def priorities_match(live: dict | None, wanted: dict) -> bool:

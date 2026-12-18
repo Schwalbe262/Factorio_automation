@@ -761,7 +761,7 @@ def publish(root, world_id: str, taps) -> dict | None:
     """Record ``taps`` in the bus state and on the board (idempotent); a blocked status or None."""
     if not taps:
         return None
-    from .planned_bus import publication
+    from .planned_bus import annotate_state, publication
 
     root = Path(root)
     state = _read(root / STATE_FILE)
@@ -785,6 +785,8 @@ def publish(root, world_id: str, taps) -> dict | None:
                 trunk.update(length=target, tail={"x": x, "y": y})
     if changed:
         state["taps"] = list(known.values())
+    if any(t.get("owner") == "advanced_circuit_production" for t in taps):
+        changed |= annotate_state(state)
     bus = publication(state)
     if changed:
         _atomic_json(root / STATE_FILE, state)
@@ -964,12 +966,12 @@ def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
     """
     pending = [t for t in taps if not t.get("built")]
     if not pending:
-        return configure(builder, obs, taps)
+        return configure(builder, obs, taps, root=root)
     if _present(obs, pending):
         for tap in pending:
             tap["built"] = True
         _mark_built(root, obs["world_id"], pending)
-        return configure(builder, obs, taps)
+        return configure(builder, obs, taps, root=root)
     live = {(e["name"], *xy(e)): e for e in obs["entities"]}
     missing = Counter(e["name"] for tap in pending for e in tap["entities"] if (e["name"], *xy(e)) not in live)
     inventory = obs.get("inventory", {})
@@ -1006,9 +1008,21 @@ def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
     for tap in pending:
         tap["built"] = True
     _mark_built(root, obs["world_id"], pending)
-    return configure(builder, obs, taps)
+    return configure(builder, obs, taps, root=root)
 
 
-def configure(builder, obs, taps) -> dict | None:
+def configure(builder, obs, taps, *, root=None) -> dict | None:
     """The next ``configure_splitter`` for a built tap splitter whose priorities differ (idempotent), else None."""
-    return configure_action(builder, obs, [(tap["splitter"], tap_priorities(tap)) for tap in taps])
+    from .planned_bus import SCIENCE_IRON_BRANCHES, shares_science_iron
+
+    peers = []
+    if root is not None and any(
+        t.get("owner") in SCIENCE_IRON_BRANCHES or t.get("owner") == "advanced_circuit_production" for t in taps
+    ):
+        state = _read(Path(root) / STATE_FILE)
+        if state.get("world_id") == obs["world_id"]:
+            peers = state.get("taps", [])
+    rows = [(tap["splitter"], tap_priorities(tap, peers)) for tap in taps]
+    if any(t.get("owner") == "advanced_circuit_production" for t in taps):
+        rows.extend((t["splitter"], tap_priorities(t, peers)) for t in peers if shares_science_iron(t, peers))
+    return configure_action(builder, obs, rows)

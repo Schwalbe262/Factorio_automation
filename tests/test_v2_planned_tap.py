@@ -541,6 +541,34 @@ class ConsumerTests(unittest.TestCase):
             mine = {t["along"] for t in taps}
             self.assertTrue(all(abs(t["along"] - a) >= 5 for t in again["taps"] for a in mine))
 
+    def test_built_downstream_circuits_share_green_iron_and_green_recheck_keeps_it(self):
+        with TemporaryDirectory() as root:
+            h = Harness(root, direction="W")
+            green = self.connect(h, owner="logistic_science", ports=(("iron-plate", 15),))["taps"][0]
+            green["built"] = True
+            self.assertIsNone(pt.publish(h.root, "w", [green]))
+            circuit = self.connect(h, owner="advanced_circuit_production", ports=(("iron-plate", 35),))["taps"][0]
+            self.assertGreater(circuit["along"], green["along"])
+            self.assertFalse(pb.shares_science_iron(green, [circuit]))
+            circuit["built"] = True
+            self.assertFalse(pb.shares_science_iron(green, [dict(circuit, lane=99)]))
+            self.assertFalse(pb.shares_science_iron(green, [dict(circuit, along=green["along"] - 1)]))
+            self.assertFalse(pb.shares_science_iron(dict(green, item="copper-plate"), [circuit]))
+            for owner in ("production_row_engine-unit", "production_row_engine-unit__belt"):
+                self.assertTrue(pb.shares_science_iron(dict(green, owner=owner), [circuit]))
+            self.assertFalse(pb.shares_science_iron(dict(green, owner="production_row_firearm-magazine"), [circuit]))
+            live = [dict(green["splitter"], unit_number=123), dict(circuit["splitter"], unit_number=456)]
+            self.assertIsNone(pt.publish(h.root, "w", [circuit]))
+            action = pt.cutover(h.root, h.builder, h.obs(live), [circuit])
+            self.assertEqual(action["type"], "configure_splitter")
+            self.assertEqual(action["expected_splitter_unit"], 123)
+            self.assertEqual(action["output_priority"], "none")
+            state = pt._read(h.root / pt.STATE_FILE)
+            self.assertEqual(state["taps"][0]["splitter"]["splitter_output_priority"], "none")
+            live[0]["splitter_output_priority"] = "none"
+            for t in (green, circuit):
+                self.assertIsNone(pt.cutover(h.root, h.builder, h.obs(live), [t]))
+
     def test_cutover_configures_each_built_tap_splitter_once(self):
         with TemporaryDirectory() as root:
             h = Harness(root, direction="W")
