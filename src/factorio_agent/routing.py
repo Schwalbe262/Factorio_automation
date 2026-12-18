@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import contextvars
 import math
+import time
 from bisect import bisect_left
+from contextlib import contextmanager
 
 
 VECTORS = {0: (0, -1), 4: (1, 0), 8: (0, 1), 12: (-1, 0)}
@@ -14,6 +17,27 @@ LONG_ROUTE_DISTANCE = 96
 LONG_ROUTE_TURNS = 10
 LONG_ROUTE_ALTERNATIVES = 6
 LONG_ROUTE_STATE_BUDGET = 400000
+_DEADLINE = contextvars.ContextVar("route_deadline", default=None)
+
+
+class RouteBudgetExpired(Exception):
+    """An incomplete read-only search, not evidence that a corridor is blocked."""
+
+
+@contextmanager
+def route_deadline(end):
+    previous = _DEADLINE.get()
+    token = _DEADLINE.set(end if previous is None else min(previous, end))
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
+def _check_deadline():
+    end = _DEADLINE.get()
+    if end is not None and time.perf_counter() >= end:
+        raise RouteBudgetExpired
 
 
 def point(value):
@@ -97,6 +121,8 @@ def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_tur
             continue
         done.add((cell, d))
         popped += 1
+        if popped % 2048 == 0:
+            _check_deadline()
         if popped > LONG_ROUTE_STATE_BUDGET:
             return None
         if cell == b:
@@ -463,6 +489,7 @@ def route_trunks(
     the validator; a cross-base route can need more corners than seven segments.
     long_route_distance replaces LONG_ROUTE_DISTANCE (the remedy ladder's route relaxation).
     """
+    _check_deadline()
     failure = {"ok": False, "reason": "no_clean_trunk_corridor", "path": [], "segments": [], "visited": 0}
     try:
         a, b = point(start), point(end)
@@ -685,7 +712,9 @@ def route_trunks(
                     minimum_start_run,
                 )
             candidates.sort(key=lambda vs: sum(abs(p[0] - q[0]) + abs(p[1] - q[1]) for p, q in zip(vs, vs[1:])))
-            for skeleton in candidates:
+            for index, skeleton in enumerate(candidates):
+                if index % 2048 == 0:
+                    _check_deadline()
                 estimated = sum(abs(p[0] - q[0]) + abs(p[1] - q[1]) for p, q in zip(skeleton, skeleton[1:]))
                 if estimated > max_detour_ratio * direct + 4:
                     continue

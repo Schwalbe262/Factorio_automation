@@ -764,6 +764,22 @@ class WhatIfTests(unittest.TestCase):
             executors_factory=lambda game, catalog: SimpleNamespace(planned_bus=bus),
         )
 
+    def test_route_budget_spans_candidates_without_authorizing_a_live_retry(self):
+        from factorio_agent.routing import route_trunks
+
+        def prepare(obs):
+            # One cheap route, then the next candidate exceeds the same budget.
+            self.assertTrue(route_trunks((0, 0), (6, 0))["ok"])
+            with patch("factorio_agent.routing.time.perf_counter", return_value=float("inf")):
+                return route_trunks((0, 0), (7, 0))
+
+        result = self.run_with(prepare, {"route_relax": 1})
+        self.assertIs(result["fits"], False)
+        self.assertEqual(result["reason"], "route_search_budget_exhausted")
+        self.assertNotIn("needs", result)
+        with patch("factorio_agent.routing.time.perf_counter", return_value=float("inf")):
+            self.assertTrue(route_trunks((0, 0), (7, 0))["ok"])
+
     def test_the_planner_sees_the_rung_options_and_the_run_is_untouched(self):
         def prepare(obs):
             (self.root / "x").exists()

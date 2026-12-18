@@ -409,6 +409,7 @@ def what_if(
     (``fits`` None). ``fits`` None also when the capability has no pure planner.
     """
     from . import postmortem
+    from .routing import RouteBudgetExpired, route_deadline
 
     capability = str(job.get("capability"))
     planner = dry_runs().get(capability)
@@ -427,7 +428,11 @@ def what_if(
         parameters = dict(job.get("parameters") or {})
         try:
             obs = game.observe()
-            with postmortem._planning_budget(budget_seconds), applied(options):
+            with (
+                postmortem._planning_budget(budget_seconds),
+                applied(options),
+                route_deadline(started + budget_seconds),
+            ):
                 executors = factory(game, catalog)
                 if spec.step is not None and spec.saved is not None:
                     try:
@@ -442,6 +447,9 @@ def what_if(
                         # would have continued).
                         return _resume_answer(capability, spec.step(executors, obs, parameters), started)
                 result = planner(executors, obs, parameters)
+        except RouteBudgetExpired:
+            # None would authorize a live retry. Leave the original needs intact.
+            return {"fits": False, "reason": "route_search_budget_exhausted", "seconds": _since(started)}
         except postmortem.ReadOnlyViolation as exc:
             return {"fits": None, "reason": f"read_only_violation: {exc}"[:200], "seconds": _since(started)}
         answer = fits(result)
