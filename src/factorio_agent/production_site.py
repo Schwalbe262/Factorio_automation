@@ -21,6 +21,7 @@ result carries the ``layout`` record (chosen genome, scores, runner-ups).
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 from typing import Any
 
@@ -185,6 +186,9 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
 def _routes(game, builder, obs, board, line, owner, product, block=None, catalog=None):
     belt_ports = [port for port in line["inputs"] if port.get("kind") != "fluid"]
     found_by_port = [(port, resolve(board, product, port["item"], owner=owner)) for port in belt_ports]
+    # Reserve the shared red circuit branch before routing the long independent belt.
+    if product == "processing-unit":
+        found_by_port.sort(key=lambda pair: pair[0]["item"] != "advanced-circuit")
     for _, found in found_by_port:
         if not found["ok"]:
             return {"ok": False, **found}
@@ -278,9 +282,13 @@ def _feed_connection(game, builder, obs, source, port, entities, **extra):
         if band and xy(source)[0] < band[0] and xy(port)[0] >= band[2]:
             mid = (band[0] + band[2]) // 2 + 0.5
             end = min((band[1] - 2.5, band[3] + 2.5), key=lambda y: abs(xy(source)[1] - y) + abs(xy(port)[1] - y))
+            via = [(mid, end, 4)]
+            if xy(port)[1] < band[1] and xy(source)[1] >= band[1]:
+                # Clear the west-side smelting district before crossing north of the bus.
+                via.insert(0, (band[0] - 45.5, band[1] - 5.5, 4))
             with remedy.applied({"route_relax": 2}):
                 return waypoint_connection(
-                    game, builder, obs, source, port, entities, via=[(mid, end, 4)], max_detour_ratio=3, **extra
+                    game, builder, obs, source, port, entities, via=via, max_detour_ratio=3, **extra
                 )
     return plan_connection(game, builder, obs, source, port, entities, **extra)
 
@@ -353,16 +361,19 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
         if any(xy(p) in occupied for p in [tap["port"]] + [{"position": tap["splitter"]["position"]}]):
             failures.append("route_tap_site_meets_the_row")
             continue
-        route = plan_connection(
-            game,
-            builder,
-            obs,
-            tap["port"],
-            port,
-            list(entities) + tap["entities"],
-            ignored_units=tap["remove_units"],
-            guide=_tap_guide(tap["port"], port),
-        )
+        remote = item == "advanced-circuit" and xy(port)[1] < xy(tap["port"])[1] - 96
+        with remedy.applied({"route_relax": 2}) if remote else nullcontext():
+            route = plan_connection(
+                game,
+                builder,
+                obs,
+                tap["port"],
+                port,
+                list(entities) + tap["entities"],
+                ignored_units=tap["remove_units"],
+                **({"max_detour_ratio": 2.8} if remote else {}),
+                guide=_tap_guide(tap["port"], port),
+            )
         if not route.get("ok"):
             failures.append(route.get("reason", "route_failed"))
             continue
@@ -483,6 +494,16 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     return dict(result, layout_failures=tried[-6:])
 
 
+def _processing_origin(blue, header, band, limit):
+    """Keep the consumer on the acid side when the blue row is beyond pipe reach."""
+    near_blue = (blue[0][0] - 1.5, blue[1][1] + 2.5)
+    x, y = header
+    if band and y < band[1] and near_blue[1] - y > limit:
+        # Keep a chunk clear of the bus head and leave room for the header escape.
+        return (x + 21, min(band[1] - 31.5, y + limit // 2))
+    return near_blue
+
+
 def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     """Site a pipe-fed row near its outlet or a nearby dedicated belt. Bus taps need a district."""
     from pathlib import Path
@@ -557,7 +578,13 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
             )
         ):
             return []
-        preferred = (blue[0][0] - 1.5, blue[1][1] + 2.5)
+        from .transport import bus_band
+
+        band = bus_band(game.cfg.runtime_dir, obs["world_id"])
+        limit = game.query("return {ok=true,limit=prototypes.utility_constants.default_pipeline_extent}")
+        if not limit.get("ok"):
+            return []
+        preferred = _processing_origin(blue, anchor, band, limit["limit"])
     blocks = []
     for i, j in fluid_sites(site, obs, probe, preferred):
         left, top = int(i - 0.5), int(j - 0.5)
@@ -596,7 +623,15 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     keepouts = foreign_keepouts(builder, obs, board, owner)
     for block in blocks:
         wants = block_wants(block, lambda plan: plan["inputs"], lambda plan: [_output_facing(plan)])
-        for placement in orientations(build, size, block.rect, wants, allowed=lambda t: t.mirror is None)[:2]:
+        placements = orientations(build, size, block.rect, wants, allowed=lambda t: t.mirror is None)[:2]
+        if product == "processing-unit":
+            placements = sorted(
+                placements,
+                key=lambda p: (
+                    not any(port["item"] == "advanced-circuit" and port["facing"] == 12 for port in p.plan["inputs"])
+                ),
+            )
+        for placement in placements:
             line = placement.plan
             findings = audit_line(catalog, line)
             if findings:
@@ -706,6 +741,9 @@ def _fluid_route(game, builder, obs, catalog, line, entities, design, product) -
             found = local
     if not found["ok"]:
         return found
+    if product == "processing-unit":
+        with remedy.applied({"route_relax": 2}):
+            return production_fluids.route(game, builder, obs, line, entities, ports[0], found["source"])
     return production_fluids.route(game, builder, obs, line, entities, ports[0], found["source"])
 
 

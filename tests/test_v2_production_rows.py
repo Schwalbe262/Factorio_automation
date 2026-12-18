@@ -98,6 +98,36 @@ class FluidRowTests(unittest.TestCase):
             _feed_connection(None, None, {"world_id": "w"}, source, port, [])
             self.assertEqual(via.call_args.kwargs["via"], [(4.5, 22.5, 4)])
 
+    def test_remote_acid_uses_header_and_bus_relative_origin(self):
+        from factorio_agent.production_site import _processing_origin
+
+        for offset in (0, 800):
+            blue = [[offset + 20, offset + 240], [offset + 40, offset + 260]]
+            band = (offset, offset, offset + 12, offset + 280)
+            header = (offset + 50.5, offset - 120.5)
+            north = _processing_origin(blue, header, band, 320)
+            self.assertLess(north[1], band[1])
+            self.assertLess(abs(north[1] - header[1]), 320)
+            self.assertGreater(north[0], header[0])
+            remote = (header[0], header[1] - 600)
+            self.assertLess(abs(_processing_origin(blue, remote, band, 320)[1] - remote[1]), 320)
+            self.assertEqual(_processing_origin(blue, header, band, 500), (offset + 18.5, offset + 262.5))
+
+    def test_northern_circuit_has_western_escape_and_original_fallback(self):
+        from factorio_agent.production_site import _feed_connection
+
+        source = dict(IRON_PORT, item="electronic-circuit", position=dict(x=-2.5, y=18.5))
+        port = dict(source, position=dict(x=9.5, y=-32.5))
+        with (
+            patch("factorio_agent.transport.bus_band", return_value=(0, 0, 8, 20)),
+            patch("factorio_agent.transport.waypoint_connection") as via,
+        ):
+            _feed_connection(None, None, {"world_id": "w"}, source, port, [])
+        first, second = via.call_args.kwargs["via"]
+        self.assertLess(first[0], source["position"]["x"])
+        self.assertLess(first[1], 0)
+        self.assertEqual(second, (4.5, -2.5, 4))
+
     def test_header_pairs_follow_turn_and_reject_unmatched_mouths(self):
         from factorio_agent.production_fluids import _header_pairs
 
