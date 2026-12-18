@@ -934,6 +934,10 @@ return success{status="running"}
 
             body += STOP_REPAIR_LUA
             body += 'a.walking_state={walking=false};a.mining_state={mining=false};return success{status="succeeded"}'
+        elif kind == "orbital_delivery":
+            from .deterministic_cargo import CARGO_LUA
+
+            body += CARGO_LUA
         elif kind == "launch":
             from .deterministic_launch import LAUNCH_LUA
 

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+from .deterministic_cargo import OBSERVE_CARGO_LUA
 from .world_catalog import WorldCatalog
 
 # The cargo LAUNCH_LUA loads into the rocket: Space Age's first launch creates a
@@ -79,19 +80,26 @@ return success{status="running",reason="launch_ordered",platform_index=state.pla
 """
 
 
-OBSERVE_LAUNCH_LUA = r"""
+OBSERVE_LAUNCH_LUA = (
+    r"""
 local state=d and d.first_rocket_launch
 if not state then return {status="not_started",rockets_launched=f.rockets_launched} end
 local platform=state.platform
 local valid=platform and platform.valid or false
 local hub=valid and platform.hub
 local complete=state.ordered and hub and hub.valid and f.rockets_launched>state.baseline or false
-return {status=complete and "succeeded" or state.ordered and "running" or "waiting",
+local function delivery()
+"""
+    + OBSERVE_CARGO_LUA
+    + r"""
+end
+return {delivery=delivery(),status=complete and "succeeded" or state.ordered and "running" or "waiting",
  baseline=state.baseline,ordered=state.ordered or false,platform_valid=valid,
  platform_index=valid and platform.index or nil,platform_hub_valid=hub and hub.valid or false,
  rockets_launched=f.rockets_launched,silo_unit_number=state.silo_unit_number,
  ordered_tick=state.ordered_tick}
 """
+)
 
 
 class LaunchStage:

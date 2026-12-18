@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from factorio_agent import plan_needs, postmortem, remedy, rocket_feed, rocket_stages
 from factorio_agent.core.deterministic_game import DeterministicGame, _without_line_comments
+from factorio_agent.core.deterministic_cargo import CARGO_LUA
 from factorio_agent.core.deterministic_launch import LAUNCH_LUA, OBSERVE_LAUNCH_LUA
 from factorio_agent.jobs import CAPABILITIES, Ledger, Request, control, run_slice, submit, summary
 from factorio_agent.site.geometry import Rect
@@ -660,11 +661,42 @@ FORBIDDEN = (
 )
 
 
+class OrbitalTests(unittest.TestCase):
+    def test_feed_again_and_resume_after_first_loading_payment(self):
+        from factorio_agent.orbital_delivery import step
+
+        ex = Mock()
+        self.assertEqual(step(ex, {})["status"], "blocked")
+        launch = dict(
+            status="succeeded",
+            ordered=True,
+            platform_hub_valid=True,
+            baseline=0,
+            rockets_launched=1,
+            platform_index=4,
+            silo_unit_number=9,
+        )
+        obs = dict(launch=launch, inventory={})
+        silo = dict(unit_number=9, position=dict(x=2, y=3))
+        ex._rocket_silo.return_value.silo.return_value = (silo, {})
+        ex._rocket_parts.return_value.step.return_value = dict(type="feed_silo")
+        self.assertEqual(step(ex, obs)["type"], "feed_silo")
+        silo["rocket_silo_status"] = "rocket_ready"
+        launch["delivery"] = dict(loaded={"asteroid-collector": True})
+        supply = ex._rocket_launch.return_value.supply
+        supply.next.return_value = dict(type="craft")
+        self.assertEqual(step(ex, obs)["type"], "craft")
+        supply.next.assert_called_once_with(obs, "crusher", 1, stage="orbital_delivery", collect_top=True)
+        obs["inventory"]["crusher"] = 1
+        self.assertEqual(step(ex, obs)["platform_index"], 4)
+
+
 class NoGrantTests(unittest.TestCase):
     def test_new_bodies_grant_nothing_and_survive_the_one_line_form(self):
         bodies = {
             "feed": rocket_feed.FEED_SILO_LUA,
             "power": rocket_stages.POWER_LUA,
+            "cargo": CARGO_LUA,
             "launch": LAUNCH_LUA,
             "observe_launch": OBSERVE_LAUNCH_LUA,
         }
@@ -841,14 +873,60 @@ function target(p,name) return silo end
 """
         )
 
-    def run_launch(self):
+    def run_launch(self, kind="launch", **fields):
         game = DeterministicGame.__new__(DeterministicGame)
         game.backend = "assisted"
         captured = {}
         game.query = lambda body: captured.setdefault("body", body) and {"ok": True}
         game._record_action = lambda action, result: result
-        game.act({"type": "launch", "position": {"x": 1.5, "y": 1.5}, "name": "rocket-silo"})
+        game.act({**fields, "type": kind, "position": {"x": 1.5, "y": 1.5}, "name": "rocket-silo"})
         return self.decode(self.lua.execute(_one_line(captured["body"])))
+
+    def test_orbital_delivery_pays_once_and_needs_both_hub_deltas(self):
+        from factorio_agent import orbital_delivery
+
+        self.run_launch()
+        self.lua.execute("""
+defines.inventory.hub_main=6
+platform.hub={valid=true}
+hub_stock={crusher=2}
+function platform.hub.get_inventory(i) return {get_item_count=function(v) return hub_stock[v.name] or 0 end} end
+f.rockets_launched=1
+carried={["asteroid-collector"]=1,crusher=1}
+cargo_items={}
+function inv.get_item_count(i) return carried[i.name] or 0 end
+function cargo.get_item_count(i) return cargo_items[i.name] or 0 end
+function cargo.get_contents()
+ local result={}
+ for k,n in pairs(cargo_items) do if n>0 then table.insert(result,{name=k,count=n,quality="normal"}) end end
+ return result
+end
+""")
+
+        def send(index=4):
+            return self.run_launch("orbital_delivery", platform_index=index)["reason"]
+
+        def observe():
+            return dict(tick=110, launch=self.decode(self.lua.execute(_one_line(OBSERVE_LAUNCH_LUA))))
+
+        self.assertEqual(send(3), "orbital_destination_changed")
+        self.lua.execute("cargo_items.coal=1")
+        self.assertEqual(send(), "orbital_cargo_conflict")
+        self.lua.execute("cargo_items={}")
+        self.assertEqual(send(), "orbital_item_loaded")
+        self.assertEqual(send(), "orbital_item_loaded")
+        self.assertEqual(self.decode(self.lua.eval("carried")), dict.fromkeys(orbital_delivery.PAYLOAD, 0))
+        self.assertEqual(send(), "orbital_launch_ordered")
+        self.assertEqual(send(), "orbital_in_transit")
+        self.assertEqual(self.lua.eval("calls.launch"), 2)
+        self.assertEqual(self.lua.eval("calls.create"), 1)
+        self.lua.execute('f.rockets_launched=2;hub_stock["asteroid-collector"]=1')
+        self.assertIsNone(orbital_delivery.proof(observe()))
+        self.assertEqual(orbital_delivery.step(None, observe())["status"], "waiting")
+        self.lua.execute("hub_stock.crusher=3")
+        self.assertEqual(orbital_delivery.step(None, observe())["status"], "succeeded")
+        self.lua.execute("platform.index=5")
+        self.assertIsNone(orbital_delivery.proof(observe()))
 
     def test_the_pack_is_loaded_paid_the_platform_requested_and_the_launch_ordered(self):
         result = self.run_launch()

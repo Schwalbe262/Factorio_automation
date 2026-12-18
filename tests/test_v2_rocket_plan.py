@@ -348,6 +348,10 @@ class RocketTailTests(unittest.TestCase):
         self.assertEqual(first["parts_per_rocket"], 50)
         self.assertEqual(first["remaining_technologies"], 5)
         self.assertTrue(first["tail"])
+        launch = dict(status="succeeded", ordered=True, platform_hub_valid=True, baseline=0, rockets_launched=1)
+        second = rp.receipt(catalog, dict(observation, launch=launch), capabilities=CAPABILITIES)
+        self.assertEqual(second["tail"][-1]["id"], "orbital_delivery")
+        self.assertEqual(first["tail"][-1]["id"], "rocket_launch")
 
 
 class RoadmapTailTests(unittest.TestCase):

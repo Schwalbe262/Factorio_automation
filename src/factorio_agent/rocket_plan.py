@@ -1169,18 +1169,23 @@ def receipt(
     """Compact receipt for the autopilot: the tail rows, the gaps, the remaining research count.
 
     Cached per catalog fingerprint, researched set and capability names (the
-    bill does not depend on anything else in the observation).
+    verified launch selects the additional delivery step).
     """
     if capabilities is None:
         from .jobs import CAPABILITIES as capabilities  # noqa: N811
     researched = frozenset(_names(observation.get("technologies")))
-    key = (catalog.fingerprint, researched, frozenset(capabilities), float(minutes))
+    from .rocket_feed import launch_verified
+
+    orbit = "orbital_delivery" in capabilities and launch_verified(observation)
+    key = (catalog.fingerprint, researched, frozenset(capabilities), float(minutes), orbit)
     if key in _CACHE:
         return _CACHE[key]
     from .progression import ROADMAP
 
     bill = rocket_bill(catalog, researched=researched, minutes=minutes, capabilities=capabilities)
     rows = tail(bill, existing=[step.id for step in ROADMAP], researched_by=roadmap_research())
+    if orbit:
+        rows.append(dict(id="orbital_delivery", capability="orbital_delivery", parameters={}, after=[STAGE_LAUNCH]))
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

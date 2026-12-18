@@ -461,6 +461,12 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_delivery": {
+        "parameters": {},
+        "requires": ["rocket_launch"],
+        "native_recipes": ["asteroid-collector", "crusher"],
+        "effect": "feed a second rocket, transfer a paid collector and crusher and prove both arrive in the same platform hub",
+    },
     "rocket_launch": {
         "parameters": {},
         "requires": ["rocket_parts"],

@@ -123,6 +123,23 @@ def rocket_launch_record(ex, obs, action, receipt, parameters):
     ex._rocket_launch().record_action(obs, action, receipt)
 
 
+def orbital_step(ex, obs, parameters):
+    from ..orbital_delivery import step
+
+    if not growth_turn(ex, obs):
+        early, _ = shared_upkeep(ex, obs, "orbital_delivery")
+        if early is not None:
+            return early
+    return defense_upkeep_while_waiting(ex, obs, step(ex, obs))
+
+
+def orbital_proof(ex, obs, result, parameters):
+    from ..orbital_delivery import proof
+
+    return proof(obs)
+
+
+register("orbital_delivery", step=orbital_step, proof=orbital_proof, validate=_no_parameters)
 register("rocket_silo", step=rocket_silo_step, proof=rocket_silo_proof, validate=_no_parameters)
 register("rocket_parts", step=rocket_parts_step, proof=rocket_parts_proof, validate=_no_parameters)
 register(
