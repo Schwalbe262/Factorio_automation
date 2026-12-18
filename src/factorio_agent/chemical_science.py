@@ -283,8 +283,39 @@ def _bus_turn(band, source, destination):
     return ((left + right) // 2 + 0.5, bottom + (6.5 if east else 3.5), 4 if east else 12)
 
 
+def _arm_point(arm, distance):
+    dx, dy = VECTORS[arm["direction"]]
+    x, y = xy(arm)
+    return dict(x=x + distance * dx, y=y + distance * dy)
+
+
+def _outer_turns(band, board, source, destination):
+    _, top, right, bottom = band
+    if source["item"] == "engine-unit":
+        via = [(right + gap + 0.5, bottom + 3 * (bottom - top) // 2 + 0.5, 4) for gap in (1, 6, 12, 16)]
+    elif source["item"] == PRODUCT:
+        red = board["blocks"].get("automation_science", {}).get("reserved_area")
+        if not red:
+            return {}
+        x = red[1][0]
+        _, y = xy(destination)
+        via = [(x + i + 0.5, y - j, 8) for i in (1, 2, 3) for j in (20, 10)]
+    else:
+        return {}
+    return dict(via=via, max_detour_ratio=3, short_legs=True)
+
+
 def blue_lab_extension(labs):
-    """Feed the unused side of a horizontal eight-lab row."""
+    """Feed the unused side of the existing eight-lab row."""
+    if (labs.get("site_transform") or {}).get("rotation") in (4, 12):
+        from .site.transform import apply, plan_transform
+
+        t = plan_transform(labs)
+        canonical = apply(t.inverse(), {k: labs[k] for k in ("template", "count", "entities", "reserved_area")})
+        result = apply(t, blue_lab_extension(canonical))
+        result["original_geometry_hash"] = _hash(labs["entities"])
+        result["layout_policy"] = "owned-eight-lab-vertical-blue-v1"
+        return result
     if labs.get("template") != "belt_fed_lab_row" or labs.get("count") != 8:
         raise ValueError("existing eight-lab row required")
     machines = sorted((e for e in labs["entities"] if e["name"] == "lab"), key=lambda e: xy(e)[0])
@@ -350,7 +381,10 @@ def _cross_header_poles(extension, obs):
     from .transport import compile_crossings
 
     rows = extension["entities"]
-    straight = [e for e in rows if e["name"] == "transport-belt" and e["direction"] in (4, 12)]
+    vertical = extension.get("layout_policy") == "owned-eight-lab-vertical-blue-v1"
+    straight = [
+        e for e in rows if e["name"] == "transport-belt" and e["direction"] in ((0, 8) if vertical else (4, 12))
+    ]
     positions = {xy(e) for e in straight}
     poles = [
         e
@@ -359,14 +393,17 @@ def _cross_header_poles(extension, obs):
     ]
     if not poles:
         return
-    straight.sort(key=xy, reverse=straight[0]["direction"] == 12)
+    straight.sort(key=xy, reverse=straight[0]["direction"] in (0, 12))
     foreign = poles + [e for e in obs["entities"] if e["name"] == "underground-belt"]
     route = compile_crossings(dict(ok=True, segments=straight, metrics={"length": len(straight)}), foreign)
     if not route.get("ok"):
         return
     rest = [e for e in rows if xy(e) not in positions]
     available = {xy(e) for e in route["entities"] + rest if e["name"] == "transport-belt"}
-    if any((xy(lab)[0], xy(straight[0])[1]) not in available for lab in extension["labs"]):
+    if any(
+        ((xy(straight[0])[0], xy(lab)[1]) if vertical else (xy(lab)[0], xy(straight[0])[1])) not in available
+        for lab in extension["labs"]
+    ):
         return
     extension.update(_plan(route["entities"] + rest, extension["ports"], underground_pairs=route["underground_pairs"]))
 
@@ -615,6 +652,25 @@ class ChemicalScience:
                 return layout
 
             sited = block_sites.anchors(self.site, obs, OWNER, footprint)
+            from .transport import bus_band
+
+            band = bus_band(self.path.parent, obs["world_id"])
+            outer = set()
+            if (
+                self.site is not None
+                and band
+                and band[2] - band[0] > band[3] - band[1]
+                and lab["extension"]["outside_port"]["facing"] == 0
+                and xy(sources["sources"]["engine-unit"])[1] >= band[3]
+                and xy(sources["sources"]["advanced-circuit"])[1] < band[1]
+            ):
+                # Keep both chemical inputs and the lab return north of the
+                # horizontal trunk. Only engines need the far-end bypass.
+                rx, ry = xy(sources["sources"]["advanced-circuit"])
+                preferred = (rx - 3 * (band[2] - band[0]) // 8, ry - 40)
+                near = block_sites.fluid_sites(self.site, obs, footprint, preferred)[:2]
+                outer = set(near)
+                sited = [(point, None) for point in near] + list(sited or [])
             if bypass and sited == []:
                 bypass = None
                 sited = block_sites.anchors(self.site, obs, OWNER, footprint)
@@ -675,9 +731,10 @@ end;return {ok=true}""")
         if not land.get("ok"):
             return land
         failures, attempts = [], 0
-        from .transport import bus_band, waypoint_connection
+        from contextlib import nullcontext
+        from . import remedy
+        from .transport import waypoint_connection
 
-        band = bus_band(self.path.parent, obs["world_id"])
         # Prefer sites on the same side as most of the ingredient outlets.
         indices = sorted(
             land.get("legal", []),
@@ -689,6 +746,7 @@ end;return {ok=true}""")
             if budget.expired() or attempts >= 12:
                 return budget.failure(failures=failures[-6:], route_attempts=attempts)
             core = cores[index - 1]
+            outer_site = xy({"position": core["anchor"]}) in outer
             future = chemical_science_core(self.catalog, *xy({"position": core["anchor"]}), 4)
             groups = []
             reserved = merge_entities(
@@ -703,16 +761,20 @@ end;return {ok=true}""")
                 via = _bus_turn(band, source, destination)
                 if not via and bypass and source["item"] == "engine-unit" and xy(destination)[1] > bypass[1]:
                     via = bypass
-                route = (waypoint_connection if via else plan_connection)(
-                    budget.game,
-                    adapter,
-                    obs,
-                    source,
-                    destination,
-                    reserved + merge_entities(*(r["entities"] for r in groups)),
-                    **({"via": [via], "max_detour_ratio": 1.6} if via else {}),
-                    **({"short_legs": True} if via and via == bypass else {}),
-                )
+                options = {"via": [via], "max_detour_ratio": 1.6, "short_legs": via == bypass} if via else {}
+                if outer_site:
+                    options = _outer_turns(band, board, source, destination)
+
+                with remedy.applied({"route_relax": 2}) if outer_site else nullcontext():
+                    route = (waypoint_connection if options else plan_connection)(
+                        budget.game,
+                        adapter,
+                        obs,
+                        source,
+                        destination,
+                        reserved + merge_entities(*(r["entities"] for r in groups)),
+                        **options,
+                    )
                 attempts += 1
                 if not route.get("ok"):
                     failures.append(_candidate_failure("route", route, item=source["item"], anchor=core["anchor"]))
@@ -1080,8 +1142,8 @@ end;return {ok=true}""")
             dict(
                 e,
                 allowed_items=[PRODUCT],
-                pickup_position={"x": xy(e)[0], "y": xy(e)[1] + (2 if e["direction"] == 8 else -2)},
-                drop_position={"x": xy(e)[0], "y": xy(e)[1] - (2 if e["direction"] == 8 else -2)},
+                pickup_position=_arm_point(e, 2),
+                drop_position=_arm_point(e, -2),
             )
             for e in interface["entities"]
             if e["name"] == "long-handed-inserter"

@@ -121,6 +121,23 @@ class BlueCoreTests(unittest.TestCase):
         self.assertNotIn((-15.5, 107.5), {xy(e) for e in new["entities"]})
         self.assertEqual([e["direction"] for e in new["entities"] if e["name"] == "long-handed-inserter"], [0] * 8)
 
+    def test_quarter_turns_preserve_labs_and_feed_all_eight_from_the_side(self):
+        from factorio_agent.site.transform import Transform, apply
+        from factorio_agent.chemical_science import _arm_point, _hash
+
+        for rotation in (4, 12):
+            t = Transform(rotation=rotation)
+            labs = apply(t, lab_row(17.5, -111.5))
+            labs["site_transform"] = t.to_dict()
+            ext = blue_lab_extension(labs)
+            self.assertEqual(ext["original_geometry_hash"], _hash(labs["entities"]))
+            self.assertEqual(ext["outside_port"]["facing"], t.direction(4))
+            belts = {xy(e) for e in ext["entities"] if e["name"] == "transport-belt"}
+            arms = [e for e in ext["entities"] if e["name"] == "long-handed-inserter"]
+            self.assertEqual(len(arms), 8)
+            self.assertEqual([_arm_point(e, -2) for e in arms], [lab["position"] for lab in ext["labs"]])
+            self.assertTrue(all(tuple(_arm_point(e, 2).values()) in belts for e in arms))
+
     def test_opposite_flows_route_on_distinct_rows_beyond_the_bus_end(self):
         band = (-30, 0, -10, 150)
         left = port("engine-unit", -34.5, 110.5, 0)

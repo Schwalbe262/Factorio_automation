@@ -66,6 +66,8 @@ def isolate_end(controller, obs):
 
     state = controller.state
     interface = state["lab_interface"]
+    if interface.get("layout_policy") == "owned-eight-lab-vertical-blue-v1":
+        return None
     if not interface.get("labs") or getattr(controller.game, "backend", None) != "assisted":
         return None
     north = interface.get("layout_policy") == "owned-eight-lab-north-blue-v1"
