@@ -407,6 +407,34 @@ class BlueControllerTests(unittest.TestCase):
         self.assertFalse(self.c.path.exists())
         self.assertEqual(self.route.call_count, 0)
 
+    def test_blue_completes_only_reserved_missing_labs_before_preparing(self):
+        lab = next(q for q in self.labs["entities"] if q["name"] == "lab")
+        self.obs["entities"] = [q for q in self.obs["entities"] if xy(q) != xy(lab)]
+        stage = dict(labs=6, lab_slots=8, machines=2, growth_entities=[lab])
+        self.science.state["stage"] = stage
+        self.science.grow = Mock(return_value=dict(type="craft", recipe="lab"))
+        self.assertEqual(self.c.step(self.obs)["recipe"], "lab")
+        self.science.grow.assert_called_once_with(self.obs, dict(labs=8, machines=2))
+        stage["growth_entities"] = []
+        self.assertEqual(self.c.step(self.obs)["reason"], "original_owned_laboratory_asset_changed")
+        self.science.grow.assert_called_once()
+
+    def test_pipe_at_lab_inlet_is_crossed_without_hiding_a_pickup(self):
+        old = blue_lab_extension(self.labs)
+        pipe = dict(entity("pipe", *xy(old["outside_port"])), unit_number=970)
+        self.obs["entities"].append(pipe)
+        result = self.c._lab_context(self.obs)
+        self.assertTrue(result["ok"], result.get("reason"))
+        ext = result["extension"]
+        (pair,) = ext["underground_pairs"]
+        self.assertEqual(tuple(pair["output"]), xy(old["registered_port"]))
+        self.assertNotIn(xy(pipe), {xy(e) for e in ext["entities"]})
+        self.assertEqual(ext["ports"], [ext["outside_port"]])
+        self.obs["entities"].append(dict(entity("pipe", *pair["input"]), unit_number=971))
+        self.assertEqual(
+            self.c._lab_context(self.obs)["reason"], "new_blue_lab_interface_occupied_by_unowned_existing_asset"
+        )
+
     def test_existing_pole_between_labs_is_bridged_only_with_all_pickups_exposed(self):
         pole = dict(entity("small-electric-pole", 19.5, -107.5), unit_number=999)
         self.obs["entities"].append(pole)

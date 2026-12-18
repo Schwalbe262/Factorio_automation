@@ -376,6 +376,34 @@ def blue_lab_extension(labs):
     )
 
 
+def _cross_inlet_pipe(extension, obs):
+    """Move the approach two tiles back if a pipe crosses the lab apron."""
+    outside = extension["outside_port"]
+    if not any(e["name"] == "pipe" and xy(e) == xy(outside) for e in obs["entities"]):
+        return
+    inside = extension["registered_port"]
+    d = outside["facing"]
+    dx, dy = VECTORS[d]
+    x, y = xy(inside)
+    if xy(outside) != (x - dx, y - dy):
+        return
+    rows = extension["entities"]
+    end = next((e for e in rows if e["name"] == "transport-belt" and xy(e) == (x, y) and e["direction"] == d), None)
+    if not end or any(
+        xy(a) == (x - 2 * VECTORS[a["direction"]][0], y - 2 * VECTORS[a["direction"]][1])
+        for a in rows
+        if a["name"] == "long-handed-inserter"
+    ):
+        return
+    entry = dict(entity("underground-belt", x - 2 * dx, y - 2 * dy, d), belt_to_ground_type="input")
+    end.update(name="underground-belt", belt_to_ground_type="output")
+    moved = dict(outside, position=dict(x=x - 3 * dx, y=y - 3 * dy))
+    pairs = extension.get("underground_pairs", []) + [dict(input=list(xy(entry)), output=[x, y], direction=d)]
+    extension.update(_plan(rows + [entry], [moved], underground_pairs=pairs))
+    extension["outside_port"] = moved
+    extension["apron"] = [deepcopy(p["position"]) for p in (moved, entry, inside)]
+
+
 def _cross_header_poles(extension, obs):
     """Keep every lab pickup on a surface belt. Only bury the gaps between labs."""
     from .transport import compile_crossings
@@ -573,6 +601,7 @@ class ChemicalScience:
                 return {"ok": False, "reason": "blue_laboratory_authorities_disagree"}
             extension = blue_lab_extension(labs)
             _cross_header_poles(extension, obs)
+            _cross_inlet_pipe(extension, obs)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             return {"ok": False, "reason": "blue_laboratory_interface_incompatible", "detail": str(exc)}
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
@@ -1010,12 +1039,31 @@ end;return {ok=true}""")
         machines = min(4, int(parameters["machines"]))
         return self.proof(obs) if self.built_count() >= machines else None
 
+    def _complete_lab_stage(self, obs):
+        """The blue header uses all eight reserved slots even on a staged red row."""
+        state = getattr(getattr(self, "science", None), "state", None) or {}
+        stage = state.get("stage") or {}
+        if stage.get("lab_slots") != 8 or not 0 < stage.get("labs", 0) < 8 or not self._identity(obs, state):
+            return None
+        if not obs.get("technologies", {}).get(PRODUCT) or not self._sources(obs).get("ok"):
+            return None
+        context = self._lab_context(obs)
+        if not context.get("ok") and context.get("reason") != "original_owned_laboratory_asset_changed":
+            return None
+        if not context.get("ok") and context["entity"] not in stage["growth_entities"]:
+            return None
+        result = self.science.grow(obs, dict(labs=8, machines=stage["machines"]))
+        return result if result.get("status") != "succeeded" else None
+
     def step(self, obs):
         if self.state and self.state.get("phase") == "verified" and self.count > self.built_count():
             grown = self._grow_in_place(obs)
             if grown is not None:
                 return grown
         if not self.state:
+            building = self._complete_lab_stage(obs)
+            if building:
+                return building
             ready = self.prepare(obs)
             if not ready.get("ok"):
                 return {
