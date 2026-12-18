@@ -62,6 +62,31 @@ class BackgroundConstructionTests(unittest.TestCase):
             self.assertIsNone(reconnect_radars(None, builder, obs))
             route.assert_called_once_with(None, builder, obs, {"x": 11, "y": 1})
 
+    def test_disconnected_labs_can_reconnect_while_radars_are_powered(self):
+        from factorio_agent.power_grid import reconnect_network
+
+        poles = [
+            dict(name="small-electric-pole", position=dict(x=x, y=1), electric_network_id=n)
+            for x, n in ((1, 1), (11, 2), (15, 2), (19, 2))
+        ]
+        lab = dict(name="lab", status_name="no_power", electric_network_id=2)
+        engine = dict(name="steam-engine", status_name="working", electric_network_id=1)
+        radar = dict(name="radar", status_name="working", electric_network_id=1)
+        obs = dict(entities=[engine, radar, lab, *poles])
+        builder = Mock()
+        builder.ensure_plan.return_value = dict(type="build")
+        with patch("factorio_agent.power_grid.plan_connection") as route:
+            route.side_effect = [
+                dict(ok=False),
+                dict(ok=False),
+                dict(ok=True, entities=[dict(poles[0], position=dict(x=7, y=1))]),
+            ]
+            self.assertEqual(reconnect_network(None, builder, obs, "lab"), dict(type="build"))
+            self.assertEqual(route.call_count, 3)
+            lab["electric_network_id"] = 1
+            self.assertIsNone(reconnect_network(None, builder, obs, "lab"))
+            builder.ensure_plan.assert_called_once()
+
     def executor(self):
         ex = StarterExecutors.__new__(StarterExecutors)
         ex.builder = SimpleNamespace(_sync=Mock())

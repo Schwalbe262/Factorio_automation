@@ -1279,6 +1279,12 @@ class StarterExecutors:
             bridge = reconnect_radars(self.game, self.builder, obs)
             if bridge:
                 return bridge
+        if any(j.get("capability") == "automation_science" and j.get("status") == "succeeded" for j in same_world):
+            from .power_grid import reconnect_network
+
+            bridge = reconnect_network(self.game, self.builder, obs, "lab")
+            if bridge:
+                return bridge
         if getattr(self, "registered_belt_autodetect", False):
             from .plant_recovery import restore
 
