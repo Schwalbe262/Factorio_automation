@@ -319,6 +319,19 @@ def space_science_proof(ex, obs, result, parameters):
     return None
 
 
+def return_step(ex, obs, parameters):
+    from ..orbital_return import step
+
+    return step(ex, obs)
+
+
+def return_proof(ex, obs, result, parameters):
+    from ..orbital_return import proof
+
+    return proof(ex, obs)
+
+
+register("orbital_return", step=return_step, proof=return_proof, validate=_no_parameters)
 register("orbital_science", step=space_science_step, proof=space_science_proof, validate=_no_parameters)
 register("orbital_crushing", step=crushing_step, proof=crushing_proof, validate=_no_parameters)
 register("orbital_workshop", step=workshop_step, proof=workshop_proof, validate=_no_parameters)

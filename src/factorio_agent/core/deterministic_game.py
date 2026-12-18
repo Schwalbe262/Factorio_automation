@@ -958,6 +958,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD
 
             body += BUILD
+        elif kind == "orbital_return":
+            from ..orbital_return import REQUEST
+
+            body += REQUEST
         elif kind == "orbital_science":
             from .deterministic_space_science import BUILD
 

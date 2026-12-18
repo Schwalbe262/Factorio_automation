@@ -949,6 +949,7 @@ return success{sites=out}
             "pumpjack": (3, 3),
             "storage-tank": (3, 3),
             "rocket-silo": (9, 9),
+            "cargo-landing-pad": (8, 8),
         }
         occupied = set()
         for e in entities:

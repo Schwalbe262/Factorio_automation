@@ -380,7 +380,9 @@ class RocketTailTests(unittest.TestCase):
         )
         prior = "orbital_collection"
         for row, expected in zip(
-            next_trip["tail"][-3:], ("orbital_workshop", "orbital_crushing", "orbital_science"), strict=True
+            next_trip["tail"][-4:],
+            ("orbital_workshop", "orbital_crushing", "orbital_science", "orbital_return"),
+            strict=True,
         ):
             self.assertEqual(row["id"], expected)
             self.assertEqual(row["after"], [prior])
