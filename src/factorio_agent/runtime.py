@@ -52,6 +52,10 @@ class WorldBoundGame(DeterministicGame):
 
     @counts_effect
     def act(self, action: dict) -> dict:
+        if action.get("type") == "turn_mine_input":
+            from . import ore_bypass
+
+            return self._record_action(action, ore_bypass.turn(self, action))
         if action.get("type") == "turn_blue_lab_tip":
             from . import lab_lane_recovery
 

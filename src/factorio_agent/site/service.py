@@ -82,6 +82,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, blue, board)
 
+    def ore_bypass(self, builder, obs, board, bank, tap):
+        from ..ore_bypass import prepare
+
+        return prepare(self.game, builder, obs, board, bank, tap)
+
     def parallel_lab(self, builder, obs, board, sources):
         from ..parallel_labs import prepare
 

@@ -247,6 +247,7 @@ def expand(ex, obs, *, feed_pipe):
     from .gas_link_build import build
     from .parallel_circuits import grow as grow_circuits
     from .parallel_labs import grow as grow_labs
+    from .ore_bypass import step as bypass
     from .planned_tap import restore_science_iron
 
     turn = getattr(ex, "science_build_turn", 0)
@@ -265,6 +266,9 @@ def expand(ex, obs, *, feed_pipe):
     if turn == 2:
         return None
     if turn == 0:
+        repair = bypass(ex, obs)
+        if repair:
+            return repair
         red = getattr(getattr(ex, "advanced_circuits", None), "state", None) or {}
         if (
             red.get("phase") == "verified"

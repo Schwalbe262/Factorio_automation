@@ -87,6 +87,20 @@ class MineTrunkRules(unittest.TestCase):
             tap["splitter"]["splitter_output_priority"], mine_trunk.tap_priorities(tap)["splitter_output_priority"]
         )
 
+    def test_tap_preserves_a_perpendicular_mining_input(self):
+        bank = patch_bank()
+        obs = dict(world_id="w", entities=trunk_belts(bank))
+
+        def taps():
+            return mine_trunk.plan_tap(bank, obs, owner="a", name="a:coal", demand=30)["taps"]
+
+        p = taps()[0]["remove"][0]
+        obs["entities"].append(
+            dict(name="transport-belt", position=dict(x=p["x"], y=p["y"] - 1), direction=8, unit_number=900)
+        )
+        self.assertTrue(taps())
+        self.assertFalse(any(p in tap["remove"] for tap in taps()))
+
     def test_a_later_tap_keeps_the_window_gap(self):
         bank = patch_bank()
         obs = {"world_id": "w", "entities": trunk_belts(bank)}

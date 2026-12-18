@@ -380,6 +380,18 @@ def plan_tap(
         return {"ok": False, "reason": "mine_trunk_not_observed"}
     found, rejected, tried = [], {}, set()
     live = {(e["name"], *_tile(e["position"])): e for e in obs.get("entities", [])}
+    from .transport import VECTORS
+
+    # A belt accepts a side load, its replacement splitter cannot.
+    side_inputs = set()
+    for e in obs.get("entities", []):
+        if e.get("name") != "transport-belt" or e.get("direction") not in VECTORS:
+            continue
+        x, y = _tile(e["position"])
+        dx, dy = VECTORS[e["direction"]]
+        receiver = live.get(("transport-belt", x + dx, y + dy))
+        if receiver and receiver.get("direction") in ((e["direction"] + 4) % 16, (e["direction"] + 12) % 16):
+            side_inputs.add((x + dx, y + dy))
     item = bank["plan"]["resource"]
     # A built second lane lies on the far side of the first run: taps there come from the near side.
     lane_sides = {s.get("tap_side") for s in stations if s.get("kind") == "lane"}
@@ -402,6 +414,9 @@ def plan_tap(
                     if (index, side, row["along"]) in tried:
                         continue
                     tried.add((index, side, row["along"]))
+                    if any(_tile(p) in side_inputs for p in row["remove"]):
+                        rejected["active_side_input"] = rejected.get("active_side_input", 0) + 1
+                        continue
                     units = [live.get(("transport-belt", *_tile(p)), {}).get("unit_number") for p in row["remove"]]
                     if not all(type(u) is int for u in units):
                         rejected["mine_trunk_belt_not_observed"] = rejected.get("mine_trunk_belt_not_observed", 0) + 1
