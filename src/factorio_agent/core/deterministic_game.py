@@ -608,7 +608,7 @@ for _,e in pairs(s.find_entities_filtered{force=f}) do
   local r={name=e.name,type=e.type,unit_number=e.unit_number,position=pos(e.position),direction=e.direction,
     health=e.health,max_health=e.max_health,energy=e.energy,status=e.status,inventory={},fluids={}}
   r.status_name=status_names[r.status]
-  if e.name=="pumpjack" or e.name=="oil-refinery" then
+  if e.name=="pumpjack" or e.name=="oil-refinery" or e.name=="assembling-machine-2" then
    local slots=e.get_module_inventory()
    r.free_speed_slots=slots and slots.get_insertable_count{name="speed-module",quality="normal"} or 0
   end
@@ -850,11 +850,14 @@ end
             if kind == "insert":
                 if action.get("inventory") == "crafter_modules":
                     body += """
-local recipe=e.name=="oil-refinery" and e.get_recipe()
-if not recipe or recipe.name~="basic-oil-processing" or e.force~=f or e.unit_number~=x.unit_number
+local recipe=(e.name=="oil-refinery" or e.name=="assembling-machine-2") and e.get_recipe()
+local allowed={["advanced-circuit"]=true,["engine-unit"]=true,["chemical-science-pack"]=true}
+local valid=recipe and ((e.name=="oil-refinery" and recipe.name=="basic-oil-processing")
+ or (e.name=="assembling-machine-2" and allowed[recipe.name] and recipe.name==x.expected_recipe))
+if not valid or e.force~=f or e.unit_number~=x.unit_number
  or x.item~="speed-module" or x.count~=1 or not f.technologies["speed-module"].researched
  or not e.get_module_inventory() or e.get_module_inventory().index~=defines.inventory.crafter_modules
- then return failure("refinery_upgrade_changed") end
+ then return failure("crafter_upgrade_changed") end
 """
                 if action.get("inventory") == "mining_drill_modules":
                     body += """

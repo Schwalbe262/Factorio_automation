@@ -80,6 +80,11 @@ def _upgrade(ex, obs, oil, well, inventory):
             inventory=inventory,
             reason="raise petroleum supply for plastic and blue science",
         )
+    return buy_module(ex, obs, blue)
+
+
+def buy_module(ex, obs, blue):
+    held = obs["inventory"]
     if obs.get("crafting_queue"):
         return None
     # Buy one upgrade at a time. Bound the diversion from blue to one recipe.
@@ -121,7 +126,7 @@ def _upgrade(ex, obs, oil, well, inventory):
                 dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt")
                 for e in candidates.values()
             ],
-            reason="pay one oil module from the commissioned red circuit feed",
+            reason="pay one speed module from the commissioned red circuit feed",
         )
     result = ex.bootstrap.ensure_item(obs, MODULE, 1)
     return result if result.get("type") else None

@@ -284,6 +284,7 @@ def research_step(ex, obs, parameters):
     from ..parallel_refinery import grow as grow_refinery
     from ..lab_lane_recovery import retrofit, supply
     from ..oil_speed import upgrade
+    from ..science_speed import accelerate
     from ..science_engine_supply import connect_science_copper, science_gears, supplement
 
     carried = (
@@ -295,6 +296,7 @@ def research_step(ex, obs, parameters):
         or grow_refinery(ex, obs)
         or supplement(ex, obs)
         or upgrade(ex, obs)
+        or accelerate(ex, obs)
     )
     if carried:
         return carried

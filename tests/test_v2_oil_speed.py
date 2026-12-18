@@ -49,6 +49,41 @@ class OilSpeedTests(unittest.TestCase):
         self.pump["free_speed_slots"] = 0
         self.assertIsNone(upgrade(self.ex, self.obs))
 
+    def test_science_upgrade_requires_live_commissioned_machine_and_paid_stock(self):
+        from pathlib import Path
+        from factorio_agent.science_speed import accelerate
+
+        machine = dict(
+            self.pump, name="assembling-machine-2", recipe="advanced-circuit", electric_network_connected=True
+        )
+        self.obs.update(tick=1000, entities=[self.belt, machine])
+        self.ex.production_rows = NS(root=Path("."))
+        state = dict(self.ex.blue.state, verified_tick=100, bindings={"assembling-machine-2:1.5:2.5": 7})
+        with patch("factorio_agent.science_speed._read", return_value=state):
+            validate_take_many(accelerate(self.ex, self.obs))
+            self.obs["inventory"]["speed-module"] = 1
+            self.assertIsNone(accelerate(self.ex, self.obs))
+            self.obs["tick"] += 180
+            act = accelerate(self.ex, self.obs)
+            self.assertEqual(
+                (act["inventory"], act["expected_recipe"], act["unit_number"], act["count"]),
+                ("crafter_modules", "advanced-circuit", 7, 1),
+            )
+            for change in (
+                dict(unit_number=8),
+                dict(free_speed_slots=0),
+                dict(status_name="full_output"),
+                dict(recipe="iron-gear-wheel"),
+                dict(electric_network_connected=False),
+            ):
+                self.obs["tick"] += 180
+                self.obs["entities"] = [dict(machine, **change)]
+                self.assertIsNone(accelerate(self.ex, self.obs))
+            self.obs["entities"] = [machine]
+            state["world_id"] = "old"
+            self.obs["tick"] += 180
+            self.assertIsNone(accelerate(self.ex, self.obs))
+
     def test_no_repeat_or_wrong_target(self):
         self.assertIsNone(upgrade(self.ex, dict(self.obs, crafting_queue=[{"recipe": "speed-module"}])))
         self.assertIsNone(upgrade(self.ex, dict(self.obs, world_id="another")))

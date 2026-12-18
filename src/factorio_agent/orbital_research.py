@@ -150,4 +150,6 @@ def step(ex, obs):
                 count=batches * SCIENCE_COURIER_BATCH,
                 reason="collect returned space science from the landing pad",
             )
-    return dict(status="waiting", reason="orbital_research_waiting_for_native_lab_progress")
+    from .science_speed import accelerate
+
+    return accelerate(ex, obs) or dict(status="waiting", reason="orbital_research_waiting_for_native_lab_progress")
