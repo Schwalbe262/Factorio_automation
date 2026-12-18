@@ -96,6 +96,26 @@ class WaterGatheringTests(unittest.TestCase):
         ).start()
         self.addCleanup(patch.stopall)
 
+    def test_brick_intake_once_after_concrete_siting_failure(self):
+        from factorio_agent.progression import brick_intake_nodes
+
+        jobs = [dict(capability=c, status="succeeded") for c in ("power", "brick_production", "water_gathering")]
+        caps = {"water_gathering"}
+        self.assertFalse(brick_intake_nodes(jobs, [], caps))
+        jobs.append(
+            dict(
+                capability="produce",
+                status="blocked",
+                reason="no_production_row_site_with_complete_connections",
+                parameters=dict(item="concrete", fluid_source="concrete-water"),
+            )
+        )
+        nodes = brick_intake_nodes(jobs, [], caps)
+        self.assertEqual(nodes[0]["parameters"], {"source_key": "brick-water"})
+        self.assertFalse(brick_intake_nodes(jobs, nodes, caps))
+        jobs[-1]["parameters"]["item"] = "processing-unit"
+        self.assertFalse(brick_intake_nodes(jobs, [], caps))
+
     def test_acid_intake_for_blocked_acid_only(self):
         from factorio_agent.progression import acid_intake_nodes
 
@@ -163,6 +183,12 @@ class WaterGatheringTests(unittest.TestCase):
             self.game.query.reset_mock()
             self.assertTrue(c.prepare(self.obs)["ok"])
             self.assertIn(str(expected), self.game.query.call_args_list[0].args[0])
+            self.game.query.reset_mock()
+            self.sites["sites"] = []
+            self.assertFalse(c.prepare(self.obs)["ok"])
+            self.assertEqual(self.game.query.call_count, 2)
+            self.assertIn(str(expected + (-96 if x < 0 else 96)), self.game.query.call_args_list[1].args[0])
+            self.sites["sites"] = [{"position": {"x": 10.5, "y": 10.5}, "direction": 0}]
 
     def install(self):
         self.c.state = self.c.prepare(self.obs)

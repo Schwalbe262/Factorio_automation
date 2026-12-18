@@ -821,6 +821,7 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     proposed += refinery_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     proposed += sulfur_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     proposed += acid_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
+    proposed += brick_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     from .early_start import early_ready
     from .supply_cell import supply_cell_nodes  # temporary hand-fed cell: build once, retire once
 
@@ -1019,6 +1020,35 @@ def sulfur_feed_ready(jobs):
         j.get("capability") == "water_gathering" and j.get("status") == "succeeded" and not j.get("parameters")
         for j in jobs
     )
+
+
+def brick_intake_nodes(jobs, queue_nodes, capabilities):
+    """Only buy an independent intake after a real concrete placement failure."""
+    if "water_gathering" not in capabilities or not any(
+        j.get("capability") == "produce"
+        and j.get("status") == "blocked"
+        and (j.get("parameters") or {}).get("item") == "concrete"
+        and (j.get("parameters") or {}).get("fluid_source") == "concrete-water"
+        and j.get("reason") == "no_production_row_site_with_complete_connections"
+        for j in jobs
+    ):
+        return []
+    params = {"source_key": "brick-water"}
+    if any(j.get("capability") == "water_gathering" and j.get("parameters") == params for j in (*jobs, *queue_nodes)):
+        return []
+    done = {j["capability"] for j in jobs if j.get("status") == "succeeded"}
+    if not {"power", "brick_production", "water_gathering"} <= done:
+        return []
+    return [
+        dict(
+            id=NODE_PREFIX + "brick_intake",
+            capability="water_gathering",
+            parameters=params,
+            priority=PRODUCE_PRIORITY,
+            depends_on=[],
+            reason="Find a shore on the brick side for the concrete line",
+        )
+    ]
 
 
 def acid_intake_nodes(jobs, queue_nodes, capabilities):

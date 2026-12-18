@@ -218,6 +218,11 @@ class WaterGathering:
                 ),
             )
         )
+        if self.source_key == "brick-water" and sites.get("ok") and not sites.get("sites"):
+            # A second overlapping shore survey reaches eight chunks out
+            # without widening the bounded native scan.
+            outer = dict(x=goal["x"] + (-96 if x < band[0] else 96), y=goal["y"])
+            sites = budget.game.query(WATER_SITES_LUA.replace("PAYLOAD", _payload(dict(goal=outer, local_intake=True))))
         if not sites.get("ok"):
             return sites
         failures = []

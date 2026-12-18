@@ -146,14 +146,21 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
         name=name,
         demand=demand,
         stations=mine_trunk.stations(root, obs["world_id"], mine_trunk.trunk_key(bank), exclude=name),
-        accept=lambda t: t["port"]["facing"] == 4 and xy(t["port"])[0] >= east and xy(t["port"])[1] < north + 8,
+        accept=lambda t: (
+            (t["port"]["facing"] == 4 and xy(t["port"])[0] >= east and xy(t["port"])[1] < north + 8)
+            or (t["port"]["facing"] == 12 and xy(t["port"])[0] < west)
+        ),
         extended_attempts=36,
     )
     if not planned["ok"]:
         return planned
     for tap in sorted(planned["taps"], key=lambda t: xy(t["port"])[1])[:3]:
         with remedy.applied({"route_relax": 2}):
-            route = waypoint_connection(
+            # A westward trunk already clears the furnaces. Send it directly
+            # to the west-side row instead of doubling back through the bypass.
+            direct = tap["port"]["facing"] == 12
+            connect = plan_connection if direct else waypoint_connection
+            route = connect(
                 game,
                 builder,
                 obs,
@@ -161,8 +168,7 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
                 port,
                 list(entities) + tap["entities"],
                 ignored_units=tap["remove_units"],
-                via=[(west - 5.5, north - 18.5, 12)],
-                max_detour_ratio=3,
+                **({} if direct else dict(via=[(west - 5.5, north - 18.5, 12)], max_detour_ratio=3)),
             )
         if route.get("ok"):
             connection = dict(
@@ -520,15 +526,16 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         product == "concrete"
         and board
         and design.get("fluid_source") == "concrete-water"
-        and production_fluids.source(Path(game.cfg.runtime_dir), obs, catalog, "brick-water", "water", product).get(
-            "ok"
-        )
+        and (
+            shore := production_fluids.source(Path(game.cfg.runtime_dir), obs, catalog, "brick-water", "water", product)
+        ).get("ok")
     ):
         feed = resolve(board, product, "stone-brick", owner=owner)
         if feed.get("kind") != "board_port":
             return []
         bx, by = xy(feed["source"])
-        preferred = (bx - 11, by - 68)
+        # Balance the water and mine survey rectangles on a distant west shore.
+        preferred = (bx - 55, by - 40) if bx - xy(shore["source"])[0] > 224 else (bx - 11, by - 68)
     elif product == "electric-engine-unit" and board and getattr(game, "backend", None) == "assisted":
         if not all(
             k in board["blocks"] for k in ("production_row_engine-unit", "production_row_electronic-circuit__belt")
