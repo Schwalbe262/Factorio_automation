@@ -404,6 +404,18 @@ class ProductionRows:
             board["blocks"][name] = state["plan"]
             changed = True
         for connection in state["connections"]:
+            if connection.get("owner") == name and "demand_per_minute" in connection:
+                # The same physical route has a higher claim after growth.
+                for current in board.get("connections", []):
+                    if all(current.get(k) == connection[k] for k in ("owner", "item", "source", "destination")):
+                        if current.get("demand_per_minute") != connection["demand_per_minute"]:
+                            current["demand_per_minute"] = connection["demand_per_minute"]
+                            changed = True
+                        break
+                else:
+                    board.setdefault("connections", []).append(connection)
+                    changed = True
+                continue
             if connection not in board.setdefault("connections", []):
                 board["connections"].append(connection)
                 changed = True
@@ -493,6 +505,15 @@ class ProductionRows:
         world, canonical = rated_like(line, wanted), rated_like(state["canonical"], wanted)
         if audit_line(self.catalog, world):
             return False
+        if self._raise_input_claims(obs, state, world) is not None:
+            return False
+        state.update(line=world, canonical=canonical, requested_rate=rate, rate=target)
+        state.setdefault("rerated", []).append({"tick": obs.get("tick"), "rate": target})
+        self.save(state.get("key", state["item"]), state)
+        return True
+
+    def _raise_input_claims(self, obs, state, world):
+        """Reserve the enlarged row's inputs before committing hardware changes."""
         taps = []
         for tap in state.get("taps") or []:
             demand = round(input_demand(self.catalog, world, tap["item"]), 3)
@@ -500,12 +521,13 @@ class ProductionRows:
         if taps:
             blocked = planned_tap.redeclare(self.root, obs["world_id"], taps)
             if blocked is not None:
-                return False
+                return blocked
             state["taps"] = taps
-        state.update(line=world, canonical=canonical, requested_rate=rate, rate=target)
-        state.setdefault("rerated", []).append({"tick": obs.get("tick"), "rate": target})
-        self.save(state.get("key", state["item"]), state)
-        return True
+        for connection in state.get("connections", []):
+            if "demand_per_minute" in connection:
+                demand = round(input_demand(self.catalog, world, connection["item"]), 3)
+                connection["demand_per_minute"] = max(connection["demand_per_minute"], demand)
+        return None
 
     def _extend(self, obs, state: dict, rate: float) -> dict | None:
         """Fill reserved slots for a higher rate; None when nothing changes."""
@@ -516,6 +538,15 @@ class ProductionRows:
         target = min(rate, limit)
         extra = math.ceil(target / per - 1e-9) - line["main"]["count"]
         if extra <= 0 and target == rate:
+            # A fractional increase can use spare machine capacity but still draws more inputs.
+            if line.get("stock_rate_per_minute", 0) >= rate and state.get("canonical"):
+                world = dict(line, spec=dict(line["spec"], rate_per_minute=rate))
+                blocked = self._raise_input_claims(obs, state, world)
+                if blocked is not None:
+                    return blocked
+                state["canonical"]["spec"]["rate_per_minute"] = rate
+                state.update(line=world, requested_rate=rate, rate=rate)
+                self.save(state.get("key", state["item"]), state)
             return None
         if target == rate and self._rerate(obs, state, rate, target):
             # The built hardware carries the higher rate (br-steel2-1114 seed 2121061131: the
@@ -546,15 +577,20 @@ class ProductionRows:
             extra = min(extra, remaining)
         try:
             canonical = extend_line(self.catalog, state["canonical"], extra)
+            own_rate = min(target, canonical["stock_rate_per_minute"])
+            canonical["spec"]["rate_per_minute"] = own_rate
         except ValueError as exc:
             return {"status": "blocked", "reason": "production_row_extension_rejected", "detail": str(exc)[:200]}
         world = turned(state, canonical)
         if audit_line(self.catalog, world):
             return {"status": "blocked", "reason": "production_row_extension_audit_failed"}
+        blocked = self._raise_input_claims(obs, state, world)
+        if blocked is not None:
+            return blocked
         old = {(e["name"], *xy(e)) for e in state["line"]["entities"]}
         added = [e for e in world["entities"] if (e["name"], *xy(e)) not in old]
         state["plan"] = dict(state["plan"], entities=state["plan"]["entities"] + added)
-        state.update(line=world, canonical=canonical, requested_rate=rate, phase="build", extended=extra)
+        state.update(line=world, canonical=canonical, requested_rate=rate, rate=own_rate, phase="build", extended=extra)
         self.save(state.get("key", state["item"]), state)
         return None
 

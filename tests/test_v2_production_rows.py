@@ -469,6 +469,11 @@ class ProductionRowsTests(unittest.TestCase):
         before = self.rows.state(item)
         self.assertEqual(before["line"]["spec"]["sub_item"], "iron-gear-wheel")
         self.assertEqual(self.routes.call_count, 2)
+        self.rows.step(self.obs(), {"item": item, "rate_per_minute": 9})
+        partial = self.rows.state(item)
+        self.assertEqual(partial["line"]["stock_rate_per_minute"], 12)
+        self.assertEqual(partial["line"]["spec"]["rate_per_minute"], 9)
+        self.assertEqual(sorted(c["demand_per_minute"] for c in partial["connections"]), [9, 18])
         result = self.rows.step(self.obs(), {"item": item, "rate_per_minute": 12})
         after = self.rows.state(item)
         self.assertNotIn(result.get("reason"), ("production_row_extension_exceeds_reserved_slots",))
@@ -479,6 +484,11 @@ class ProductionRowsTests(unittest.TestCase):
         self.assertEqual(self.routes.call_count, 2)  # no new routes for an in-place extension
         board = json.loads((self.root / "pcb-board.json").read_text(encoding="utf-8"))
         self.assertEqual(board["blocks"][BLOCK_PREFIX + item], after["plan"])
+        self.assertEqual(after["line"]["stock_rate_per_minute"], 12)
+        self.assertEqual(after["line"]["spec"]["rate_per_minute"], 12)
+        claims = [c for c in board["connections"] if c["owner"] == BLOCK_PREFIX + item]
+        self.assertEqual(len(claims), 2)
+        self.assertEqual({c["item"]: c["demand_per_minute"] for c in claims}, {"iron-plate": 24, "copper-plate": 12})
         tight = json.loads(json.dumps(after))
         tight["line"]["main"]["growth"]["remaining_slots"] = 0
         self.rows.save(item, tight)

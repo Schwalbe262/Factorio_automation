@@ -2,9 +2,8 @@
 
 from collections import Counter
 
-from . import planned_tap
 from .layout_variants import audit
-from .production_layout import design_line, input_demand, is_belt_output
+from .production_layout import design_line, is_belt_output
 from .production_site import builder_for, turned
 from .throughput_growth import SECONDS_PER_ENTITY, TRIP_SECONDS
 from .transport import xy
@@ -112,21 +111,16 @@ def advance(rows, obs, state):
                 action = rows.builder.bootstrap.ensure_item(obs, name, count)
                 return _stock_action(action)
         world = refit["world"]
-        taps = [
-            dict(t, demand_per_minute=max(t.get("demand_per_minute", 0), input_demand(rows.catalog, world, t["item"])))
-            for t in state.get("taps", [])
-        ]
-        if taps:
-            blocked = planned_tap.redeclare(rows.root, obs["world_id"], taps)
-            if blocked:
-                return blocked
         replacements = {(c["old"], xy(c["new"])): c["new"] for c in refit["changes"]}
         plan = state["plan"]
         entities = [replacements.get((e["name"], xy(e)), e) for e in plan["entities"]]
         if sum(a != b for a, b in zip(plan["entities"], entities)) != len(replacements):
             return {"status": "blocked", "reason": "production_row_refit_plan_changed"}
+        blocked = rows._raise_input_claims(obs, state, world)
+        if blocked is not None:
+            return blocked
         state["plan"] = dict(plan, entities=entities, required_items=dict(Counter(e["name"] for e in entities)))
-        state.update(line=refit.pop("world"), canonical=refit.pop("canonical"), taps=taps, phase="build")
+        state.update(line=refit.pop("world"), canonical=refit.pop("canonical"), phase="build")
         refit["published"] = True
         rows.save(key, state)
     blocked = rows._publish(obs, state)

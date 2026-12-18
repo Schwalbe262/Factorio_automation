@@ -924,12 +924,18 @@ def extend_line(catalog: Any, line: dict, extra: int) -> dict:
     if is_cluster(line):
         raise ValueError("a cluster has no reserved slots: more rate is a new row block (blocks.cluster.grow_decision)")
     main = extend_row(line["main"], catalog, extra)
+    tail = line["tail"]
+    if is_belt_output(line):
+        tail = belt_tail(main)
+    else:
+        capacity = min(main["rated_per_minute"], inserter_rate(catalog, tail["arm"]["name"]))
+        tail = dict(tail, stock_rate_per_minute=capacity)
     extended = compose(
         catalog,
         line["spec"],
         main,
         line["sub"],
-        belt_tail(main) if is_belt_output(line) else line["tail"],
+        tail,
         twin=line.get("twin"),
         merge=line.get("merge"),
         adapter=line.get("adapter"),
