@@ -68,6 +68,7 @@ from .board import blocks_without_bus, entity, foreign_belts, surface_conflict
 from .core.deterministic_builder import _plan
 from .core.deterministic_state import _atomic_json
 from .planned_bus import branch_priorities, configure_action, splitter_side, tap_priorities
+from .routing import VECTORS
 from .site.busframe import Bus, compass_of, right_of
 from .smelting import merge_entities
 from .transport import compile_crossings, plan_connection, xy
@@ -562,6 +563,28 @@ def candidates(
 
 
 # ----- consumer planning -----------------------------------------------------------
+def _pipe_approach(row, live):
+    """Leave a straight entrance tile to the consumer when a pipe borders a new tap."""
+    port = row["port"]
+    x, y = xy(port)
+    dx, dy = VECTORS[port["facing"]]
+    if ("pipe", x + dx, y + dy) not in live:
+        return row
+    previous = (x - dx, y - dy)
+    belts = {
+        xy(e): e for e in row["entities"] if e["name"] == "transport-belt" and e.get("direction", 0) == port["facing"]
+    }
+    if previous not in belts or (x, y) not in belts:
+        return row
+    # Only the consumer route may tunnel under a pipe. It verifies the
+    # native pipe and retains its witness for construction and later proof.
+    return dict(
+        row,
+        entities=[e for e in row["entities"] if e is not belts[x, y]],
+        port=dict(port, position=belts[previous]["position"]),
+    )
+
+
 def connect_inputs(
     game, builder, obs, bus: dict, *, owner, allocation, inputs, entities, demand, span, route=plan_connection
 ) -> dict:
@@ -660,6 +683,7 @@ def _connect_in_order(game, builder, obs, bus: dict, *, owner, allocation, input
             )
             attempts = []
             for row in found:
+                row = _pipe_approach(row, live)
                 units = units_of(row)
                 # A port that states its own draw (two inputs of one item) declares that, not the item's total.
                 rate = port.get("demand_per_minute", demand.get(item, 0))

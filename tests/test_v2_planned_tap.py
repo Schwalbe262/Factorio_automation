@@ -459,6 +459,34 @@ class ConsumerTests(unittest.TestCase):
             route=self.route,
         )
 
+    def test_pipe_beyond_tap_leaves_entrance_to_consumer_route_in_all_rotations(self):
+        for direction in ("N", "E", "S", "W"):
+            with TemporaryDirectory() as root:
+                h = Harness(root, direction)
+                ports = (("copper-plate", 30),)
+                plain = self.connect(h, ports=ports)["taps"][0]
+                x, y = xy(plain["port"])
+                dx, dy = VECTORS[plain["port"]["facing"]]
+                h.entities.append(dict(pt.entity("pipe", x + dx, y + dy, 0), unit_number=99999))
+                result = self.connect(h, ports=ports)
+                self.assertTrue(result["ok"], result.get("reason"))
+                tap = result["taps"][0]
+                self.assertEqual(xy(tap["port"]), (x - dx, y - dy))
+                self.assertNotIn((x, y), {xy(e) for e in tap["entities"]})
+                self.assertEqual(tap["remove"], plain["remove"])
+                self.assertEqual(tap["underground_pairs"], plain["underground_pairs"])
+                self.assertEqual(xy(result["sources"]["copper-plate"]), xy(tap["port"]))
+                self.assertIsNone(pt.publish(h.root, "w", result["taps"]))
+
+    def test_pipe_never_replaces_an_existing_underground_exit_with_a_surface_port(self):
+        view = pt.BusView(published("S"))
+        edge = -view.bus.half - 1
+        belt = pt.entity("transport-belt", **view.world(22, edge), direction=view.facing)
+        tap = pt.layout(view, "copper-plate", "left", 20, span=SPAN, foreign=[belt])
+        x, y = xy(tap["port"])
+        dx, dy = VECTORS[tap["port"]["facing"]]
+        self.assertIs(pt._pipe_approach(tap, {("pipe", x + dx, y + dy): {}}), tap)
+
     def test_two_ports_of_one_item_get_two_named_taps_in_the_bus_state(self):
         # fixpace1 seed 3794581402: the belt row's two iron taps shared one name, the bus
         # state kept one of them and rebuilt the trunk belt under the other splitter.
