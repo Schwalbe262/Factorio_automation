@@ -9,6 +9,27 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_second_mirror_takes_sibling_water_without_recutting_coal(self):
+        for rotation in DIRECTIONS:
+            base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="west")
+            base["layout"] = dict(coal_entry="west")
+            rows = base["entities"]
+            frame = plant_frame(base)
+            _, mirror = steam_row.mirrored_bank(frame, base, rows)
+            _, compact = steam_row.compact_bank(frame, base, rows)
+            core = compact["bank"]
+            core["layout"] = dict(coal_entry="west")
+            frame = plant_frame(core)
+            old = rows + mirror["entities"] + compact["entities"]
+            old.append(steam_row.entity("small-electric-pole", *steam_row.world_point(frame, -2, 6)))
+            sibling = mirror["boiler"]
+            layout, found = steam_row.mirrored_bank(frame, core, old, sibling=sibling)
+            self.assertEqual(layout["old_boiler"], sibling)
+            self.assertFalse(overlaps(found["entities"], old))
+            self.assertTrue(water_connected(old + found["entities"], sibling, found["boiler"]))
+            self.assertFalse(any(e["name"] in ("transport-belt", "pipe-to-ground") for e in found["entities"]))
+            self.assertIsNone(steam_row.mirrored_bank(frame, core, old, sibling=compact["boiler"]))
+
     def test_shared_feed_only_uses_empty_belt_space(self):
         belt = steam_row.entity("transport-belt", 3.5, 4.5, 4)
         mirror = dict(reserved_area=[[2, 3], [6, 5]], entities=[steam_row.entity("burner-inserter", 4.5, 4.5)])

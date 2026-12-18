@@ -89,7 +89,7 @@ def buried_bridge(found, existing):
     return dict(found, entities=rows, fluid_underground_pairs=[pair])
 
 
-def mirrored_bank(frame, core, existing):
+def mirrored_bank(frame, core, existing, *, sibling=None):
     """Face a second boiler across the paid fuel belt and cross under it with water."""
     entry = core["layout"].get("coal_entry")
     if entry not in ("east", "west"):
@@ -118,6 +118,17 @@ def mirrored_bank(frame, core, existing):
             facing=belt.get("direction", 0),
         )
     )
+    if sibling is not None:
+        # The opposite row already has water. Feed the new boiler through
+        # its neighbour instead of crossing the fuel belt a second time.
+        if xy(sibling) != point(-4, 5.5) or sibling.get("direction", 0) != facing["rotation"]:
+            return None
+        poles = {xy(e) for e in existing if e["name"] == "small-electric-pole"}
+        bank["entities"] = [e for e in bank["entities"] if e["name"] != "small-electric-pole" or xy(e) not in poles]
+        found = variant(bank, [entity("pipe", *point(-2, 5))], sibling, existing)
+        if not found:
+            return None
+        return dict(kind="mirrored_bank", rotation=facing["rotation"], old_boiler=sibling), found
     first, last = point(-2, 2), point(-2, 4)
     if any(
         e["name"] in ("pipe", "pipe-to-ground") and xy(e) in (first, last, point(-2, 3), point(-2, 5)) for e in existing
@@ -197,6 +208,7 @@ def candidates(stage, obs, board):
     existing = known_rows(stage.builder, board)
     actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
     mirrors = {}
+    compact = []
     for number in range(stage.stage - 1, 0, -1):
         suffix = f"-{number}" if number > 1 else ""
         name = "steam_expansion" + suffix.replace("-", "_")
@@ -234,6 +246,8 @@ def candidates(stage, obs, board):
         # banks attached to this exact parent and registered fuel tap.
         if core["layout"].get("kind") == "mirrored_bank" and source.get("shared_coal_from"):
             mirrors[name] = (source["shared_coal_from"], tap["trunk"], tap["name"])
+        if core["layout"].get("kind") == "compact_bank" and source.get("shared_coal_from"):
+            compact.append((name, source["shared_coal_from"], frame, core, tap, rate))
         for design in (mirrored_bank, compact_bank):
             option = design(frame, core, existing)
             if not option:
@@ -267,3 +281,22 @@ def candidates(stage, obs, board):
                 buried = buried_bridge(found, existing + obs["entities"])
                 if buried:
                     yield layout, buried, links, tap, name, rate, area
+    for name, parent, frame, core, tap, rate in compact:
+        for other, identity in mirrors.items():
+            if identity != (parent, tap["trunk"], tap["name"]):
+                continue
+            sibling = next(e for e in board["blocks"][other]["entities"] if e["name"] == "boiler")
+            if any(
+                e["name"] == "small-electric-pole"
+                and xy(e) in {world_point(frame, -2, y) for y in (6, 10, 14)}
+                and ("small-electric-pole", *xy(e)) not in actual
+                for e in existing
+            ):
+                continue
+            option = mirrored_bank(frame, core, existing, sibling=sibling)
+            if not option:
+                continue
+            layout, found = option
+            area = reserved_area(found["entities"])
+            if not any(b.get("reserved_area") and overlap(area, b["reserved_area"]) for b in board["blocks"].values()):
+                yield layout, found, [], tap, name, rate, area
