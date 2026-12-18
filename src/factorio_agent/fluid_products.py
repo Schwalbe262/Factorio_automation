@@ -488,17 +488,27 @@ class FluidProducts:
         # A refinery with its own local intake leaves the original intake free.
         # Re-run all source, handoff and native fill checks before reusing it.
         registry = self._read("fluid-sources.json")
+        local_intake = False
         if self.source_keys["sulfuric-acid"] == SOURCE_KEYS["sulfuric-acid"] and "refinery-water" in registry.get(
             "sources", {}
         ):
-            alternate = self._sources(obs, "sulfuric-acid", water_key="advanced-water")
+            key = "acid-intake" if "acid-intake" in registry["sources"] else "advanced-water"
+            alternate = self._sources(obs, "sulfuric-acid", water_key=key)
             if alternate.get("ok"):
                 sources = alternate
+                local_intake = key == "acid-intake"
         side = "right" if lateral >= 0 else "left"
-        edge = frame.half if lateral >= 0 else -frame.half - 1
-        preferred = frame.local_point(along + math.floor(limit * 0.85) + 0.5, (lateral + edge) // 2 + 0.5)
+        # With a local fill both pipes approach from upstream. Use the other
+        # bus edge to leave the original crude corridor clear of splitters.
+        if local_intake:
+            side = "left" if side == "right" else "right"
+        edge = frame.half if side == "right" else -frame.half - 1
+        reach = 0.65 if local_intake else 0.85
+        preferred = frame.local_point(along + math.floor(limit * reach) + 0.5, (lateral + edge) // 2 + 0.5)
         anchors = block_sites.fluid_sites(self.site, obs, build, preferred)
-        allocation = SimpleNamespace(name=None, side=side, along0=1, along1=min(50, frame.length - 1), upstream=True)
+        allocation = SimpleNamespace(
+            name=None, side=side, along0=1, along1=min(50, frame.length - 1), upstream=True, local_intake=local_intake
+        )
         return sources, [(a, allocation) for a in anchors]
 
     def prepare(self, obs, parameters):
@@ -617,6 +627,8 @@ class FluidProducts:
                 handoffs = {}
                 for fluid, destination in core["input_fluid_ports"].items():
                     options = {"remote_acid": True} if remote else {}
+                    if remote and getattr(blocks.get((x, y)), "local_intake", False):
+                        options["remote_water"] = True
                     if refinery_feed:
                         options["refinery_feed"] = True
                     if prior:

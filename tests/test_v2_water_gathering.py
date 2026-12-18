@@ -96,6 +96,31 @@ class WaterGatheringTests(unittest.TestCase):
         ).start()
         self.addCleanup(patch.stopall)
 
+    def test_acid_intake_for_blocked_acid_only(self):
+        from factorio_agent.progression import acid_intake_nodes
+
+        jobs = [
+            dict(capability="water_gathering", status="succeeded", parameters={"source_key": "refinery-water"}),
+            dict(
+                capability="fluid_product",
+                status="blocked",
+                parameters={"product": "lubricant"},
+                reason="no_complete_resource_clear_fluid_product_site",
+            ),
+        ]
+        caps = {"water_gathering"}
+        self.assertFalse(acid_intake_nodes(jobs, [], caps))
+        jobs[1]["parameters"]["product"] = "sulfuric-acid"
+        nodes = acid_intake_nodes(jobs, [], caps)
+        self.assertEqual(nodes[0]["parameters"], {"source_key": "acid-intake"})
+        self.assertFalse(acid_intake_nodes(jobs, nodes, caps))
+        self.assertFalse(acid_intake_nodes(jobs[1:], [], caps))
+
+    def test_acid_intake_requires_bound_shore_and_gas(self):
+        c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="acid-intake")
+        self.assertEqual(c.prepare(self.obs)["reason"], "acid_intake_requires_refinery_water_and_gas")
+        self.assertFalse(self.game.query.called)
+
     def test_refinery_intake_uses_only_the_current_world_crude_anchor(self):
         c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="refinery-water")
         self.assertEqual(c.prepare(self.obs)["reason"], "refinery_water_requires_advanced_crude")

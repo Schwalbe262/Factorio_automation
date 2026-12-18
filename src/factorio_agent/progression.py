@@ -820,6 +820,7 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     proposed += radar_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += refinery_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     proposed += sulfur_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
+    proposed += acid_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     from .early_start import early_ready
     from .supply_cell import supply_cell_nodes  # temporary hand-fed cell: build once, retire once
 
@@ -1018,6 +1019,33 @@ def sulfur_feed_ready(jobs):
         j.get("capability") == "water_gathering" and j.get("status") == "succeeded" and not j.get("parameters")
         for j in jobs
     )
+
+
+def acid_intake_nodes(jobs, queue_nodes, capabilities):
+    if "water_gathering" not in capabilities or not any(
+        j.get("capability") == "fluid_product"
+        and j.get("parameters") == {"product": "sulfuric-acid"}
+        and j.get("status") == "blocked"
+        and j.get("reason") == "no_complete_resource_clear_fluid_product_site"
+        for j in jobs
+    ):
+        return []
+    intakes = [j for j in (*jobs, *queue_nodes) if j.get("capability") == "water_gathering"]
+    params = {"source_key": "acid-intake"}
+    if any(j.get("parameters") == params for j in intakes) or not any(
+        j.get("status") == "succeeded" and j.get("parameters") == {"source_key": "refinery-water"} for j in intakes
+    ):
+        return []
+    return [
+        dict(
+            id=NODE_PREFIX + "acid_intake",
+            capability="water_gathering",
+            parameters=params,
+            priority=PRODUCE_PRIORITY,
+            depends_on=[],
+            reason="Supply remote sulfuric acid from a separate shore near refining",
+        )
+    ]
 
 
 def sulfur_intake_nodes(jobs, queue_nodes, capabilities):

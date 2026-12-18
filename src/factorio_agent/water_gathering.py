@@ -151,8 +151,36 @@ class WaterGathering:
             if industrial
             else {"x": 0, "y": 0}
         )
-        local_intake = self.source_key in ("refinery-water", "brick-water", "sulfur-intake")
-        if self.source_key == "sulfur-intake":
+        local_intake = self.source_key in ("refinery-water", "brick-water", "sulfur-intake", "acid-intake")
+        if self.source_key == "acid-intake":
+            from .block_sites import planned_bus
+            from .site.busframe import Bus
+
+            ports = registry.get("sources", {})
+            water, gas = ports.get("refinery-water", {}), ports.get("acid-gas", {})
+            if any(
+                p.get("world_id") != obs["world_id"] or p.get("item") != item or not p.get("position")
+                for p, item in ((water, "water"), (gas, "petroleum-gas"))
+            ):
+                return dict(ok=False, reason="acid_intake_requires_refinery_water_and_gas")
+            bus = planned_bus(self.path.parent, obs)
+            if not bus or not bus.get("frame"):
+                return dict(ok=False, reason="acid_intake_requires_planned_bus")
+            frame = Bus.from_dict(bus["frame"])
+            along, lateral = frame.local_tile(*map(math.floor, xy(water)))
+            gas_along, gas_lateral = frame.local_tile(*map(math.floor, xy(gas)))
+            native = self.game.query("return {ok=true,limit=prototypes.utility_constants.default_pipeline_extent}")
+            if not native.get("ok"):
+                return native
+            if gas_along >= -native["limit"]:
+                return dict(ok=False, reason="acid_intake_only_for_remote_header")
+            # Bias the shoreline search toward the gas header and bus head,
+            # away from the occupied refinery pipe apron.
+            x, y = frame.local_point(
+                along + round(-along / 8) + 0.5, lateral + round((gas_lateral - lateral) / 4) + 0.5
+            )
+            goal = dict(x=x, y=y)
+        elif self.source_key == "sulfur-intake":
             gas = registry.get("sources", {}).get("sulfur-gas", {})
             if gas.get("world_id") != obs["world_id"] or gas.get("item") != "petroleum-gas" or not gas.get("position"):
                 return {"ok": False, "reason": "sulfur_intake_requires_published_gas"}
