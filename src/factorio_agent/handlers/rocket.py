@@ -50,7 +50,12 @@ def _foundation_steel(ex, obs, *, orbital=False):
     missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
     if missing <= 0:
         return None
-    for spec in row["line"]["entities"]:
+    from ..parallel_foundation import extend
+
+    action, extra = extend(ex, obs, row, missing)
+    if action:
+        return action
+    for spec in row["line"]["entities"] + ([extra] if extra else []):
         if spec.get("recipe") != item:
             continue
         machine = live.get((spec["name"], xy(spec)), {})

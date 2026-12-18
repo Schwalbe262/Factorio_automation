@@ -1,0 +1,54 @@
+from unittest import TestCase
+from unittest.mock import patch
+
+from factorio_agent.board import entity
+from factorio_agent.core.deterministic_builder import FactoryBuilder
+from factorio_agent.parallel_foundation import ITEM, layout, prepare
+from factorio_agent.transport import VECTORS, xy
+
+
+def cell(dx, dy, fx, fy):
+    chest = entity("steel-chest", 3 * dx + 0.5, 3 * dy + 0.5)
+    return dict(
+        entities=[
+            entity("assembling-machine-1", 0.5, 0.5, recipe=ITEM),
+            entity("assembling-machine-1", 4 * fx + 0.5, 4 * fy + 0.5, recipe="copper-cable"),
+            chest,
+        ],
+        tail=dict(chest=chest),
+    )
+
+
+class FoundationGrowth(TestCase):
+    def test_arm_reach_across_rotations_and_mirrors(self):
+        for dx, dy in VECTORS.values():
+            for fx, fy in ((dy, -dx), (-dy, dx)):
+                line = cell(dx, dy, fx, fy)
+                _, machine, feed, output = layout(line)["entities"]
+                self.assertEqual(xy(machine), (0.5 + 4 * dx + 4 * fx, 0.5 + 4 * dy + 4 * fy))
+                self.assertEqual(VECTORS[feed["direction"]], (-dx, -dy))
+                self.assertEqual(xy(feed), (0.5 + 2 * dx + 4 * fx, 0.5 + 2 * dy + 4 * fy))
+                x, y = xy(output)
+                self.assertEqual(VECTORS[output["direction"]], (fx, fy))
+                self.assertEqual((x - 2 * fx, y - 2 * fy), xy(line["tail"]["chest"]))
+                self.assertLessEqual(abs(x + 2 * fx - xy(machine)[0]) + abs(y + 2 * fy - xy(machine)[1]), 1)
+
+    @patch("factorio_agent.parallel_foundation.preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_foreign_reservation_and_unproven_supplier(self, check):
+        line = cell(-1, 0, 0, 1)
+        obs = dict(
+            world_id="w",
+            entities=[dict(v, products_finished=2, unit_number=i + 1) for i, v in enumerate(line["entities"])],
+        )
+        board = dict(blocks={})
+
+        def plan():
+            return prepare(None, FactoryBuilder.__new__(FactoryBuilder), obs, board, dict(line=line))
+
+        self.assertEqual(len(plan()["interface_units"]), 3)
+        board["blocks"]["other"] = dict(reserved_area=[[-4, 4], [-3, 5]])
+        self.assertIsNone(plan())
+        board["blocks"].clear()
+        obs["entities"][1]["products_finished"] = 0
+        self.assertIsNone(plan())
+        check.assert_called_once()
