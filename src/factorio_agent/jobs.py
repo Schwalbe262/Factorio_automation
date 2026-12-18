@@ -461,6 +461,11 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_research": {
+        "parameters": {},
+        "requires": ["orbital_return"],
+        "effect": "supply returned space science to commissioned labs and verify native speed module 2 research",
+    },
     "orbital_return": {
         "parameters": {},
         "requires": ["orbital_science"],
@@ -703,7 +708,9 @@ def is_active(job: dict) -> bool:
 # Capabilities that each drive the single research slot. Running two of them
 # at once makes the second block with another_research_is_running. The single
 # definition: progression counts the science packs of these steps too.
-RESEARCH_CAPABILITIES = frozenset({"starter_research", "bootstrap_research", "bootstrap_logistics", "research"})
+RESEARCH_CAPABILITIES = frozenset(
+    {"starter_research", "bootstrap_research", "bootstrap_logistics", "research", "orbital_research"}
+)
 
 
 # Capabilities whose jobs for different resources work on different ore patches

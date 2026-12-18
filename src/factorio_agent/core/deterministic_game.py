@@ -829,6 +829,16 @@ return success{status="succeeded",unit_number=e.unit_number}
             body += """
 local e=target(x.position,x.name)
 if not e then return failure("target_missing") end
+if x.item=="space-science-pack" then
+ if not d or x.world_id~=d.world_id or not x.unit_number or e.unit_number~=x.unit_number or e.force~=f
+ then return failure("space_science_target_changed")end
+ if x.type=="take" then
+  local r=d.orbital_return
+  if not r or r.unit~=e.unit_number or e.name~="cargo-landing-pad" or x.inventory~="cargo_landing_pad_main"
+  then return failure("space_science_pad_changed")end
+ elseif e.name~="lab" or x.inventory~="lab_input" or not e.is_connected_to_electric_network()
+ then return failure("space_science_lab_changed")end
+end
 """
             if self.backend == "character":
                 ground_exception = 'e.type~="item-entity" and ' if kind == "take" else ""

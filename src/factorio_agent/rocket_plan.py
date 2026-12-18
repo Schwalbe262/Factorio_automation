@@ -1263,6 +1263,15 @@ def receipt(
                                             after=["orbital_science"],
                                         )
                                     )
+                                    if "orbital_research" in capabilities:
+                                        rows.append(
+                                            dict(
+                                                id="orbital_research",
+                                                capability="orbital_research",
+                                                parameters={},
+                                                after=["orbital_return"],
+                                            )
+                                        )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],
