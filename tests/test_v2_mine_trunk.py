@@ -258,6 +258,10 @@ class MaterialSupplyOnTrunk(unittest.TestCase):
             "entities": drills + belts,
         }
         self.district = SimpleNamespace(state={"stale": True})
+        self.builder.game = self.game
+        self.tap_check = patch(
+            "factorio_agent.planning.preflight", return_value={"ok": True, "clear_obstacles": []}
+        ).start()
         self.new_bank = patch("factorio_agent.material_supply.prepare_new_bank").start()
         patch("factorio_agent.material_supply.preflight", return_value={"ok": True, "clear_obstacles": []}).start()
         self.addCleanup(patch.stopall)
@@ -286,6 +290,21 @@ class MaterialSupplyOnTrunk(unittest.TestCase):
 
     def banks(self):
         return json.loads(self.outposts.path.read_text())["banks"]
+
+    def test_clear_hub_before_belt_removal_and_after_interrupted_cutover(self):
+        controller = self.controller()
+        obstacle = dict(name="tree-08", position=dict(x=8.5, y=10.5))
+        self.builder._next_clearance = Mock(return_value=dict(type="mine", **obstacle))
+        self.tap_check.return_value = dict(ok=True, clear_obstacles=[obstacle])
+        params = dict(resource="coal")
+        self.assertEqual(controller.step(self.obs, params)["name"], "tree-08")
+        entry = controller.state["supplies"]["coal"]
+        tap = entry["tap"]
+        self.assertEqual(self.tap_check.call_args.kwargs["ignored_units"], tap["remove_units"])
+        self.assertEqual(len(self.tap_check.call_args.args[3]), len(tap["entities"]) + len(entry["hub"]["entities"]))
+        self.obs["entities"] = [e for e in self.obs["entities"] if e.get("unit_number") not in tap["remove_units"]]
+        self.assertEqual(controller.step(self.obs, params)["name"], "tree-08")
+        self.builder.ensure_plan.assert_not_called()
 
     def test_second_consumer_taps_the_trunk_and_opens_no_second_group(self):
         controller = self.controller()

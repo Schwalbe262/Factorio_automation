@@ -105,6 +105,7 @@ class LaneBuild(unittest.TestCase):
             bootstrap=SimpleNamespace(ensure_item=Mock(return_value={"status": "succeeded"})),
         )
         self.game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=self.root), query=Mock())
+        self.builder.game = self.game
         self.obs = {"world_id": "w", "tick": 10, "inventory": {"splitter": 1, "transport-belt": 30}, "entities": belts}
         self.smelting = SimpleNamespace(state={"stale": True})
         patch("factorio_agent.planning.preflight", return_value={"ok": True, "clear_obstacles": []}).start()

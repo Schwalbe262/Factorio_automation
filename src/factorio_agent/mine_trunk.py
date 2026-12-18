@@ -797,6 +797,17 @@ def cutover(builder, obs, tap: dict, extra=()) -> dict | None:
             result = builder.bootstrap.ensure_item(obs, name, count)
             if result.get("type") or result.get("status") != "succeeded":
                 return result
+    # Re-survey the published branch including the hub before interrupting
+    # the trunk. A saved cutover may already be missing the old belt.
+    from .planning import preflight
+
+    check = preflight(builder.game, builder, obs, entities, ignored_units=tap["remove_units"])
+    if not check.get("ok"):
+        return dict(check, status="blocked")
+    if check.get("clear_obstacles"):
+        action = builder._next_clearance(obs, check["clear_obstacles"])
+        if action is not None:
+            return action
     own = {(*xy(e), e.get("direction")) for e in entities if e["name"] == "transport-belt"}
     for position, unit in zip(tap["remove"], tap["remove_units"]):
         old = live.get(("transport-belt", *_tile(position)))
