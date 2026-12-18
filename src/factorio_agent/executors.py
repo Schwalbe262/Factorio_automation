@@ -1398,7 +1398,12 @@ class StarterExecutors:
             if initial_defense:
                 return initial_defense
         try:
-            return handler_for(capability).step(self, obs, parameters)
+            result = handler_for(capability).step(self, obs, parameters)
+            if not is_research and obs.get("research") and obs.get("launch"):
+                from .science_engine_supply import native_science_turn
+
+                return native_science_turn(self, obs, result)
+            return result
         finally:
             self._release_unused_candidates()
 

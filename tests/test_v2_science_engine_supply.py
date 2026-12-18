@@ -5,6 +5,33 @@ from factorio_agent.science_engine_supply import supplement, ENGINE, BLUE
 
 
 class EngineSupply(unittest.TestCase):
+    def test_native_green_research_gets_iron_only_on_free_postlaunch_turns(self):
+        from factorio_agent.science_engine_supply import native_science_turn
+
+        pack = "logistic-science-pack"
+        self.ex.catalog.technologies["green"] = dict(ingredients=[dict(name=pack)])
+        arm = dict(
+            self.obs["entities"][1],
+            recipe="inserter",
+            inventory={"iron-gear-wheel": 3, "electronic-circuit": 3},
+            status_name="item_ingredient_shortage",
+        )
+        self.ex.green = SimpleNamespace(
+            state=dict(ok=True, world_id="w", catalog_fingerprint="c", phase="verified", plan=dict(entities=[arm]))
+        )
+        self.obs["entities"].append(arm)
+        self.obs.update(tick=600, research="green", inventory={"iron-plate": 60}, production={pack: dict(produced=10)})
+        wait = dict(status="waiting")
+        self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+        self.obs["launch"] = dict(
+            status="succeeded", baseline=0, ordered=True, platform_hub_valid=True, rockets_launched=1
+        )
+        for busy in (dict(type="build"), dict(status="blocked"), dict(status="succeeded")):
+            self.assertIs(native_science_turn(self.ex, self.obs, busy), busy)
+        action = native_science_turn(self.ex, self.obs, wait)
+        self.assertEqual((action["type"], action["item"], action["count"]), ("insert", "iron-plate", 50))
+        self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+
     def test_gear_topup_only_for_starved_registered_current_line(self):
         from factorio_agent.science_engine_supply import science_gears
 

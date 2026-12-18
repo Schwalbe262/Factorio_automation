@@ -78,11 +78,33 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
     return None
 
 
+def native_science_turn(ex, obs, result):
+    """Keep native research supplied between jobs after a verified launch."""
+    from .rocket_feed import launch_verified
+
+    if (
+        not obs.get("research")
+        or not launch_verified(obs)
+        or not isinstance(result, dict)
+        or result.get("type")
+        or result.get("status") != "waiting"
+        or obs["tick"] < getattr(ex, "next_native_science", 0)
+    ):
+        return result
+    ex.next_native_science = obs["tick"] + 300
+    return (
+        science_gears(
+            ex, obs, lambda machine: batch_iron(ex, obs, machine, "feed native research during a production wait")
+        )
+        or result
+    )
+
+
 def science_gears(ex, obs, feed):
     """Top up paid gear assemblers when red or green science is nearly exhausted."""
     from .transport import xy
 
-    if not uses_pack(ex, obs) or getattr(ex, "reserve_mine_iron", False) is True:
+    if getattr(ex, "reserve_mine_iron", False) is True:
         return None
     for attr, pack in (("science", "automation-science-pack"), ("green", "logistic-science-pack")):
         if not uses_pack(ex, obs, pack):
