@@ -225,6 +225,18 @@ class FluidRowTests(unittest.TestCase):
 
 
 class ForeignKeepoutTests(unittest.TestCase):
+    def test_long_tap_guide_widens_only_the_short_axis_in_both_directions(self):
+        from factorio_agent.production_site import _tap_guide
+
+        def port(x, y):
+            return {"position": {"x": x + 0.5, "y": y + 0.5}}
+
+        a = port(0, 0)
+        self.assertIsNone(_tap_guide(a, port(0, 60)))
+        for b, expected in ((port(0, 200), (-35, 0, 36, 201)), (port(200, 0), (0, -35, 201, 36))):
+            self.assertEqual(_tap_guide(a, b), expected)
+            self.assertEqual(_tap_guide(b, a), expected)
+
     def test_the_pole_bridge_keeps_off_the_unbuilt_bus_and_other_blocks(self):
         # auto-1113-1758 seed 4101796979: the row's bridge pole was planned on a bus belt
         # still to be built; the bus built it first and the row blocked for good.

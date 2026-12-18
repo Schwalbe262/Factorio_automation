@@ -146,6 +146,19 @@ class LayoutTests(unittest.TestCase):
                 self.assertNotIn(xy(belt), GEOMETRY._occupied_by_plan(tap["entities"]))
             self.assertTrue(follow(tap["entities"], tap["underground_pairs"], xy(tap["entities"][1]), xy(tap["port"])))
 
+    def test_last_internal_belt_leaves_surface_port_after_the_underground_exit(self):
+        for direction in ("N", "E", "S", "W"):
+            view, plain = self.check(direction, "copper-plate", "left")
+            edge = -view.bus.half - 1
+            belt = pt.entity("transport-belt", **view.world(22, edge), direction=view.facing)
+            tap = pt.layout(view, "copper-plate", "left", 20, span=SPAN, foreign=[belt])
+            self.assertTrue(tap["ok"], tap)
+            self.assertEqual(local(view, tap["port"]["position"]), (22, edge - 2))
+            self.assertNotIn(xy(belt), GEOMETRY._occupied_by_plan(tap["entities"]))
+            exit_tile = next(e for e in tap["entities"] if xy(e) == xy(plain["port"]))
+            self.assertEqual(exit_tile.get("belt_to_ground_type"), "output")
+            self.assertTrue(follow(tap["entities"], tap["underground_pairs"], xy(tap["entities"][1]), xy(tap["port"])))
+
     def test_tap_crosses_an_occupied_port_without_replacing_the_foreign_belt(self):
         for direction in ("N", "E", "S", "W"):
             view, plain = self.check(direction, "copper-plate", "left")

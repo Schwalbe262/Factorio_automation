@@ -315,6 +315,20 @@ def _circuit_sites(obs, board, source, port, name):
     return ranked
 
 
+def _tap_guide(source, destination):
+    """Allow a long feed to skirt other rows across its narrow axis."""
+    x, y = xy(source)
+    u, v = xy(destination)
+    dx, dy = abs(x - u), abs(y - v)
+    # The default 1.35 detour permits a lateral excursion of 17.5% each way.
+    # The transport planner drops a guide exceeding the native survey cap.
+    margin = int((dx + dy) * 0.175)
+    if margin <= 16:
+        return None
+    mx, my = (margin, 0) if dy > dx else (0, margin)
+    return (min(x, u) - mx - 0.5, min(y, v) - my - 0.5, max(x, u) + mx + 0.5, max(y, v) + my + 0.5)
+
+
 def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board=None) -> dict:
     """A splitter tap on the taken port's route and the belt from its branch to ``port``.
 
@@ -334,7 +348,14 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
             failures.append("route_tap_site_meets_the_row")
             continue
         route = plan_connection(
-            game, builder, obs, tap["port"], port, list(entities) + tap["entities"], ignored_units=tap["remove_units"]
+            game,
+            builder,
+            obs,
+            tap["port"],
+            port,
+            list(entities) + tap["entities"],
+            ignored_units=tap["remove_units"],
+            guide=_tap_guide(tap["port"], port),
         )
         if not route.get("ok"):
             failures.append(route.get("reason", "route_failed"))

@@ -264,6 +264,10 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
     # A perpendicular belt at the edge leaves no room for the consumer
     # route's first underground mouth. Cross it on the straight branch.
     edge_belts = []
+    if _tile(view.world(a + 2, edge)) in by_position:
+        # Keep a surface port beyond the exit mouth, even when the last
+        # obstruction sits just inside the band.
+        port_lateral += s
     for step in range(1, span + 4):
         if step > abs(port_lateral - edge) + 1:
             break
