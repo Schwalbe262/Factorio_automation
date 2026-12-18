@@ -165,14 +165,19 @@ def mirrored_bank(frame, core, existing, *, sibling=None, return_feed=None):
     return layout, dict(found, fluid_underground_pairs=[pair])
 
 
-def compact_bank(frame, core, existing):
+def compact_bank(frame, core, existing, *, shared_leg=None):
     """Alternate two engines sharing the previous pole line and a flush boiler with its own poles."""
     entry = core["layout"].get("coal_entry")
+    if shared_leg is not None:
+        if entry != "shared":
+            return None
+        entry = "west"
     if entry not in ("west", "east"):
         return None
     rotation = frame["rotation"]
     direction = (rotation + (4 if entry == "west" else 12)) % 16
-    feed = {xy(e) for e in core["entities"] if e["name"] == "transport-belt" and e.get("direction", 0) == direction}
+    fuel_rows = core["entities"] if shared_leg is None else shared_leg
+    feed = {xy(e) for e in fuel_rows if e["name"] == "transport-belt" and e.get("direction", 0) == direction}
     if world_point(frame, 0, 3) not in feed:
         return None
     poles = {xy(e) for e in core["entities"] if e["name"] == "small-electric-pole"}
@@ -188,7 +193,7 @@ def compact_bank(frame, core, existing):
         skip.add("small-electric-pole")
     bank["entities"] = [e for e in bank["entities"] if e["name"] not in skip]
     belts = [entity("transport-belt", *world_point(frame, i, 3), direction) for i in range(1, pitch + 1)]
-    if entry == "east":
+    if entry == "east" or shared_leg is not None:
         # The inlet already runs past the new arm. Keep the original belt and
         # its owner, and require a continuous feed back to the old boiler.
         if any(xy(e) not in feed for e in belts):
@@ -202,7 +207,7 @@ def compact_bank(frame, core, existing):
         power = dict(power, position=dict(x=px, y=py))
         bank["entities"].append(entity("pipe", *world_point(frame, 2, 1)))
     fuel = next(p for p in bank["ports"] if p["item"] == "coal")
-    pickup = belts[-1] if entry == "east" else belts[0]
+    pickup = belts[-1] if bank["coal_entry"] == "shared" else belts[0]
     bank["ports"] = [power, dict(fuel, position=pickup["position"])]
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     found = variant(bank, [], old, existing)
@@ -225,6 +230,7 @@ def candidates(stage, obs, board):
     existing = known_rows(stage.builder, board)
     actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
     mirrors = {}
+    opposite = []
     proven_feeds = {}
     compact = []
     for number in range(stage.stage - 1, 0, -1):
@@ -260,7 +266,7 @@ def candidates(stage, obs, board):
         frame = plant_frame(core)
         if not frame:
             continue
-        proven_feeds[name] = plan["entities"]
+        proven_feeds[(name, tap["trunk"], tap["name"])] = plan["entities"]
         option = mirrored_bank(frame, core, existing, return_feed=plan["entities"])
         if option:
             layout, found = option
@@ -288,6 +294,7 @@ def candidates(stage, obs, board):
         # banks attached to this exact parent and registered fuel tap.
         if core["layout"].get("kind") == "mirrored_bank" and source.get("shared_coal_from"):
             mirrors[name] = (source["shared_coal_from"], tap["trunk"], tap["name"])
+            opposite.append((name, frame, core, tap, rate))
         if core["layout"].get("kind") == "compact_bank" and source.get("shared_coal_from"):
             compact.append((name, source["shared_coal_from"], frame, core, tap, rate))
         for design in (mirrored_bank, compact_bank):
@@ -323,6 +330,16 @@ def candidates(stage, obs, board):
                 buried = buried_bridge(found, existing + obs["entities"])
                 if buried:
                     yield layout, buried, links, tap, name, rate, area
+    for name, frame, core, tap, rate in opposite:
+        identity = mirrors[name]
+        if identity not in proven_feeds:
+            continue
+        option = compact_bank(frame, core, existing, shared_leg=proven_feeds[identity])
+        if option:
+            layout, found = option
+            area = reserved_area(found["entities"])
+            if not any(b.get("reserved_area") and overlap(area, b["reserved_area"]) for b in board["blocks"].values()):
+                yield layout, found, [], tap, name, rate, area
     for name, parent, frame, core, tap, rate in compact:
         for other, identity in mirrors.items():
             if identity != (parent, tap["trunk"], tap["name"]):
@@ -336,8 +353,8 @@ def candidates(stage, obs, board):
             ):
                 continue
             option = mirrored_bank(frame, core, existing, sibling=sibling)
-            if not option and parent in proven_feeds:
-                option = mirrored_bank(frame, core, existing, sibling=sibling, return_feed=proven_feeds[parent])
+            if not option and identity in proven_feeds:
+                option = mirrored_bank(frame, core, existing, sibling=sibling, return_feed=proven_feeds[identity])
             if not option:
                 continue
             layout, found = option

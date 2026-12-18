@@ -16,13 +16,13 @@ class SteamRow(unittest.TestCase):
             frame = plant_frame(base)
             feed = [
                 steam_row.entity("transport-belt", *steam_row.world_point(frame, i, 4), (rotation + 12) % 16)
-                for i in range(-3, 6)
+                for i in range(-4, 6)
             ]
             rows = base["entities"] + feed
             self.assertIsNone(steam_row.mirrored_bank(frame, base, rows))
             self.assertIsNone(steam_row.mirrored_bank(frame, base, rows, return_feed=[]))
             _, mirror = steam_row.mirrored_bank(frame, base, rows, return_feed=feed)
-            self.assertEqual(mirror["coal_port"]["position"], feed[3]["position"])
+            self.assertEqual(mirror["coal_port"]["position"], feed[4]["position"])
             self.assertEqual(mirror["fluid_underground_pairs"][0]["span"], 3)
             self.assertFalse(overlaps(rows, mirror["entities"]))
             _, compact = steam_row.compact_bank(frame, base, rows)
@@ -33,6 +33,15 @@ class SteamRow(unittest.TestCase):
                 plant_frame(core), core, existing, sibling=mirror["boiler"], return_feed=feed
             )
             self.assertFalse(overlaps(existing, second["entities"]))
+            other = mirror["bank"]
+            other["layout"] = dict(coal_entry="shared")
+            old = existing + second["entities"]
+            opposite = plant_frame(other)
+            self.assertIsNone(steam_row.compact_bank(opposite, other, old, shared_leg=feed[1:]))
+            _, third = steam_row.compact_bank(opposite, other, old, shared_leg=feed)
+            self.assertEqual(third["coal_port"]["position"], feed[0]["position"])
+            self.assertFalse(any(e["name"] == "transport-belt" for e in third["entities"]))
+            self.assertFalse(overlaps(old, third["entities"]))
 
     def test_second_mirror_takes_sibling_water_without_recutting_coal(self):
         for rotation in DIRECTIONS:
