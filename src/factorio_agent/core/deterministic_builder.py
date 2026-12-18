@@ -694,7 +694,7 @@ local left,right=x.position.x+math.min(x1,x2),x.position.x+math.max(x1,x2)
 local top,bottom=x.position.y+math.min(y1,y2),x.position.y+math.max(y1,y2)
 local ground={}
 for _,e in pairs(s.find_entities_filtered{area={{left,top},{right,bottom}}}) do
- if e~=a and e.type~="resource" then
+ if e~=a and e.type~="resource" and e.type~="corpse" then
   if e.type~="item-entity" or not e.stack.valid_for_read or e.stack.prototype.type~="item" then return {ok=false} end
   ground[#ground+1]={name=e.name,position=pos(e.position),item=e.stack.name,quality=e.stack.quality.name,count=e.stack.count}
  end

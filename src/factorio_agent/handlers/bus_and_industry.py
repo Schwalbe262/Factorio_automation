@@ -62,12 +62,16 @@ def steel_production_proof(ex, obs, result, parameters):
 
 
 def steel_capacity_step(ex, obs, parameters):
-    if growth_turn(ex, obs):
-        return ex._steel_capacity().step(obs, parameters or {})
-    early, _ = shared_upkeep(ex, obs, "steel_capacity")
-    if early is not None:
-        return early
-    return ex._steel_capacity().step(obs, parameters or {})
+    if not growth_turn(ex, obs):
+        early, _ = shared_upkeep(ex, obs, "steel_capacity")
+        if early is not None:
+            return early
+    result = ex._steel_capacity().step(obs, parameters or {})
+    if result.get("status") == "waiting" and not result.get("type"):
+        from ..iron_recovery import restore
+
+        return restore(ex, obs) or result
+    return result
 
 
 def steel_capacity_proof(ex, obs, result, parameters):
