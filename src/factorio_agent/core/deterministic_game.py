@@ -948,6 +948,12 @@ return success{status="running"}
 
             body += STOP_REPAIR_LUA
             body += 'a.walking_state={walking=false};a.mining_state={mining=false};return success{status="succeeded"}'
+        elif kind == "steam_landfill":
+            from ..steam_shore import BUILD
+
+            if self.backend != "assisted":
+                raise ValueError("steam_landfill requires the assisted backend")
+            body += BUILD
         elif kind == "orbital_collector":
             from .deterministic_collector import BUILD
 

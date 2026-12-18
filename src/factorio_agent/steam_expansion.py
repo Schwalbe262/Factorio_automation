@@ -382,7 +382,9 @@ class SteamExpansion:
                 return pending
             result = self.builder.ensure_plan(obs, self.state["plan"])
             if result.get("status") != "succeeded":
-                return result
+                from .steam_shore import repair
+
+                return repair(self, obs, board, result) or result
             return self._sample_to_proof(obs)
         bank = self.state["bank"]
         if bank.get("layout_contract"):
