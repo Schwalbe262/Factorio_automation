@@ -106,6 +106,45 @@ class ConstructionSupplyTests(unittest.TestCase):
             self.assertIsNone(_stage_silo_steel(ex, obs))
             self.assertIsNone(_stage_silo_steel(ex, dict(obs, tick=901, entities=belts[:-1])))
 
+    def test_stocked_row_spares_one_iron_batch_only_above_its_reserve(self):
+        import json
+        from pathlib import Path
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            self.game.cfg.runtime_dir = Path(tmp)
+            self.bootstrap.catalog = SimpleNamespace(items={}, fingerprint="c")
+            belts = [entity(i, 4) for i in range(1, 39)]
+            chest = dict(entity(42, 0, "iron-chest"), inventory={"inserter": 51})
+            ports = [
+                dict(direction="input", item="iron-plate"),
+                dict(direction="output", item="inserter", name="iron-chest", position=chest["position"]),
+            ]
+            block = dict(entities=belts + [chest], ports=ports)
+            board = dict(
+                world_id="world",
+                catalog_fingerprint="c",
+                blocks={"production_row_inserter": block},
+                shared_main_bus=dict(entities=belts[:1]),
+            )
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board))
+            obs = dict(world_id="world", entities=belts + [chest])
+            take = self.bootstrap._take_output(obs, "iron-plate", 50)
+            self.assertEqual(take["count"], 50)
+            units = {s["unit_number"] for s in take["sources"]}
+            self.assertNotIn(1, units)
+            self.assertEqual(len(units), 13)
+            self.assertEqual((37 - len(units)) * 4, 96)
+            for belt in belts[1:19]:
+                belt["belt_inventory"]["copper-plate"] = 4
+            mixed = self.bootstrap._take_output(obs, "iron-plate", 50)
+            self.assertTrue(all(s["unit_number"] >= 20 for s in mixed["sources"]))
+            chest["inventory"]["inserter"] = 1
+            self.assertIsNone(self.bootstrap._take_output(obs, "iron-plate", 50))
+            chest["inventory"]["inserter"] = 51
+            belts[-1]["belt_inventory"] = {}
+            self.assertIsNone(self.bootstrap._take_output(obs, "iron-plate", 50))
+
     def test_acid_iron_reserve_excludes_shared_tiles(self):
         from pathlib import Path
         import json

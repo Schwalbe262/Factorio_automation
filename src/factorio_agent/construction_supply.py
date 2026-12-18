@@ -274,6 +274,46 @@ def bus_fed_plates(bus, phase) -> set[str]:
     return {t.get("item") for t in bus.get("trunks") or () if isinstance(t, dict) and isinstance(t.get("item"), str)}
 
 
+def _backed_up_iron(entities, inputs, outputs):
+    """Expose at most one batch from one stocked row, keeping 96 plates on untouched belts."""
+    if not outputs:
+        return set()
+    item = "iron-plate"
+    stocked = set()
+    by_row = {}
+    mixed = set()
+    for e in entities:
+        pos = e.get("position")
+        if not _position(pos):
+            continue
+        key = (e.get("name"), pos["x"], pos["y"])
+        if key in outputs:
+            owner, product = outputs[key]
+            if (e.get("inventory") or {}).get(product, 0) >= PLATE_BATCH:
+                stocked.add(owner)
+        if key not in inputs:
+            continue
+        stock = e.get("belt_inventory") or {}
+        amount = stock.get(item)
+        if type(amount) is int and 0 < amount <= 8:
+            if set(stock) != {item}:
+                mixed.add(key)  # Count the iron in the reserve but never take from a mixed belt.
+            by_row.setdefault(inputs[key], {})[key] = amount
+    for name in sorted(stocked, key=lambda k: (-sum(by_row.get(k, {}).values()), k)):
+        amounts = by_row.get(name, {})
+        spare = sum(amounts.values()) - 12 * 8
+        if spare < PLATE_BATCH:
+            break
+        chosen = set()
+        for key in sorted(amounts.keys() - mixed, key=lambda k: (-amounts[k], k))[:MAX_SOURCES]:
+            if amounts[key] <= spare:
+                chosen.add(key)
+                spare -= amounts[key]
+                if sum(amounts[k] for k in chosen) >= PLATE_BATCH:
+                    return chosen
+    return set()
+
+
 class V2Bootstrap(DeterministicBootstrap):
     def _unreserved_stock_observation(self, observation, item):
         self._collection_points = {}
@@ -361,7 +401,30 @@ class V2Bootstrap(DeterministicBootstrap):
                     for k, v in owners.items()
                     if k[0] == "transport-belt" and len(v) == 1 and v <= consumers
                 }
-            self._stock_ownership_cache = (version, ownership, points, surplus, feeds)
+            row_inputs = {}
+            row_outputs = {}
+            for name, block in groups:
+                ports = block.get("ports", [])
+                if not name.startswith("production_row_") or not any(
+                    p.get("direction") == "input" and p.get("item") == "iron-plate" for p in ports
+                ):
+                    continue
+                for port in ports:
+                    if (
+                        port.get("direction") != "output"
+                        or port.get("name") not in CHEST_NAMES
+                        or not _position(port.get("position"))
+                    ):
+                        continue
+                    pos = port["position"]
+                    key = (port["name"], pos["x"], pos["y"])
+                    if owners.get(key) == {name}:
+                        row_outputs[key] = (name, port["item"])
+                for e in block.get("entities", []):
+                    key = (e["name"], e["position"]["x"], e["position"]["y"])
+                    if e["name"] == "transport-belt" and owners.get(key) == {name}:
+                        row_inputs[key] = name
+            self._stock_ownership_cache = (version, ownership, points, surplus, feeds, row_inputs, row_outputs)
         ownership = self._stock_ownership_cache[1]
         self._collection_points = self._stock_ownership_cache[2]
         surplus = self._stock_ownership_cache[3]
@@ -415,6 +478,9 @@ class V2Bootstrap(DeterministicBootstrap):
                 borrow.update(sorted(fullest)[:7])
             elif len(fullest) >= 5:
                 borrow.update(sorted(fullest)[:2])
+
+        if item == "iron-plate" and not borrow:
+            borrow = _backed_up_iron(observation.get("entities", []), *self._stock_ownership_cache[5:])
 
         def available(entity):
             p = entity.get("position")
