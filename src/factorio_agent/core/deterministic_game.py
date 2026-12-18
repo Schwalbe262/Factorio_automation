@@ -142,6 +142,12 @@ def validate_mine_guard(action: dict[str, Any]) -> None:
             or not action["expected_entity_world_id"]
         ):
             raise ValueError("invalid owned entity mining guard")
+    if "row_replacement" in action and (
+        not identity.issubset(action)
+        or (action.get("name"), action["row_replacement"])
+        not in (("inserter", "fast-inserter"), ("assembling-machine-1", "assembling-machine-2"))
+    ):
+        raise ValueError("invalid production row replacement")
     if "lab_replacement" in action:
         replacement = action["lab_replacement"]
         position = replacement.get("position") if isinstance(replacement, dict) else None
@@ -200,6 +206,10 @@ GUARDED_MINE_LUA = (
 if x.expected_entity_unit then
  if not d or d.world_id~=x.expected_entity_world_id then return failure("owned_mine_world_changed") end
  if not e or not e.valid or e.unit_number~=x.expected_entity_unit or e.force~=f then return failure("owned_mine_target_changed") end
+ if x.row_replacement then
+  if inv.get_item_count{name=x.row_replacement,quality="normal"}<1 then return failure("row_replacement_missing") end
+  if e.type=="inserter" and e.held_stack.valid_for_read then return success{status="waiting",reason="row_arm_busy"} end
+ end
 end
 if x.lab_replacement then
  if e.name~="lab" or not e.minable then return failure("lab_retirement_target_changed") end

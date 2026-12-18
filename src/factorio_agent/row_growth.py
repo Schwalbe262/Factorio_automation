@@ -37,7 +37,7 @@ def _scaled(entities, factor: float) -> Counter:
     return Counter({name: math.ceil(n * factor) for name, n in counts.items()})
 
 
-def options(state: dict, target: float) -> list[dict]:
+def options(state: dict, target: float, *, output_limit: float = math.inf) -> list[dict]:
     """Priced ``sibling`` and ``rebuild`` options for raising the row of ``state`` to ``target``/min."""
     line = state["line"]
     main = line["main"]
@@ -45,7 +45,7 @@ def options(state: dict, target: float) -> list[dict]:
     remaining = int((main.get("growth") or {}).get("remaining_slots") or 0)
     per = float(main["rated_per_minute"]) / max(1, count)
     rate_now = float(main["rated_per_minute"])
-    frame_rate = per * (count + remaining)
+    frame_rate = min(output_limit, per * (count + remaining))
     shortfall = max(0.0, target - frame_rate)
     extra = math.ceil(shortfall / per - 1e-9) if per > 0 else 0
     entities = list(state["plan"]["entities"])

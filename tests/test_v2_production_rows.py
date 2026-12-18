@@ -410,6 +410,57 @@ class ProductionRowsTests(unittest.TestCase):
             released.return_value = {}
             self.assertEqual(self.rows._construction_plan(obs, plan)["entities"], [belt, extra])
 
+    def test_capped_arm_sends_the_whole_shortfall_to_another_row(self):
+        initial = dict(item="pipe", rate_per_minute=30)
+        self.rows.step(self.obs(), initial)
+        state = self.rows.state("pipe")
+        obs = self.obs(self.live(state["plan"], "pipe", stock=60))
+        self.assertEqual(self.rows.step(obs, initial)["status"], "succeeded")
+        result = self.rows.step(obs, dict(initial, rate_per_minute=42))
+        self.assertNotEqual(result.get("status"), "succeeded")
+        self.assertEqual(self.rows.state("pipe")["sibling"]["rate"], 12)
+
+    def test_full_stock_row_rebuild_stocks_publishes_then_replaces_one_at_a_time(self):
+        from factorio_agent.core.deterministic_game import validate_mine_guard
+
+        initial = dict(item="pipe", rate_per_minute=30)
+        higher = dict(initial, rate_per_minute=42)
+        self.rows.step(self.obs(), initial)
+        old = self.rows.state("pipe")
+        live = self.live(old["plan"], "pipe", stock=60)
+        obs = self.obs(live, inventory={})
+        self.assertEqual(self.rows.step(obs, initial)["status"], "succeeded")
+        obs["enabled_recipes"]["fast-inserter"] = True
+        self.builder.bootstrap.ensure_item.return_value = dict(type="craft", recipe="fast-inserter", count=2)
+        self.assertEqual(self.rows.step(obs, higher)["type"], "craft")
+        self.assertEqual(self.rows.state("pipe")["plan"], old["plan"])
+        self.builder.bootstrap.ensure_item.return_value = dict(status="succeeded")
+        self.assertEqual(self.rows.step(obs, higher)["status"], "waiting")
+        obs["inventory"]["fast-inserter"] = 2
+        for index in range(2):
+            action = self.rows.step(obs, higher)
+            validate_mine_guard(action)
+            self.assertEqual((action["type"], action["row_replacement"]), ("mine", "fast-inserter"))
+            with self.assertRaises(ValueError):
+                validate_mine_guard(dict(action, row_replacement="steel-chest"))
+            board = json.loads((self.root / "pcb-board.json").read_text())
+            planned = board["blocks"][BLOCK_PREFIX + "pipe"]["entities"]
+            self.assertEqual(sum(e["name"] == "fast-inserter" for e in planned), 2)
+            arm = next(e for e in obs["entities"] if e["unit_number"] == action["expected_entity_unit"])
+            arm["unit_number"] += 400
+            self.assertEqual(self.rows.step(obs, higher)["reason"], "production_row_refit_identity_changed")
+            obs["entities"].remove(arm)
+            self.builder.ensure_plan.return_value = dict(type="build", name="fast-inserter")
+            self.assertEqual(self.rows.step(obs, higher)["type"], "build")
+            self.assertEqual(len(self.builder.ensure_plan.call_args.args[1]["entities"]), 1)
+            obs["entities"].append(dict(arm, name="fast-inserter", unit_number=900 + index))
+            obs["inventory"]["fast-inserter"] -= 1
+        self.builder.ensure_plan.return_value = dict(status="succeeded")
+        result = self.rows.step(obs, higher)
+        self.assertEqual(result["status"], "succeeded", result)
+        self.assertEqual(result["evidence"]["stock_rate_per_minute"], 42)
+        self.assertEqual(self.rows.state("pipe")["plan"]["ports"], old["plan"]["ports"])
+
     def test_higher_rate_extends_in_place_or_blocks_beyond_reserved_slots(self):
         copper = dict(IRON_PORT, item="copper-plate", position={"x": 60.5, "y": 42.5})
         self.board(science=True, ports=(IRON_PORT, copper))

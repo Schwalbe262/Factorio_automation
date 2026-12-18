@@ -512,32 +512,38 @@ class ProductionRows:
         line = state["line"]
         per = line["main"]["rated_per_minute"] / line["main"]["count"]
         arm = line["tail"].get("arm")
-        target = min(rate, inserter_rate(self.catalog, arm["name"])) if arm else rate
+        limit = inserter_rate(self.catalog, arm["name"]) if arm else math.inf
+        target = min(rate, limit)
         extra = math.ceil(target / per - 1e-9) - line["main"]["count"]
-        if extra <= 0:
+        if extra <= 0 and target == rate:
             return None
-        if self._rerate(obs, state, rate, target):
+        if target == rate and self._rerate(obs, state, rate, target):
             # The built hardware carries the higher rate (br-steel2-1114 seed 2121061131: the
             # transport-belt cluster, rated at its first request of 4.4/min, runs its two machines at
             # 4% of nameplate; 8.8 and 17.6/min were refused as beyond its frame).
             return None
         remaining = line["main"]["growth"]["remaining_slots"]
-        if extra > remaining:
+        if extra > remaining or target < rate:
             # Beyond the frame: a sibling row or a rebuild, by cost (row_growth). The frame's own slots
             # are filled first; the sibling takes the rest.
-            from . import row_growth
+            from . import row_growth, row_refit
 
             key = state.get("key", state["item"])
-            rows_ = row_growth.options(state, target)
+            rows_ = row_growth.options(state, rate, output_limit=limit)
+            change = row_refit.prepare(self, obs, state, rate, self._requirements(obs, state["item"]), rows_)
+            if change:
+                state["refit"] = change
+                self.save(key, state)
+                return row_refit.advance(self, obs, state)
             chosen = row_growth.choose(rows_)
             if chosen is None or chosen["kind"] != "sibling" or key.endswith(row_growth.SIBLING_SUFFIX):
                 return self._frame_need(state, extra, remaining, rows_)
             state["sibling"] = {"key": key + row_growth.SIBLING_SUFFIX, "rate": chosen["rate"], "options": rows_}
             state["requested_rate"] = rate
-            if remaining <= 0:
+            if remaining <= 0 or extra <= 0:
                 self.save(key, state)
                 return None
-            extra = remaining
+            extra = min(extra, remaining)
         try:
             canonical = extend_line(self.catalog, state["canonical"], extra)
         except ValueError as exc:
@@ -619,6 +625,12 @@ class ProductionRows:
         needs = self._requirements(obs, item)
         if not needs["ok"]:
             return {"status": "blocked", **needs}
+        from . import row_refit
+
+        if state.get("refit"):
+            action = row_refit.advance(self, obs, state)
+            if action is not None:
+                return action
         if parameters["rate_per_minute"] > state["requested_rate"]:
             extended = self._extend(obs, state, parameters["rate_per_minute"])
             if extended is not None:
