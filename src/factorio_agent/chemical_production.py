@@ -1223,7 +1223,15 @@ end;return {ok=true,snapshots=snapshots}"""
         bus = block_sites.planned_bus(self.path.parent, obs)
         coal_rate = chemical_rates(self.catalog, product)["inputs_per_minute"].get("coal", 0)
         if sited is not None:
+            preferred = anchors[0]
             anchors = list(allocations)
+            if product == "plastic-bar" and self.overrides["coal"] and ready["sources"]["coal"].get("kind") != BUS_TAP:
+                # A dedicated belt needs no bus tap allocation. Keep the same
+                # land, belt, pipe, expansion and defense checks as district sites.
+                local = block_sites.fluid_sites(
+                    self.site, obs, lambda ax, ay: chemical_core(self.catalog, product, ax, ay), preferred
+                )
+                anchors = list(dict.fromkeys(local + anchors))
             if product == "sulfur" and _prospective_water is None:
                 header = self.path.parent / "water-distribution.json"
                 water = json.loads(header.read_text(encoding="utf-8")) if header.exists() else {}
@@ -1523,7 +1531,7 @@ end;return {ok=true,snapshots=snapshots}"""
         }
         coal_failed = [f for f in failures if f.get("stage") in ("coal_route", "coal_tap")]
         if (
-            coal_failed
+            (coal_failed or (sited is not None and not legal_sites))
             and product == "plastic-bar"
             and ready["sources"]["coal"].get("kind") == BUS_TAP
             and not self.state.get("products", {}).get(product)

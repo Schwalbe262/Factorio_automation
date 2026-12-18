@@ -795,6 +795,25 @@ class ChemicalControllerTests(unittest.TestCase):
             (needs["kind"], needs["reason"], needs["item"], needs["side"]), ("route", ACROSS_BAND, "coal", "right")
         )
 
+    def test_reserved_bus_sites_fall_back_to_surveyed_gas_site_with_dedicated_coal(self):
+        from factorio_agent.chemical_production import BUS_TAP
+
+        self._east_site()
+        board = json.loads((self.root / "pcb-board.json").read_text())
+        board["blocks"]["other"] = {"reserved_area": [[39, -61], [85, -35]], "entities": []}
+        (self.root / "pcb-board.json").write_text(json.dumps(board))
+        bus = deepcopy(self.ready)
+        bus["sources"]["coal"] = {"kind": BUS_TAP, "item": "coal"}
+        self.sources.side_effect = [bus, self.ready]
+        with patch("factorio_agent.block_sites.fluid_sites", return_value=[(46.5, -53.5), (10.5, -26.5)]) as sites:
+            result = self.c.prepare(self.obs, self.params)
+        sites.assert_called_once()
+        self.assertTrue(result["ok"], result.get("reason"))
+        self.assertIsNone(result["site_allocation"])
+        self.assertEqual(result["core"]["anchor"], {"x": 10.5, "y": -26.5})
+        self.assertEqual(result["sources"]["coal"], self.coal)
+        self.assertIsNone(self.c.overrides["coal"])
+
     def test_dedicated_coal_preview_does_not_rebind_the_bus_planner(self):
         self.sources_patch.stop()
         self.game.query = Mock(return_value={"ok": True, "snapshots": {}})
