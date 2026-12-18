@@ -864,8 +864,27 @@ class PlannedFurnaces:
                 "per_row": per_row,
                 "reserved_per_row": bank["capacity_slots"],
             }
+        candidate = self.state
         if per_row > bank["per_side_count"]:
-            self.state = dict(grown(self.state, per_row), phase="growing", capacity_target=rate)
+            candidate = dict(grown(self.state, per_row), phase="growing", capacity_target=rate)
+        # Reserved slots were empty at initial construction. Survey their
+        # actual footprints before publishing each growth stage, including
+        # older saves that stopped partway through an expansion.
+        count = candidate["bank"]["per_side_count"]
+        if candidate.get("phase") == "growing" and candidate.get("surveyed_per_side") != count:
+            live = self._live(obs)
+            pending = [
+                e for e in self._retained_entities(obs, candidate["bank"], live) if (e["name"], *xy(e)) not in live
+            ]
+            if pending:
+                check = self.check(self.game, self.builder, obs, pending)
+                if not check.get("ok") or check.get("clearance_world_id", obs["world_id"]) != obs["world_id"]:
+                    return {"status": "blocked", "reason": "furnace_growth_preflight_failed", "evidence": check}
+                plan = candidate["plan"]
+                clear = {(e["name"], *xy(e)): e for e in plan.get("clear_obstacles", [])}
+                clear.update({(e["name"], *xy(e)): e for e in check.get("clear_obstacles", [])})
+                plan.update(clearance_world_id=obs["world_id"], clear_obstacles=list(clear.values()))
+            self.state = dict(candidate, surveyed_per_side=count)
             self._save()
         elif self.state.get("capacity_target", 0) < rate:
             self.state["capacity_target"] = rate

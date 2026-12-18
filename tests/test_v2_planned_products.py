@@ -315,6 +315,34 @@ class AmmoRowTests(unittest.TestCase):
 
 
 class SteelGrowthTests(unittest.TestCase):
+    def test_growth_surveys_only_missing_slots_and_publishes_clearance_before_build(self):
+        with TemporaryDirectory() as directory:
+            world = World(Path(directory), None)
+            steel = steel_block(world, catalog())
+            existing = steel.state["bank"]["entities"]
+            obs = dict(world.obs, entities=existing, enabled_recipes={"steel-plate": True})
+            target = built_rate(steel.state) + 1
+            tree = {"name": "tree-02", "position": {"x": 4.5, "y": 7.5}}
+            steel.check = Mock(return_value={"ok": False, "reason": "ore"})
+            before = world.board()
+            self.assertEqual(steel.capacity_step(obs, target)["reason"], "furnace_growth_preflight_failed")
+            self.assertEqual(world.board(), before)
+            self.assertEqual(steel.state["phase"], "verified")
+            steel.builder.ensure_plan.assert_not_called()
+            steel.check.return_value = {"ok": True, "clear_obstacles": [tree], "clearance_world_id": "foreign"}
+            self.assertEqual(steel.capacity_step(obs, target)["status"], "blocked")
+            steel.check.return_value["clearance_world_id"] = obs["world_id"]
+            steel.builder.ensure_plan.return_value = {"type": "mine"}
+            self.assertEqual(steel.capacity_step(obs, target)["type"], "mine")
+            pending = steel.check.call_args.args[3]
+            self.assertTrue(pending)
+            self.assertFalse(any(e in existing for e in pending))
+            self.assertIn(tree, world.board()["blocks"]["steel_production"]["clear_obstacles"])
+            self.assertIn(tree, steel.builder.ensure_plan.call_args.args[1]["clear_obstacles"])
+            steel.check.reset_mock()
+            steel.capacity_step(obs, target)
+            steel.check.assert_not_called()
+
     def test_port_demand_follows_live_splitter_parents_once_even_out_of_order(self):
         from factorio_agent.planned_furnaces import _port_demand
 
