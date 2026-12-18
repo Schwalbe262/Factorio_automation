@@ -482,6 +482,36 @@ class AdvancedControllerTests(unittest.TestCase):
         self.obs["entities"][0]["unit_number"] += 10000
         self.assertIsNone(c.proof(self.obs))
 
+    @patch("factorio_agent.advanced_petroleum.preflight", return_value=dict(ok=True))
+    def test_repair_only_absent_cold_input_pipes_on_paid_build(self, check):
+        st = self.install("cold")
+        st.pop("baseline")
+        pipe = entity("pipe", 44.5, 20.5)
+        k = _key(pipe)
+        st["plan"]["entities"].append(pipe)
+        st["bindings"][k] = 901
+        st["routes"]["water"] = dict(entities=[pipe], first_neighbor=entity("pipe", 45.5, 20.5))
+        c = self.controller
+        self.obs["tick"] = 750
+        self.game.query.return_value = dict(ok=True)
+        c.builder.ensure_plan.return_value = dict(type="take_many")
+        self.assertEqual(c._cold_pipe_repair(self.obs)["type"], "take_many")
+        self.assertEqual(st["bindings"][k], 901)
+        self.assertIsNone(
+            c._cold_pipe_repair(dict(self.obs, entities=self.obs["entities"] + [dict(pipe, unit_number=902)]))
+        )
+        st["phase"] = "feed"
+        self.assertIsNone(c._cold_pipe_repair(self.obs))
+        st["phase"] = "cold"
+        self.game.query.return_value = dict(ok=False)
+        self.assertIsNone(c._cold_pipe_repair(self.obs))
+        self.assertEqual(st["bindings"][k], 901)
+        self.game.query.return_value = dict(ok=True)
+        c.builder.ensure_plan.return_value = dict(type="build", **pipe)
+        self.assertEqual(c._cold_pipe_repair(self.obs)["type"], "build")
+        self.assertNotIn(k, st["bindings"])
+        self.assertEqual(st["lost_input_pipes"], [dict(tick=750, units={k: 901})])
+
     def test_cold_before_any_input_configuration_and_no_success_without_proof(self):
         state = self.install("cold")
         c = self.controller

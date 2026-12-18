@@ -44,6 +44,34 @@ class BackgroundConstructionTests(unittest.TestCase):
                 self.assertEqual(result["type"], expected)
         self.assertEqual(ex.builder._sync.call_count, 2)
 
+    def test_only_an_existing_pole_can_end_a_bridge_in_a_reserved_block(self):
+        from factorio_agent import power_grid as grid
+
+        def survey(script):
+            payload = json.JSONDecoder().raw_decode(script.split("helpers.json_to_table(", 1)[1])[0]
+            return dict(ok=True, clear=list(range(1, len(json.loads(payload)["points"]) + 1)))
+
+        game, builder = Mock(), Mock()
+        game.query.side_effect = survey
+        builder._occupied_by_plan.return_value = set()
+        first = dict(name="small-electric-pole", position=dict(x=0.5, y=0.5), unit_number=1)
+        last = dict(first, position=dict(x=4.5, y=0.5), unit_number=2)
+        obs = dict(world_id="w", entities=[first])
+
+        def route():
+            return grid._connect_on_grid(game, builder, obs, last["position"], [], [first], [first], 4)
+
+        with (
+            patch.object(grid, "mining_reservations", return_value=[]),
+            patch.object(grid, "_plan_zone_costs", return_value=[]),
+            patch.object(grid, "_foreign_block_points", return_value={(4.5, 0.5)}),
+        ):
+            self.assertEqual(route()["reason"], "power_target_footprint_obstructed")
+            obs["entities"].append(last)
+            self.assertTrue(route()["ok"])
+            game.query.side_effect = lambda script: dict(ok=True, clear=[])
+            self.assertEqual(route()["reason"], "power_target_footprint_obstructed")
+
     def test_power_bridge_reconnects_only_unpowered_radar_networks(self):
         from factorio_agent.power_grid import reconnect_radars
 

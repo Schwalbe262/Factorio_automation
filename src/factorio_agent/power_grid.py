@@ -338,7 +338,14 @@ return {ok=true,clear=clear}
         return {"ok": False, "reason": result.get("reason", "power_survey_failed")}
     legal = {ordered[i - 1] for i in result.get("clear", [])}
     legal -= builder._occupied_by_plan(list(reserved))
-    legal -= _foreign_block_points(game, builder, goal, legal) - set(starts)
+    # A disconnected, already installed pole can terminate a bridge inside its
+    # own registered block. New hops still respect every planned footprint.
+    endpoints = set(starts)
+    if any(
+        e["name"] == "small-electric-pole" and e.get("unit_number") and _key(e)[1:] == goal for e in obs["entities"]
+    ):
+        endpoints.add(goal)
+    legal -= _foreign_block_points(game, builder, goal, legal) - endpoints
     legal -= {p for p in legal if p != goal and p not in starts and _in_areas(keep_out, p)}
     if goal not in legal:
         return {"ok": False, "reason": "power_target_footprint_obstructed"}

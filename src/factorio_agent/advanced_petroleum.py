@@ -797,6 +797,68 @@ end;return {ok=true}"""
             )
         return budget.failure("advanced_no_whole_native_refinery_site", failures=failures[-4:])
 
+    def _cold_pipe_repair(self, obs):
+        """Reopen only missing plain input pipes before the first fluid handoff."""
+        st = self.state
+        if st["phase"] != "cold" or st.get("baseline") or not st.get("construction_authorized"):
+            return
+        bound = st["bindings"]
+        live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+        if any(k in live and live[k]["unit_number"] != unit for k, unit in bound.items()):
+            return
+        missing = set(bound) - live.keys()
+        if not missing:
+            return
+        cold = {_key(e): e for e in st["cold_plan"]["entities"] if e["name"] == "pipe"}
+        routes = {
+            _key(e): fluid
+            for fluid, route in st["routes"].items()
+            for e in route["entities"]
+            if e["name"] == "pipe" and _key(e) != _key(route["first_neighbor"])
+        }
+        if not missing <= cold.keys() & routes.keys():
+            return
+        pipes = [e for e in st["plan"]["entities"] if _key(e) in missing]
+        if len(pipes) != len(missing):
+            return
+        check = preflight(self.game, self.builder, obs, pipes)
+        if not check.get("ok") or check.get("clear_obstacles"):
+            return
+        # A new neighbouring fluidbox cannot be accepted just because the
+        # original pipe itself is gone. Check both identity and contents.
+        args = dict(
+            pipes=[dict(q, fluid=routes[_key(q)]) for q in pipes],
+            allowed={str(bound[k]): fluid for k, fluid in routes.items() if k in bound and k in live},
+        )
+        proof = self.game.query(
+            """local args=helpers.json_to_table("""
+            + _payload(args)
+            + """)
+for _,q in ipairs(args.pipes)do
+ local p=q.position
+ for _,e in pairs(s.find_entities_filtered{area={{p.x-1.49,p.y-1.49},{p.x+1.49,p.y+1.49}}})do
+  if next(e.prototype.fluidbox_prototypes or {})then
+   local fluid=args.allowed[tostring(e.unit_number)]
+   if fluid~=q.fluid or e.force~=f or e.name~="pipe" then return {ok=false}end
+   for n in pairs(e.get_fluid_contents())do if n~=fluid then return {ok=false}end end
+  end
+ end
+end
+return {ok=true}"""
+        )
+        if not proof.get("ok"):
+            return
+        action = self.builder.ensure_plan(obs, _plan([pipes[0]], []))
+        if (
+            action.get("type") == "build"
+            and action.get("name") == "pipe"
+            and action.get("position") == pipes[0]["position"]
+        ):
+            k = _key(pipes[0])
+            st.setdefault("lost_input_pipes", []).append(dict(tick=obs["tick"], units={k: bound.pop(k)}))
+            self._save()
+        return action if action.get("type") else None
+
     def _bind(self, obs):
         actual = {(e["name"], *xy(e)): e for e in obs.get("entities", [])}
         changed = False
@@ -863,9 +925,6 @@ end;return {ok=true}"""
         src = self._sources(obs)
         if not src.get("ok"):
             return {"status": "blocked", **src}
-        blocked = self._bind(obs)
-        if blocked:
-            return blocked
         board_path = self.path.parent / "pcb-board.json"
         board = json.loads(board_path.read_text(encoding="utf-8"))
         if not _same(obs, board, self.catalog):
@@ -880,17 +939,41 @@ end;return {ok=true}"""
             for k, b in board["blocks"].items()
         ):
             return {"status": "blocked", "reason": "advanced_reservation_conflict"}
+        blocked = self._bind(obs)
+        if blocked:
+            if registered and blocked.get("reason") == "advanced_paid_asset_missing_or_replaced":
+                return self._cold_pipe_repair(obs) or blocked
+            return blocked
         if not registered:
             board["blocks"]["advanced_petroleum"] = self.state["plan"]
             _atomic_json(board_path, board)
+        pin = self.state["power_source"]
+        if pin and self.state["phase"] == "cold":
+            from .power_grid import reconnect_network, supplied_networks
+
+            pole = next(
+                (
+                    e
+                    for e in obs["entities"]
+                    if all(e.get(k) == pin[k] for k in ("name", "position", "direction", "unit_number"))
+                ),
+                None,
+            )
+            if pole and pole.get("electric_network_id") != pin["electric_network_id"]:
+                if pole.get("electric_network_id") not in supplied_networks(obs) - {None}:
+                    bridge = reconnect_network(self.game, self.builder, obs, "oil-refinery")
+                    if bridge:
+                        return bridge
+                else:
+                    pin = dict(pin, electric_network_id=pole["electric_network_id"])
         power = self.game.query(
             RADAR_POWER_LUA.replace(
                 "PAYLOAD",
                 _payload(
                     dict(
                         world_id=obs["world_id"],
-                        source=self.state["power_source"],
-                        preserved_poles=[self.state["power_source"]],
+                        source=pin,
+                        preserved_poles=[pin],
                         scheduled_watts=planned_power_watts(self.catalog, obs, board),
                         additional_watts=0,
                     )
@@ -899,6 +982,9 @@ end;return {ok=true}"""
         )
         if not power.get("ok"):
             return {"status": "waiting", "reason": "advanced_waiting_for_reserved_native_power", "evidence": power}
+        if pin != self.state["power_source"]:
+            self.state["power_source"] = pin
+            self._save()
         cover = self.perimeter.ensure_coverage(
             obs,
             self.state["defense_scope_id"],
