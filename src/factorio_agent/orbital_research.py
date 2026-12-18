@@ -32,33 +32,33 @@ return success{unit=r.unit,stock=stock,ready=ready,needed=needed,done=t.research
 """
 
 
-def _survey(ex, obs, root):
+def _survey(ex, obs, root, tech=TECH):
     pad = _read(root / FILE)
     platform = (obs.get("launch") or {}).get("platform_index")
     if not platform or not _identity(obs, pad, ex.catalog) or pad.get("platform_index") != platform:
         return None
     position = pad["plan"]["entities"][0]["position"]
-    args = dict(position=position, platform=platform, tech=TECH, pack=PACK)
+    args = dict(position=position, platform=platform, tech=tech, pack=PACK)
     result = ex.game.query(SURVEY.replace("PAYLOAD", _payload(args)))
     if not result.get("ok"):
         return None
     return dict(result, position=position, platform=platform)
 
 
-def _evidence(ex, obs, state, now):
-    if not now or not _identity(obs, state, ex.catalog) or state.get("tech") != TECH:
+def _evidence(ex, obs, state, now, tech=TECH):
+    if not now or not _identity(obs, state, ex.catalog) or state.get("tech") != tech:
         return None
     if any(state[k] != now[k] for k in ("unit", "position", "platform", "needed")) or now["tick"] < state["tick"]:
         return None
     used = now["consumed"] - state["consumed"]
     if now["done"] and used > 0:
-        return dict(technology=TECH, consumed=used, unit=now["unit"], platform=now["platform"], tick=now["tick"])
+        return dict(technology=tech, consumed=used, unit=now["unit"], platform=now["platform"], tick=now["tick"])
     return None
 
 
-def proof(ex, obs):
+def proof(ex, obs, *, tech=TECH, file=STATE):
     root = Path(ex.game.cfg.runtime_dir)
-    return _evidence(ex, obs, _read(root / STATE), _survey(ex, obs, root))
+    return _evidence(ex, obs, _read(root / file), _survey(ex, obs, root, tech), tech)
 
 
 def _labs(ex, obs):
@@ -86,26 +86,26 @@ def _labs(ex, obs):
     ]
 
 
-def step(ex, obs):
+def step(ex, obs, *, tech=TECH, file=STATE):
     root = Path(ex.game.cfg.runtime_dir)
-    now = _survey(ex, obs, root)
+    now = _survey(ex, obs, root, tech)
     if not now:
         return dict(status="blocked", reason="orbital_research_pad_or_technology_changed")
-    state = _read(root / STATE)
+    state = _read(root / file)
     if not state:
         if now["done"] or not now["ready"] or now["stock"] < now["needed"]:
             return dict(status="waiting", reason="orbital_research_requires_funded_technology")
-        state = dict(now, tech=TECH, world_id=obs["world_id"], catalog_fingerprint=ex.catalog.fingerprint)
-        _atomic_json(root / STATE, state)
+        state = dict(now, tech=tech, world_id=obs["world_id"], catalog_fingerprint=ex.catalog.fingerprint)
+        _atomic_json(root / file, state)
     if (
         not _identity(obs, state, ex.catalog)
-        or state.get("tech") != TECH
+        or state.get("tech") != tech
         or now["tick"] < state["tick"]
         or now["consumed"] < state["consumed"]
         or any(state[k] != now[k] for k in ("unit", "position", "platform", "needed"))
     ):
         return dict(status="blocked", reason="orbital_research_checkpoint_changed")
-    evidence = _evidence(ex, obs, state, now)
+    evidence = _evidence(ex, obs, state, now, tech)
     if evidence:
         return dict(
             status="succeeded", reason="native research completed with returned space science", evidence=evidence
@@ -115,7 +115,7 @@ def step(ex, obs):
     labs = _labs(ex, obs)
     if not labs:
         return dict(status="waiting", reason="orbital_research_waiting_for_powered_labs")
-    queue = queue_action(obs, [TECH], reason="research faster modules with returned space science")
+    queue = queue_action(obs, [tech], reason="research modules with returned space science")
     if queue:
         return queue
 

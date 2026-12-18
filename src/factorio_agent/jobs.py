@@ -461,6 +461,11 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_resupply": {
+        "parameters": {},
+        "requires": ["orbital_research"],
+        "effect": "send paid iron to the science platform and complete productivity module 2 research",
+    },
     "orbital_research": {
         "parameters": {},
         "requires": ["orbital_return"],
@@ -709,7 +714,14 @@ def is_active(job: dict) -> bool:
 # at once makes the second block with another_research_is_running. The single
 # definition: progression counts the science packs of these steps too.
 RESEARCH_CAPABILITIES = frozenset(
-    {"starter_research", "bootstrap_research", "bootstrap_logistics", "research", "orbital_research"}
+    {
+        "starter_research",
+        "bootstrap_research",
+        "bootstrap_logistics",
+        "research",
+        "orbital_research",
+        "orbital_resupply",
+    }
 )
 
 

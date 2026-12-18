@@ -8,6 +8,44 @@ from factorio_agent.jobs import RESEARCH_CAPABILITIES
 
 
 class OrbitalResearchTests(unittest.TestCase):
+    def test_resupply_buys_one_stack_and_never_reorders_in_transit(self):
+        from factorio_agent import orbital_resupply as rr
+
+        self.assertIn("orbital_resupply", RESEARCH_CAPABILITIES)
+        self.obs["launch"].update(
+            status="succeeded",
+            ordered=True,
+            platform_hub_valid=True,
+            baseline=0,
+            rockets_launched=3,
+            silo_unit_number=8,
+        )
+        trip = dict(ok=True, platform=1, loaded=False, ordered=False, iron=0, previous=2, launches=3)
+        self.ex.game.query.side_effect = lambda body: trip if body == rr.SURVEY else self.now
+        silo = dict(unit_number=8, rocket_silo_status="rocket_ready", position=dict(x=4, y=5))
+        self.ex._rocket_silo = Mock()
+        self.ex._rocket_silo.return_value.silo.return_value = (silo, None)
+        self.ex._rocket_launch = Mock()
+        supply = self.ex._rocket_launch.return_value.supply.next
+        self.obs["inventory"] = {}
+        self.assertIs(rr.step(self.ex, self.obs), supply.return_value)
+        self.assertEqual(supply.call_args.args[1:], ("iron-plate", 100))
+        trip.update(loaded=True)
+        self.assertEqual(rr.step(self.ex, self.obs)["type"], "orbital_resupply")
+        trip.update(ordered=True, baseline=3)
+        self.assertEqual(rr.step(self.ex, self.obs)["reason"], "resupply_in_transit")
+        self.assertIsNone(rr.proof(self.ex, self.obs))
+        trip.update(launches=4)
+        self.now.update(stock=199)
+        self.assertEqual(rr.step(self.ex, self.obs)["reason"], "orbital_research_requires_funded_technology")
+        self.now.update(stock=200)
+        self.assertEqual(rr.step(self.ex, self.obs)["technologies"], ["productivity-module-2"])
+        self.now.update(done=True, consumed=203, tick=12)
+        self.assertEqual(rr.proof(self.ex, self.obs)["iron_loaded"], 100)
+        self.assertIsNone(science.proof(self.ex, self.obs))
+        trip.update(platform=2)
+        self.assertEqual(rr.step(self.ex, self.obs)["status"], "blocked")
+
     def setUp(self):
         td = TemporaryDirectory()
         self.addCleanup(td.cleanup)

@@ -1003,6 +1003,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD_SOLAR
 
             body += BUILD_SOLAR
+        elif kind == "orbital_resupply":
+            from ..orbital_resupply import SEND
+
+            body += SEND
         elif kind in ("orbital_delivery", "orbital_workshop"):
             from .deterministic_cargo import CARGO_LUA, WORKSHOP_LUA
 

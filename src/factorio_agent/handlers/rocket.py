@@ -343,6 +343,22 @@ def orbital_research_proof(ex, obs, result, parameters):
     return proof(ex, obs)
 
 
+def resupply_step(ex, obs, parameters):
+    from ..orbital_resupply import step
+
+    result = step(ex, obs)
+    if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
+        result = _supply_wait(ex, obs, result, "orbital_resupply")
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def resupply_proof(ex, obs, result, parameters):
+    from ..orbital_resupply import proof
+
+    return proof(ex, obs)
+
+
+register("orbital_resupply", step=resupply_step, proof=resupply_proof, validate=_no_parameters)
 register("orbital_research", step=orbital_research_step, proof=orbital_research_proof, validate=_no_parameters)
 register("orbital_return", step=return_step, proof=return_proof, validate=_no_parameters)
 register("orbital_science", step=space_science_step, proof=space_science_proof, validate=_no_parameters)
