@@ -187,6 +187,17 @@ def chemical_science_step(ex, obs, parameters):
     rate = (parameters or {}).get("rate_per_minute")
     ex.blue.count = count_for_rate(ex.catalog, rate) if rate else 2
     result = ex.blue.step(obs)
+    evidence = result.get("evidence") or {}
+    if (
+        result.get("reason") == "waiting_for_real_blue_science_at_all_eight_labs"
+        and evidence.get("reason") == "blue_red_green_stock_required_at_every_original_lab"
+        and evidence.get("item") == "logistic-science-pack"
+    ):
+        from ..parallel_green import grow
+
+        action = grow(ex, obs, start=True)
+        if action:
+            return action
     if result.get("reason") == "waiting_for_real_blue_science_at_all_eight_labs" and ex.blue.state.get("isolated_tip"):
         from ..lab_lane_recovery import proposal
 

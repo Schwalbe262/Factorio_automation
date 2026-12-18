@@ -92,6 +92,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, state)
 
+    def parallel_green(self, builder, obs, board):
+        from ..parallel_green import prepare
+
+        return prepare(self.game, builder, obs, board)
+
     def parallel_lab(self, builder, obs, board, sources):
         from ..parallel_labs import prepare
 

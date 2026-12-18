@@ -289,6 +289,7 @@ def research_step(ex, obs, parameters):
     if getattr(ex, "production_rows", None) and obs.get("tick", 0) >= getattr(ex, "next_electric_engine_supply", 0):
         from ..circuit_split import share
         from ..parallel_science import expand
+        from ..parallel_green import grow as grow_green
         from ..concrete_supply import supplement as concrete_supply
         from ..plastic_supply import redistribute
         from ..electric_engine_supply import processing_iron, science_circuits, supply as engine_supply
@@ -302,6 +303,7 @@ def research_step(ex, obs, parameters):
         requested = (parameters or {}).get("technology")
         delivery = (
             share(ex.production_rows, obs)
+            or grow_green(ex, obs)
             or expand(ex, obs, feed_pipe=_stock_pipe_iron)
             # Give stocked electric-engine deliveries a turn before the
             # recurring component refills. Keep iron requests below them.
