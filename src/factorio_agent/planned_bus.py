@@ -165,7 +165,7 @@ def configure_action(builder, obs, rows) -> dict | None:
             "output_priority": wanted["splitter_output_priority"],
             "expected_splitter_unit": found["unit_number"],
             "expected_splitter_world_id": obs["world_id"],
-            "reason": "set planned bus splitter priorities: branch output first",
+            "reason": "apply planned splitter priorities",
         }
     return None
 

@@ -337,9 +337,9 @@ def trunk_bus(
 def tap_priorities(tap: dict) -> dict:
     """Native priorities: ``first`` -> branch output first; ``after`` -> trunk continuation first.
 
-    A trunk lane's 2-2 splitter (:func:`lane_plan`) has none on either side: it balances.
+    A trunk lane's 2-2 splitter and balanced route taps share both outputs.
     """
-    if tap.get("kind") == "lane":
+    if tap.get("kind") == "lane" or (tap.get("kind") == "route_tap" and tap.get("serve") == "balanced"):
         return {"splitter_input_priority": "none", "splitter_output_priority": "none"}
     wanted = branch_priorities(tap["splitter"], tap["port"]["position"])
     if tap.get("serve", "after") == "first":

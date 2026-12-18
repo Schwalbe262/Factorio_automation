@@ -299,6 +299,61 @@ class ProductionRowsTests(unittest.TestCase):
         enabled.update({"small-electric-pole": True, "iron-chest": True, "long-handed-inserter": True})
         return {"world_id": "w", "tick": 600, "enabled_recipes": enabled, "entities": list(entities), **extra}
 
+    def test_existing_structure_row_shares_plastic_without_rebuilding_or_changing_other_taps(self):
+        item = "low-density-structure"
+        splitter = dict(
+            name="splitter",
+            position=dict(x=1, y=2.5),
+            direction=8,
+            splitter_input_priority="none",
+            splitter_output_priority="right",
+        )
+        tap = dict(
+            kind="route_tap",
+            item="plastic-bar",
+            serve="after",
+            tapped_block="advanced_circuit_production",
+            built=True,
+            released=True,
+            splitter=dict(splitter),
+            entities=[dict(splitter)],
+        )
+        second = dict(splitter, position=dict(x=6, y=2.5))
+        other = dict(
+            tap,
+            item="advanced-circuit",
+            tapped_block="chemical_science_production",
+            splitter=dict(second),
+            port=dict(position=dict(x=6.5, y=3.5)),
+            entities=[dict(second)],
+        )
+        state = dict(
+            item=item,
+            key=item,
+            world_id="w",
+            plan=dict(entities=[dict(splitter), second]),
+            connections=[],
+            route_taps=[tap, other],
+        )
+        self.builder._move.return_value = None
+        live = dict(splitter, unit_number=77)
+        obs = self.obs([live])
+        self.assertIsNone(self.rows._publish(obs, state))
+        saved = self.rows.state(item)
+        board = json.loads((self.root / "pcb-board.json").read_text())
+        self.assertEqual(board["blocks"]["production_row_" + item], saved["plan"])
+        self.assertEqual(saved["plan"]["entities"][0]["splitter_output_priority"], "none")
+        self.assertEqual(saved["route_taps"][0]["entities"][0]["splitter_output_priority"], "none")
+        self.assertEqual(saved["route_taps"][1]["serve"], "after")
+        self.assertEqual(saved["plan"]["entities"][1]["splitter_output_priority"], "right")
+        action = self.rows._route_taps(obs, item, saved)
+        self.assertEqual(action["type"], "configure_splitter")
+        self.assertEqual((action["expected_splitter_unit"], action["expected_splitter_world_id"]), (77, "w"))
+        self.assertEqual(action["output_priority"], "none")
+        live["splitter_output_priority"] = "none"
+        self.assertIsNone(self.rows._route_taps(obs, item, saved))
+        self.builder.ensure_plan.assert_not_called()
+
     def test_circuit_rate_is_limited_by_cable_subrow(self):
         self.board(ports=(IRON_PORT, dict(IRON_PORT, item="copper-plate")))
         board = json.loads((self.root / "pcb-board.json").read_text())

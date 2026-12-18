@@ -393,11 +393,38 @@ class ProductionRows:
         return result
 
     # ----- execution ------------------------------------------------------
+    def _share_plastic(self, state):
+        """Publish a fair split even for old rows built with surplus-only plastic."""
+        if state["item"] != "low-density-structure":
+            return
+        from .mine_trunk import tap_priorities
+        from .production_sources import FEEDERS
+
+        for tap in state.get("route_taps") or []:
+            if (
+                tap.get("kind") != "route_tap"
+                or tap.get("item") != "plastic-bar"
+                or tap.get("tapped_block") != FEEDERS["plastic-bar"][1]
+                or tap.get("serve") != "after"
+            ):
+                continue
+            # Circuit machines can consume the entire refinery output indefinitely.
+            # A backed-up branch still lets the other use the full belt.
+            tap["serve"] = "balanced"
+            wanted = tap_priorities(tap)
+            splitter = tap["splitter"]
+            splitter.update(wanted)
+            for e in tap["entities"] + state["plan"]["entities"]:
+                if e["name"] == "splitter" and xy(e) == xy(splitter):
+                    e.update(wanted)
+            self.save(state.get("key", state["item"]), state)
+
     def _publish(self, obs, state: dict) -> dict | None:
         path = self.root / "pcb-board.json"
         board = self._board(obs)
         if board is None:
             return {"status": "blocked", "reason": "production_row_board_identity_changed"}
+        self._share_plastic(state)
         name = BLOCK_PREFIX + state.get("key", state["item"])
         changed = False
         if board["blocks"].get(name) != state["plan"]:
