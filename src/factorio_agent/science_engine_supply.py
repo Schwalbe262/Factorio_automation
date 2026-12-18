@@ -96,6 +96,7 @@ def native_science_turn(ex, obs, result):
         science_gears(
             ex, obs, lambda machine: batch_iron(ex, obs, machine, "feed native research during a production wait")
         )
+        or supplement(ex, obs)
         or result
     )
 

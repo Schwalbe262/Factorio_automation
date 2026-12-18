@@ -160,6 +160,24 @@ class EngineSupply(unittest.TestCase):
         self.obs["research"] = None
         self.assertIsNone(supplement(self.ex, self.obs))
 
+    def test_native_blue_research_uses_spare_stock_between_platform_actions(self):
+        from factorio_agent.science_engine_supply import native_science_turn
+
+        self.obs.update(
+            tick=600,
+            launch=dict(status="succeeded", baseline=0, ordered=True, platform_hub_valid=True, rockets_launched=3),
+        )
+        busy = dict(type="orbital_science")
+        wait = dict(status="waiting", reason="science_floor_pending")
+        self.assertIs(native_science_turn(self.ex, self.obs, busy), busy)
+        action = native_science_turn(self.ex, self.obs, wait)
+        self.assertEqual((action["type"], action["item"], action["count"]), ("take", ENGINE, 20))
+        self.obs["inventory"][ENGINE] = 20
+        self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+        self.obs["tick"] += 300
+        action = native_science_turn(self.ex, self.obs, wait)
+        self.assertEqual((action["type"], action["item"], action["count"]), ("insert", ENGINE, 10))
+
     def test_batches_and_commissioned_units_only(self):
         action = supplement(self.ex, self.obs)
         self.assertEqual((action["type"], action["count"]), ("take", 20))
