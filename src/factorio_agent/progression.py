@@ -818,6 +818,7 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     proposed += smelting_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += steel_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += radar_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
+    proposed += refinery_intake_nodes(jobs, queue_nodes, capabilities)[: max(0, limit - len(proposed))]
     from .early_start import early_ready
     from .supply_cell import supply_cell_nodes  # temporary hand-fed cell: build once, retire once
 
@@ -988,6 +989,44 @@ def _science_growth_node(jobs, queue_nodes, parameters, suffix, row) -> dict | N
         "depends_on": [],
         "reason": f"science growth to {target}: {row.get('reason', '')}"[:300],
     }
+
+
+def refinery_intake_nodes(jobs, queue_nodes, capabilities):
+    """Try a separate intake near the remote crude field after ordinary siting fails."""
+    if "water_gathering" not in capabilities or not any(
+        j.get("capability") == "advanced_petroleum"
+        and j.get("status") == "blocked"
+        and j.get("reason")
+        in (
+            "advanced_no_clear_production_reservation",
+            "advanced_no_whole_native_refinery_site",
+            "advanced_no_site_allocation",
+        )
+        for j in jobs
+    ):
+        return []
+    done = {
+        (j.get("capability"), (j.get("parameters") or {}).get("source_key"))
+        for j in jobs
+        if j.get("status") == "succeeded"
+    }
+    if not {("oil_gathering", "advanced-crude"), ("water_gathering", "advanced-water"), ("power", None)} <= done:
+        return []
+    if any(c == "advanced_petroleum" for c, _ in done):
+        return []
+    params = {"source_key": "refinery-water"}
+    if any(j.get("capability") == "water_gathering" and j.get("parameters") == params for j in (*jobs, *queue_nodes)):
+        return []
+    return [
+        dict(
+            id=NODE_PREFIX + "refinery_water",
+            capability="water_gathering",
+            parameters=params,
+            priority=PRODUCE_PRIORITY,
+            depends_on=[],
+            reason="Shorten the refinery water route at the advanced crude field",
+        )
+    ]
 
 
 def radar_nodes(jobs, queue_nodes, observation, capabilities):

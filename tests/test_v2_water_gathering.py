@@ -105,6 +105,26 @@ class WaterGatheringTests(unittest.TestCase):
         (self.root / "fluid-sources.json").write_text(json.dumps(self.registry))
         self.assertTrue(c.prepare(self.obs)["ok"])
         self.assertIn("132.5", self.game.query.call_args_list[0].args[0])
+        self.sites["sites"] = {}
+        self.assertEqual(c.prepare(self.obs)["reason"], "no_independent_resource_free_defended_water_intake")
+
+    def test_refinery_site_failure_requests_independent_water_once(self):
+        from factorio_agent.progression import refinery_intake_nodes
+        from factorio_agent.jobs import CAPABILITIES
+
+        jobs = [
+            dict(capability=c, status="succeeded", parameters=dict(source_key=k))
+            for c, k in (("power", None), ("oil_gathering", "advanced-crude"), ("water_gathering", "advanced-water"))
+        ]
+        self.assertFalse(refinery_intake_nodes(jobs, [], CAPABILITIES))
+        jobs.append(
+            dict(capability="advanced_petroleum", status="blocked", reason="advanced_no_clear_production_reservation")
+        )
+        nodes = refinery_intake_nodes(jobs, [], CAPABILITIES)
+        self.assertEqual(nodes[0]["parameters"], {"source_key": "refinery-water"})
+        self.assertFalse(refinery_intake_nodes(jobs, nodes, CAPABILITIES))
+        jobs[-1]["reason"] = "advanced_world_or_catalog_changed"
+        self.assertFalse(refinery_intake_nodes(jobs, [], CAPABILITIES))
 
     @patch("factorio_agent.transport.bus_band", return_value=(0, 0, 20, 320))
     def test_brick_water_searches_outward_from_the_brick_side(self, band):

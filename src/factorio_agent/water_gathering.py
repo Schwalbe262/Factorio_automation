@@ -173,12 +173,15 @@ class WaterGathering:
             goal = crude["position"]
         budget = PlanningBudget(self.game)
         sites = budget.game.query(
-            WATER_SITES_LUA.replace("PAYLOAD", _payload({"goal": goal, "local_intake": local_intake}))
+            WATER_SITES_LUA.replace(
+                "PAYLOAD",
+                _payload({"goal": goal, "local_intake": local_intake, "refinery": self.source_key == "refinery-water"}),
+            )
         )
         if not sites.get("ok"):
             return sites
         failures = []
-        for site in sites.get("sites", [])[:24]:
+        for site in (sites.get("sites") or [])[:24]:
             if budget.expired():
                 return budget.failure(candidate_failures=failures[-6:])
             try:
@@ -408,7 +411,7 @@ for _,e in pairs(pumps)do local peers={};for _,p in pairs(e.get_fluid_box_neighb
  preserved[#preserved+1]={name=e.name,position=pos(e.position),direction=e.direction,unit_number=e.unit_number,peers=peers};anchors[#anchors+1]=e.position end
 if #anchors==0 then anchors={{x=0,y=0}}end
 local radius=32
-if args.local_intake then anchors={args.goal};radius=64 end
+if args.local_intake then anchors={args.goal};radius=args.refinery and 160 or 64 end
 local seen={};local rows={};local vectors={{0,-1,0},{1,0,4},{0,1,8},{-1,0,12}}
 for _,origin in ipairs(anchors)do for _,tile in pairs(s.find_tiles_filtered{area={{origin.x-radius,origin.y-radius},{origin.x+radius,origin.y+radius}},name={"water","deepwater","water-green","deepwater-green"},limit=5000})do
  for _,v in ipairs(vectors)do local p={x=tile.position.x+.5-v[1],y=tile.position.y+.5-v[2]};local key=p.x..":"..p.y..":"..v[3]
