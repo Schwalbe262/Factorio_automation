@@ -129,9 +129,34 @@ class AllocationTests(unittest.TestCase):
         jobs["k_a"]["evidence"] = {"needs": {"transport-belt": 30}}
         keys = critical_jobs(jobs, path([]), roadmap=ROADMAP, known_items=CATALOG["items"])
         self.assertEqual(keys, ["k_a", "k_make"])
-        # Raw items do not promote: the supplier of a plate is capacity, which stays slack.
+        # A raw item's product name does not promote: the supplier of a plate is its capacity job.
         jobs["k_make"]["parameters"] = {"products": ["iron-plate"]}
         jobs["k_a"]["evidence"] = {"item": "iron-plate", "need": 5}
+        self.assertEqual(critical_jobs(jobs, path([]), roadmap=ROADMAP, known_items=CATALOG["items"]), ["k_a"])
+
+    def test_plate_capacity_of_a_claimed_plate_becomes_critical(self):
+        # s2-1114: red science claimed iron while the iron bank and furnace growth it waited for
+        # starved as slack; the third starter iron cell waited for power in every run.
+        jobs = self.jobs()
+        waiting = {"status": "waiting", "reason": "waiting for drill-fed iron-plate production"}
+        jobs["k_cells"] = {
+            "capability": "starter_capacity",
+            "parameters": {"resource": "iron-ore", "cells": 4},
+            **waiting,
+        }
+        jobs["k_bank"] = {"capability": "mining_outpost", "parameters": {"resource": "iron-ore"}, **waiting}
+        jobs["k_furn"] = {"capability": "smelting_capacity", "parameters": {"resource": "iron-ore"}, **waiting}
+        jobs["k_cu"] = {"capability": "mining_outpost", "parameters": {"resource": "copper-ore"}, **waiting}
+        jobs["k_coal"] = {"capability": "starter_capacity", "parameters": {"resource": "coal"}, **waiting}
+        jobs["k_done"] = {
+            "capability": "smelting_capacity",
+            "parameters": {"resource": "iron-ore"},
+            "status": "succeeded",
+        }
+        keys = critical_jobs(jobs, path([]), roadmap=ROADMAP, known_items=CATALOG["items"])
+        self.assertEqual(keys, ["k_a", "k_cells", "k_bank", "k_furn"])
+        # No plate claimed: capacity stays slack.
+        jobs["k_a"]["reason"], jobs["k_a"]["evidence"] = "build", {}
         self.assertEqual(critical_jobs(jobs, path([]), roadmap=ROADMAP, known_items=CATALOG["items"]), ["k_a"])
 
     def test_slack_view_hides_claimed_units_and_outputs(self):

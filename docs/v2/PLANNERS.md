@@ -52,8 +52,17 @@ One computed definition for every stage of the run (no listed early-game steps):
   Critical steps = frontier + their transitive unsatisfied on-path dependencies.
 - Critical jobs = active jobs matching a critical step, plus active jobs whose
   `parameters.products/item/product` supply a non-raw item a critical job claims
-  (a critical job never waits on a starved slack supplier). Everything else
-  (starter capacity, supply cell, produce rows, growth, retirements) is slack.
+  (a critical job never waits on a starved slack supplier). Plates are raw items;
+  their suppliers are the open plate capacity jobs of the plate's ore
+  (`PLATE_CAPACITY_CAPABILITIES`: `starter_capacity`, `mining_outpost`,
+  `smelting_capacity`, `remote_smelting` with `parameters.resource` iron/copper ore):
+  while a critical job claims iron plates, the open iron cell, bank or furnace job is
+  critical too and, ranked higher, takes the plates first. Fleet s2-1114 (12 seeds):
+  red science claimed every plate while the second iron/copper bank and furnace slots
+  it waited for starved as slack jobs (bus -> red science 11.7-14.6 min on 5 seeds,
+  plates 75 iron/min at 45 min, 0930: 2-9 min); the third starter iron cell came
+  right after `power` succeeded in every run (power claimed the iron). Everything
+  else (supply cell, produce rows, coal cells, retirements) is slack.
 - Claims (items in general): catalog item names in a critical job's reason,
   `evidence.item` (reserving `evidence.need` units when given) and
   `evidence.needs` `{item: units}`. A job states what it waits for this way.
@@ -67,8 +76,8 @@ of a claimed item, an `insert`/`build` that would cut into the claimed units, or
 (`slack_refusal`, reason "slack work yields <item> to the critical path"). Research
 jobs and other controllers that store their own transfer intent are not refused
 (`GUARD_EXEMPT`), only given the view. So: while a critical job waits for a plate,
-no capacity expansion, supply cell feed or pre-crafting takes that plate; capacity
-uses plates nobody on the path is waiting for. The node priorities above still
+no supply cell feed, produce row or pre-crafting takes that plate, but the capacity
+of that plate does (capacity first: it compounds). The node priorities above still
 order dispatch and the slack jobs among themselves.
 
 Measure it: `python -B tools/critical_path.py runtime/v2/<name> --from 0 --to 30
@@ -118,6 +127,7 @@ after            hand fuelling stops; electric_coal (requires power_coal_feed) r
 | candidate cells: cells whose fuel arm or outlet stands on a known coal site are dropped before the cap of `STARTER_COAL_CANDIDATES` (256); before, the richest-first cap kept 2 of 50 fringe cells on seed 2644599892, both under starter cells, and the feed was never planned (`no_boundary_coal_cell_with_complete_resource_avoiding_boiler_route`) | `power_layout.fringe_coal_cells` |
 | one reservation rule for planners that take free land near power: new starter cells (`discover_cell`, `StarterCapacity.choose_site`), the starter lab (`StarterResearch.lab`) and the coal feed avoid every board block's reserved area, every planned-but-unbuilt entity tile and every pending starter cell (`board.pending_starter_cells`: chosen, drill not yet built); the startup science cell avoids other blocks' reserved areas too | `board.starter_keepouts`, `KEEPOUT_LUA`, `Board.reserve_startup_science` |
 | a new mining bank (`MiningOutposts.prepare` -> `planned_keepouts`) treats other plans' unbuilt tiles (board blocks, every saved bank incl. unpublished bridge poles of the parallel lanes, pending starter cells) as reservations, and a candidate whose reserved area meets a registered block or whose hardware meets a planned tile is skipped (`candidate_failures` names the block); a bank that still cannot be published blocks only its own lane, and an unbuilt one is planned again (`MAX_BANK_REPLANS` 2) | `outposts.planned_keepouts`, `publish_reservations(obs, resource)`, `_replan_conflicting_bank`, `mining_layout_policy.prepare_new_bank(registered, planned)` |
+| the next steam bank slot stays free: the tiles of the plant's free row end (`steam_layout.next_bank_tiles`: every next-bank stub variant that passes the plan audit against the plant, so the pump end drops out) are a `starter_keepouts` tile reservation (exclusion name `steam_expansion`, gone once `steam-expansion.json` exists); the coal feed routes around them first and crosses them only when that route fails (`SLOT_ROUTE_MISSES` 2 candidates, then no longer held). Every `steam_expansion_no_buildable_bank_slot` (s2-1114 x4, long and branch runs at 70-264 min) had one end under the pump and the other under the plant's own coal feed (20 of 24 s2/0930 maps); it is a planner gap, not a missing prerequisite, so no roadmap fact | `board.steam_slot_tiles`, `power_layout.V2FactoryBuilder._choose_coal_plan` |
 | `POWER_BUILDS` holds the plant and the first fill (50 coal); `POWER_COAL_FEED_BUILDS` the drill, arm and about 100 belts | `progression.py` |
 
 Pinned by `tests/test_v2_power_coal_feed.py`, `tests/test_v2_planned_land.py`.
@@ -177,6 +187,14 @@ demand (default), iron and copper only:
   skip, and an iron/copper outpost does not end the resource: only the retirement does
 cap: max_plate_cells and max_ratio, the unlock rules below
 ```
+
+When a cell is built: an iron/copper capacity job is a critical supplier while a critical job
+claims its plate (Critical path above), so it takes the plates before `power` and the other
+on-path consumers. Iron model of s2-1114 (`waste_report.plate_supply_bound` replayed with the
+same cells, each built as soon as its ~10 iron and 15 s are funded after the starter job):
+cells 3+ came at 7.3-9.8 min (right after power) instead of ~4.5-6.5; district plate bound median
+25.4 -> 22.0 min, i.e. district ~26.8 -> ~23.6 with the measured +1.65 min overhead; with 12 cells
+the bound is 16.7 (district ~18.4), which the district-start gate above still prevents.
 
 Expected on the aud-1114-0436 median (toy replay, `plan_capacity` itself, 1673 iron left at
 9.9 min, one 1.3-min capacity job at a time, 15 plates/min a cell): cap 4 -> 6 at 11.3, bill

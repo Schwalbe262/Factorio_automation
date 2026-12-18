@@ -49,6 +49,9 @@ def fringe_coal_cells(make_cell, sites):
 
 
 FEED_BLOCK = "power_coal_feed"  # power_coal_feed.BLOCK: the feed's own reservation
+# Candidates whose route around the next steam bank slot failed before the feed stops holding it.
+SLOT_ROUTE_MISSES = 2
+STEAM_SLOT = "steam_expansion"  # board.starter_keepouts exclusion name of the next steam bank slot
 
 
 def feed_keepouts(builder, obs) -> set:
@@ -61,7 +64,8 @@ def feed_keepouts(builder, obs) -> set:
     path = getattr(builder, "path", None)
     if path is None:
         return set()
-    return keepout_tiles(starter_keepouts(Path(path).parent, obs, exclude=(FEED_BLOCK,)))
+    # The steam slot is held separately, with a fallback (``_choose_coal_plan``).
+    return keepout_tiles(starter_keepouts(Path(path).parent, obs, exclude=(FEED_BLOCK, STEAM_SLOT)))
 
 
 def upgrade_tiles(builder, cell) -> set:
@@ -250,6 +254,10 @@ class V2FactoryBuilder(FactoryBuilder):
         # 2212603376, 1590659659: the feed drill was planned on a starter cell
         # whose drill was built later). Its own block is the old reservation.
         keep = feed_keepouts(self, obs)
+        from .steam_layout import next_bank_tiles
+
+        slot = {(x + 0.5, y + 0.5) for x, y in next_bank_tiles(power)}
+        slot_misses = 0
         # The electric drill that later replaces the cell's burner drill (electric_coal) needs a
         # 3x3 footprint, one row and column wider: nothing built may stand there either (fleet
         # aud-1114-0930 seed 3990724461: a starter cell's burner drill at (5,-69), placed before the
@@ -319,13 +327,21 @@ return {ok=true,legal=legal}
                 failures.append({"candidate": index, "stage": "cell", "reason": check.get("reason")})
                 continue
             try:
-                reserved = merge_entities(power_entities, cell["entities"])
                 ends = {xy(cell["ports"][0]), xy(destinations[0])}
-                reserved = reserved + keepout_entities(near(keep - ends, ends))
-                if expired():
-                    return failure("starter_coal_planning_budget_exhausted")
-                attempts += 1
-                route = plan_connection(planning_game, adapter, obs, cell["ports"][0], destinations[0], reserved)
+                route = None
+                # The next steam bank's slot first (steam_layout.next_bank_tiles); a feed that
+                # cannot reach the boiler around it may still cross it (never a dead power feed).
+                for hold in [keep | slot, keep] if slot - keep and slot_misses < SLOT_ROUTE_MISSES else [keep]:
+                    reserved = merge_entities(power_entities, cell["entities"])
+                    reserved = reserved + keepout_entities(near(hold - ends, ends))
+                    if expired() or attempts >= STARTER_MAX_ROUTE_ATTEMPTS:
+                        return failure("starter_coal_planning_budget_exhausted")
+                    attempts += 1
+                    route = plan_connection(planning_game, adapter, obs, cell["ports"][0], destinations[0], reserved)
+                    if route.get("ok"):
+                        break
+                    if hold is not keep:
+                        slot_misses += 1  # the boiler end is usually the cause: stop holding the slot after a few
                 if not route.get("ok"):
                     failures.append({"candidate": index, "stage": "route", "reason": route.get("reason")})
                     continue

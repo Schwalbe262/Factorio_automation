@@ -286,6 +286,30 @@ def adjacent_layouts(frame: dict, power_plan: dict, existing: list[dict]) -> lis
     return layouts
 
 
+def next_bank_tiles(power_plan: dict) -> set[tuple[int, int]]:
+    """Integer tiles of the next-bank slots the first plant leaves open (every audited stub variant).
+
+    The plan audit runs against the plant's own rows only, so the offshore-pump end of the row
+    drops out and the free end stays. Other planners keep off these tiles
+    (``board.starter_keepouts``) so the adjacent bank of ``steam_expansion`` is not taken
+    before it is built: in every run where steam_expansion failed (s2-1114 seeds 1687552324,
+    565258171, long-1114-1021-2505381061) one end held the pump and the other the plant's own
+    coal feed belt (and the wood feed beside it). Empty when the plant is not a template row.
+    """
+    frame = plant_frame(power_plan)
+    if not frame:
+        return set()
+    own = list(power_plan.get("entities") or [])
+    found = set()
+    try:
+        for layout in adjacent_layouts(frame, power_plan, own):
+            for row in layout["variants"]:
+                found |= tiles(row["entities"])
+    except (KeyError, TypeError, ValueError):  # a plant that only looks like a template row reserves nothing
+        return set()
+    return found - tiles(own)
+
+
 def rank_variants(variants: list[dict], origin: dict | None) -> list[dict]:
     """Coal stubs ordered so the port faces ``origin`` (the coal source), as the first plant does."""
     if origin is None:

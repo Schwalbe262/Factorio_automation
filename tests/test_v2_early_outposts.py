@@ -431,6 +431,24 @@ class CoalFeedSiteTests(unittest.TestCase):
             self.assertNotIn("10,4", starter_keepouts(tmp, {"world_id": "w", "entities": [built]})["tiles"])
             self.assertEqual(starter_keepouts(tmp, {"world_id": "x"}), {"areas": [], "tiles": []})
 
+    def test_starter_keepouts_hold_the_next_steam_bank_slot_until_steam_expansion_plans(self):
+        from factorio_agent.core.deterministic_builder import _plan
+        from factorio_agent.core.factory_templates import build_template
+        from factorio_agent.steam_layout import next_bank_tiles, world_point
+
+        anchor = {"x": 30.5, "y": 20.5}
+        bank = build_template("steam_bank", anchor=anchor, rotation=0, coal_entry="east")
+        pipes = [at("pipe", *world_point({"rotation": 0, "anchor": anchor}, x, 1)) for x in range(-13, -4)]
+        power = _plan(bank["entities"] + pipes, bank["ports"])
+        slot = {f"{x},{y}" for x, y in next_bank_tiles(power)}
+        obs = {"world_id": "w", "entities": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "factory-builder.json").write_text(json.dumps({"world_id": "w", "power_plan": power}))
+            self.assertTrue(slot and slot <= set(starter_keepouts(tmp, obs)["tiles"]))
+            self.assertFalse(slot & set(starter_keepouts(tmp, obs, exclude=("steam_expansion",))["tiles"]))
+            (Path(tmp) / "steam-expansion.json").write_text("{}")
+            self.assertFalse(slot & set(starter_keepouts(tmp, obs)["tiles"]))
+
     @unittest.skipIf(LuaRuntime is None, "lupa not installed")
     def test_keepout_lua_rejects_overlapping_boxes(self):
         lua = LuaRuntime(unpack_returned_tuples=True)

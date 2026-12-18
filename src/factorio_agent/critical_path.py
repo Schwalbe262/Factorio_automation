@@ -28,7 +28,13 @@ step it transitively depends on. Everything else is slack work.
 A *critical job* is an active job matching a critical step, or an active job
 that supplies a non-raw item a critical job claims (``supplied_items``:
 ``parameters.products``/``item``/``product``), so a critical job never waits
-on a slack supplier that is starved for its sake.
+on a slack supplier that is starved for its sake. Plates are raw items; their
+suppliers are the plate capacity jobs of the plate's ore
+(``PLATE_CAPACITY_CAPABILITIES``, ``plate_supplied``): a critical job that claims
+iron plates makes the open iron cell, ore bank or furnace growth critical too, and
+that capacity job, ranked higher, takes the plates first (s2-1114: red science
+claimed every plate while the second iron bank and furnace slots it waited for
+starved; the third starter iron cell waited for power in every run).
 
 Allocation rule (items in general, not only plates). A critical job *claims*
 the items it is waiting for or collecting: catalog item names in its reason,
@@ -61,6 +67,12 @@ GUARD_EXEMPT = frozenset(
     }
 )
 ACTIVE = frozenset({"pending", "running", "waiting"})
+# Jobs that add plate capacity for an ore (``parameters.resource``): burner starter cells,
+# electric ore banks, district furnace slots, a remote smelting block. A critical job that claims
+# a plate makes them its suppliers (``critical_jobs``): plates are raw items, so the generic
+# product rule never reaches them, and as slack jobs the claim hid every plate from them.
+PLATE_CAPACITY_CAPABILITIES = frozenset({"starter_capacity", "mining_outpost", "smelting_capacity", "remote_smelting"})
+PLATE_ORES = {"iron-ore": "iron-plate", "copper-ore": "copper-plate"}
 STALLED = frozenset({"blocked", "failed"})
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9-]*[a-z0-9]")
 
@@ -218,6 +230,14 @@ def supplied_items(job: Mapping) -> set[str]:
     return items
 
 
+def plate_supplied(job: Mapping) -> str | None:
+    """The plate whose supply ``job`` raises: a ``PLATE_CAPACITY_CAPABILITIES`` job for a plate ore, else None."""
+    if job.get("capability") not in PLATE_CAPACITY_CAPABILITIES:
+        return None
+    parameters = job.get("parameters") if isinstance(job.get("parameters"), Mapping) else {}
+    return PLATE_ORES.get(parameters.get("resource"))
+
+
 def _amount(value) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
         return None
@@ -266,8 +286,14 @@ def critical_jobs(jobs_by_key: Mapping[str, Mapping], path: CriticalPath, *, roa
     for _ in range(3):  # suppliers of suppliers, bounded
         wanted = set()
         for key in keys:
-            wanted |= {item for item in claims(jobs_by_key[key], known_items) if item not in RAW_ITEMS}
-        extra = [k for k, job in jobs_by_key.items() if k not in keys and _active(job) and supplied_items(job) & wanted]
+            wanted |= set(claims(jobs_by_key[key], known_items))
+        plates = wanted & set(PLATE_ORES.values())
+        wanted -= RAW_ITEMS
+        extra = [
+            k
+            for k, job in jobs_by_key.items()
+            if k not in keys and _active(job) and (supplied_items(job) & wanted or plate_supplied(job) in plates)
+        ]
         if not extra:
             break
         keys += extra
