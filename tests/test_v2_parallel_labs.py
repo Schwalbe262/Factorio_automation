@@ -69,6 +69,24 @@ class ParallelLabs(unittest.TestCase):
         self.obs["tick"] += 500
         self.assertIsNone(pl.grow(self.ex, self.obs))
 
+    @patch.object(pl, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_finish_lab_before_iron_deliveries_but_bound_repeated_takes(self, check):
+        from factorio_agent.handlers.research import silo_supply_turn
+
+        take = dict(type="take_many", item="iron-plate")
+        copper = dict(take, item="copper-plate")
+        craft = dict(type="craft", recipe="lab")
+        self.builder.ensure_plan.side_effect = [take, copper, craft] + [take] * 4
+        self.assertEqual(pl.grow(self.ex, self.obs), take)
+        self.assertEqual(silo_supply_turn(self.ex, self.obs), copper)
+        self.assertEqual(silo_supply_turn(self.ex, self.obs), craft)
+        self.assertIsNone(pl.finish_batch(self.ex, self.obs))
+        self.obs["tick"] += 500
+        self.assertEqual(pl.grow(self.ex, self.obs), take)
+        for _ in range(3):
+            self.assertEqual(pl.finish_batch(self.ex, self.obs), take)
+        self.assertIsNone(pl.finish_batch(self.ex, self.obs))
+
     def test_underfed_stale_or_reserved(self):
         self.assertIsNone(pl.grow(self.ex, dict(self.obs, world_id="stale")))
         for lab in self.labs[:3]:

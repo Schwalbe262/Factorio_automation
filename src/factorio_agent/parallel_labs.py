@@ -61,7 +61,19 @@ def prepare(game, builder, obs, board, sources):
     return None
 
 
-def grow(ex, obs):
+def finish_batch(ex, obs):
+    """Don't let a furnace claim a lab's iron between collection and crafting."""
+    remaining = getattr(ex, "lab_collection_steps", 0)
+    if type(remaining) is not int or remaining <= 0:
+        return None
+    ex.lab_collection_steps = remaining - 1
+    action = grow(ex, obs, continuing=True)
+    if not action or action.get("type") not in ("take", "take_many"):
+        ex.lab_collection_steps = 0
+    return action
+
+
+def grow(ex, obs, *, continuing=False):
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
     units = set(blue.get("commissioning_proof", {}).get("lab_units", []))
     if (
@@ -70,7 +82,7 @@ def grow(ex, obs):
         or blue.get("phase") != "verified"
         or blue.get("world_id") != obs["world_id"]
         or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
-        or obs["tick"] < getattr(ex, "next_parallel_lab", 0)
+        or (not continuing and obs["tick"] < getattr(ex, "next_parallel_lab", 0))
     ):
         return None
     ex.next_parallel_lab = obs["tick"] + 360
@@ -104,7 +116,7 @@ def grow(ex, obs):
             plan["bindings"] = bound
             _atomic_json(path, board)
         if len(bound) != len(plan["entities"]):
-            return _build(ex, obs, plan)
+            return _build(ex, obs, plan, continuing=continuing)
         pole, lab, arm = (live[_key(e)] for e in plan["entities"])
         if arm["direction"] != plan["entities"][-1]["direction"] or not lab.get("electric_network_connected"):
             return None
@@ -117,7 +129,8 @@ def grow(ex, obs):
     # Build ahead by at most two idle labs. Don't spend the last minute of
     # research on new equipment, or starve an already underfed row.
     if (
-        not donors
+        continuing
+        or not donors
         or obs.get("research_progress", 1) >= 0.97
         or sum(e.get("status_name") == "working" for e in labs) < len(labs) - 2
     ):
@@ -136,6 +149,8 @@ def grow(ex, obs):
     return _build(ex, obs, plan)
 
 
-def _build(ex, obs, plan):
+def _build(ex, obs, plan, *, continuing=False):
     result = ex.builder.ensure_plan(obs, plan)
+    if not continuing and result.get("type") in ("take", "take_many"):
+        ex.lab_collection_steps = 3
     return result if result.get("type") else None

@@ -250,6 +250,11 @@ def silo_supply_turn(ex, obs):
     from ..electric_engine_supply import processing_iron
     from ..science_engine_supply import science_gears
     from ..silo_steel_supply import supply as steel_feed
+    from ..parallel_labs import finish_batch
+
+    construction = finish_batch(ex, obs)
+    if construction:
+        return construction
 
     turn = getattr(ex, "silo_courier_turn", 0)
     ex.silo_courier_turn = (turn + 1) % 3
