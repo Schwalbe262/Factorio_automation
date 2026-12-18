@@ -178,22 +178,30 @@ def water_network(entities: list[dict], boiler: dict, pairs=()) -> tuple[set, se
     """
     pipes = {next(iter(tiles([e]))): e for e in entities if e["name"] in PIPES}
     links = _pipe_links(pipes, pairs)
-    boilers = [e for e in entities if e["name"] == "boiler"]
-    seen_boilers = {_key(boiler)}
-    queue = deque(t for t in water_tiles(boiler) if t in pipes)
+    # Join facing water ports even when no pipe stands between the boilers.
+    # A neighbouring steam box or the dry corner of a rotated boiler is not a port.
+    boilers = {_key(e): e for e in [*entities, boiler] if e["name"] == "boiler"}
+    ports = {key: water_tiles(e) for key, e in boilers.items()}
+    for key, row in boilers.items():
+        links[key] = set()
+        for t in ports[key]:
+            if t in pipes:
+                links[key].add(t)
+                links[t].add(key)
+        dx, dy = _rotate(3, 0, row.get("direction", 0))
+        for sign in (-1, 1):
+            other = ("boiler", key[1] + sign * dx, key[2] + sign * dy)
+            if other in boilers and boilers[other].get("direction", 0) == row.get("direction", 0):
+                links[key].add(other)
+    queue = deque([_key(boiler)])
     seen = set(queue)
     while queue:
         t = queue.popleft()
-        reached = list(links[t])
-        for other in boilers:
-            if _key(other) not in seen_boilers and t in water_tiles(other):
-                seen_boilers.add(_key(other))
-                reached += [w for w in water_tiles(other) if w in pipes]
-        for other in reached:
+        for other in links[t]:
             if other not in seen:
                 seen.add(other)
                 queue.append(other)
-    return seen, seen_boilers
+    return seen.intersection(pipes), seen.intersection(boilers)
 
 
 def water_connected(entities: list[dict], old_boiler: dict, new_boiler: dict, pairs=()) -> bool:

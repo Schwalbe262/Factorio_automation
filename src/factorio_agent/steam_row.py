@@ -127,6 +127,45 @@ def mirrored_bank(frame, core, existing):
     return layout, dict(found, fluid_underground_pairs=[pair])
 
 
+def compact_bank(frame, core, existing):
+    """Alternate two engines sharing the previous pole line and a flush boiler with its own poles."""
+    if core["layout"].get("coal_entry") != "west":
+        return None
+    rotation = frame["rotation"]
+    direction = (rotation + 4) % 16
+    if not any(
+        e["name"] == "transport-belt" and xy(e) == world_point(frame, 0, 3) and e.get("direction", 0) == direction
+        for e in core["entities"]
+    ):
+        return None
+    poles = {xy(e) for e in core["entities"] if e["name"] == "small-electric-pole"}
+    shared = all(world_point(frame, 2, y) in poles for y in (0, -4, -8))
+    pitch = 4 if shared else 3
+    x, y = world_point(frame, pitch, 0)
+    bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, "west")
+    if not bank.get("ok"):
+        return None
+    bank["coal_entry"] = "west"
+    skip = {"pipe", "transport-belt"}
+    if shared:
+        skip.add("small-electric-pole")
+    bank["entities"] = [e for e in bank["entities"] if e["name"] not in skip]
+    belts = [entity("transport-belt", *world_point(frame, i, 3), direction) for i in range(1, pitch + 1)]
+    bank["entities"].extend(belts)
+    power = next(p for p in bank["ports"] if p["item"] == "electricity")
+    if shared:
+        px, py = world_point(frame, 2, 0)
+        power = dict(power, position=dict(x=px, y=py))
+        bank["entities"].append(entity("pipe", *world_point(frame, 2, 1)))
+    fuel = next(p for p in bank["ports"] if p["item"] == "coal")
+    bank["ports"] = [power, dict(fuel, position=belts[0]["position"])]
+    old = next(e for e in core["entities"] if e["name"] == "boiler")
+    found = variant(bank, [], old, existing)
+    if not found:
+        return None
+    return dict(kind="compact_bank", rotation=rotation, old_boiler=old, pitch=pitch), found
+
+
 def candidates(stage, obs, board):
     root = stage.path.parent
     existing = known_rows(stage.builder, board)
@@ -164,9 +203,11 @@ def candidates(stage, obs, board):
         frame = plant_frame(core)
         if not frame:
             continue
-        mirror = mirrored_bank(frame, core, existing)
-        if mirror:
-            layout, found = mirror
+        for design in (mirrored_bank, compact_bank):
+            option = design(frame, core, existing)
+            if not option:
+                continue
+            layout, found = option
             area = reserved_area(found["entities"])
             if not any(
                 k != name and b.get("reserved_area") and overlap(area, b["reserved_area"])

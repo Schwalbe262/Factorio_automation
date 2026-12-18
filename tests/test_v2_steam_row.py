@@ -9,6 +9,32 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_repeat_compact_water_and_coal_row_without_moving_any_paid_equipment(self):
+        from factorio_agent.steam_layout import tiles, world_point
+
+        for rotation in DIRECTIONS:
+            core = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="west")
+            core["layout"] = dict(coal_entry="west")
+            frame = plant_frame(core)
+            rows = list(core["entities"])
+            first = next(e for e in rows if e["name"] == "boiler")
+            offset = 0
+            for pitch in (4, 3, 4, 3):
+                layout, found = steam_row.compact_bank(plant_frame(core), core, rows)
+                self.assertEqual(layout["pitch"], pitch)
+                fresh = found["entities"]
+                self.assertFalse(tiles(rows) & tiles(fresh))
+                self.assertEqual(sum(e["name"] == "pipe" for e in fresh), int(pitch == 4))
+                self.assertEqual(sum(e["name"] == "small-electric-pole" for e in fresh), 3 if pitch == 3 else 0)
+                offset += pitch
+                rows.extend(fresh)
+                self.assertTrue(water_connected(rows, first, found["boiler"]))
+                self.assertTrue(water_connected(rows, found["boiler"], first))
+                core = dict(entities=fresh, ports=[found["coal_port"]], layout=dict(coal_entry=found["entry"]))
+            belts = {steam_row.xy(e) for e in rows if e["name"] == "transport-belt"}
+            self.assertEqual(belts, {world_point(frame, x, 3) for x in range(-4, offset + 1)})
+            self.assertEqual(sum(e["name"] == "steam-engine" for e in rows), 10)
+
     def test_mirror_shares_exact_feed_tile_and_crosses_under_it_in_all_rotations(self):
         from factorio_agent.steam_layout import tiles, world_point
 
