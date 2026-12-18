@@ -157,6 +157,10 @@ class PowerCoalTapFlow(unittest.TestCase):
         self.builder.power_evidence.return_value = dict(READY, tick=200)
         self.assertEqual(controller.step(self.obs)["status"], "waiting")
         self.assertEqual(self.builder.state["coal_plan"], COAL_PLAN)  # proven, but not for 30 s
+        self.builder.power_evidence.return_value = dict(READY, tick=900, coal_on_belts=0)
+        self.assertEqual(controller.step(self.obs)["status"], "waiting")
+        self.assertEqual(controller.state["sample_tick"], 200)
+        self.assertEqual(self.builder.state["coal_plan"], COAL_PLAN)
         self.builder.power_evidence.return_value = dict(READY, tick=200 + pct.VERIFY_TICKS)
         action = controller.step(self.obs)
         # Adopted plan saved first: no old drill in it, measured on a bank drill.

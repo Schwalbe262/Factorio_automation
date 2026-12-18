@@ -39,7 +39,7 @@ import json
 from pathlib import Path
 
 from . import mine_trunk
-from .core.deterministic_builder import BELT_FED, _plan, coal_feed_mode, power_flow_ready
+from .core.deterministic_builder import BELT_FED, _plan, coal_feed_mode, hand_fed_power_ready, power_flow_ready
 from .core.deterministic_state import _atomic_json
 from .transport import xy
 
@@ -430,15 +430,24 @@ class PowerCoalTap:
         )
         if not evidence.get("ok"):
             return {"status": "blocked", "reason": "power_coal_tap_evidence_query_failed", "evidence": evidence}
-        if not power_flow_ready(evidence):
+        tick = int(evidence.get("tick", obs.get("tick", 0)))
+        # The join is one moving belt tile. Require actual coal at both endpoints,
+        # but tolerate gaps between pieces while the same plant and drill stay live.
+        if tick - self.state.get("last_coal_tick", tick) > VERIFY_TICKS:
             self.state.pop("sample_tick", None)
+        if not power_flow_ready(evidence):
+            if not hand_fed_power_ready(evidence) or not (
+                evidence.get("drill_powered") is True or evidence.get("drill_fuel", 0) > 0
+            ):
+                self.state.pop("sample_tick", None)
+                self.state.pop("last_coal_tick", None)
             self._save()
             return {
                 "status": "waiting",
                 "reason": "waiting for trunk coal at the boiler feed join",
                 "evidence": evidence,
             }
-        tick = int(evidence.get("tick", obs.get("tick", 0)))
+        self.state["last_coal_tick"] = tick
         first = self.state.setdefault("sample_tick", tick)
         self._save()
         if tick - first < VERIFY_TICKS:

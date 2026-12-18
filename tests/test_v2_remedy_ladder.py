@@ -523,6 +523,22 @@ class SupervisorLadderTests(LadderFixture):
         self.cli.jobs["eng"]["evidence"]["producer"] = {"capability": "furnace_block", "parameters": {"item": "x"}}
         self.assertFalse(self.s._missing_producers(self.s._snapshot()))  # unregistered: logged, not queued
 
+    def test_steam_site_rechecks_keep_the_wider_water_search(self):
+        self.s.max_seconds = None
+        attempts = []
+        ladder = LadderCLI(self.cli, lambda rung, options: attempts.append(options) or dict(fits=False, reason="no"))
+        reason = "steam_expansion_no_buildable_bank_slot"
+        self.blocked("steam", "steam_expansion", reason)
+        self.cli.jobs["steam"]["needs"] = plan_needs.make("site", reason)
+        for _ in range(6):
+            self.clock.advance(REMEDY_RECHECK_SECONDS + 1)
+            self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs[0], "site:wider_steam_search")
+        self.assertEqual(ladder.what_ifs[-1], "replan")
+        for options in attempts:
+            self.assertEqual(options["steam_water_run_max"], 64)
+            self.assertEqual(options["steam_fallback_sites"], 12)
+
     def test_a_spent_ladder_waits_for_new_facts_or_the_recheck_period(self):
         self.s.max_seconds = None
         ladder = LadderCLI(self.cli, lambda rung, options: {"fits": False, "reason": "no"})

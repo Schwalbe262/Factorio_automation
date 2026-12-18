@@ -2496,6 +2496,14 @@ class Supervisor:
                 ]
                 rung = remedy.REPLAN
             options = remedy.merged(job.get("remedy"), rung)
+            # Routing a plant from the original short radius cannot reach a newly
+            # freed site beyond it. Keep the wider survey for later dry runs and retries.
+            if capability == "steam_expansion" and needs.get("kind") == "site":
+                tried = remedy.tried_for(state["tried"], plan_needs.signature(needs))
+                if "site:wider_steam_search" in tried:
+                    from .steam_siting import FALLBACK_SITES_LIMIT, MAX_WATER_RUN_LIMIT
+
+                    options.update(steam_fallback_sites=FALLBACK_SITES_LIMIT, steam_water_run_max=MAX_WATER_RUN_LIMIT)
             following = remedy.next_remedy(
                 capability, needs, state["tried"] + [{"rung": rung.name, "signature": plan_needs.signature(needs)}]
             )
