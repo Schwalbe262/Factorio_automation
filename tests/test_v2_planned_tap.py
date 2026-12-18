@@ -809,7 +809,8 @@ class BandTests(unittest.TestCase):
                 plan_connection(game, builder, obs, west, inside)["reason"], "route_endpoint_inside_bus_band"
             )
             # Crossing the whole band is impossible (wider than any underground span).
-            self.assertFalse(plan_connection(game, builder, obs, west, east).get("ok"))
+            self.assertEqual(plan_connection(game, builder, obs, west, east)["reason"], "no_clean_trunk_corridor")
+            game.query.assert_not_called()
             # The bus's own feed may end inside it; a route beside the band is fine.
             south = dict(west, position={"x": -20.5, "y": -10.5})
             self.assertTrue(

@@ -217,6 +217,7 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
     extra = {"ignored_units": tuple(taps["ignored_units"])} if taps["ignored_units"] else {}
     ignored = list(taps["ignored_units"])
     route_taps = []
+    assisted = {}
     district = board.get("blocks", {}).get("smelting_district", {}).get("reserved_area")
     ore = next((p for p in belt_ports if p["item"] == "iron-ore"), None)
     bypass = (
@@ -235,6 +236,19 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
             else:
                 tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board)
             if not tapped["ok"]:
+                if (
+                    product == "space-platform-foundation"
+                    and port["item"] == "steel-plate"
+                    and getattr(game, "backend", None) == "assisted"
+                    and obs.get("technologies", {}).get("rocket-silo")
+                    and tapped.get("all_corridors_blocked")
+                    and any(p["item"] == "copper-plate" and p["kind"] == "planned_bus_tap" for p in sources)
+                ):
+                    # Keep the copper bus and cable assemblers. Carry only the
+                    # inaccessible steel from the backed-up production belt.
+                    assisted[port["item"]] = {"kind": "crafter_input"}
+                    sources.append({"item": port["item"], "kind": "assisted_stock", "block": found["block"]})
+                    continue
                 return tapped
             routes.append(tapped["route"])
             entities = merge_entities(entities, tapped["tap"]["entities"] + tapped["route"]["entities"])
@@ -274,6 +288,7 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
         "sources": sources,
         "taps": taps["taps"],
         "route_taps": route_taps,
+        **({"assisted_inputs": assisted} if assisted else {}),
         "ignored_units": ignored,
     }
 
@@ -399,6 +414,7 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
         "item": item,
         "tapped_port": found["source"].get("position"),
         "sites": len(sites),
+        "all_corridors_blocked": set(failures) == {"no_clean_trunk_corridor"},
         "failures": failures[-6:],
     }
 

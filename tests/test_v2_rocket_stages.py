@@ -67,6 +67,11 @@ class LaunchUpkeep(unittest.TestCase):
         obs = dict(world_id="w", inventory={steel: 56}, technologies={"rocket-silo": True}, entities=[chest, machine])
         action = _foundation_steel(ex, obs)
         self.assertEqual((action["type"], action["count"]), ("insert", 36))
+        row["phase"] = "build"
+        self.assertIsNone(_foundation_steel(ex, obs))
+        row["plan"] = {"assisted_inputs": {steel: {"kind": "crafter_input"}}}
+        self.assertEqual(_foundation_steel(ex, obs)["count"], 36)
+        row["phase"] = "verified"
         obs["inventory"][steel] = 20
         ex.bootstrap._take_output.return_value = dict(type="take_many", count=50)
         self.assertEqual(_foundation_steel(ex, obs)["type"], "take_many")

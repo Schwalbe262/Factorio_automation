@@ -203,6 +203,10 @@ def produce_step(ex, obs, parameters):
         if early is not None:
             return early
     result = ex.production_rows.step(obs, parameters or {})
+    if (parameters or {}).get("item") == "space-platform-foundation" and result.get("status") == "waiting":
+        from .rocket import _foundation_steel
+
+        return _foundation_steel(ex, obs) or result
     if result.get("concrete_built") and result.get("status") == "waiting":
         from ..concrete_supply import supplement
 

@@ -664,6 +664,24 @@ def _in_band(band, position) -> bool:
     return x0 <= position["x"] < x1 and y0 <= position["y"] < y1
 
 
+def _band_divides_search(band, bounds, a, b):
+    """A solid bus reaching both edges of the search box separates its sides."""
+    if band is None or any(p[k] % 1 != 0.5 for p in (a, b) for k in ("x", "y")):
+        return False
+    left, top, right, bottom = band
+    return (
+        min(a["x"], b["x"]) < left
+        and max(a["x"], b["x"]) >= right
+        and bounds["min_y"] >= top
+        and bounds["max_y"] < bottom
+    ) or (
+        min(a["y"], b["y"]) < top
+        and max(a["y"], b["y"]) >= bottom
+        and bounds["min_x"] >= left
+        and bounds["max_x"] < right
+    )
+
+
 def _recipient(belt):
     """The tile a surface belt delivers onto."""
     vx, vy = VECTORS[belt["direction"]]
@@ -886,6 +904,9 @@ def _plan_connection(
     bounds = guided if area(guided) <= CORRIDOR_SURVEY_TILES else bounds
     if area(bounds) > CORRIDOR_SURVEY_TILES:
         return {"ok": False, "reason": "belt_corridor_survey_budget_exceeded"}
+    if _band_divides_search(band, bounds, a, b):
+        # Preserve the ordinary failure so waypoint retries can still go around.
+        return {"ok": False, "reason": "no_clean_trunk_corridor", "visited": 0}
     prospective = _prospective_mining_source(game, builder, obs, source, reserved)
     if not prospective.get("ok"):
         return prospective

@@ -32,6 +32,38 @@ def route(game, builder, obs, source, destination, entities):
     return {"ok": True, "entities": [], "clear_obstacles": [], "underground_pairs": [], "route_metrics": {"n": 1}}
 
 
+class FoundationFeed(unittest.TestCase):
+    def test_only_assisted_steel_crossing_failure_keeps_copper_tap(self):
+        from factorio_agent.production_site import _routes, ROUTE_TAP
+
+        game = SimpleNamespace(backend="assisted")
+        obs = {"technologies": {"rocket-silo": True}}
+        line = {"inputs": [dict(IRON_PORT, item=item) for item in ("copper-plate", "steel-plate")]}
+        copper = dict(ok=True, kind="planned_bus_tap")
+        steel = dict(ok=True, kind=ROUTE_TAP, block="steel")
+        taps = dict(
+            ok=True, entities=[], routes=[], taps=["copper"], ignored_units=[], sources={"copper-plate": IRON_PORT}
+        )
+        failure = dict(ok=False, sites=3, all_corridors_blocked=True)
+
+        def plan():
+            with (
+                patch(SITE + "resolve", side_effect=[copper, steel]),
+                patch(SITE + "_taps", return_value=taps),
+                patch(SITE + "_route_tap", return_value=failure),
+            ):
+                return _routes(game, None, obs, {}, line, "owner", "space-platform-foundation")
+
+        result = plan()
+        self.assertEqual(result["taps"], ["copper"])
+        self.assertEqual(result["assisted_inputs"], {"steel-plate": {"kind": "crafter_input"}})
+        game.backend = "player"
+        self.assertEqual(plan(), failure)
+        game.backend = "assisted"
+        failure["all_corridors_blocked"] = False
+        self.assertEqual(plan(), failure)
+
+
 class FakeSite:
     """Hands out one west-fed block per candidate, far from everything else."""
 

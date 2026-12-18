@@ -20,7 +20,10 @@ def _foundation_steel(ex, obs):
         return None
     row = ex.production_rows.state(item) or {}
     if (
-        row.get("phase") != "verified"
+        not (
+            row.get("phase") == "verified"
+            or (row.get("phase") == "build" and steel in row.get("plan", {}).get("assisted_inputs", {}))
+        )
         or row.get("world_id") != obs["world_id"]
         or row.get("catalog_fingerprint") != ex.catalog.fingerprint
         or row.get("item") != item
