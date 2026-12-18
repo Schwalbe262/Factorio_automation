@@ -55,6 +55,37 @@ class OilSpeedTests(unittest.TestCase):
         self.pump["unit_number"] = 101
         self.assertIsNone(upgrade(self.ex, self.obs))
 
+    def test_refine_buffered_crude_when_plastic_waits_for_gas(self):
+        self.pump["free_speed_slots"] = 0
+        machine = dict(
+            name="oil-refinery",
+            recipe="basic-oil-processing",
+            position=dict(x=1.5, y=2.5),
+            unit_number=20,
+            free_speed_slots=3,
+            status_name="working",
+            fluids={"crude-oil": 400},
+        )
+        self.obs["entities"].append(machine)
+        self.ex.petroleum = NS(state=dict(self.ex.blue.state, bindings={"oil-refinery:1.5:2.5": 20}))
+        self.obs["inventory"]["speed-module"] = 1
+        act = upgrade(self.ex, self.obs)
+        self.assertEqual((act["inventory"], act["unit_number"]), ("crafter_modules", 20))
+        machine["fluids"]["crude-oil"] = 30
+        self.assertIsNone(upgrade(self.ex, self.obs))
+
+    def test_follow_moving_red_circuits_only_on_bound_belts(self):
+        self.belt["direction"] = 4
+        for i in (1, 2):
+            self.obs["entities"].append(
+                dict(self.belt, position=dict(x=5.5 + i, y=6.5), unit_number=8 + i, belt_inventory={})
+            )
+        self.ex.blue.state["bindings"]["transport-belt:6.5:6.5"] = 9
+        act = upgrade(self.ex, self.obs)
+        validate_take_many(act)
+        self.assertEqual([s["unit_number"] for s in act["sources"]], [8, 9])
+        self.assertEqual(act["count"], 3)
+
     def test_current_research_preserved(self):
         cat = NS(
             technologies={

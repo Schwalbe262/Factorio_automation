@@ -118,6 +118,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, catalog, self.root)
 
+    def parallel_oil(self, builder, obs, catalog):
+        from ..parallel_oil import prepare
+
+        return prepare(self.game, builder, obs, catalog, self.root)
+
     def crude_link(self, builder, obs, catalog):
         """Survey a short connection between two commissioned crude headers."""
         from ..crude_link import prepare

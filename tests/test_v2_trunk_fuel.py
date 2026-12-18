@@ -53,6 +53,20 @@ class TrunkFuelTests(unittest.TestCase):
         state = {"world_id": world, "banks": [{"ready": ready, "plan": plan}]}
         (self.root / "mining-outposts.json").write_text(json.dumps(state), encoding="utf-8")
 
+    def test_stone_for_expansion_requires_surplus_and_the_right_bank(self):
+        self.bootstrap.construction_buffers = {}
+        self.bootstrap._unreserved_stock_observation = Mock(return_value=dict(self.obs, entities=[]))
+        for b in self.belts:
+            b["belt_inventory"] = {"stone": 8}
+        self.assertFalse(self.bootstrap._trunk_fuel_sources(self.obs, "stone"))
+        self.write_bank(ready=True, resource="stone")
+        self.assertEqual(self.bootstrap.trunk_coal(self.obs), 0)
+        action = self.bootstrap._take_output(self.obs, "stone", 5)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 10)
+        self.obs["entities"] = self.belts[:2]
+        self.assertIsNone(self.bootstrap._take_output(self.obs, "stone", 5))
+
     def test_full_fetch_from_the_bank_belts_fullest_first(self):
         self.belts[3]["belt_inventory"] = {"coal": 7}
         action = self.bootstrap.trunk_fuel(self.obs, "coal", 48)

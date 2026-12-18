@@ -99,7 +99,7 @@ def validate_take_many(action):
         or set(action) - {"type", "item", "count", "world_id", "sources", "reason"}
         or action.get("type") != "take_many"
         or not isinstance(action.get("item"), str)
-        or action["item"] not in CONSTRUCTION_ITEMS | BELT_FUELS | {"iron-ore", "plastic-bar"}
+        or action["item"] not in CONSTRUCTION_ITEMS | BELT_FUELS | {"iron-ore", "plastic-bar", "stone"}
         or type(action.get("count")) is not int
         or not 1 <= action["count"] <= MAX_ITEMS
         or not isinstance(action.get("world_id"), str)
@@ -132,7 +132,7 @@ def validate_take_many(action):
             raise ValueError("take_many takes fuel only from mine trunk belts and coal chests")
         if action["item"] == "plastic-bar" and (row["kind"] != "belt" or action["count"] < COLLECT_BATCH):
             raise ValueError("plastic surplus requires a batch from ordinary belts")
-        if action["item"] == "iron-ore" and (row["kind"] != "belt" or action["count"] != COLLECT_BATCH):
+        if action["item"] in ("iron-ore", "stone") and (row["kind"] != "belt" or action["count"] != COLLECT_BATCH):
             raise ValueError("concrete ore requires one collection batch from ordinary mine belts")
         position = row["position"]["x"], row["position"]["y"]
         if row["unit_number"] in units or position in positions:
@@ -497,14 +497,14 @@ class V2Bootstrap(DeterministicBootstrap):
 
         return dict(observation, entities=[e for e in observation.get("entities", []) if available(e)])
 
-    def _trunk_fuel_tiles(self, observation) -> set:
-        """Tiles of the transport belts of every proven coal mining bank of this world (plan + traced trunk)."""
+    def _trunk_fuel_tiles(self, observation, resource="coal") -> set:
+        """Belt tiles of proven mining banks for this world and resource."""
         root = getattr(getattr(getattr(self, "game", None), "cfg", None), "runtime_dir", None)
         if not isinstance(root, (str, Path)):
             return set()
         path = Path(root) / "mining-outposts.json"
         try:
-            stamp = (observation.get("world_id"), path.stat().st_mtime_ns, path.stat().st_size)
+            stamp = (observation.get("world_id"), path.stat().st_mtime_ns, path.stat().st_size, resource)
         except OSError:
             return set()
         cached = getattr(self, "_trunk_fuel_cache", None)
@@ -518,7 +518,7 @@ class V2Bootstrap(DeterministicBootstrap):
                 banks = [
                     b
                     for b in state.get("banks") or ()
-                    if isinstance(b, dict) and b.get("ready") and (b.get("plan") or {}).get("resource") == "coal"
+                    if isinstance(b, dict) and b.get("ready") and (b.get("plan") or {}).get("resource") == resource
                 ]
             cached = self._trunk_fuel_cache = (stamp, banks)
         tiles = set()
@@ -532,15 +532,15 @@ class V2Bootstrap(DeterministicBootstrap):
                 if e.get("name") == "transport-belt" and _position(e.get("position")):
                     tiles.add((e["position"]["x"], e["position"]["y"]))
             for port in (plan.get("ports") or ())[:1]:
-                if port.get("item") == "coal" and port.get("direction") == "output":
+                if port.get("item") == resource and port.get("direction") == "output":
                     for e in trace_trunk(observation, port):
                         if e.get("name") == "transport-belt":
                             tiles.add((e["position"]["x"], e["position"]["y"]))
         return tiles
 
-    def _trunk_fuel_sources(self, observation) -> list[tuple[int, dict]]:
+    def _trunk_fuel_sources(self, observation, resource="coal") -> list[tuple[int, dict]]:
         """``(coal, source)`` of trunk belts holding at least ``TRUNK_FUEL_TILE_MIN`` coal, fullest first."""
-        tiles = self._trunk_fuel_tiles(observation)
+        tiles = self._trunk_fuel_tiles(observation, resource)
         if not tiles:
             return []
         rows = []
@@ -550,7 +550,7 @@ class V2Bootstrap(DeterministicBootstrap):
             unit, p = e.get("unit_number"), e["position"]
             if type(unit) is not int or unit < 1 or (p["x"], p["y"]) not in tiles:
                 continue
-            stock = (e.get("belt_inventory") or {}).get("coal", 0)
+            stock = (e.get("belt_inventory") or {}).get(resource, 0)
             if type(stock) in (int, float) and stock >= TRUNK_FUEL_TILE_MIN:
                 rows.append((int(stock), {"name": e["name"], "position": dict(p), "unit_number": unit, "kind": "belt"}))
         rows.sort(key=lambda r: (-r[0], r[1]["unit_number"]))
@@ -829,6 +829,17 @@ class V2Bootstrap(DeterministicBootstrap):
             if stored is not None:
                 return stored  # surplus parked in a depot is used before any other chest
             action = super()._take_output(observation, item, count)
+            if item == "stone" and action is None and observation.get("world_id"):
+                sources = self._trunk_fuel_sources(whole, item)
+                if sum(n for n, _ in sources) >= 3 * COLLECT_BATCH:
+                    return dict(
+                        type="take_many",
+                        item=item,
+                        count=COLLECT_BATCH,
+                        world_id=whole["world_id"],
+                        sources=[s for _, s in sources],
+                        reason="collect a stone batch from the proven mining trunk",
+                    )
             trunk = self.trunk_fuel(whole, item, count) if item in BELT_FUELS else None
             if trunk is not None and (action is None or action.get("count", 0) < min(count, trunk["count"])):
                 return trunk  # the permanent coal source in one full fetch, not a chest's few pieces

@@ -608,7 +608,7 @@ for _,e in pairs(s.find_entities_filtered{force=f}) do
   local r={name=e.name,type=e.type,unit_number=e.unit_number,position=pos(e.position),direction=e.direction,
     health=e.health,max_health=e.max_health,energy=e.energy,status=e.status,inventory={},fluids={}}
   r.status_name=status_names[r.status]
-  if e.name=="pumpjack" then
+  if e.name=="pumpjack" or e.name=="oil-refinery" then
    local slots=e.get_module_inventory()
    r.free_speed_slots=slots and slots.get_insertable_count{name="speed-module",quality="normal"} or 0
   end
@@ -838,6 +838,14 @@ if not e then return failure("target_missing") end
 
                 body += TRANSFER_REPAIR_PACK_LUA
             if kind == "insert":
+                if action.get("inventory") == "crafter_modules":
+                    body += """
+local recipe=e.name=="oil-refinery" and e.get_recipe()
+if not recipe or recipe.name~="basic-oil-processing" or e.force~=f or e.unit_number~=x.unit_number
+ or x.item~="speed-module" or x.count~=1 or not f.technologies["speed-module"].researched
+ or not e.get_module_inventory() or e.get_module_inventory().index~=defines.inventory.crafter_modules
+ then return failure("refinery_upgrade_changed") end
+"""
                 if action.get("inventory") == "mining_drill_modules":
                     body += """
 if e.name~="pumpjack" or e.force~=f or e.unit_number~=x.unit_number or x.item~="speed-module"

@@ -2,6 +2,7 @@
 
 from .construction_supply import MAX_SOURCES
 from .oil_gathering import _key
+from .transport import VECTORS, xy
 
 MODULE = "speed-module"
 RED = "advanced-circuit"
@@ -18,9 +19,37 @@ def gas_limited(obs):
 
 
 def upgrade(ex, obs):
-    if not obs.get("enabled_recipes", {}).get(MODULE) or not gas_limited(obs):
+    if not obs.get("enabled_recipes", {}).get(MODULE):
+        return None
+    refinery = getattr(getattr(ex, "petroleum", None), "state", {}) or {}
+    machine = next(
+        (
+            e
+            for e in obs.get("entities", ())
+            if e.get("name") == "oil-refinery"
+            and e.get("recipe") == "basic-oil-processing"
+            and e.get("status_name") == "working"
+            and e.get("free_speed_slots", 0) > 0
+            and (e.get("fluids") or {}).get("crude-oil", 0) >= 200
+            and e.get("unit_number")
+            and refinery.get("bindings", {}).get(_key(e)) == e["unit_number"]
+        ),
+        None,
+    )
+    if machine and any(
+        e.get("recipe") == "plastic-bar" and e.get("status_name") == "fluid_ingredient_shortage"
+        for e in obs["entities"]
+    ):
+        return _upgrade(ex, obs, refinery, machine, "crafter_modules")
+    if not gas_limited(obs):
         return None
     oil = getattr(getattr(ex, "oil_gathering", None), "state", {}) or {}
+    return _upgrade(ex, obs, oil, oil.get("core", {}).get("pumpjack"), "mining_drill_modules")
+
+
+def _upgrade(ex, obs, oil, well, inventory):
+    if not well:
+        return None
     blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
     for state in (oil, blue):
         if (
@@ -29,11 +58,10 @@ def upgrade(ex, obs):
             or state.get("catalog_fingerprint") != ex.catalog.fingerprint
         ):
             return None
-    well = oil["core"]["pumpjack"]
     unit = oil["bindings"].get(_key(well))
     if not unit or not any(
         e.get("unit_number") == unit
-        and e.get("name") == "pumpjack"
+        and e.get("name") == well["name"]
         and e.get("position") == well["position"]
         and e.get("free_speed_slots", 0) > 0
         and e.get("status_name") == "working"
@@ -44,13 +72,13 @@ def upgrade(ex, obs):
     if held.get(MODULE):
         return dict(
             type="insert",
-            name="pumpjack",
+            name=well["name"],
             position=well["position"],
             unit_number=unit,
             item=MODULE,
             count=1,
-            inventory="mining_drill_modules",
-            reason="raise crude supply for plastic and blue science",
+            inventory=inventory,
+            reason="raise petroleum supply for plastic and blue science",
         )
     if obs.get("crafting_queue"):
         return None
@@ -68,15 +96,32 @@ def upgrade(ex, obs):
         ][:MAX_SOURCES]
         if not belts:
             return None
+        count = min(missing, sum(e["belt_inventory"][RED] for e in belts))
+        # The observed circuits keep travelling during a scheduling slice.
+        lane = {
+            xy(e): e
+            for e in obs["entities"]
+            if e.get("name") == "transport-belt"
+            and e.get("unit_number")
+            and blue["bindings"].get(_key(e)) == e["unit_number"]
+        }
+        candidates = {xy(e): e for e in belts}
+        for _ in range(5):
+            for (x, y), e in list(candidates.items()):
+                dx, dy = VECTORS.get(e.get("direction"), (0, 0))
+                p = (x + dx, y + dy)
+                if p in lane and len(candidates) < MAX_SOURCES:
+                    candidates[p] = lane[p]
         return dict(
             type="take_many",
             item=RED,
-            count=min(missing, sum(e["belt_inventory"][RED] for e in belts)),
+            count=count,
             world_id=obs["world_id"],
             sources=[
-                dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt") for e in belts
+                dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt")
+                for e in candidates.values()
             ],
-            reason="pay one pumpjack module from the commissioned red circuit feed",
+            reason="pay one oil module from the commissioned red circuit feed",
         )
     result = ex.bootstrap.ensure_item(obs, MODULE, 1)
     return result if result.get("type") else None
