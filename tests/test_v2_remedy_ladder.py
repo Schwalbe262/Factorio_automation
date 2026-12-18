@@ -489,6 +489,36 @@ class SupervisorLadderTests(LadderFixture):
         self.assertEqual(node["needs"]["kind"], "site")
         self.assertEqual(node["retry_plan"]["next_remedy"]["rung"], "site:longer_connection")
 
+    def test_a_bus_lane_that_now_carries_the_item_replans_its_waiting_consumer_at_once(self):
+        # br-steel2-1114 seed 649402784: steel_supply waited for the coal lane; a proven lane is the
+        # change its needs name, so the consumer is re-planned on the next cycle, not after a recheck.
+        self.s.max_seconds = None
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": False, "reason": "no"})
+        self.blocked("steel", "steel_supply", "no_steel_furnace_block_with_complete_connections")
+        self.cli.jobs["steel"]["needs"] = plan_needs.make(
+            "route", "shared_material_not_on_bus", block="steel_production", item="coal", side="right"
+        )
+        carried = []
+        original = self.cli.invoke
+
+        def invoke(args, **kwargs):
+            out = original(args, **kwargs)
+            if args[0] == "observe":
+                out = dict(out, bus_lanes={"carried": list(carried), "reserved": ["coal"], "spare": 1})
+            return out
+
+        self.cli.invoke = invoke
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(self.retries(), [])
+        carried.append("coal")
+        self.assertTrue(self.s._auto_retry(self.s._snapshot()))  # no clock advance: at once
+        self.assertEqual(json.loads(self.retries()[-1][-1])["rung"], "replan")
+        self.assertEqual(ladder.what_ifs, [])  # the fact itself is the answer: no what-if first
+        self.cli.jobs["steel"].update(status="blocked")
+        count = len(self.retries())
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(len(self.retries()), count)  # once per carried item
+
     def test_an_executor_failure_is_replanned_first_by_the_ladder(self):
         # eval-1575138435: oil_gathering blocked repeated_executor_failure:position_blocked (no needs then).
         self.s.max_seconds = None

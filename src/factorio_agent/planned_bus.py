@@ -964,19 +964,20 @@ class PlannedBus:
             if not tiles:
                 return None
             belts = [live[("transport-belt", *tile)] for tile in tiles if ("transport-belt", *tile) in live]
-            contents = [e.get("belt_inventory") or {} for e in belts]
+            contents = [e.get("observed_belt_inventory", e.get("belt_inventory")) or {} for e in belts]
             if any(set(c) - {item} for c in contents):
                 return None
             # The last trunk tile still a trunk belt (a tap may have replaced the tail tile).
             tail = live.get(("transport-belt", *tiles[-1]))
-            if tail is None or (tail.get("belt_inventory") or {}).get(item, 0) < 1:
+            stock = (tail or {}).get("observed_belt_inventory", (tail or {}).get("belt_inventory")) or {}
+            if stock.get(item, 0) < 1:
                 return None
             evidence.append(
                 {
                     "item": item,
                     "lane": trunk["lane"],
                     "tail": trunk["tail"],
-                    "tail_items": tail["belt_inventory"][item],
+                    "tail_items": stock[item],
                     "items_on_trunk": sum(c.get(item, 0) for c in contents),
                     "surface_belts": len(belts),
                 }

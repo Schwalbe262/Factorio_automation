@@ -337,6 +337,10 @@ def slack_view(observation: Mapping, claimed: Mapping[str, Mapping]) -> dict:
             if isinstance(stock, Mapping) and any(item in stock for item in claimed):
                 if copy is entity:
                     copy = dict(entity)
+                if field == "belt_inventory":
+                    # Commissioning observes real belt contents. Stock collectors
+                    # still see only the unclaimed amounts through belt_inventory.
+                    copy.setdefault("observed_belt_inventory", dict(stock))
                 copy[field] = {k: v for k, v in stock.items() if k not in claimed}
         entities.append(copy)
     view["entities"] = entities

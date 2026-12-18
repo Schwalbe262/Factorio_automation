@@ -442,6 +442,19 @@ def _unknown(job):
     return job.get("pending_action") is not None or "outcome_unknown" in str(job.get("reason", ""))
 
 
+def _lane_now_carried(needs, observation) -> str | None:
+    """The item of a bus-lane need (``bus_lane.TRIGGER_REASONS``) the bus carries now (observe receipt
+    ``bus_lanes.carried``): the named change happened. None otherwise."""
+    from .bus_lane import TRIGGER_REASONS
+
+    if not isinstance(needs, dict) or needs.get("reason") not in TRIGGER_REASONS:
+        return None
+    lanes = (observation or {}).get("bus_lanes") if isinstance(observation, dict) else None
+    item = needs.get("item")
+    carried = (lanes or {}).get("carried") if isinstance(lanes, dict) else None
+    return item if isinstance(item, str) and isinstance(carried, list) and item in carried else None
+
+
 def _node_identity(node):
     return _hash([node["capability"], node["parameters"]])
 
@@ -2473,6 +2486,16 @@ class Supervisor:
                 if self._remedy_retry(job, state["confirmed"]):
                     state["confirmed"] = None
                     retried = True
+                continue
+            lane = _lane_now_carried(needs, context[0])
+            if lane is not None and state.get("lane_fact") != lane:
+                # The change the needs named happened: the bus carries the item now. Re-plan at once
+                # (br-steel2-1114 seed 649402784: steel waited for the coal lane; a proven lane must
+                # not wait for the next ladder check, REMEDY_FACTS_SECONDS after a facts change).
+                if self._remedy_retry(job, {"rung": remedy.REPLAN.name, "kind": remedy.REPLAN.kind, "options": {}}):
+                    state["lane_fact"] = lane
+                    retried = True
+                    self._event("remedy_fact", key=key, capability=capability, fact="bus_lane_carries", item=lane)
                 continue
             if checked or now - state["last"] < REMEDY_CHECK_SECONDS:
                 continue

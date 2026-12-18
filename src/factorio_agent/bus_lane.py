@@ -805,7 +805,7 @@ class BusLane:
             self.last_proof_failure = {"reason": "bus_lane_source_tap_not_standing"}
             return None
         tail = live.get(("transport-belt", *xy({"position": self.state["trunk"]["tail"]})))
-        contents = (tail or {}).get("belt_inventory") or {}
+        contents = (tail or {}).get("observed_belt_inventory", (tail or {}).get("belt_inventory")) or {}
         if not tail or contents.get(self.item, 0) < 1 or set(contents) - {self.item}:
             self.last_proof_failure = {"reason": "bus_lane_tail_without_item", "contents": contents}
             return None

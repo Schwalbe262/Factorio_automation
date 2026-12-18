@@ -230,7 +230,17 @@ class LaneBuild(unittest.TestCase):
             dict(e, unit_number=100 + i, belt_inventory={"coal": 3} if e["position"] == tail else {})
             for i, e in enumerate(self.lane.state["plan"]["entities"])
         ]
-        result = self.lane.step(self.obs)
+        from factorio_agent.critical_path import slack_view
+
+        view = slack_view(self.obs, {"coal": {"units": 3}})
+        self.assertFalse(any(e["belt_inventory"] for e in view["entities"]))
+        self.assertEqual(self.lane.proof(view)["tail_items"], 3)
+        from copy import deepcopy
+
+        dirty = deepcopy(self.obs)
+        next(e for e in dirty["entities"] if e["position"] == tail)["belt_inventory"]["stone"] = 2
+        self.assertIsNone(self.lane.proof(slack_view(dirty, {"stone": {"units": 2}})))
+        result = self.lane.step(view)
         self.assertEqual(result["status"], "succeeded", result)
         state = json.loads((self.root / "planned-main-bus.json").read_text())
         self.assertEqual([t["item"] for t in state["trunks"]], ["iron-plate", "copper-plate", "coal"])
