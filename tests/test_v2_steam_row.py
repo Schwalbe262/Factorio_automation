@@ -9,6 +9,31 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_mirror_across_owned_return_belt_shares_both_water_and_fuel(self):
+        for rotation in DIRECTIONS:
+            base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="west")
+            base["layout"] = dict(coal_entry="west")
+            frame = plant_frame(base)
+            feed = [
+                steam_row.entity("transport-belt", *steam_row.world_point(frame, i, 4), (rotation + 12) % 16)
+                for i in range(-3, 6)
+            ]
+            rows = base["entities"] + feed
+            self.assertIsNone(steam_row.mirrored_bank(frame, base, rows))
+            self.assertIsNone(steam_row.mirrored_bank(frame, base, rows, return_feed=[]))
+            _, mirror = steam_row.mirrored_bank(frame, base, rows, return_feed=feed)
+            self.assertEqual(mirror["coal_port"]["position"], feed[3]["position"])
+            self.assertEqual(mirror["fluid_underground_pairs"][0]["span"], 3)
+            self.assertFalse(overlaps(rows, mirror["entities"]))
+            _, compact = steam_row.compact_bank(frame, base, rows)
+            core = compact["bank"]
+            core["layout"] = dict(coal_entry="west")
+            existing = rows + mirror["entities"] + compact["entities"]
+            _, second = steam_row.mirrored_bank(
+                plant_frame(core), core, existing, sibling=mirror["boiler"], return_feed=feed
+            )
+            self.assertFalse(overlaps(existing, second["entities"]))
+
     def test_second_mirror_takes_sibling_water_without_recutting_coal(self):
         for rotation in DIRECTIONS:
             base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="west")
