@@ -329,6 +329,64 @@ class ProductionRowsTests(unittest.TestCase):
         enabled.update({"small-electric-pole": True, "iron-chest": True, "long-handed-inserter": True})
         return {"world_id": "w", "tick": 600, "enabled_recipes": enabled, "entities": list(entities), **extra}
 
+    def test_verified_processing_shares_red_after_registration_and_resumes_cutover(self):
+        from factorio_agent.bus_lane import record_route_tap
+        from factorio_agent.circuit_split import share
+        from factorio_agent.mine_trunk import tap_priorities
+
+        key = "processing-unit"
+        splitter = dict(name="splitter", position=dict(x=6, y=2.5), direction=8)
+        tap = dict(
+            kind="route_tap",
+            item="advanced-circuit",
+            serve="after",
+            name="feed",
+            tapped_block="chemical_science_production",
+            built=True,
+            released=True,
+            remove=[dict(x=5.5, y=2.5)],
+            splitter=splitter,
+            port=dict(position=dict(x=6.5, y=3.5)),
+        )
+        splitter.update(tap_priorities(tap))
+        tap["entities"] = [dict(splitter)]
+        state = dict(
+            item=key,
+            key=key,
+            world_id="w",
+            phase="building",
+            catalog_fingerprint=self.catalog.fingerprint,
+            plan=dict(entities=[dict(splitter)]),
+            connections=[],
+            route_taps=[tap],
+        )
+        live = dict(splitter, unit_number=78)
+        obs = self.obs([live])
+        self.builder._move.return_value = None
+        self.rows.save(key, state)
+        self.assertIsNone(share(self.rows, obs))
+        state["phase"] = "verified"
+        self.rows.save(key, state)
+        self.assertIsNone(share(self.rows, obs))
+        record_route_tap(self.root, "w", tap)
+        self.assertIsNone(share(self.rows, obs))
+        self.rows._publish(obs, state)
+        self.assertIsNone(share(self.rows, dict(obs, world_id="changed")))
+        self.assertIsNone(share(self.rows, dict(obs, entities=[dict(live, direction=4)])))
+        action = share(self.rows, obs)
+        self.assertEqual(
+            (action["type"], action["output_priority"], action["expected_splitter_unit"]),
+            ("configure_splitter", "none", 78),
+        )
+        saved = self.rows.state(key)
+        self.assertEqual(saved["route_taps"][0]["serve"], "balanced")
+        self.assertEqual(self.rows._board(obs)["blocks"]["production_row_" + key], saved["plan"])
+        self.rows._publish(obs, state)
+        self.assertEqual(share(self.rows, obs), action)
+        self.assertEqual(self.rows._board(obs)["blocks"]["production_row_" + key], saved["plan"])
+        live["splitter_output_priority"] = "none"
+        self.assertIsNone(share(self.rows, obs))
+
     def test_existing_structure_row_shares_plastic_without_rebuilding_or_changing_other_taps(self):
         item = "low-density-structure"
         splitter = dict(

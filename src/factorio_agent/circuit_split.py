@@ -1,0 +1,71 @@
+"""Share the red circuit feed after both consumers are commissioned."""
+
+from copy import deepcopy
+
+from . import mine_trunk
+from .bus_lane import route_tap_tiles
+from .production_rows import BLOCK_PREFIX
+from .production_sources import FEEDERS
+from .transport import xy
+
+UNIT = "processing-unit"
+RED = "advanced-circuit"
+
+
+def share(rows, obs):
+    state = rows.state(UNIT) or {}
+    if (
+        state.get("phase") != "verified"
+        or state.get("item") != UNIT
+        or state.get("key") != UNIT
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+    ):
+        return None
+    for tap in state.get("route_taps") or []:
+        if (
+            tap.get("kind") == "route_tap"
+            and tap.get("item") == RED
+            and tap.get("tapped_block") == FEEDERS[RED][1]
+            and tap.get("serve") in ("after", "balanced")
+            and tap.get("released")
+            and tap.get("built")
+        ):
+            return _balance(rows, obs, state, tap)
+    return None
+
+
+def _balance(rows, obs, state, tap):
+    # Only migrate the original trunk-first setting on the registered splitter.
+    original = dict(tap, serve="after")
+    if not mine_trunk.tap_standing(obs, original):
+        return None
+    spec = tap["splitter"]
+    tiles = route_tap_tiles(rows.root, obs["world_id"], tapped_block=tap["tapped_block"])
+    expected = {k: spec[k] for k in ("name", "position", "direction")}
+    if not tap["remove"] or any(tiles.get((p["x"], p["y"])) != expected for p in tap["remove"]):
+        return None
+    board = rows._board(obs)
+    if not board:
+        return None
+    published = board["blocks"].get(BLOCK_PREFIX + UNIT)
+    previous = deepcopy(state["plan"])
+    matches = [e for e in previous["entities"] if e["name"] == "splitter" and xy(e) == xy(spec)]
+    if len(matches) != 1 or matches[0].get("direction") != spec["direction"]:
+        return None
+    matches[0].update(mine_trunk.tap_priorities(original))
+    # A restart between state and board publication may leave the old priority.
+    if published != previous and published != state["plan"]:
+        return None
+    changed = tap["serve"] != "balanced"
+    tap["serve"] = "balanced"
+    wanted = mine_trunk.tap_priorities(tap)
+    spec.update(wanted)
+    for e in tap["entities"] + state["plan"]["entities"]:
+        if e["name"] == "splitter" and xy(e) == xy(spec):
+            e.update(wanted)
+    if changed:
+        rows.save(UNIT, state)
+    if rows._publish(obs, state) is None:
+        return mine_trunk.configure(rows.builder, obs, tap)
+    return None

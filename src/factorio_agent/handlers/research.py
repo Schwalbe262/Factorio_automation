@@ -312,6 +312,7 @@ def research_step(ex, obs, parameters):
     if carried:
         return carried
     if getattr(ex, "production_rows", None) and obs.get("tick", 0) >= getattr(ex, "next_electric_engine_supply", 0):
+        from ..circuit_split import share
         from ..concrete_supply import supplement as concrete_supply
         from ..plastic_supply import redistribute
         from ..electric_engine_supply import supply as engine_supply
@@ -326,6 +327,7 @@ def research_step(ex, obs, parameters):
         delivery = (
             _engine_iron(ex, obs, requested=requested)
             or _circuit_iron(ex, obs, requested=requested)
+            or share(ex.production_rows, obs)
             or redistribute(ex, obs)
             or engine_supply(
                 ex.production_rows,
