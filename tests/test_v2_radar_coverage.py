@@ -496,6 +496,27 @@ class PairAdoptionTests(unittest.TestCase):
         self.assertEqual(self.perimeter.state, self.base)
         self.assertEqual(json.loads(self.path.read_text()), self.base)
 
+    def test_unbuilt_anchor_pair_replans_on_raid_only_with_identical_anchor_and_layout(self):
+        from factorio_agent.radar_coverage import _hash
+
+        disk = dict(deepcopy(self.base), adaptive_policy=dict(active_posts=["new"]))
+        self.path.write_text(json.dumps(disk))
+        self.perimeter.state = disk
+        preview = dict(deepcopy(self.defense), base_state=disk, base_revision=_hash(disk))
+        preview["scope"]["prepared_tick"] = 123
+        self.p._pair_preview = Mock(return_value=preview)
+        self.row["bindings"] = {"post": 42}
+        self.assertFalse(self.p._refresh_unpublished_pair(self.obs, self.row))
+        self.row["bindings"] = {}
+        self.p._pair_preview.return_value = dict(preview, anchor=dict(self.anchor, unit_number=999))
+        self.assertFalse(self.p._refresh_unpublished_pair(self.obs, self.row))
+        self.p._pair_preview.return_value = dict(preview, requirements={"gun-turret": 3})
+        self.assertFalse(self.p._refresh_unpublished_pair(self.obs, self.row))
+        self.p._pair_preview.return_value = preview
+        self.assertTrue(self.p._refresh_unpublished_pair(self.obs, self.row))
+        self.assertIsNone(self.p._adopt_pair(self.obs, self.row))
+        self.assertEqual(json.loads(self.path.read_text())["adaptive_policy"], disk["adaptive_policy"])
+
     def test_remote_pair_rechecks_moving_enemies_only_if_both_positions_still_fit(self):
         from factorio_agent.radar_coverage import _hash
 

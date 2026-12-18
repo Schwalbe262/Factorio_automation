@@ -6823,3 +6823,4 @@ Parts 238 and 240 | A separate engine extension requires iron delivery decisions
 2026-12-19 part275-power | 1508786811 stage 5: conventional slots rejected, elbow under existing coal feed reached 12 samples and 2x900 kW. Use the water corner, no belt replacement. Low power persists.
 2026-12-19 part276-row | 1499288203 stage 4: infer shared belt direction from the owned leg. Previously no slot, now 19 native samples with paired generation. Must recheck the entire feed and tap.
 2026-12-19 part277-radar | 1228338038: quiet risk explanation alone drifted 0.170 to 0.171. Drop only exact regenerated quiet notes from comparison. Radar 3 bound both units, actual threat changes still blocked radar 4.
+2026-12-19 part278-anchor | 1228338038 defense changed after radar 3. Re-preview exact armed anchor against current disk, require same post, plan and scope before new CAS. Radar 4 built, 5-7 admitted. Additional safe sites may still be needed.

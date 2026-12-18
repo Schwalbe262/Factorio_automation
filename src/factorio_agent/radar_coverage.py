@@ -1057,7 +1057,7 @@ class RadarCoverage:
     def _refresh_unpublished_pair(self, obs, row):
         defense = row["defense"]
         if (
-            not defense.get("new_pair")
+            not (defense.get("new_pair") or defense.get("anchor"))
             or row.get("bindings")
             or defense.get("publication_intent")
             or defense.get("published")
@@ -1066,17 +1066,24 @@ class RadarCoverage:
         ):
             return False
         # A raid can change the perimeter while earlier radars are built.
-        # Replan only an entirely new pair. The original publication checks
-        # still run against a second read of the on-disk perimeter.
+        # Replan with the original armed anchor when present. Publication
+        # still compares against a second read of the on-disk perimeter.
         disk = json.loads((self.path.parent / "defense-perimeter.json").read_text())
         if not self._identity(obs, disk) or disk != self.perimeter.state or disk == defense["base_state"]:
             return False
         if defense["scope_id"] in disk.get("coverage_scopes", {}):
             return False
-        fresh = self._new_pair(self.game, obs, row["core"], row["plan"], defense["scope_id"])
+        if defense.get("new_pair"):
+            fresh = self._new_pair(self.game, obs, row["core"], row["plan"], defense["scope_id"])
+        else:
+            fresh = self._pair_preview(
+                self.game, obs, row["core"], row["plan"], {"covering_posts": [defense["anchor"]]}, defense["scope_id"]
+            )
+            if fresh.get("anchor") != defense["anchor"]:
+                return False
         if not fresh.get("ok") or fresh["base_state"] != disk:
             return False
-        if any(fresh[k] != defense[k] for k in ("new_posts", "plan", "requirements")):
+        if any(fresh.get(k) != defense.get(k) for k in ("new_posts", "plan", "requirements")):
             return False
         scopes = [{k: v for k, v in q["scope"].items() if k != "prepared_tick"} for q in (fresh, defense)]
         if scopes[0] != scopes[1]:
