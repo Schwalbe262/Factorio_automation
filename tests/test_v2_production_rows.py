@@ -628,6 +628,25 @@ class ProductionRowsTests(unittest.TestCase):
         scores = sorted([first["score"]] + [r["score"] for r in first["runner_ups"]])
         self.assertLessEqual(first["score"], scores[0] + max(10.0, abs(scores[0])) + 1e-6)
 
+    def test_extension_rechecks_only_published_obstruction_before_paid_clearance(self):
+        slot = dict(name="assembling-machine-1", position=dict(x=6.5, y=2.5))
+        state = dict(extended=2, plan=dict(entities=[slot]))
+        obs = dict(world_id="w")
+        blocked = dict(status="blocked", reason="reserved block placement is obstructed", evidence=dict(entity=slot))
+        tree = dict(name="tree-07", unit_number=71, position=slot["position"])
+        with patch("factorio_agent.planning.preflight") as check:
+            check.return_value = dict(ok=False, clear_obstacles=[tree])
+            self.assertIs(self.rows._extension_clearance(obs, state, blocked), blocked)
+            self.builder._next_clearance.assert_not_called()
+            check.return_value = dict(ok=True, clear_obstacles=[tree])
+            self.builder._next_clearance.return_value = dict(type="mine")
+            self.assertEqual(self.rows._extension_clearance(obs, state, blocked)["type"], "mine")
+            check.assert_called_with(self.game, self.builder, obs, [slot])
+            self.builder._next_clearance.assert_called_once_with(obs, [tree])
+            state["plan"]["entities"].clear()
+            self.assertIs(self.rows._extension_clearance(obs, state, blocked), blocked)
+            self.assertEqual(check.call_count, 2)
+
     def test_extension_respects_only_live_commissioned_belt_replacements(self):
         belt = dict(name="transport-belt", position=dict(x=1.5, y=2.5), direction=8)
         splitter = dict(name="splitter", position=dict(x=1, y=2.5), direction=8)

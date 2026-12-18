@@ -726,7 +726,7 @@ class ProductionRows:
             return handoff
         result = self.builder.ensure_plan(obs, self._construction_plan(obs, state["plan"]))
         if result.get("status") != "succeeded":
-            return result
+            return self._extension_clearance(obs, state, result)
         bar = self._bar(obs, state)
         if bar is not None:
             return bar
@@ -765,6 +765,20 @@ class ProductionRows:
             else f"belt-fed assemblers stock {item} in a capped chest"
         )
         return {"status": "succeeded", "reason": reason, "evidence": evidence}
+
+    def _extension_clearance(self, obs, state, result):
+        """Reserved slots may contain trees outside the original construction footprint."""
+        if not state.get("extended") or result.get("reason") != "reserved block placement is obstructed":
+            return result
+        entity = result.get("evidence", {}).get("entity")
+        if not entity or entity not in state["plan"]["entities"]:
+            return result
+        from .planning import preflight
+
+        check = preflight(self.game, self.builder, obs, [entity])
+        if check.get("ok") and check.get("clear_obstacles"):
+            return self.builder._next_clearance(obs, check["clear_obstacles"]) or result
+        return result
 
     def _construction_plan(self, obs, plan):
         """Respect the same commissioned replacements as proof when extending a row."""
