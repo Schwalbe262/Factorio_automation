@@ -628,6 +628,38 @@ class ProductionRowsTests(unittest.TestCase):
         scores = sorted([first["score"]] + [r["score"] for r in first["runner_ups"]])
         self.assertLessEqual(first["score"], scores[0] + max(10.0, abs(scores[0])) + 1e-6)
 
+    def test_shared_bus_priority_replaces_stale_consumer_plan_before_extension(self):
+        from factorio_agent import planned_tap
+
+        spec = dict(
+            name="splitter",
+            position=dict(x=1, y=2.5),
+            direction=8,
+            splitter_input_priority="none",
+            splitter_output_priority="left",
+        )
+        tap = dict(
+            owner="production_row_engine-unit",
+            name="tap",
+            item="iron-plate",
+            built=True,
+            lane=0,
+            along=2,
+            splitter=dict(spec),
+            entities=[dict(spec)],
+        )
+        row = dict(world_id="w", catalog_fingerprint="c", taps=[tap], plan=dict(entities=[dict(spec)]))
+        shared = dict(tap, splitter=dict(spec, splitter_output_priority="none"))
+        red = dict(owner="advanced_circuit_production", name="red", item="iron-plate", built=True, lane=0, along=5)
+        bus = dict(row, taps=[shared, red], world_id="other")
+        with patch.object(planned_tap, "_read", return_value=bus):
+            self.assertFalse(planned_tap.sync_science_priorities(self.root, row))
+            bus["world_id"] = "w"
+            self.assertTrue(planned_tap.sync_science_priorities(self.root, row))
+            for e in (tap["splitter"], tap["entities"][0], row["plan"]["entities"][0]):
+                self.assertEqual(e["splitter_output_priority"], "none")
+            self.assertFalse(planned_tap.sync_science_priorities(self.root, row))
+
     def test_extension_rechecks_only_published_obstruction_before_paid_clearance(self):
         slot = dict(name="assembling-machine-1", position=dict(x=6.5, y=2.5))
         state = dict(extended=2, plan=dict(entities=[slot]))

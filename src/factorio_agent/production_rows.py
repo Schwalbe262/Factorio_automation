@@ -704,6 +704,8 @@ class ProductionRows:
             crossing = fluid_crossing_proof(self.game, obs, state["plan"])
             if not crossing["ok"]:
                 return {"status": "blocked", **crossing}
+        if planned_tap.sync_science_priorities(self.root, state):
+            self.save(key, state)
         published = self._publish(obs, state)
         if published is not None:
             return published

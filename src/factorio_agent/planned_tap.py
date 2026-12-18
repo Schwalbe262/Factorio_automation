@@ -1011,6 +1011,35 @@ def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
     return configure(builder, obs, taps, root=root)
 
 
+def sync_science_priorities(root, row):
+    """Carry a shared bus decision into the consumer before republishing its build plan."""
+    from .planned_bus import SCIENCE_IRON_BRANCHES, shares_science_iron
+
+    taps = [t for t in row.get("taps", []) if t.get("built") and t.get("owner") in SCIENCE_IRON_BRANCHES]
+    if not taps:
+        return False
+    bus = _read(root / STATE_FILE)
+    if any(bus.get(k) != row[k] for k in ("world_id", "catalog_fingerprint")):
+        return False
+    peers = bus.get("taps", [])
+    changed = False
+    for tap in taps:
+        if not shares_science_iron(tap, peers):
+            continue
+        spec = tap["splitter"]
+        wanted = tap_priorities(tap, peers)
+        if not any(
+            t.get("built") and t["name"] == tap["name"] and t["splitter"] == dict(spec, **wanted) for t in peers
+        ):
+            continue
+        for e in [spec, *tap.get("entities", []), *row["plan"]["entities"]]:
+            if e["name"] == "splitter" and xy(e) == xy(spec) and e.get("direction") == spec["direction"]:
+                if any(e.get(k) != v for k, v in wanted.items()):
+                    e.update(wanted)
+                    changed = True
+    return changed
+
+
 def restore_science_iron(root, builder, obs, fingerprint):
     """Migrate a commissioned bus whose science taps predate downstream red circuits."""
     from .planned_bus import publication, shares_science_iron
