@@ -152,6 +152,22 @@ FAST_QUEUE = [rc.ResearchTarget("fast", 300, 7.2, {RED: 1})]
 
 
 class GrowthRuleTests(unittest.TestCase):
+    def test_mixed_tiers_have_the_same_capacity_in_either_order(self):
+        cat = catalog()
+        cat.entities["assembling-machine-2"] = {"crafting_speed": 0.75}
+        machines = [dict(name=f"assembling-machine-{i}", recipe=RED) for i in (1, 2, 2)]
+        for rows in (machines, machines[::-1]):
+            hw = rc.hardware_from_observation(cat, dict(entities=rows), [RED])
+            self.assertEqual(hw.assemblers[RED] * hw.pack_rate_per_assembler[RED], 24)
+
+    def test_buy_a_reserved_slot_before_the_first_lab_runs_dry(self):
+        row = state(machines=2)
+        obs = observed(row, lab_packs=2, belt_packs=12)
+        result = sg.growth_decision(catalog(), row, obs, FAST_QUEUE, deepcopy(AMPLE))
+        self.assertGreater(result["target_machines"], 2, result["reason"])
+        self.assertEqual(result["build_before_shortage"], RED)
+        self.assertFalse(sg.growth_decision(catalog(), row, obs, FAST_QUEUE, {})["grow"])
+
     def decide(self, row, obs):
         return sg.growth_decision(catalog(), row, obs, queue(), deepcopy(AMPLE))
 

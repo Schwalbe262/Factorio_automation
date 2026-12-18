@@ -743,8 +743,10 @@ def hardware_from_observation(catalog, observation: Mapping, packs: Iterable[str
     for pack in packs:
         machines = [e for e in entities if e.get("recipe") == pack]
         assemblers[pack] = len(machines)
-        machine = machines[0]["name"] if machines else DEFAULT_MACHINE
-        rates[pack] = pack_rate_per_assembler(catalog, pack, machine)
+        # A parallel row can mix machine tiers. Count times mean speed must
+        # equal the row's capacity regardless of entity observation order.
+        names = [m["name"] for m in machines] or [DEFAULT_MACHINE]
+        rates[pack] = math.fsum(pack_rate_per_assembler(catalog, pack, name) for name in names) / len(names)
         stock[pack] = float(finite_number(inventory.get(pack)) or 0.0)
     for entity in entities:
         if entity.get("name") != "lab" or entity.get("electric_network_connected") is False:

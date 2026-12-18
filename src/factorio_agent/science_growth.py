@@ -785,7 +785,25 @@ def growth_decision(catalog, state, observation, targets, evidence, *, expected=
     free_machines = max(0, limit - machines)
     # Labs only while every lab works: with packs piling up, or when research_capacity finds labs the limit.
     may_labs = labs_busy and free_labs > 0
-    wants_machines = starving and not short and machines_busy
+    # Let the time comparison buy a slot before a working lab runs dry.
+    # A faster peer pack line can drain even a backed-up red belt.
+    forecast = (
+        free_machines > 0
+        and machines_busy
+        and not idle_for_demand
+        and "working" in status
+        and research_queue_seconds(
+            targets,
+            ResearchHardware(
+                {**hardware.assemblers, RED_PACK: machines + 1},
+                hardware.pack_rate_per_assembler,
+                labs,
+                pack_stock=hardware.pack_stock,
+            ),
+        )
+        < research_queue_seconds(targets, hardware)
+    )
+    wants_machines = (starving or forecast) and not short and machines_busy
     may_machines = wants_machines and free_machines > 0
     row["chain"] = "demand" if idle_for_demand else "plates" if starving and short else "packs" if starving else "labs"
     missing = missing_pack(activity, status, targets)
@@ -852,6 +870,8 @@ def growth_decision(catalog, state, observation, targets, evidence, *, expected=
         permitted={"labs": may_labs, "machines": may_machines},
     )
     row["grow"] = row["target_labs"] > labs or row["target_machines"] > machines
+    if forecast and not starving and row["target_machines"] > machines:
+        row["build_before_shortage"] = RED_PACK
     if row["target_machines"] > stage["machine_slots"]:
         row["frame"]["extend_to"] = frame  # science.grow republishes the wider frame before it builds
     # Declared with the decision: throughput_growth adds what exceeds the taps (undeclared_plate_draw).
