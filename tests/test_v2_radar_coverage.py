@@ -556,6 +556,21 @@ class PairAdoptionTests(unittest.TestCase):
         self.assertFalse(self.p.path.exists())
         self.builder.ensure_plan.assert_not_called()
 
+    def test_reserved_service_tree_is_mined_before_another_site_check(self):
+        self.p._context = Mock(return_value=({"blocks": {}}, [], []))
+        self.p.coverage_report = Mock(return_value={"ok": True, "complete": False})
+        self.p._bind = Mock(return_value=None)
+        self.p._reserve = Mock(return_value=None)
+        self.row["defense"] = {}
+        tree = dict(name="tree-09", position=dict(x=4.25, y=2))
+        site = dict(ok=False, reason="radar_service_walk_access_unavailable", tree=tree)
+        self.p._site = Mock(return_value=site)
+        action = self.p.step(self.obs)
+        self.assertEqual((action["type"], action["position"]), ("mine", tree["position"]))
+        site.pop("tree")
+        self.assertEqual(self.p.step(self.obs)["status"], "waiting")
+        self.builder.ensure_plan.assert_not_called()
+
     def test_normal_gun_and_ten_magazine_coverage_gate_precedes_any_radar_build(self):
         self.p._context = Mock(return_value=({"blocks": {}}, [], []))
         self.p.coverage_report = Mock(return_value={"ok": True, "complete": False})

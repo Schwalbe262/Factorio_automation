@@ -1239,6 +1239,17 @@ class RadarCoverage:
                         return result
                 site = self._site(self.game, obs, board, sources, row["core"], ignore=row["block"])
                 if not site.get("ok"):
+                    # A newly commissioned guard can close the only path through
+                    # trees. Clear one native tree, then repeat every site check.
+                    tree = site.get("tree")
+                    if site.get("reason") == "radar_service_walk_access_unavailable" and tree:
+                        return dict(
+                            type="mine",
+                            name=tree["name"],
+                            position=tree["position"],
+                            count=1,
+                            reason="clear tree beside the reserved radar service approach",
+                        )
                     return {
                         "status": "waiting",
                         "reason": "radar_coverage_restore_existing_local_security_first",

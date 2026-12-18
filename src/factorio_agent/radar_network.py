@@ -827,7 +827,15 @@ while head<=#queue do local q=queue[head];head=head+1
  end
 end
 for _,v in ipairs{{0,-2},{-2,0},{0,2},{2,0}}do
- if not reached[key(math.floor(p.x+v[1]),math.floor(p.y+v[2]))]then return {ok=false,reason="radar_service_walk_access_unavailable"}end
+ if not reached[key(math.floor(p.x+v[1]),math.floor(p.y+v[2]))]then
+  local side={x=p.x+v[1],y=p.y+v[2]}
+  local nearest=nil;local best=4.01
+  for _,e in pairs(s.find_entities_filtered{area=area,type="tree",force="neutral"})do
+   local dist=(e.position.x-side.x)^2+(e.position.y-side.y)^2
+   if e.minable and dist<best then nearest={name=e.name,position=pos(e.position)};best=dist end
+  end
+  return {ok=false,reason="radar_service_walk_access_unavailable",tree=nearest}
+ end
 end
 local charted=0;for dx=-1,1 do for dy=-1,1 do if f.is_chunk_charted(s,{x=math.floor(p.x/32)+dx,y=math.floor(p.y/32)+dy})then charted=charted+1 end end end
 return {ok=true,tick=game.tick,covering_posts=armed,enemy_exclusion_radius=args.enemy_radius,

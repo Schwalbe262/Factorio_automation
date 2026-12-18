@@ -851,6 +851,27 @@ class MultiJobTests(Fixture):
         self.assertEqual(self.cli.jobs[key]["status"], "waiting")
         self.assertNotIn("yielded_to_furnace", self.s.work.node_for_job(key))
 
+    def test_waiting_retirement_yields_to_power_and_resumes(self):
+        with patch.dict(CAPS, {"starter_retirement": {"requires": []}, "steam_expansion": {"requires": []}}):
+            cleanup = node("auto_starter_retirement_iron", "starter_retirement", priority=-1000)
+            stage = dict(node("auto_power_growth_4", "steam_expansion", priority=-51), parameters={"stage": 4})
+            self.s.work.merge([cleanup, stage], CAPS, self.cli.validate_requests, 1)
+            key, target = [n["job_key"] for n in self.s.work.data["nodes"]]
+            self.cli.jobs[key] = job(
+                key, "starter_retirement", reason="radar_coverage_restore_native_power_headroom_first"
+            )
+            for k in ("c1", "c2", "c3"):
+                self.cli.jobs[k] = job(k, k)
+            self.cli.jobs[key]["pending_action"] = {"type": "mine"}
+            self.assertNotIn(target, self.s._dispatch(self.s._snapshot()))
+            self.cli.jobs[key].pop("pending_action")
+            self.assertIn(target, self.s._dispatch(self.s._snapshot()))
+            self.assertEqual(self.cli.jobs[key]["status"], "paused")
+            self.assertFalse(self.s._return_mine_slot(self.s._snapshot()))
+            self.cli.jobs[target]["status"] = "succeeded"
+            self.assertTrue(self.s._return_mine_slot(self.s._snapshot()))
+            self.assertEqual(self.cli.jobs[key]["status"], "waiting")
+
     def test_shared_slot_or_unknown_mine_never_pauses(self):
         key = self._congested()
         self.cli.jobs[key]["pending_action"] = {"type": "mine"}

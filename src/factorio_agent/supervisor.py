@@ -1971,23 +1971,67 @@ class Supervisor:
         """Restore the same deferred expansion after its furnace job ends or admission failed."""
         jobs = context[1]["jobs"]
         for node in self.work.data["nodes"]:
-            target = node.get("yielded_to_furnace")
+            marker = "yielded_to_power" if node.get("yielded_to_power") else "yielded_to_furnace"
+            target = node.get(marker)
             if not target:
                 continue
             key = node["job_key"]
             job = jobs.get(key)
             if not job or job.get("world_id") != self.world or _unknown(job):
-                raise ValueError("deferred mine identity or outcome uncertain")
+                raise ValueError("deferred job identity or outcome uncertain")
             if job["status"] == "paused" and not node.get("paused"):
                 if jobs.get(target, {}).get("status") in ACTIVE or self._stop_requested():
                     continue
                 if not self._control_command("resume", key):
                     continue
-                self._event("mine_resumed_after_furnaces", key=key, target=target)
-            node.pop("yielded_to_furnace")
+                self._event(
+                    "retirement_resumed_after_power" if marker == "yielded_to_power" else "mine_resumed_after_furnaces",
+                    key=key,
+                    target=target,
+                )
+            node.pop(marker)
             self.work.save()
             return True
         return False
+
+    def _give_power_slot(self, context, used, busy):
+        """Release a waiting cleanup slot when generation is holding up construction."""
+        if len(used) != MAX_ACTIVE_JOBS or self._stop_requested():
+            return None
+        jobs = context[1]["jobs"]
+        if not any(j.get("status") == "waiting" and "power_headroom" in (j.get("reason") or "") for j in jobs.values()):
+            return None
+        target = next(
+            (
+                q
+                for q in self.work.ready_nodes()
+                if q["capability"] == "steam_expansion"
+                and q["id"].startswith("auto_power_growth_")
+                and _lane(q) not in busy
+                and not q.get("submitted")
+            ),
+            None,
+        )
+        if not target:
+            return None
+        for key, job in jobs.items():
+            if job["capability"] != "starter_retirement" or job["status"] != "waiting" or _unknown(job):
+                continue
+            node = self.work.node_for_job(key)
+            if not node or node.get("paused") or node.get("yielded_to_power") or job.get("world_id") != self.world:
+                continue
+            tick = self._fresh_tick(context[3])
+            node["yielded_to_power"] = target["job_key"]
+            self.work.save()
+            if not self._control_command("pause", key):
+                node.pop("yielded_to_power")
+                self.work.save()
+                return None
+            active = [k for k in _active_keys(list(jobs.values())) if k != key]
+            if not self._stop_requested() and self._submit(target, tick):
+                active.append(target["job_key"])
+            return active
+        return None
 
     def _give_furnaces_slot(self, context, used, busy):
         """Only a waiting slack expansion can yield, and only if it frees a whole outpost slot."""
@@ -2058,7 +2102,9 @@ class Supervisor:
         # the per-resource outposts share one slot (jobs.slots_used).
         used = slots_used([j for j in jobs if j["status"] in ACTIVE])
 
-        switched = self._give_furnaces_slot(context, used, busy)
+        switched = self._give_power_slot(context, used, busy)
+        if switched is None:
+            switched = self._give_furnaces_slot(context, used, busy)
         if switched is not None:
             return switched
 
