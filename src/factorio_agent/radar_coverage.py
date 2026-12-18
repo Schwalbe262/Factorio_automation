@@ -373,9 +373,22 @@ def _perimeter_frame(state):
         for key in ("surveyed_tick", "intent_key", "covered_producer_units", "uncovered_producer_units"):
             policy.pop(key, None)
         if isinstance(policy.get("risk"), dict):
-            policy["risk"] = {
-                k: v for k, v in policy["risk"].items() if k not in ("evolution_factor", "producer_count")
-            }
+            from .defense_policy import sizing_note
+
+            risk = dict(policy["risk"])
+            evolution = risk.pop("evolution_factor", None)
+            risk.pop("producer_count", None)
+            # A quiet survey embeds the volatile evolution reading in its
+            # explanation. Only omit a note reproduced by the same rule.
+            if (
+                risk.get("level") == 0
+                and type(evolution) in (float, int)
+                and type(risk.get("minimum_posts")) is int
+                and risk.get("native_tier") in ("early", "mid", "advanced")
+                and risk.get("sizing") == sizing_note(0, risk["minimum_posts"], evolution, risk["native_tier"])
+            ):
+                risk.pop("sizing")
+            policy["risk"] = risk
         frame["adaptive_policy"] = policy
     return frame
 

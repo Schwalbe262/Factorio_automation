@@ -542,6 +542,33 @@ class PairAdoptionTests(unittest.TestCase):
         self.assertIsNone(self.p._adopt_pair(self.obs, self.row))
         self.assertEqual(json.loads(self.path.read_text())["adaptive_policy"], policy)
 
+    def test_quiet_sizing_note_refresh_preserves_current_policy_and_actual_decisions(self):
+        from factorio_agent.radar_coverage import _hash
+        from factorio_agent.defense_policy import sizing_note
+
+        def risk(value, count=1):
+            return dict(
+                level=0,
+                minimum_posts=count,
+                native_tier="mid",
+                evolution_factor=value,
+                sizing=sizing_note(0, count, value, "mid"),
+            )
+
+        defense = self.row["defense"]
+        base = defense["base_state"]
+        base["adaptive_policy"] = dict(risk=risk(0.1704))
+        defense["base_revision"] = _hash(base)
+        disk = deepcopy(base)
+        for change in (risk(0.171, 2), dict(risk(0.171), sizing="other decision")):
+            disk["adaptive_policy"]["risk"] = change
+            self.path.write_text(json.dumps(disk))
+            self.assertEqual(self.p._adopt_pair(self.obs, self.row)["status"], "blocked")
+        disk["adaptive_policy"]["risk"] = risk(0.171)
+        self.path.write_text(json.dumps(disk))
+        self.assertIsNone(self.p._adopt_pair(self.obs, self.row))
+        self.assertEqual(json.loads(self.path.read_text())["adaptive_policy"], disk["adaptive_policy"])
+
     def test_unknown_perimeter_change_blocks_adoption_and_spends_nothing(self):
         for mutate in (
             lambda d: d["posts"][0].update(unit_number=99),
