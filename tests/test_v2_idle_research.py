@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from factorio_agent import progression
 from factorio_agent.core.rcon import RconError
@@ -243,6 +244,38 @@ class IdleActionTests(unittest.TestCase):
         action = self.executors.idle_action(self.obs())
         self.assertEqual(action["type"], "research_queue")
         self.assertEqual(action["technologies"], ["cheap", "drill-tech"])
+
+    def test_generated_rocket_research_precedes_optional_upgrades_after_blue(self):
+        from factorio_agent.rocket_plan import research_id
+
+        blue = {"name": "chemical-science-pack", "amount": 1}
+        self.catalog.technologies.update(
+            {
+                "processing-unit": tech(ingredients=(RED, GREEN, blue)),
+                "concrete": tech(ingredients=(RED, GREEN)),
+                "rocket-silo": tech(prerequisites=("processing-unit", "concrete"), ingredients=(RED, GREEN, blue)),
+                "mining-productivity-2": tech(ingredients=(RED, GREEN, blue)),
+            }
+        )
+        tail = [
+            dict(id=research_id(name), capability="research", parameters={"technology": name}, after=[])
+            for name in ("processing-unit", "concrete", "rocket-silo")
+        ]
+        self.green.ok = True
+        self.executors.normal_research.blue = Supply()
+        obs = self.obs(research="cheap", technologies={"chemical-science-pack": True})
+        jobs = self.roadmap_done_through("chemical_science")
+        with patch("factorio_agent.rocket_plan.receipt", return_value={"tail": tail}) as receipt:
+            plan = self.executors.research_queue_plan(obs, jobs=jobs)
+            receipt.assert_called_once()
+        self.assertEqual(plan[:4], ["cheap", "processing-unit", "concrete", "rocket-silo"])
+        self.assertGreater(plan.index("mining-productivity-2"), 3)
+        obs["rocket_plan"] = {"tail": tail}
+        self.executors.normal_research.blue.ok = False
+        plan = self.executors.research_queue_plan(obs, jobs=jobs)
+        self.assertEqual(plan[:2], ["cheap", "concrete"])
+        self.assertNotIn("processing-unit", plan)
+        self.assertNotIn("rocket-silo", plan)
 
     def test_reserve_iron_between_hauls_only_for_an_active_remote_iron_bank(self):
         from types import SimpleNamespace

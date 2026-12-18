@@ -1039,6 +1039,23 @@ class StarterExecutors:
         if jobs is None:
             jobs = self._same_world_jobs(obs) or []
         wanted = progression.roadmap_wanted_technologies(jobs, obs.get("technologies") or {})
+        # The static roadmap ends at blue. Include the generated launch and
+        # orbital steps before optional upgrades consume the available packs.
+        if (obs.get("technologies") or {}).get("chemical-science-pack") and "rocket-silo" in self.catalog.technologies:
+            from .rocket_plan import receipt
+
+            tail = obs.get("rocket_plan")
+            if tail is None:
+                try:
+                    tail = receipt(self.catalog, obs, capabilities=CAPABILITIES)
+                except (AttributeError, KeyError, TypeError, ValueError):
+                    # A partial catalog can still support ordinary research.
+                    tail = {}
+            wanted.extend(
+                step.parameters["technology"]
+                for step in progression.tail_steps({"rocket_plan": tail})
+                if step.capability == "research" and isinstance(step.parameters.get("technology"), str)
+            )
         if first:
             wanted = [first] + [name for name in wanted if name != first]
             if self._last_silo_prerequisite(obs, first):
