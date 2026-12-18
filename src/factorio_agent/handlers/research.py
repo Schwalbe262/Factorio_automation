@@ -9,6 +9,7 @@ armed perimeter (and skips it entirely for ``gun-turret``).
 from __future__ import annotations
 
 from ..capability_registry import register
+from ..science_engine_supply import batch_iron as _batch_iron
 from .upkeep import shared_upkeep
 
 
@@ -157,27 +158,15 @@ def _circuit_iron(ex, obs, *, launch=False):
     return None
 
 
-def _batch_iron(ex, obs, e, reason):
-    if getattr(ex, "reserve_mine_iron", False) is True:
-        return None
-    held = obs.get("inventory", {}).get("iron-plate", 0)
-    if held < 20:
-        collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
-        return collect if collect and collect.get("type") in ("take", "take_many") else None
-    return dict(
-        type="insert",
-        name=e["name"],
-        position=e["position"],
-        inventory="crafter_input",
-        item="iron-plate",
-        count=min(held, 50),
-        reason=reason,
-    )
-
-
 def _engine_iron(ex, obs):
-    """Keep the two engine lines supplied from real iron during silo research."""
-    if obs.get("research") != "rocket-silo" or not getattr(ex, "production_rows", None):
+    """Keep engine lines supplied while labs consume chemical science."""
+    if not getattr(ex, "production_rows", None):
+        return None
+    tech = obs.get("research")
+    if tech != "rocket-silo" and not any(
+        part["name"] == "chemical-science-pack"
+        for part in getattr(ex.catalog, "technologies", {}).get(tech, {}).get("ingredients", [])
+    ):
         return None
     from ..advanced_circuits import _key
 
@@ -225,10 +214,10 @@ def _engine_iron(ex, obs):
     return None
 
 
-def _stock_pipe_iron(ex, obs):
+def _stock_pipe_iron(ex, obs, *, requested_chest=None):
     """Restore the stock pipe supply shared by steam repairs and silo construction."""
     rows = getattr(ex, "production_rows", None)
-    if not rows or obs.get("research") != "rocket-silo":
+    if not rows or (requested_chest is None and obs.get("research") != "rocket-silo"):
         return None
     state = rows.state("pipe")
     if (
@@ -242,7 +231,9 @@ def _stock_pipe_iron(ex, obs):
     from ..advanced_circuits import _key
 
     chest = state["line"]["tail"].get("chest")
-    if not chest:
+    if not chest or (
+        requested_chest is not None and any(chest[k] != requested_chest.get(k) for k in ("name", "position"))
+    ):
         return None
     live = {
         _key(e): e
@@ -257,7 +248,7 @@ def _stock_pipe_iron(ex, obs):
             continue
         e = live.get(_key(spec))
         if e and e.get("recipe") == "pipe" and e.get("electric_network_connected") and not e["inventory"]:
-            return _batch_iron(ex, obs, e, "supply the commissioned construction pipe row for steam repairs and silo")
+            return _batch_iron(ex, obs, e, "supply the commissioned construction pipe row")
     return None
 
 

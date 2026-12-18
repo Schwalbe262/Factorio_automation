@@ -6,6 +6,24 @@ ENGINE = "engine-unit"
 BLUE = "chemical-science-pack"
 
 
+def batch_iron(ex, obs, e, reason):
+    if getattr(ex, "reserve_mine_iron", False) is True:
+        return None
+    held = obs.get("inventory", {}).get("iron-plate", 0)
+    if held < 20:
+        collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
+        return collect if collect and collect.get("type") in ("take", "take_many") else None
+    return dict(
+        type="insert",
+        name=e["name"],
+        position=e["position"],
+        inventory="crafter_input",
+        item="iron-plate",
+        count=min(held, 50),
+        reason=reason,
+    )
+
+
 def science_gears(ex, obs, feed):
     """Top up paid gear assemblers when red or green science is nearly exhausted."""
     from .transport import xy

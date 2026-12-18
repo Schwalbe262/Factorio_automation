@@ -607,66 +607,6 @@ def route_trunks(
                         else:
                             skeletons.append([a, pa, (pa[0], p), (bar, p), (bar, q), (pb[0], q), pb, b])
         legacy_skeletons = skeletons
-        skeletons = []
-        # Only if that family has no accepted whole corridor, add obstacle-edge
-        # clearance and independent short endpoint escapes.
-        # Every candidate still consists of complete trunks/crossbars, with
-        # exactly the same turn, length, hard-obstacle and crossing-layer gates.
-        clearance = clearance_lanes(blocked, a, b, limits)
-        escape_pairs = (
-            ((1, 1),)
-            if not blocked and candidate_validator is None
-            else ((1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (3, 1), (4, 1), (4, 4))
-        )
-        for start_escape, end_escape in escape_pairs:
-            pe = (a[0] + start_escape * av[0], a[1] + start_escape * av[1])
-            qe = (b[0] - end_escape * bv[0], b[1] - end_escape * bv[1])
-            for axis in (0, 1):
-                other = 1 - axis
-                lanes = trunk_lanes[axis]
-                first = set(
-                    sorted(lanes, key=lambda n: abs(n - pe[axis]))[:4]
-                    + sorted(lanes, key=lambda n: abs(n - qe[axis]))[:2]
-                )
-                last = set(
-                    sorted(lanes, key=lambda n: abs(n - qe[axis]))[:4]
-                    + sorted(lanes, key=lambda n: abs(n - pe[axis]))[:2]
-                )
-                lower, upper = min(a[axis], b[axis]), max(a[axis], b[axis])
-                outside = (
-                    sorted((n for n in clearance[axis] if n < lower), reverse=True)[:4]
-                    + sorted(n for n in clearance[axis] if n > upper)[:4]
-                )
-                first.update(outside)
-                last.update(outside)
-                first.update(a[axis] + av[axis] * n for n in (2, 3, 4))
-                last.update(b[axis] - bv[axis] * n for n in (2, 3, 4))
-                if av[axis] == 0:
-                    first.update(pe[axis] + n for n in (-4, -3, -2, -1, 1, 2, 3, 4))
-                if bv[axis] == 0:
-                    last.update(qe[axis] + n for n in (-4, -3, -2, -1, 1, 2, 3, 4))
-                midpoint = (pe[other] + qe[other]) / 2
-                bars = sorted(
-                    trunk_lanes[other], key=lambda n: (abs(n - pe[other]) + abs(n - qe[other]), abs(n - midpoint))
-                )[:8]
-                # Keep end-adjacent crossbars: the midpoint can lie inside a large
-                # production block while its destination has a narrow clear entry.
-                bars = sorted(
-                    set(
-                        bars
-                        + sorted(trunk_lanes[other], key=lambda n: abs(n - pe[other]))[:2]
-                        + sorted(trunk_lanes[other], key=lambda n: abs(n - qe[other]))[:2]
-                    )
-                    | clearance[other]
-                    | {pe[other], qe[other]}
-                )
-                for p in first:
-                    for q in last:
-                        for bar in bars:
-                            if axis == 0:
-                                skeletons.append([a, pe, (p, pe[1]), (p, bar), (q, bar), (q, qe[1]), qe, b])
-                            else:
-                                skeletons.append([a, pe, (pe[0], p), (bar, p), (bar, q), (qe[0], q), qe, b])
         valid = []
         seen_skeletons = set()
         visited = 0
@@ -678,7 +618,89 @@ def route_trunks(
             if family == 0:
                 candidates = legacy_skeletons
             elif family == 1:
-                candidates = skeletons
+                candidates = []
+                # Only if that family has no accepted whole corridor, add obstacle-edge
+                # clearance and independent short endpoint escapes.
+                # Every candidate still consists of complete trunks/crossbars, with
+                # exactly the same turn, length, hard-obstacle and crossing-layer gates.
+                clearance = clearance_lanes(blocked, a, b, limits)
+                escape_pairs = (
+                    ((1, 1),)
+                    if not blocked and candidate_validator is None
+                    else ((1, 1), (1, 2), (1, 3), (1, 4), (2, 1), (3, 1), (4, 1), (4, 4))
+                )
+                for start_escape, end_escape in escape_pairs:
+                    _check_deadline()
+                    pe = (a[0] + start_escape * av[0], a[1] + start_escape * av[1])
+                    qe = (b[0] - end_escape * bv[0], b[1] - end_escape * bv[1])
+                    for axis in (0, 1):
+                        other = 1 - axis
+                        lanes = trunk_lanes[axis]
+                        first = set(
+                            sorted(lanes, key=lambda n: abs(n - pe[axis]))[:4]
+                            + sorted(lanes, key=lambda n: abs(n - qe[axis]))[:2]
+                        )
+                        last = set(
+                            sorted(lanes, key=lambda n: abs(n - qe[axis]))[:4]
+                            + sorted(lanes, key=lambda n: abs(n - pe[axis]))[:2]
+                        )
+                        lower, upper = min(a[axis], b[axis]), max(a[axis], b[axis])
+                        outside = (
+                            sorted((n for n in clearance[axis] if n < lower), reverse=True)[:4]
+                            + sorted(n for n in clearance[axis] if n > upper)[:4]
+                        )
+                        first.update(outside)
+                        last.update(outside)
+                        first.update(a[axis] + av[axis] * n for n in (2, 3, 4))
+                        last.update(b[axis] - bv[axis] * n for n in (2, 3, 4))
+                        if av[axis] == 0:
+                            first.update(pe[axis] + n for n in (-4, -3, -2, -1, 1, 2, 3, 4))
+                        if bv[axis] == 0:
+                            last.update(qe[axis] + n for n in (-4, -3, -2, -1, 1, 2, 3, 4))
+                        midpoint = (pe[other] + qe[other]) / 2
+                        bars = sorted(
+                            trunk_lanes[other],
+                            key=lambda n: (abs(n - pe[other]) + abs(n - qe[other]), abs(n - midpoint)),
+                        )[:8]
+                        # Keep end-adjacent crossbars: the midpoint can lie inside a large
+                        # production block while its destination has a narrow clear entry.
+                        bars = sorted(
+                            set(
+                                bars
+                                + sorted(trunk_lanes[other], key=lambda n: abs(n - pe[other]))[:2]
+                                + sorted(trunk_lanes[other], key=lambda n: abs(n - qe[other]))[:2]
+                            )
+                            | clearance[other]
+                            | {pe[other], qe[other]}
+                        )
+                        # Each blocked leg would otherwise be sorted and checked once
+                        # per opposite leg. Preserve the order of surviving triples.
+                        along, across = (hard_rows, hard_columns) if axis == 0 else (hard_columns, hard_rows)
+
+                        def clear(index, lane, u, v):
+                            values = index.get(lane)
+                            if not values:
+                                return True
+                            i = bisect_left(values, min(u, v))
+                            return i == len(values) or values[i] > max(u, v)
+
+                        def legs(endpoint, lanes):
+                            return {
+                                n: {bar for bar in bars if clear(across, n, endpoint[other], bar)}
+                                for n in lanes
+                                if clear(along, endpoint[other], endpoint[axis], n)
+                            }
+
+                        initial, final = legs(pe, first), legs(qe, last)
+                        for p, entries in initial.items():
+                            for q, exits in final.items():
+                                for bar in sorted(entries & exits):
+                                    if not clear(along, bar, p, q):
+                                        continue
+                                    if axis == 0:
+                                        candidates.append([a, pe, (p, pe[1]), (p, bar), (q, bar), (q, qe[1]), qe, b])
+                                    else:
+                                        candidates.append([a, pe, (pe[0], p), (bar, p), (bar, q), (qe[0], q), qe, b])
             elif family == 2:
                 candidates = (
                     return_jog_skeletons(

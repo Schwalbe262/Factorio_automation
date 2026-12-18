@@ -71,7 +71,14 @@ def fluid_product_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "fluid_product")
     if early is not None:
         return early
-    return ex._fluid_products().step(obs, parameters or {})
+    result = ex._fluid_products().step(obs, parameters or {})
+    if result.get("status") == "waiting" and result.get("reason") == "waiting for machine-made pipe":
+        from .research import _stock_pipe_iron
+
+        source = result.get("evidence", {}).get("machine", {}).get("chest")
+        if source:
+            return _stock_pipe_iron(ex, obs, requested_chest=source) or result
+    return result
 
 
 def fluid_product_proof(ex, obs, result, parameters):

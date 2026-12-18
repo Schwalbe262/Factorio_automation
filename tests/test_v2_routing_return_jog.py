@@ -54,6 +54,19 @@ def fixture(transform=lambda p: p):
 
 
 class ReturnJogRoutingTests(unittest.TestCase):
+    def test_direct_trunk_never_enumerates_clearance_fallback(self):
+        with patch.object(routing, "clearance_lanes", side_effect=AssertionError):
+            result = routing.route_trunks(
+                (0.5, 0.5),
+                (60.5, 0.5),
+                start_direction=4,
+                end_direction=4,
+                occupied={(10.5, 2.5)},
+                candidate_validator=lambda candidate: True,
+            )
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["metrics"]["turns"], 0)
+
     def test_whole_return_jog_routes_rotations_and_mirror_without_changing_layer_rules(self):
         transforms = (
             lambda p: p,

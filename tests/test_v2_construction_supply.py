@@ -235,6 +235,15 @@ class ConstructionSupplyTests(unittest.TestCase):
         obs = dict(world_id="w", research="rocket-silo", entities=[pipe, chest], inventory={"iron-plate": 50})
         self.assertEqual(_stock_pipe_iron(ex, obs)["position"], pipe["position"])
         self.assertIsNone(_stock_pipe_iron(ex, dict(obs, entities=[chest, dict(pipe, position={"x": 4.5, "y": 0.5})])))
+        from factorio_agent.handlers.late_fluids import fluid_product_step
+
+        demand = dict(status="waiting", reason="waiting for machine-made pipe", evidence={"machine": {"chest": chest}})
+        ex._fluid_products = lambda: SimpleNamespace(step=lambda *_: demand)
+        with patch("factorio_agent.handlers.late_fluids.shared_upkeep", return_value=(None, None)):
+            current = dict(obs, research="rocket-fuel")
+            self.assertEqual(fluid_product_step(ex, current, {})["position"], pipe["position"])
+            demand["evidence"]["machine"]["chest"] = pipe
+            self.assertIs(fluid_product_step(ex, current, {}), demand)
         obs["inventory"]["pipe"] = 40
         self.assertIsNone(_stock_pipe_iron(ex, obs))
 
@@ -258,6 +267,9 @@ class ConstructionSupplyTests(unittest.TestCase):
         )
         obs = dict(world_id="w", research="rocket-silo", entities=[pipe, engine], inventory={"iron-plate": 50})
         self.assertEqual(_engine_iron(ex, obs)["position"], pipe["position"])
+        ex.catalog.technologies = {"rocket-fuel": {"ingredients": [{"name": "chemical-science-pack"}]}}
+        self.assertEqual(_engine_iron(ex, dict(obs, research="rocket-fuel"))["position"], pipe["position"])
+        self.assertIsNone(_engine_iron(ex, dict(obs, research="automation")))
         self.assertIsNone(_engine_iron(ex, dict(obs, world_id="other")))
         pipe["recipe"] = "iron-gear-wheel"
         self.assertIsNone(_engine_iron(ex, obs))
