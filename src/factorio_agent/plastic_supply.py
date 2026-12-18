@@ -54,11 +54,22 @@ def redistribute(ex, obs):
             reason="restore plastic to the bound advanced circuit assembler",
         )
     chest = row["line"]["tail"].get("chest")
-    if not chest or live.get(_key(chest), {}).get("inventory", {}).get(LDS, 0) < 50:
+    if not chest or not live.get(_key(chest)):
         return None
     machines = [live.get(_key(spec), {}) for spec in row["line"]["entities"] if spec.get("recipe") == LDS]
-    if not machines or any(e.get("recipe") != LDS or e.get("status_name") != "full_output" for e in machines):
+    if not machines or any(e.get("recipe") != LDS for e in machines):
         return None
+    reserve = RESERVE
+    if not (
+        live[_key(chest)].get("inventory", {}).get(LDS, 0) >= 50
+        and all(e.get("status_name") == "full_output" for e in machines)
+    ):
+        # Only divert from a running branch with two recipes already loaded per machine.
+        if not obs.get("research") or any(
+            e.get("status_name") != "working" or e.get("inventory", {}).get(PLASTIC, 0) < 10 for e in machines
+        ):
+            return None
+        reserve = 60 * len(machines)
     if not any(t.get("item") == PLASTIC and t.get("built") and tap_standing(obs, t) for t in row.get("route_taps", [])):
         return None
     belts = [
@@ -74,7 +85,7 @@ def redistribute(ex, obs):
         return e["belt_inventory"][PLASTIC]
 
     chosen = sorted(belts, key=stock, reverse=True)[:MAX_SOURCES]
-    count = min(40, sum(map(stock, belts)) - RESERVE, sum(map(stock, chosen)))
+    count = min(40, sum(map(stock, belts)) - reserve, sum(map(stock, chosen)))
     if count < COLLECT_BATCH:
         return None
     return dict(
@@ -85,5 +96,5 @@ def redistribute(ex, obs):
         sources=[
             dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]) for e in chosen
         ],
-        reason="rebalance surplus plastic from the full structure line",
+        reason="rebalance surplus plastic from the buffered structure line",
     )

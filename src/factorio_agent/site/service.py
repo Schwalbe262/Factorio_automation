@@ -118,6 +118,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, catalog, self.root)
 
+    def refinery_extension(self, controller, obs):
+        from ..parallel_refinery import prepare
+
+        return prepare(controller, obs)
+
     def parallel_oil(self, builder, obs, catalog):
         from ..parallel_oil import prepare
 

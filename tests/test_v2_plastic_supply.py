@@ -56,6 +56,16 @@ class PlasticSupply(unittest.TestCase):
         self.obs["entities"][-1]["belt_inventory"]["coal"] = 1
         self.assertIsNone(redistribute(self.ex, self.obs))
 
+    @patch("factorio_agent.plastic_supply.tap_standing", return_value=True)
+    def test_running_donor_keeps_twelve_recipes_and_loaded_inputs(self, standing):
+        self.chest["inventory"][LDS] = 2
+        self.obs["research"] = "rocket-silo"
+        self.lds.update(status_name="working", inventory={PLASTIC: 10})
+        del self.obs["entities"][-15:]
+        self.assertEqual(redistribute(self.ex, self.obs)["count"], 12)
+        self.lds["inventory"][PLASTIC] = 9
+        self.assertIsNone(redistribute(self.ex, self.obs))
+
     def test_no_unverified_or_active_donor(self):
         with patch("factorio_agent.plastic_supply.tap_standing", return_value=False):
             self.assertIsNone(redistribute(self.ex, self.obs))

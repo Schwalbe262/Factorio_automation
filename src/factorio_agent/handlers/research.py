@@ -281,6 +281,7 @@ def silo_supply_turn(ex, obs):
 def research_step(ex, obs, parameters):
     from ..crude_link import build as link_crude
     from ..parallel_oil import grow as grow_oil
+    from ..parallel_refinery import grow as grow_refinery
     from ..lab_lane_recovery import retrofit, supply
     from ..oil_speed import upgrade
     from ..science_engine_supply import science_gears, supplement
@@ -290,6 +291,7 @@ def research_step(ex, obs, parameters):
         or supply(ex, obs)
         or link_crude(ex, obs)
         or grow_oil(ex, obs)
+        or grow_refinery(ex, obs)
         or supplement(ex, obs)
         or upgrade(ex, obs)
     )
