@@ -5,6 +5,7 @@ from .oil_speed import MODULE, RED, _key, buy_module
 
 TARGETS = (
     ("parallel-circuits", RED),
+    ("parallel-circuit-tail", RED),
     ("parallel-engine", "engine-unit"),
     ("parallel-engine-outlet", "engine-unit"),
     ("parallel-science", "chemical-science-pack"),

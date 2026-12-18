@@ -99,6 +99,55 @@ class ParallelCircuits(unittest.TestCase):
         self.red["bindings"][_key(e)] += 1
         self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board, wire=True))
 
+    @patch.object(pc, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_tail_extends_live_mixed_lane_and_stops_on_replaced_output(self, check):
+        tail = pc.tail_layout(**self.red["core"]["anchor"])
+        for i, spec in enumerate(tail["interfaces"], 100):
+            e = dict(spec, unit_number=i)
+            self.board["blocks"][pc.OWNER]["entities"].append(e)
+            self.obs["entities"].append(e)
+            self.red["bindings"][_key(e)] = i
+        self.board["blocks"][pc.NAME] = self.plan
+        plan = pc.prepare(None, self.builder, self.obs, self.red, self.board, tail=True)
+        self.assertEqual(plan["required_items"][pc.MACHINE], 1)
+        self.assertEqual(len(self.builder._occupied_by_plan(plan["entities"])), len(plan["entities"]) + 8)
+        self.assertEqual(plan["layout_policy"], pc.TAIL)
+        self.assertEqual(xy(plan["entities"][-1]), (xy(e)[0], xy(e)[1] - 1))
+        e["unit_number"] += 1
+        self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board, tail=True))
+
+    @patch("factorio_agent.rocket_feed.launch_verified", return_value=True)
+    @patch("factorio_agent.circuit_split._commissioned_feed")
+    def test_green_buffer_and_bound_target(self, feed, launch):
+        from factorio_agent.production_rows import BLOCK_PREFIX
+        from factorio_agent.construction_supply import validate_take_many
+
+        green = "electronic-circuit"
+        belts = [
+            dict(pc.entity("transport-belt", i + 40.5, 1.5, 4), unit_number=i + 100, belt_inventory={green: 8})
+            for i in range(29)
+        ]
+        plan = dict(entities=belts)
+        feed.return_value = (dict(plan=plan), {})
+        blocks = self.board["blocks"]
+        blocks[BLOCK_PREFIX + "processing-unit"] = plan
+        blocks[pc.NAME] = dict(self.plan, clearance_world_id="w")
+        machine = next(e for e in self.plan["entities"] if e.get("recipe") == pc.RED)
+        live = dict(
+            machine, unit_number=90, electric_network_connected=True, inventory={"copper-cable": 4, "plastic-bar": 2}
+        )
+        self.obs.update(inventory={}, entities=[live] + belts)
+        (self.root / "parallel-circuits.json").write_text(json.dumps(dict(self.red, bindings={_key(live): 90})))
+        take = pc.feed_green(self.ex, self.obs)
+        validate_take_many(take)
+        self.assertEqual(take["count"], 30)
+        self.obs["entities"].pop()
+        self.assertIsNone(pc.feed_green(self.ex, self.obs))
+        self.obs["inventory"][green] = 10
+        self.assertEqual(pc.feed_green(self.ex, self.obs)["unit_number"], 90)
+        live["unit_number"] = 91
+        self.assertIsNone(pc.feed_green(self.ex, self.obs))
+
     def test_restart_and_proof_require_both_outputs_and_live_pair(self):
         self.ex.builder.ensure_plan.return_value = dict(type="build")
         self.assertEqual(pc.grow(self.ex, self.obs)["type"], "build")

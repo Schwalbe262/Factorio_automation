@@ -13,6 +13,7 @@ OWNER = "advanced_circuit_production"
 NAME = "advanced_circuit_parallel"
 RED = "advanced-circuit"
 WIRE = "advanced_circuit_wire"
+TAIL = "advanced_circuit_tail"
 
 
 def layout(x, y):
@@ -61,11 +62,28 @@ def wire_layout(x, y):
     return _plan(rows, [], underground_pairs=[pair], interfaces=interfaces, layout_policy=WIRE)
 
 
-def prepare(game, builder, obs, red, board, *, wire=False):
+def tail_layout(x, y):
+    interfaces = [entity("transport-belt", x + i, y + j, d) for i, j, d in ((21, 9, 4), (25, 8, 12), (26, 18, 4))]
+    rows = [entity("transport-belt", x + i, y + 9, 4) for i in range(22, 27)]
+    rows.extend(
+        [
+            entity("small-electric-pole", x + 24, y + 10),
+            entity(MACHINE, x + 26, y + 12, recipe=RED),
+            entity("inserter", x + 26, y + 10, 0),
+            entity("long-handed-inserter", x + 25, y + 10, 0),
+            entity("inserter", x + 26, y + 14, 0),
+            entity("small-electric-pole", x + 25, y + 14),
+        ]
+    )
+    rows.extend(entity("transport-belt", x + 26, y + j, 8) for j in range(15, 18))
+    return _plan(rows, [], interfaces=interfaces, layout_policy=TAIL)
+
+
+def prepare(game, builder, obs, red, board, *, wire=False, tail=False):
     core = red["core"]
     if core.get("layout_policy") != "dedicated-advanced-circuit-subcells-v2" or len(core["red_machines"]) != 4:
         return None
-    plan = (wire_layout if wire else layout)(**core["anchor"])
+    plan = (tail_layout if tail else wire_layout if wire else layout)(**core["anchor"])
     if not _connected(obs, red, board, plan["interfaces"], OWNER):
         return None
     cells = builder._occupied_by_plan(plan["entities"])
@@ -89,12 +107,12 @@ def prepare(game, builder, obs, red, board, *, wire=False):
     return None
 
 
-def grow(ex, obs, *, wire=False):
+def grow(ex, obs, *, wire=False, tail=False):
     red = getattr(getattr(ex, "advanced_circuits", None), "state", None) or {}
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
     if not obs.get("research") or not obs.get("enabled_recipes", {}).get(MACHINE) or not getattr(ex, "site", None):
         return None
-    cooldown = "next_parallel_wire" if wire else "next_parallel_circuits"
+    cooldown = "next_circuit_tail" if tail else "next_parallel_wire" if wire else "next_parallel_circuits"
     if obs["tick"] < getattr(ex, cooldown, 0) or any(
         s.get("phase") != "verified"
         or s.get("world_id") != obs["world_id"]
@@ -107,10 +125,10 @@ def grow(ex, obs, *, wire=False):
     if not board:
         return None
     root = ex.production_rows.root
-    name = WIRE if wire else NAME
+    name = TAIL if tail else WIRE if wire else NAME
     plan = board["blocks"].get(name)
     if not plan:
-        plan = ex.site.parallel_circuits(ex.builder, obs, red, board, wire=wire)
+        plan = ex.site.parallel_circuits(ex.builder, obs, red, board, wire=wire, tail=tail)
         if not plan:
             setattr(ex, cooldown, obs["tick"] + 18000)
             return None
@@ -118,7 +136,7 @@ def grow(ex, obs, *, wire=False):
         _atomic_json(root / "pcb-board.json", board)
     if plan.get("layout_policy") != name or not _connected(obs, red, board, plan["interfaces"], OWNER):
         return None
-    path = root / ("parallel-wire.json" if wire else "parallel-circuits.json")
+    path = root / ("parallel-circuit-tail.json" if tail else "parallel-wire.json" if wire else "parallel-circuits.json")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
@@ -126,6 +144,95 @@ def grow(ex, obs, *, wire=False):
     )
     if state["world_id"] != obs["world_id"] or state["catalog_fingerprint"] != ex.catalog.fingerprint:
         return None
+    if tail:
+        return commission(ex, obs, plan, path, state, RED, 1, cooldown)
     if wire:
         return commission(ex, obs, plan, path, state, "copper-cable", 1, cooldown)
     return commission(ex, obs, plan, path, state, RED, 2, cooldown, on_verified=lambda: grow(ex, obs, wire=True))
+
+
+def feed_green(ex, obs):
+    """Use buffered processor inputs to exceed the dedicated green assembler's rate."""
+    from .circuit_split import UNIT, _commissioned_feed
+    from .construction_supply import COLLECT_BATCH, MAX_SOURCES
+    from .gas_link_build import _read
+    from .production_rows import BLOCK_PREFIX
+    from .rocket_feed import launch_verified
+    from .advanced_circuits import _key
+
+    if not obs.get("research") or not launch_verified(obs):
+        return None
+    green = "electronic-circuit"
+    rows = ex.production_rows
+    feed = _commissioned_feed(rows, obs)
+    if not feed:
+        return None
+    blocks = (rows._board(obs) or {}).get("blocks", {})
+    plan = feed[0]["plan"]
+    if blocks.get(BLOCK_PREFIX + UNIT) != plan:
+        return None
+    targets = []
+    for name, file in ((NAME, "parallel-circuits.json"), (TAIL, "parallel-circuit-tail.json")):
+        block = blocks.get(name) or {}
+        if block.get("clearance_world_id") != obs["world_id"]:
+            continue
+        state = _read(rows.root / file)
+        if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != ex.catalog.fingerprint:
+            continue
+        machines = {_key(e) for e in block["entities"] if e.get("recipe") == RED}
+        for e in obs["entities"]:
+            inv = e.get("inventory") or {}
+            if (
+                e.get("recipe") == RED
+                and e.get("unit_number")
+                and e.get("electric_network_connected")
+                and _key(e) in machines
+                and state["bindings"].get(_key(e)) == e["unit_number"]
+                and inv.get(green, 0) < 2
+                and inv.get("plastic-bar", 0) >= 2
+                and inv.get("copper-cable", 0) >= 4
+            ):
+                targets.append(e)
+    if not targets:
+        return None
+    held = obs["inventory"].get(green, 0)
+    if held >= COLLECT_BATCH:
+        target = min(targets, key=lambda e: (e["inventory"].get(green, 0), e["unit_number"]))
+        return dict(
+            type="insert",
+            name=target["name"],
+            position=target["position"],
+            unit_number=target["unit_number"],
+            world_id=obs["world_id"],
+            inventory="crafter_input",
+            item=green,
+            count=COLLECT_BATCH,
+            reason="feed parallel red assemblers past the dedicated green capacity",
+        )
+    tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and tiles.get(xy(e)) == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {green}
+    ]
+    count = 3 * COLLECT_BATCH - held
+    belts.sort(key=lambda e: -e["belt_inventory"][green])
+    if (
+        sum(e["belt_inventory"][green] for e in belts) < 200 + count
+        or sum(e["belt_inventory"][green] for e in belts[:MAX_SOURCES]) < count
+    ):
+        return None
+    return dict(
+        type="take_many",
+        item=green,
+        count=count,
+        world_id=obs["world_id"],
+        sources=[
+            dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"])
+            for e in belts[:MAX_SOURCES]
+        ],
+        reason="share buffered green circuits while retaining ten processor crafts",
+    )

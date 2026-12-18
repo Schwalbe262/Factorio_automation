@@ -116,6 +116,7 @@ def native_science_turn(ex, obs, result):
         from .circuit_split import share, surplus_for_science
         from .parallel_oil import grow
         from .parallel_engines import grow as grow_engine
+        from .parallel_circuits import feed_green, grow as grow_red
 
         rows = getattr(ex, "production_rows", None)
         if rows:
@@ -125,6 +126,9 @@ def native_science_turn(ex, obs, result):
             engine = grow_engine(ex, obs, outlet=True)
             if engine:
                 return engine
+            circuits = grow_red(ex, obs, tail=True) or feed_green(ex, obs)
+            if circuits:
+                return circuits
             split = share(rows, obs) or surplus_for_science(ex, obs)
             if split:
                 return split
