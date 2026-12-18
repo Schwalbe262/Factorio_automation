@@ -523,9 +523,59 @@ class ProductionRowsTests(unittest.TestCase):
         self.rows.save(key, saved)
         self.rows._publish(obs, saved)
         obs["entities"].extend(dict(b, belt_inventory={"advanced-circuit": 5}) for b in belts)
+        saved.update(phase="build", extended=1)
+        self.rows.save(key, saved)
+        self.assertIsNone(share(self.rows, obs))
+        saved.update(bar_set=True, refit={"phase": "pending"})
+        self.rows.save(key, saved)
+        self.assertIsNone(share(self.rows, obs))
+        del saved["refit"]
+        self.rows.save(key, saved)
+        self.assertIsNone(share(self.rows, dict(obs, world_id="changed")))
         priority = share(self.rows, obs)
         self.assertEqual(priority["output_priority"], splitter["splitter_output_priority"])
         live["splitter_output_priority"] = priority["output_priority"]
+        from factorio_agent.circuit_split import surplus_for_science
+        from factorio_agent.construction_supply import validate_take_many
+
+        blue = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint=self.catalog.fingerprint,
+            commissioning_proof=dict(science_units=[501]),
+        )
+        ex = SimpleNamespace(blue=SimpleNamespace(state=blue), production_rows=self.rows, catalog=self.catalog)
+        machine = dict(
+            name="assembling-machine-1",
+            position=dict(x=50.5, y=50.5),
+            recipe="chemical-science-pack",
+            unit_number=501,
+            electric_network_connected=True,
+            status_name="item_ingredient_shortage",
+            inventory={"engine-unit": 2, "sulfur": 1},
+        )
+        sample = dict(
+            obs,
+            entities=[live, machine]
+            + [dict(b, unit_number=i + 100, belt_inventory={"advanced-circuit": 5}) for i, b in enumerate(belts)],
+        )
+        self.assertIsNone(surplus_for_science(ex, sample))
+        extra = [dict(b, position=dict(x=i + 0.5, y=11.5)) for i, b in enumerate(belts * 2)]
+        updated = self.rows.state(key)
+        updated["plan"]["entities"].extend(extra)
+        self.rows.save(key, updated)
+        sample["entities"].extend(
+            dict(b, unit_number=i + 200, belt_inventory={"advanced-circuit": 5}) for i, b in enumerate(extra)
+        )
+        self.assertIsNone(surplus_for_science(ex, sample))
+        self.rows._publish(obs, updated)
+        action = surplus_for_science(ex, sample)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 10)
+        sample["inventory"] = {"advanced-circuit": 10}
+        self.assertEqual(surplus_for_science(ex, sample)["unit_number"], 501)
+        machine["unit_number"] = 502
+        self.assertIsNone(surplus_for_science(ex, sample))
         for belt in obs["entities"][1:]:
             belt["belt_inventory"]["advanced-circuit"] = 2
         self.assertIsNone(share(self.rows, obs))

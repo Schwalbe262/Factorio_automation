@@ -12,10 +12,13 @@ UNIT = "processing-unit"
 RED = "advanced-circuit"
 
 
-def share(rows, obs):
+def _commissioned_feed(rows, obs):
     state = rows.state(UNIT) or {}
+    # Adding a slot reopens the row while its original input tap stays live.
+    extending = state.get("phase") == "build" and state.get("extended") and state.get("bar_set")
     if (
-        state.get("phase") != "verified"
+        (state.get("phase") != "verified" and not extending)
+        or state.get("refit")
         or state.get("item") != UNIT
         or state.get("key") != UNIT
         or state.get("world_id") != obs["world_id"]
@@ -31,8 +34,93 @@ def share(rows, obs):
             and tap.get("released")
             and tap.get("built")
         ):
-            return _balance(rows, obs, state, tap)
+            return state, tap
     return None
+
+
+def share(rows, obs):
+    feed = _commissioned_feed(rows, obs)
+    return _balance(rows, obs, *feed) if feed else None
+
+
+def surplus_for_science(ex, obs):
+    """Reclaim stranded processor stock after the splitter has switched to labs."""
+    from .construction_supply import COLLECT_BATCH, MAX_SOURCES
+    from .parallel_science import producing_units, PACK
+
+    rows = ex.production_rows
+    blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != rows.catalog.fingerprint
+    ):
+        return None
+    feed = _commissioned_feed(rows, obs)
+    if not feed:
+        return None
+    state, tap = feed
+    if tap["serve"] != "after" or not mine_trunk.tap_standing(obs, tap):
+        return None
+    units = set(blue.get("commissioning_proof", {}).get("science_units", [])) | producing_units(ex, obs)
+    targets = [
+        e
+        for e in obs["entities"]
+        if e.get("recipe") == PACK
+        and e.get("unit_number") in units
+        and e.get("electric_network_connected")
+        and e.get("status_name") == "item_ingredient_shortage"
+        and e["inventory"].get(RED, 0) < 3
+        and e["inventory"].get("engine-unit", 0) >= 2
+        and e["inventory"].get("sulfur")
+        and not e["inventory"].get(PACK)
+    ]
+    if not targets or (rows._board(obs) or {}).get("blocks", {}).get(BLOCK_PREFIX + UNIT) != state["plan"]:
+        return None
+    held = obs.get("inventory", {}).get(RED, 0)
+    if held >= COLLECT_BATCH:
+        target = min(targets, key=lambda e: (e["inventory"].get(RED, 0), e["unit_number"]))
+        return dict(
+            type="insert",
+            name=target["name"],
+            position=target["position"],
+            unit_number=target["unit_number"],
+            inventory="crafter_input",
+            item=RED,
+            count=COLLECT_BATCH,
+            reason="supply blue science with spare red circuits",
+        )
+    tiles = {xy(e): e.get("direction", 0) for e in state["plan"]["entities"] if e["name"] == "transport-belt"}
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and tiles.get(xy(e)) == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {RED}
+    ]
+    count = min(3, len(targets)) * COLLECT_BATCH
+    belts.sort(key=lambda e: -e["belt_inventory"][RED])
+    # Leave at least 50 processor crafts. Do not borrow against incoming greens.
+    stock = sum(e["belt_inventory"][RED] for e in belts)
+    greens = sum(
+        (e.get("belt_inventory") or {}).get("electronic-circuit", 0)
+        for e in obs["entities"]
+        if e["name"] == "transport-belt" and xy(e) in tiles
+    )
+    if stock - count < 100 + greens // 10 or sum(e["belt_inventory"][RED] for e in belts[:MAX_SOURCES]) < count:
+        return None
+    return dict(
+        type="take_many",
+        item=RED,
+        count=count,
+        world_id=obs["world_id"],
+        sources=[
+            dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"])
+            for e in belts[:MAX_SOURCES]
+        ],
+        reason="recover surplus red circuits from the processor branch",
+    )
 
 
 def _target(state, obs, tap, catalog=None):

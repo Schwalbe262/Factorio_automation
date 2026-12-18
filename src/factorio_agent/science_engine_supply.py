@@ -93,8 +93,14 @@ def native_science_turn(ex, obs, result):
         return result
     ex.next_native_science = obs["tick"] + 300
     if uses_pack(ex, obs):
+        from .circuit_split import share, surplus_for_science
         from .parallel_oil import grow
 
+        rows = getattr(ex, "production_rows", None)
+        if rows:
+            split = share(rows, obs) or surplus_for_science(ex, obs)
+            if split:
+                return split
         oil = grow(ex, obs)
         if oil:
             return oil
