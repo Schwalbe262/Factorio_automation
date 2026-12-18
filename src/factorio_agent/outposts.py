@@ -1324,6 +1324,32 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
         )
         return None
 
+    def _restore_power(self, obs, bank, missing):
+        """Rebuild lost poles at their published positions before resuming growth."""
+        from .mining_layout_policy import validate_retained_units
+
+        blocked = {"status": "blocked", "reason": "existing_outpost_damaged_requires_repair_before_expansion"}
+        declared = bank.get("pending_extension") or bank
+        if any(e["name"] != "small-electric-pole" or e not in declared["plan"]["entities"] for e in missing) or any(
+            b.get("world_id") != obs["world_id"] or b.get("catalog_fingerprint") != self.builder.catalog.fingerprint
+            for b in (bank, declared)
+        ):
+            return blocked
+        if declared is not bank:
+            retained = validate_retained_units(obs, declared)
+            if not retained["ok"]:
+                return dict(retained, status="blocked")
+        check = preflight(self.game, self.builder, obs, missing)
+        if not check.get("ok") or check.get("clear_obstacles"):
+            return dict(blocked, evidence=check)
+        coverage = self._construction_coverage(obs, bank)
+        if coverage is not None:
+            return coverage
+        result = self.builder.ensure_plan(obs, _plan(missing, []))
+        if result.get("status") == "succeeded":
+            return {"status": "waiting", "reason": "verify restored mining power before extending"}
+        return result
+
     def step(self, obs, parameters):
         validate_parameters(parameters)
         from .early_start import deferral, ledger_jobs, technologies_coming
@@ -1356,8 +1382,10 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
                 effective = effective_mining_plan(getattr(self, "game", None), obs, bank["plan"])
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 return {"status": "blocked", "reason": "mining_retirement_active_plan_invalid", "detail": str(exc)}
-            if bank.get("ready") and any(self.find(obs, e) is None for e in effective["entities"]):
-                return {"status": "blocked", "reason": "existing_outpost_damaged_requires_repair_before_expansion"}
+            if bank.get("ready"):
+                missing = [e for e in effective["entities"] if self.find(obs, e) is None]
+                if missing:
+                    return self._restore_power(obs, bank, missing)
             # A proven bank only has to be powered to be extended. The full proof
             # wants ore on both collector lanes, and a bank whose ore is eaten as
             # fast as it is mined (the very case that needs more drills) shows an

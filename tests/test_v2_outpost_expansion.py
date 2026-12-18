@@ -49,6 +49,45 @@ class OutpostExpansionTests(unittest.TestCase):
         }
         self.request = {"resource": "iron-ore", "rate_per_minute": 60}
 
+    def _lost_pole(self):
+        self.c.builder.catalog = SimpleNamespace(fingerprint="cat")
+        self.old.update(world_id="w", catalog_fingerprint="cat")
+        self.old["pending_extension"] = deepcopy(self.old)
+        self.obs["entities"] = [e for e in self.obs["entities"] if e["name"] != "small-electric-pole"]
+        return next(e for e in self.old["plan"]["entities"] if e["name"] == "small-electric-pole")
+
+    @patch("factorio_agent.outposts.preflight", return_value={"ok": True})
+    def test_lost_pole_restored_before_expansion_without_rebuilding_other_assets(self, check):
+        pole = self._lost_pole()
+        self.assertEqual(self.c.step(self.obs, self.request)["recipe"], "firearm-magazine")
+        self.c.builder.ensure_plan.assert_not_called()
+        self.c.perimeter.ensure_coverage.return_value = None
+        self.c.builder.ensure_plan.return_value = {"type": "craft", "recipe": pole["name"]}
+        self.assertEqual(self.c.step(self.obs, self.request)["recipe"], pole["name"])
+        check.assert_called_with(self.c.game, self.c.builder, self.obs, [pole])
+        self.assertEqual(self.c.builder.ensure_plan.call_args.args[1]["entities"], [pole])
+        self.c.builder.ensure_plan.return_value = {"status": "succeeded"}
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "waiting")
+        self.c.bank_proof.assert_not_called()
+
+    @patch("factorio_agent.outposts.preflight", return_value={"ok": False})
+    def test_pole_repair_respects_retained_identity_current_design_and_site(self, check):
+        pole = self._lost_pole()
+        extension = self.old["pending_extension"]
+        extension["retained_units"] = [dict(pole, unit_number=99)]
+        self.assertEqual(self.c.step(self.obs, self.request)["reason"], "mining_retained_native_identity_changed")
+        extension.pop("retained_units")
+        extension["plan"]["entities"].remove(pole)
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "blocked")
+        check.assert_not_called()
+        extension["plan"]["entities"].append(pole)
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "blocked")
+        check.assert_called_once()
+        self.obs["entities"].pop()
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "blocked")
+        check.assert_called_once()
+        self.c.builder.ensure_plan.assert_not_called()
+
     def test_pending_new_bank_waits_for_paid_coverage_and_reuses_durable_scope(self):
         old = deepcopy(self.old)
         action = self.c.step(self.obs, self.request)
