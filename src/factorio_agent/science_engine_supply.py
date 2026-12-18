@@ -92,6 +92,12 @@ def native_science_turn(ex, obs, result):
     ):
         return result
     ex.next_native_science = obs["tick"] + 300
+    if uses_pack(ex, obs):
+        from .parallel_oil import grow
+
+        oil = grow(ex, obs)
+        if oil:
+            return oil
     return (
         science_gears(
             ex, obs, lambda machine: batch_iron(ex, obs, machine, "feed native research during a production wait")

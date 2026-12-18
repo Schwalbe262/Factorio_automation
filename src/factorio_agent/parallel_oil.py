@@ -32,6 +32,17 @@ local id=t.get_fluid_segment_id(1)
 local box=t.get_fluid_segment_extent_bounding_box(1)
 local limit=prototypes.utility_constants.default_pipeline_extent
 local allowed={[t.unit_number]=true}
+if a.tap.pump then
+ local pump=s.find_entity("pumpjack",a.tap.pump.position)
+ if not pump or pump.force~=f or pump.unit_number~=a.tap.pump.unit or pump.direction~=a.tap.pump.direction then return {ok=false}end
+ for _,peer in pairs(pump.get_fluid_box_neighbours(1)or{})do
+  local pipe=peer.entity
+  if pipe.name=="pipe" and pipe.force==f and peer.index==1 and pipe.has_fluid_segment(1) and pipe.get_fluid_segment_id(1)==id then
+   allowed[pump.unit_number]=true
+  end
+ end
+ if not allowed[pump.unit_number]then return {ok=false}end
+end
 for _,q in ipairs(a.nodes)do
  if q.unit then
   local e=s.find_entity(q.name,q.position)
@@ -81,7 +92,13 @@ def prepare(game, builder, obs, catalog, root):
     if not pet._identity(obs, board, catalog) or NAME in board["blocks"]:
         return None
     owners = ["oil-gathering"]
-    if _read(root / "crude-link.json").get("complete"):
+    link = _read(root / "crude-link.json")
+    shared = pet._identity(obs, link, catalog) and link.get("complete")
+    refinery = _read(root / "advanced-petroleum.json")
+    dedicated = None
+    if pet._identity(obs, refinery, catalog) and refinery.get("phase") == "verified":
+        dedicated = refinery.get("sources", {}).get("crude-oil", {}).get("unit_number")
+    if shared or dedicated:
         owners.append("oil-gathering-advanced-crude")
     taps = []
     live = {e["unit_number"]: e for e in obs["entities"] if e.get("unit_number")}
@@ -90,13 +107,22 @@ def prepare(game, builder, obs, catalog, root):
         if not pet._identity(obs, st, catalog) or st.get("phase") != "verified":
             continue
         core = st["core"]
+        if (
+            name != "oil-gathering"
+            and not shared
+            and dedicated not in {st["bindings"].get(pet._key(p)) for p in core["pipes"]}
+        ):
+            continue
         pump = live.get(st["bindings"].get(pet._key(core["pumpjack"])), {})
         if pump.get("status_name") != "working" or pump.get("position") != core["pumpjack"]["position"]:
             continue
         for p in core["pipes"]:
             u = st["bindings"].get(pet._key(p))
             if live.get(u, {}).get("position") == p["position"]:
-                taps.append(dict(pipe=p["position"], unit=u))
+                anchor = dict(
+                    position=pump["position"], unit=pump["unit_number"], direction=core["pumpjack"]["direction"]
+                )
+                taps.append(dict(pipe=p["position"], unit=u, pump=anchor))
     if not taps:
         return None
     wells = game.query(SURVEY.replace("PAYLOAD", pet._payload([t["pipe"] for t in taps[::3]]))).get("wells", [])
@@ -107,7 +133,7 @@ def prepare(game, builder, obs, catalog, root):
         if b.get("reserved_area"):
             areas.append(b["reserved_area"])
     areas.extend(b["area"] for b in board.get("shared_main_bus", {}).get("reservations", []) if b.get("area"))
-    blocked.update(xy(e) for e in live.values())
+    blocked.update(builder._occupied_by_plan(list(live.values())))
 
     def reserved(p):
         return any(a <= p[0] < c and b <= p[1] < d for (a, b), (c, d) in areas)
@@ -179,10 +205,18 @@ def grow(ex, obs):
     path = root / "parallel-oil.json"
     state = _read(path)
     if not state:
-        if not any(
+        gas_short = any(
             e.get("recipe") == "plastic-bar" and e.get("status_name") == "fluid_ingredient_shortage"
             for e in obs["entities"]
-        ):
+        )
+        crude_short = any(
+            e.get("recipe") == "advanced-oil-processing"
+            and e.get("status_name") == "fluid_ingredient_shortage"
+            and (e.get("fluids") or {}).get("water", 0) >= 50
+            and (e.get("fluids") or {}).get(OIL, 0) < 100
+            for e in obs["entities"]
+        )
+        if not gas_short and not crude_short:
             return None
         state = ex.site.parallel_oil(ex.builder, obs, ex.catalog)
     if not state or state.get("complete") or not pet._identity(obs, state, ex.catalog):

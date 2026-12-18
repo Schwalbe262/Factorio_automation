@@ -8,6 +8,33 @@ from factorio_agent import parallel_oil as oil
 
 
 class OilTests(unittest.TestCase):
+    def test_native_blue_wait_can_request_another_well_but_not_for_missing_water(self):
+        from factorio_agent.science_engine_supply import native_science_turn
+
+        with tempfile.TemporaryDirectory() as td:
+            ex = SimpleNamespace(site=Mock(), game=Mock(), builder=Mock(), catalog=SimpleNamespace())
+            ex.game.cfg.runtime_dir = Path(td)
+            ex.site.parallel_oil.return_value = None
+            refinery = dict(
+                name="oil-refinery", recipe="advanced-oil-processing", status_name="fluid_ingredient_shortage"
+            )
+            obs = dict(
+                tick=600,
+                research="rocket-silo",
+                entities=[refinery],
+                launch=dict(status="succeeded", baseline=0, ordered=True, platform_hub_valid=True, rockets_launched=1),
+            )
+            wait = dict(status="waiting")
+            self.assertIs(native_science_turn(ex, obs, wait), wait)
+            ex.site.parallel_oil.assert_not_called()
+            refinery["fluids"] = {"water": 200, "crude-oil": 60}
+            obs["tick"] += 300
+            busy = dict(type="build")
+            self.assertIs(native_science_turn(ex, obs, busy), busy)
+            ex.site.parallel_oil.assert_not_called()
+            self.assertIs(native_science_turn(ex, obs, wait), wait)
+            ex.site.parallel_oil.assert_called_once()
+
     def test_shortage_only_paid_trunk_before_pump_and_live_proof(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
