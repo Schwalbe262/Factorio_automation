@@ -44,6 +44,30 @@ class EngineSupply(unittest.TestCase):
         self.ex.science.state["world_id"] = "other"
         self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
 
+    def test_silo_buffer_tracks_powered_labs_and_remaining_units(self):
+        from factorio_agent.science_engine_supply import science_gears
+
+        arm = dict(
+            self.obs["entities"][1],
+            recipe="inserter",
+            inventory={"electronic-circuit": 3},
+            status_name="item_ingredient_shortage",
+        )
+        self.ex.green = SimpleNamespace(
+            state=dict(ok=True, world_id="w", catalog_fingerprint="c", phase="verified", plan=dict(entities=[arm]))
+        )
+        self.ex.catalog.technologies["rocket-silo"] = dict(unit_count=1000)
+        pack = "logistic-science-pack"
+        labs = [dict(name="lab", electric_network_connected=True) for _ in range(10)]
+        self.obs.update(research="rocket-silo", research_progress=0.5, production={pack: dict(produced=500)})
+        self.obs["entities"].extend([arm, *labs, dict(name="transport-belt", belt_inventory={pack: 190})])
+        self.assertIs(science_gears(self.ex, self.obs, lambda e: e), arm)
+        labs[-1]["electric_network_connected"] = False
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+        labs[-1]["electric_network_connected"] = True
+        self.obs["research_progress"] = 0.9
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+
     def test_logistic_science_can_feed_inserter_after_gears_recover(self):
         from factorio_agent.science_engine_supply import science_gears
 

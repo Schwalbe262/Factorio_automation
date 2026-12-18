@@ -108,7 +108,19 @@ def science_gears(ex, obs, feed):
                 + ((e.get("inventory") or {}).get(pack, 0) if e["name"] == "lab" else 0)
                 for e in entities
             )
-        if available >= 100:
+        # Expanded silo rows can drain the fixed starter buffer while the
+        # courier restarts several component machines and the belts refill.
+        # Allow ten minutes at two packs per powered lab per minute, bounded
+        # by what the remaining research can actually use.
+        reserve = 100
+        if obs.get("research") == "rocket-silo":
+            powered = sum(e["name"] == "lab" and bool(e.get("electric_network_connected")) for e in entities)
+            recipe = getattr(ex.catalog, "technologies", {}).get("rocket-silo", {})
+            count = recipe.get("unit_count")
+            if count:
+                remaining = count * (1 - obs.get("research_progress", 0))
+                reserve = min(max(reserve, 20 * powered), remaining)
+        if available >= reserve:
             continue
         costs = {"iron-gear-wheel": 2}
         if attr == "green":
