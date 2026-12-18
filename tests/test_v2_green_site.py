@@ -224,6 +224,16 @@ class GreenSitePlanTests(unittest.TestCase):
             p = tap["port"]["position"]
             self.assertFalse(world.bus_rect.contains(int(p["x"] - 0.5), int(p["y"] - 0.5)))
 
+    def test_route_only_bus_lanes_have_no_district_to_reserve(self):
+        with TemporaryDirectory() as directory:
+            world = World(Path(directory), next(iter(KINDS)))
+            board = world.board()
+            for item in ("coal", "stone"):
+                board["blocks"][f"bus_lane:{item}"] = {"owner": "bus_lane", "entities": [], "ports": []}
+            world.write_board(board["blocks"], bus=board["shared_main_bus"])
+            result = world.prepare(rate=5)
+            self.assertTrue(result["ok"], result.get("reason"))
+
     def test_every_orientation_plans_red_and_green_from_bus_taps(self):
         seen = set()
         for kind in KINDS:

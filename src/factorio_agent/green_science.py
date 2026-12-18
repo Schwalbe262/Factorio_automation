@@ -497,8 +497,14 @@ class LogisticScience:
                 return self.no_allocation(obs["world_id"])
         else:
             cores = [green_core(x, y, count) for x, y in LEGACY_GREEN_ANCHORS]
+        # Bus lanes own hardware checked by preflight, but no district rectangle.
+        areas = [
+            block["reserved_area"]
+            for block in board["blocks"].values()
+            if block.get("owner") != "bus_lane" or block.get("reserved_area")
+        ]
         for core in cores:
-            if not any(overlap(core["reserved_area"], b["reserved_area"]) for b in board["blocks"].values()):
+            if not any(overlap(core["reserved_area"], area) for area in areas):
                 candidates.append(core)
         survey = survey_slots(self.game, [[c["reserved_area"]] for c in candidates])
         if not survey.get("ok"):
