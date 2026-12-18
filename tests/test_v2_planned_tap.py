@@ -101,15 +101,23 @@ class LayoutTests(unittest.TestCase):
                 (root / name).write_text(json.dumps(dict(fields, world_id="w")))
             self.assertFalse(pt.released_tiles(root, "w"))
             self.assertIn(xy(e), pt.released_tiles(root, "w", include_pending=True))
-            self.assertFalse(pt._paid_coal_repair(root, obs, tap, live))
+            self.assertFalse(pt._paid_trunk_repair(root, obs, tap, live))
             events = [
                 dict(event="action_intent", action=dict(e, type="build")),
                 dict(event="action_result", result=dict(ok=True, unit_number=33)),
             ]
             (root / "job-events.jsonl").write_text("\n".join(json.dumps(dict(d, key="j", tick=80)) for d in events))
-            self.assertTrue(pt._paid_coal_repair(root, obs, tap, live))
-            self.assertFalse(pt._paid_coal_repair(root, obs, tap, dict(live, unit_number=34)))
-            self.assertFalse(pt._paid_coal_repair(root, dict(obs, world_id="other"), tap, live))
+            self.assertTrue(pt._paid_trunk_repair(root, obs, tap, live))
+            self.assertFalse(pt._paid_trunk_repair(root, obs, tap, dict(live, unit_number=34)))
+            self.assertFalse(pt._paid_trunk_repair(root, dict(obs, world_id="other"), tap, live))
+
+            board = dict(world_id="w", blocks={"logistic_science": dict(entities=[e])})
+            (root / "pcb-board.json").write_text(json.dumps(board))
+            self.assertFalse(pt._paid_trunk_repair(root, obs, tap, live))
+            prior = dict(owner="logistic_science", built=True, entities=[e])
+            (root / pt.STATE_FILE).write_text(json.dumps(dict(world_id="w", taps=[tap, prior])))
+            self.assertTrue(pt._paid_trunk_repair(root, obs, tap, live))
+            self.assertFalse(pt._paid_trunk_repair(root, obs, tap, dict(live, direction=4)))
 
     def test_upstream_tap_leaves_verified_head_row_and_requires_window_gap(self):
         view = pt.BusView(published("S"))

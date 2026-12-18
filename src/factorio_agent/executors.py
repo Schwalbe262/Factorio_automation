@@ -1161,7 +1161,7 @@ class StarterExecutors:
                 and green.get("plan") == plan
             ):
                 # A later bus splitter owns its released tiles even when it too is lost.
-                released = released_tiles(path.parent, obs["world_id"])
+                released = released_tiles(path.parent, obs["world_id"], include_pending=True)
                 actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
                 repairs = []
                 for e in plan["entities"]:

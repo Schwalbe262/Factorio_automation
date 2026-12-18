@@ -858,7 +858,7 @@ def _mark_built(root, world_id, taps) -> None:
         publish(root, world_id, [t for t in state["taps"] if t["name"] in names])
 
 
-def _paid_coal_repair(root, obs, tap, old):
+def _paid_trunk_repair(root, obs, tap, old):
     """Recognize only a paid restoration on an already published cutover tile."""
     if not root or not obs.get("world_id") or not isinstance(old.get("unit_number"), int):
         return False
@@ -869,10 +869,23 @@ def _paid_coal_repair(root, obs, tap, old):
         bus = _read(root / STATE_FILE)
         if any(d.get("world_id") != obs["world_id"] for d in (board, jobs, bus)) or tap not in bus.get("taps", []):
             return False
-        if not any(
-            e["name"] == "transport-belt" and xy(e) == xy(old) and e["direction"] == old["direction"]
-            for e in board["blocks"]["bus_lane:coal"]["entities"]
-        ):
+        if old["position"] not in tap.get("remove", []):
+            return False
+
+        def matches(plan):
+            return any(
+                e["name"] == "transport-belt" and xy(e) == xy(old) and e["direction"] == old["direction"]
+                for e in plan.get("entities", [])
+            )
+
+        blocks = board["blocks"]
+        # Green science used to restore a missing trunk extension even after
+        # a later consumer had published that exact tile for a splitter.
+        green = matches(blocks.get("logistic_science", {})) and any(
+            prior.get("built") and prior.get("owner") == "logistic_science" and matches(prior)
+            for prior in bus.get("taps", [])
+        )
+        if not green and not matches(blocks.get("bus_lane:coal", {})):
             return False
         with (root / "job-events.jsonl").open("rb") as stream:
             size = stream.seek(0, 2)
@@ -939,7 +952,7 @@ def cutover(root, builder, obs, taps, *, clear_obstacles=()) -> dict | None:
             if old is None or (old.get("unit_number") != unit and (*_tile(position), old.get("direction")) in own):
                 continue
             if old.get("unit_number") != unit:
-                if not _paid_coal_repair(root, obs, tap, old):
+                if not _paid_trunk_repair(root, obs, tap, old):
                     return {"status": "blocked", "reason": "planned_bus_tap_trunk_identity_changed", "tap": tap["name"]}
                 unit = old["unit_number"]
             return {

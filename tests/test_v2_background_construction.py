@@ -189,12 +189,13 @@ class BackgroundConstructionTests(unittest.TestCase):
         jobs = [dict(capability=c, status="succeeded") for c in ("smelting_district", "logistic_science")]
         with (
             TemporaryDirectory() as folder,
-            patch("factorio_agent.planned_tap.released_tiles", return_value={(2, 3): {}}),
+            patch("factorio_agent.planned_tap.released_tiles", return_value={(2, 3): {}}) as released,
         ):
             ex.game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=folder))
             (Path(folder) / "pcb-board.json").write_text(json.dumps(board))
             obs = dict(world_id="w", entities=[])
             self.assertEqual(ex._restore_district(obs, jobs), {"type": "build"})
+            released.assert_called_once_with(Path(folder), "w", include_pending=True)
             ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[machine]))
             obs["entities"] = [dict(machine, recipe=None)]
             self.assertTrue(ex._restore_district(obs, jobs))
