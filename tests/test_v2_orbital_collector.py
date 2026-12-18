@@ -1,0 +1,86 @@
+"""Exercise actual one-line ghost requests against a simulated hub inventory."""
+
+import unittest
+
+from factorio_agent.core.deterministic_collector import BUILD, OBSERVE
+from test_v2_rocket_stages import LuaRuntime, _one_line
+
+SETUP = """
+local tiles={}
+local stock={["asteroid-collector"]=1,["space-platform-foundation"]=10}
+local function key(pos) return pos.x..","..pos.y end
+local s={}
+function s.get_tile(pos)
+ local placed=tiles[key(pos)] or (math.abs(pos.x)<5 and math.abs(pos.y)<5)
+ return {name=placed and "space-platform-foundation" or "empty-space"}
+end
+function s.count_entities_filtered(q) return ghost and 1 or 0 end
+function s.can_place_entity(q) return true end
+function s.find_entity(name,pos) return collector end
+function s.create_entity(q)
+ assert(q.name=="tile-ghost" or q.name=="entity-ghost")
+ assert(not ghost)
+ ghost=q
+ return q
+end
+function finish()
+ local q=ghost
+ stock[q.inner_name]=stock[q.inner_name]-1
+ if q.name=="tile-ghost" then tiles[key(q.position)]=true
+ else collector={valid=true,unit_number=19,direction=q.direction,force=f} end
+ ghost=nil
+end
+function success(t) t.ok=true;return t end
+function failure(r) return {ok=false,reason=r} end
+game={tick=120}
+f={rockets_launched=2,technologies={["space-science-pack"]={researched=false}}}
+local h={surface=s,valid=true,position={x=0,y=0},bounding_box={left_top={x=-3.9,y=-3.9},right_bottom={x=3.9,y=3.9}}}
+function h.get_inventory(i) return {get_item_count=function(q) return stock[q.name] end} end
+d={first_rocket_launch={platform={valid=true,index=4,hub=h}},
+ orbital_delivery={ordered=true,baseline=1,platform_index=4}}
+defines={inventory={hub_main=1}}
+function change(n) stock["space-platform-foundation"]=n end
+function cover(x,y) tiles[key({x=x,y=y})]=true end
+"""
+
+
+@unittest.skipUnless(LuaRuntime, "optional Lua runtime")
+class PlatformTests(unittest.TestCase):
+    def setUp(self):
+        self.lua = LuaRuntime()
+        self.lua.execute(SETUP)
+
+    def view(self):
+        return self.lua.execute(_one_line(OBSERVE))
+
+    def order(self):
+        self.lua.globals().x = self.view().site
+        return self.lua.execute(_one_line(BUILD))
+
+    def test_ghosts_are_paid_by_the_hub_and_require_a_native_trigger(self):
+        self.assertEqual(self.view().site.position.y, -5.5)
+        for _ in range(3):
+            self.assertEqual(self.order().reason, "platform_foundation_ordered")
+            self.assertEqual(self.view().reason, "platform_foundation_pending")
+            self.lua.execute("finish()")
+        self.assertEqual(self.order().reason, "platform_collector_ordered")
+        self.assertEqual(self.view().status, "waiting")
+        self.lua.execute("finish()")
+        self.assertEqual(self.view().reason, "platform_collector_trigger_pending")
+        self.lua.execute('f.technologies["space-science-pack"].researched=true')
+        self.assertEqual(self.view().status, "succeeded")
+        self.assertEqual(self.view().foundation_used, 3)
+        self.lua.execute("change(10)")
+        self.assertEqual(self.view().reason, "platform_payment_unproven")
+
+    def test_prefers_existing_tiles_and_refuses_unsupported_orders(self):
+        self.lua.execute("change(0)")
+        self.assertEqual(self.view().reason, "platform_materials_missing")
+        self.lua.execute("cover(5.5,-0.5);cover(5.5,0.5);cover(5.5,1.5)")
+        self.assertEqual(self.view().site.direction, 4)
+        self.lua.globals().x = self.view().site
+        self.lua.execute("x.platform_index=2")
+        self.assertEqual(self.lua.execute(_one_line(BUILD)).reason, "platform_site_changed")
+        self.assertIsNone(self.lua.globals().ghost)
+        self.lua.execute("cover(6.5,0.5)")
+        self.assertEqual(self.view().reason, "platform_materials_missing")

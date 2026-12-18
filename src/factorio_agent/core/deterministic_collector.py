@@ -1,0 +1,116 @@
+"""Plan on the live hub perimeter. Only construction ghosts are requested."""
+
+SURVEY = r"""
+local first=d and d.first_rocket_launch
+local p=first and first.platform
+if not p or not p.valid or not p.hub or not p.hub.valid then return failure("platform_missing") end
+local trip=d.orbital_delivery
+if not trip or not trip.ordered or trip.platform_index~=p.index or f.rockets_launched<=trip.baseline then
+ return failure("platform_delivery_not_ordered")
+end
+local h=p.hub
+local surface=h.surface
+local inventory=h.get_inventory(defines.inventory.hub_main)
+local function count(name) return inventory.get_item_count{name=name,quality="normal"} end
+local collector="asteroid-collector"
+local tile="space-platform-foundation"
+local function plan(dx,dy,dir,offset)
+ local box=h.bounding_box
+ local function edge(a,b,v,mid)
+  if v<0 then return math.floor(a)-1.5 end
+  if v>0 then return math.ceil(b)+1.5 end
+  return math.floor(mid)+0.5+offset
+ end
+ local x=edge(box.left_top.x,box.right_bottom.x,dx,h.position.x)
+ local y=edge(box.left_top.y,box.right_bottom.y,dy,h.position.y)
+ local missing={}
+ for i=-1,1 do
+  for j=-1,4 do
+   local pos={x=x+dx*j-dy*i,y=y+dy*j+dx*i}
+   local t=surface.get_tile(pos).name
+   if j>=1 then
+    if t~="empty-space" then return nil end
+   elseif t=="empty-space" and j==0 then
+    table.insert(missing,pos)
+   elseif t~=tile then return nil end
+  end
+ end
+ local area={{x-1.4,y-1.4},{x+1.4,y+1.4}}
+ if surface.count_entities_filtered{area=area,type={"resource","entity-ghost","tile-ghost"}}>0 then return nil end
+ local pos={x=x,y=y}
+ if #missing==0 and not surface.can_place_entity{name=collector,position=pos,direction=dir,force=f} then return nil end
+ return {position=pos,direction=dir,missing=missing,platform_index=p.index}
+end
+local function best()
+ local choice=nil
+ for _,offset in ipairs({0,-1,1,-2,2}) do
+  for _,v in ipairs({{0,-1,0},{1,0,4},{0,1,8},{-1,0,12}}) do
+   local c=plan(v[1],v[2],v[3],offset)
+   if c and (not choice or #choice.missing>#c.missing) then choice=c end
+  end
+ end
+ return choice
+end
+local project=d.orbital_collector
+local function view()
+ if not project then
+  local site=best()
+  if not site then return failure("platform_no_collector_site") end
+  if count(collector)<1 or count(tile)<#site.missing then return failure("platform_materials_missing") end
+  return success{status="ready",site=site}
+ end
+ local site=project.site
+ if site.platform_index~=p.index then return failure("platform_changed") end
+ for _,pos in ipairs(site.missing) do
+  if surface.get_tile(pos).name~=tile then
+   if surface.count_entities_filtered{position=pos,name="tile-ghost",force=f}>0 then
+    return success{status="waiting",reason="platform_foundation_pending"}
+   end
+   if count(tile)<1 then return failure("platform_foundation_missing") end
+   return success{status="ready",site=site,foundation=pos}
+  end
+ end
+ local e=surface.find_entity(collector,site.position)
+ if e and e.valid and e.force==f and e.direction==site.direction then
+  if not project.ordered or count(collector)>=project.before or count(tile)>project.tiles_before-#site.missing then
+   return failure("platform_payment_unproven")
+  end
+  if not f.technologies["space-science-pack"].researched then
+   return success{status="waiting",reason="platform_collector_trigger_pending"}
+  end
+  return success{status="succeeded",unit=e.unit_number,site=site,tick=game.tick,foundation_used=#site.missing}
+ end
+ if project.ordered then return success{status="waiting",reason="platform_collector_pending"} end
+ return success{status="ready",site=site}
+end
+"""
+
+OBSERVE = SURVEY + "return view()"
+
+BUILD = (
+    SURVEY
+    + r"""
+local q=view()
+if not q.ok or q.status~="ready" then return q end
+local site=q.site
+if site.platform_index~=x.platform_index or site.direction~=x.direction or
+ site.position.x~=x.position.x or site.position.y~=x.position.y then return failure("platform_site_changed") end
+if not project then
+ project={site=site,before=count(collector),tiles_before=count(tile)}
+ d.orbital_collector=project
+ q=view()
+ if not q.ok or q.status~="ready" then return q end
+end
+if q.foundation then
+ local ghost=surface.create_entity{name="tile-ghost",inner_name=tile,position=q.foundation,force=f,expires=false}
+ if not ghost then return failure("platform_tile_ghost_rejected") end
+ return success{status="running",reason="platform_foundation_ordered"}
+end
+if count(collector)<1 or not surface.can_place_entity{name=collector,position=site.position,direction=site.direction,force=f}
+ then return failure("platform_collector_site_blocked") end
+local ghost=surface.create_entity{name="entity-ghost",inner_name=collector,position=site.position,direction=site.direction,force=f,expires=false}
+if not ghost then return failure("platform_collector_ghost_rejected") end
+project.ordered=true
+return success{status="running",reason="platform_collector_ordered"}
+"""
+)

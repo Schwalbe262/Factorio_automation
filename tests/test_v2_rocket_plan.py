@@ -350,7 +350,9 @@ class RocketTailTests(unittest.TestCase):
         self.assertTrue(first["tail"])
         launch = dict(status="succeeded", ordered=True, platform_hub_valid=True, baseline=0, rockets_launched=1)
         second = rp.receipt(catalog, dict(observation, launch=launch), capabilities=CAPABILITIES)
-        self.assertEqual(second["tail"][-1]["id"], "orbital_delivery")
+        self.assertEqual(second["tail"][-2]["id"], "orbital_delivery")
+        self.assertEqual(second["tail"][-1]["id"], "orbital_collector")
+        self.assertEqual(second["tail"][-1]["after"], ["orbital_delivery"])
         self.assertEqual(first["tail"][-1]["id"], "rocket_launch")
 
 

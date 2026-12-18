@@ -1186,6 +1186,10 @@ def receipt(
     rows = tail(bill, existing=[step.id for step in ROADMAP], researched_by=roadmap_research())
     if orbit:
         rows.append(dict(id="orbital_delivery", capability="orbital_delivery", parameters={}, after=[STAGE_LAUNCH]))
+        if "orbital_collector" in capabilities:
+            rows.append(
+                dict(id="orbital_collector", capability="orbital_collector", parameters={}, after=["orbital_delivery"])
+            )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

@@ -76,6 +76,12 @@ class SiteService:
         self.world_id = None
         self.surveys = 0
 
+    def collector_site(self):
+        """Survey the delivered hub and resume its reserved construction site across saves."""
+        from ..core.deterministic_collector import OBSERVE
+
+        return self.game.query(OBSERVE)
+
     # ----- loading ---------------------------------------------------------
     def _identity(self) -> tuple[object, tuple[int, int]]:
         reply = self.game.query(IDENTITY_LUA)
