@@ -303,6 +303,9 @@ def research_step(ex, obs, parameters):
         delivery = (
             share(ex.production_rows, obs)
             or expand(ex, obs, feed_pipe=_stock_pipe_iron)
+            # Give stocked electric-engine deliveries a turn before the
+            # recurring component refills. Keep iron requests below them.
+            or (engine_supply(ex.production_rows, obs) if obs.get("research") == "rocket-silo" else None)
             or _engine_iron(ex, obs, requested=requested)
             or _circuit_iron(ex, obs, requested=requested)
             or redistribute(ex, obs)

@@ -112,18 +112,25 @@ def supply(rows, obs, state=None, *, feed_iron=None):
             belts = []
             seen = set()
             specs = list(src["line"]["entities"])
-            # The same producer can have hundreds of circuits downstream when
-            # silo, parts and starter pack processing units are already stocked.
+            # Keep the entire remaining launch bill on the processor branch.
+            # A long belt can cover that bill even before all units are crafted.
             pu = rows.state("processing-unit") or {}
+            reserve = 0
             if (
                 current(pu)
                 and pu.get("item") == "processing-unit"
                 and pu.get("phase") == "verified"
                 and {"item": CIRCUIT, "block": "production_row_electronic-circuit__belt", "kind": "board_port"}
                 in pu.get("sources", [])
-                and (find(pu["line"]["tail"]["chest"]).get("inventory") or {}).get("processing-unit", 0) >= 270
             ):
-                specs.extend(pu["plan"]["entities"])
+                stored = (find(pu["line"]["tail"]["chest"]).get("inventory") or {}).get("processing-unit", 0)
+                recipe = getattr(rows.catalog, "recipes", {}).get("processing-unit", {})
+                per_unit = sum(i["amount"] for i in recipe.get("ingredients", []) if i["name"] == CIRCUIT)
+                if stored >= 270:
+                    specs.extend(pu["plan"]["entities"])
+                elif obs.get("research") == "rocket-silo" and stored >= 200 and per_unit > 0:
+                    reserve = (270 - stored) * per_unit
+                    specs.extend(pu["plan"]["entities"])
             for spec in specs:
                 if spec["name"] != "transport-belt":
                     continue
@@ -134,6 +141,10 @@ def supply(rows, obs, state=None, *, feed_iron=None):
                 if count and e.get("unit_number") and e["unit_number"] not in seen:
                     seen.add(e["unit_number"])
                     belts.append((count, e))
+            if reserve:
+                upstream = {xy(e) for e in src["line"]["entities"] if e["name"] == "transport-belt"}
+                if sum(n for n, e in belts if xy(e) not in upstream) < reserve + batch + COLLECT_BATCH:
+                    belts = [(n, e) for n, e in belts if xy(e) in upstream]
             chosen = sorted(belts, key=lambda q: -q[0])[:MAX_SOURCES]
             count = min(batch, sum(n for n, _ in chosen) - COLLECT_BATCH)
             if count >= COLLECT_BATCH:

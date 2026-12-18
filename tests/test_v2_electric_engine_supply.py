@@ -99,6 +99,18 @@ class ElectricSupply(unittest.TestCase):
         )
         self.obs["entities"].append(chest)
         self.assertIsNone(supply(self.rows, self.obs))
+        self.obs["research"] = "rocket-silo"
+        self.rows.catalog.recipes = {"processing-unit": dict(ingredients=[dict(name=CIRCUIT, amount=20)])}
+        self.assertIsNone(supply(self.rows, self.obs))
+        for e in self.obs["entities"]:
+            if e.get("belt_inventory"):
+                e["belt_inventory"][CIRCUIT] = 8
+        self.assertEqual(supply(self.rows, self.obs)["count"], 50)
+        chest["inventory"]["processing-unit"] = 268
+        self.assertIsNone(supply(self.rows, self.obs))
+        for e in self.obs["entities"]:
+            if e.get("belt_inventory"):
+                e["belt_inventory"][CIRCUIT] = 4
         chest["inventory"]["processing-unit"] = 300
         take = supply(self.rows, self.obs)
         validate_take_many(take)
