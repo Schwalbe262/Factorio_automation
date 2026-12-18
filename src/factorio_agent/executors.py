@@ -1397,6 +1397,11 @@ class StarterExecutors:
             initial_defense = self._approved_initial_defense(obs, maintain_armed=capability == "bootstrap_research")
             if initial_defense:
                 return initial_defense
+            from .power_layout import restore_starter_steam
+
+            repair = restore_starter_steam(self, obs)
+            if repair:
+                return repair
         try:
             result = handler_for(capability).step(self, obs, parameters)
             if not is_research and obs.get("research") and obs.get("launch"):

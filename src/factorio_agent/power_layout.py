@@ -24,6 +24,68 @@ STARTER_PLANNING_SECONDS = 20.0
 STARTER_COAL_CANDIDATES = 256
 
 
+def restore_starter_steam(ex, obs):
+    """Repair the original water train only while its paid engines and fuel arm survive."""
+    builder = getattr(ex, "builder", None)
+    state = getattr(builder, "state", None)
+    if (
+        not isinstance(state, dict)
+        or not state.get("power_verified_once")
+        or obs.get("tick", 0) < getattr(ex, "steam_repair_tick", 0)
+    ):
+        return None
+    if (
+        not obs.get("world_id")
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or obs["tick"] < state.get("last_tick", 0)
+        or state.get("power_mode") != "belt_fed"
+    ):
+        return None
+    ex.steam_repair_tick = obs["tick"] + 300
+    from .transport import xy
+    from .planning import preflight
+
+    specs = state.get("power_plan", {}).get("entities", [])
+    relevant = {"boiler", "pipe", "steam-engine", "offshore-pump", "burner-inserter"}
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("name") in relevant and e.get("unit_number")}
+    missing = []
+    anchors = set()
+    for spec in specs:
+        name = spec["name"]
+        if name not in relevant:
+            continue
+        machine = live.get((name, xy(spec)))
+        if not machine:
+            if name not in ("pipe", "boiler"):
+                return None
+            missing.append(spec)
+            continue
+        if name in ("boiler", "burner-inserter", "offshore-pump") and machine.get("direction") != spec.get("direction"):
+            return None
+        if name in ("pipe", "offshore-pump") and set(machine.get("fluids") or {}) - {"water"}:
+            return None
+        if name == "steam-engine" and machine.get("status_name") == "no_input_fluid":
+            anchors.add(name)
+        if name in ("burner-inserter", "offshore-pump"):
+            anchors.add(name)
+    if not missing or len(anchors) != 3:
+        return None
+    # Close the water gap first. Only the known boiler may have a fuel spill
+    # from the arm; the paid builder surveys the rotated footprint again.
+    spec = min(missing, key=lambda e: e["name"] == "boiler")
+    check = preflight(ex.game, builder, obs, [spec])
+    if not check.get("ok") and not (
+        spec["name"] == "boiler"
+        and check.get("reason") == "block_protected_entity_obstruction"
+        and check.get("entity") == "item-on-ground"
+    ):
+        return None
+    ex.steam_repair_tick = obs["tick"] + 60
+    action = builder.ensure_plan(obs, _plan([spec], []))
+    return action if action.get("type") else None
+
+
 def fringe_coal_cells(make_cell, sites):
     """Coal feed cells, in ``sites`` order, whose fuel arm and outlet do not stand on a known coal site.
 
@@ -413,7 +475,10 @@ return {ok=true,world_id=d.world_id,ground=ground}
         if (
             len(survey["ground"]) == 1
             and self.game.backend == "assisted"
-            and entity["name"] in ("assembling-machine-1", "assembling-machine-2", "assembling-machine-3")
+            and (
+                entity["name"] in ("assembling-machine-1", "assembling-machine-2", "assembling-machine-3")
+                or (entity["name"] == "boiler" and row["item"] in ("wood", "coal"))
+            )
             and observation.get("inventory", {}).get(entity["name"], 0) > 0
             and row["quality"] == "normal"
         ):
@@ -424,7 +489,7 @@ return {ok=true,world_id=d.world_id,ground=ground}
                 position=entity["position"],
                 direction=entity.get("direction", 0),
                 pickup_spill=row,
-                reason="collect the last spill and replace the assembler before the inserter drops again",
+                reason="collect the last spill and replace the machine before the inserter drops again",
             )
         return dict(
             row,

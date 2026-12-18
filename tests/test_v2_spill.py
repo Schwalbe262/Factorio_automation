@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 import unittest
 
 from factorio_agent.core.deterministic_spill import PICKUP
@@ -7,6 +8,40 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 
 class Spill(unittest.TestCase):
+    @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
+    def test_restore_only_verified_dry_plant_with_same_feed_and_world(self, check):
+        from factorio_agent.power_layout import restore_starter_steam
+
+        specs = [
+            dict(name=n, position=dict(x=i + 0.5, y=0.5), direction=0)
+            for i, n in enumerate(("burner-inserter", "steam-engine", "offshore-pump", "boiler", "pipe"))
+        ]
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            power_verified_once=True,
+            power_mode="belt_fed",
+            power_plan=dict(entities=specs),
+        )
+        builder = SimpleNamespace(state=state, ensure_plan=Mock(return_value=dict(type="build")))
+        ex = SimpleNamespace(builder=builder, catalog=SimpleNamespace(fingerprint="c"), game=Mock())
+        live = [dict(m, unit_number=i + 1, status_name="no_input_fluid") for i, m in enumerate(specs[:3])]
+        obs = dict(world_id="w", tick=20, entities=live)
+        self.assertIsNone(restore_starter_steam(ex, dict(obs, world_id="another")))
+        self.assertEqual(restore_starter_steam(ex, obs)["type"], "build")
+        self.assertEqual(builder.ensure_plan.call_args.args[1]["entities"], [specs[-1]])
+        live.append(dict(specs[-1], unit_number=4, fluids={"water": 50}))
+        obs["tick"] += 300
+        check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground")
+        self.assertEqual(restore_starter_steam(ex, obs)["type"], "build")
+        self.assertEqual(builder.ensure_plan.call_args.args[1]["entities"], [specs[-2]])
+        obs["tick"] += 300
+        live[-1]["fluids"] = {"crude-oil": 1}
+        self.assertIsNone(restore_starter_steam(ex, obs))
+        obs["tick"] += 300
+        live.pop(0)
+        self.assertIsNone(restore_starter_steam(ex, obs))
+
     def test_single_stack_and_paid_machine_required(self):
         builder = V2FactoryBuilder.__new__(V2FactoryBuilder)
         row = dict(name="item-on-ground", item="transport-belt", position=dict(x=3, y=4), count=1, quality="normal")
@@ -49,5 +84,16 @@ inv={get_insertable_count=function()return 10 end,insert=function(stack)return c
         self.assertEqual(lua.eval("row.stack.count"), 1)
         self.assertFalse(act().ok)
         lua.execute("x.pickup_spill.count=1")
+        self.assertEqual(act().status, "build")
+        self.assertTrue(lua.eval("removed"))
+        lua.execute("""
+removed=false
+proto.type="boiler"
+proto.collision_box={left_top={x=-1.4,y=-.9},right_bottom={x=1.4,y=.9}}
+x.name="boiler";item=x.name;x.direction=4
+s.find_entities_filtered=function(q)assert(q.area[1][1]==-.9 and q.area[1][2]==-1.4);return rows end
+""")
+        self.assertFalse(act().ok)
+        lua.execute('x.pickup_spill.item="wood";row.stack.name="wood"')
         self.assertEqual(act().status, "build")
         self.assertTrue(lua.eval("removed"))
