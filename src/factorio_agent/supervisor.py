@@ -108,6 +108,7 @@ REMEDY_RECHECK_SECONDS = 300
 REMEDY_IDLE_RECHECK_SECONDS = 90  # ... while no job is active (an idle run re-plans eagerly)
 REMEDY_MAX_CHECKS = 12
 REMEDY_BUDGET_SECONDS = remedy.WHAT_IF_SECONDS
+EXPENSIVE_ROUTES = frozenset({"mining_outpost", "remote_smelting"})
 SITE_RETRY_FACT_FILES = ("pcb-board.json", "material-sources.json", "site-plan.json")
 
 
@@ -2554,8 +2555,11 @@ class Supervisor:
                 or (j.get("capability") in remedy.REPAIRABLE and (remedy.needs_of(j) or {}).get("kind") == "built")
             )
         ]
-        rows.sort(key=lambda j: -(j.get("priority") or 0))
+        # Rotate equally ranked dry searches so one repeatedly failing mine
+        # cannot consume the next available check on every cycle.
+        rows.sort(key=lambda j: (-(j.get("priority") or 0), memory.get(j["key"], {}).get("last", 0)))
         active = [j for j in jobs if j.get("status") in ACTIVE]
+        researching = any(j.get("capability") == "research" for j in active)
         used = slots_used(active)
         busy = {admission_lane(j["capability"], j.get("parameters")) for j in active}
         for job in rows:
@@ -2595,6 +2599,8 @@ class Supervisor:
                 continue
             if checked or now - state["last"] < REMEDY_CHECK_SECONDS:
                 continue
+            if researching and capability in EXPENSIVE_ROUTES and now < getattr(self, "_route_search_due", 0):
+                continue
             facts = self._site_facts(context[0])
             changed = state["facts"] is not None and facts != state["facts"]
             if changed:
@@ -2626,6 +2632,7 @@ class Supervisor:
             following = remedy.next_remedy(
                 capability, needs, state["tried"] + [{"rung": rung.name, "signature": plan_needs.signature(needs)}]
             )
+            started = self.clock()
             try:
                 receipt = self.cli.invoke(
                     [
@@ -2648,6 +2655,13 @@ class Supervisor:
                 receipt = {"fits": None, "reason": "what_if_error: " + str(exc)[:160]}
             checked = True
             state.update(last=self.clock(), facts=facts, checks=state["checks"] + 1)
+            if capability in EXPENSIVE_ROUTES and receipt.get("fits") is False:
+                # While research can still build, spend roughly one second in
+                # failed long searches per nine seconds of normal work. One
+                # shared cooldown covers all resources; never spend a deferred
+                # rung. Known solutions and new feed facts bypass it above.
+                elapsed = max(0, state["last"] - started)
+                self._route_search_due = state["last"] + min(REMEDY_RECHECK_SECONDS, 9 * elapsed)
             check = receipt.get("check") or {"rung": rung.name, "signature": plan_needs.signature(needs)}
             state["tried"] = (state["tried"] + [check])[-24:]
             self._event(

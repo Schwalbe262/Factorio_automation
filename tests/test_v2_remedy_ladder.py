@@ -443,6 +443,37 @@ class LadderFixture(Fixture):
 
 
 class SupervisorLadderTests(LadderFixture):
+    def test_slow_mine_checks_share_research_time_and_resume_oldest_without_spending_rungs(self):
+        self.s.max_seconds = None
+
+        def expensive(rung, options):
+            self.clock.advance(30)
+            return {"fits": False, "reason": "no"}
+
+        ladder = LadderCLI(self.cli, expensive)
+        self.cli.jobs["science"] = job("science", "research", status="running")
+        for resource in ("coal", "iron-ore"):
+            self.blocked(
+                resource,
+                "mining_outpost",
+                "no_policy_compliant_paired_bank_with_growth_and_power",
+                {"candidate_failures": [], "exit_sides_tried": ["E", "N", "S", "W"]},
+                {"resource": resource, "rate_per_minute": 300.0},
+            )
+        self.s._auto_retry(self.s._snapshot())
+        self.clock.advance(REMEDY_CHECK_SECONDS + 1)
+        self.s._auto_retry(self.s._snapshot())
+        self.clock.advance(269)
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs, ["shrink:half_drills"])
+        self.assertEqual(self.s._remedy["iron-ore"]["checks"], 0)
+        self.clock.advance(1)
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(self.s._remedy["iron-ore"]["checks"], 1)
+        del self.cli.jobs["science"]
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs, ["shrink:half_drills", "shrink:half_drills", "shrink:two_drills"])
+
     def test_new_stock_feed_wakes_only_matching_belt_tap(self):
         self.s.max_seconds = None
         self.cli.tick = 100

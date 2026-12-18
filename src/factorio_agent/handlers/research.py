@@ -9,8 +9,7 @@ armed perimeter (and skips it entirely for ``gun-turret``).
 from __future__ import annotations
 
 from ..capability_registry import register
-from ..science_engine_supply import batch_iron as _batch_iron
-from ..science_engine_supply import uses_pack
+from ..science_engine_supply import batch_iron as _batch_iron, uses_pack
 from .upkeep import shared_upkeep
 
 
