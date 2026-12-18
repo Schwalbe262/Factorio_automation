@@ -434,6 +434,32 @@ class SupervisorDeathTests(unittest.TestCase):
         self.assertEqual(verdict["class"], "errored")
         self.assertTrue(verdict["reasons"][0].startswith("errored: agent_dead"))
 
+    def test_window_stall_records_wait_once_without_restarting_the_player(self):
+        supervisor = SimpleNamespace(root=self.root, _event=Mock())
+        stuck = dict(pid=12, tid=17, chain=[dict(kind=2)])
+        with (
+            patch("factorio_agent.core.deterministic_character.hung_client", side_effect=[stuck, stuck, None]),
+            patch("factorio_agent.supervisor.time.monotonic", side_effect=[10, 11, 14, 19]),
+            patch("factorio_agent.core.deterministic_character.stop_crafting_client") as stop,
+        ):
+            for _ in range(4):
+                Supervisor._check_client_window(supervisor)
+            stop.assert_not_called()
+        self.assertEqual(supervisor._event.call_count, 2)
+        supervisor._event.assert_any_call("client_window_unresponsive", **stuck)
+        supervisor._event.assert_any_call("client_window_stall_ended", pid=12, seconds=9)
+
+    def test_another_world_reconnecting_leaves_the_owned_window_intact(self):
+        from factorio_agent.runtime import RunLock, reconnect_dropped_player
+
+        with tempfile.TemporaryDirectory() as folder:
+            with (
+                RunLock(Path(folder) / "client-reconnect.lock"),
+                patch("factorio_agent.runtime._reconnect_owned_player") as reconnect,
+            ):
+                self.assertFalse(reconnect_dropped_player(Path(folder) / "world", "w", {}))
+                reconnect.assert_not_called()
+
     def test_only_confirmed_server_drop_of_offline_owned_client_reconnects(self):
         from factorio_agent.runtime import reconnect_dropped_player
 
@@ -471,6 +497,27 @@ class SupervisorDeathTests(unittest.TestCase):
             identity.side_effect = [4, 4, None]
             self.assertTrue(reconnect_dropped_player(root, "w", status))
             show.assert_called_once_with(game.cfg, visible=True, activate=False)
+            from factorio_agent.core.deterministic_character import client_defaults, prepare_client
+
+            cfg = SimpleNamespace(
+                runtime_dir=root, factorio_exe=root / "bin/x64/factorio.exe", rcon_host="127.0.0.1", server_port=1234
+            )
+            config = folder / "client-config.ini"
+            defaults = client_defaults(cfg, folder.resolve())
+            log.write_text(
+                "Audio is disabled\n20.9 Error Util.cpp:81: Value must be a dictionary in property tree at ROOT.sound\n"
+            )
+            with patch("factorio_agent.runtime.configuration", return_value=cfg):
+                config.write_text(defaults + "; local settings")
+                prepare_client(cfg)
+                self.assertEqual(config.read_text(), defaults + "; local settings")
+                self.assertFalse(reconnect_dropped_player(root, "w", status))
+                config.write_text(defaults)
+                identity.side_effect = [4, 4, None]
+                self.assertTrue(reconnect_dropped_player(root, "w", status))
+                prepare_client(cfg)
+                self.assertIn("[sound]\nmaster-volume=0", config.read_text())
+                self.assertFalse(reconnect_dropped_player(root, "w", status))
 
     def test_stale_reference_only_rebinds_connected_same_unit_in_same_world(self):
         from factorio_agent.runtime import rebind_live_player

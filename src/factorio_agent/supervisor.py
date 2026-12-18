@@ -2192,8 +2192,28 @@ class Supervisor:
             self._event("stop_failed", reason=str(exc))
         return deepcopy(self.state)
 
+    def _check_client_window(self):
+        from .core.deterministic_character import hung_client
+
+        now = time.monotonic()
+        if now < getattr(self, "_client_window_due", 0):
+            return
+        self._client_window_due = now + 4
+        try:
+            stalled = hung_client(self.root)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return
+        previous = getattr(self, "_client_stall", None)
+        if stalled and (not previous or previous["pid"] != stalled["pid"]):
+            self._client_stall = dict(pid=stalled["pid"], start=now)
+            self._event("client_window_unresponsive", **stalled)
+        elif previous and not stalled:
+            self._client_stall = None
+            self._event("client_window_stall_ended", pid=previous["pid"], seconds=round(now - previous["start"], 2))
+
     def _cycle(self):
         """One supervisor cycle; False when no job ran and the loop should idle briefly."""
+        self._check_client_window()
         context = self._snapshot()
         if self._stop_requested():
             return True

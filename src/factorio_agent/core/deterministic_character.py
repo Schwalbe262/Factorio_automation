@@ -107,13 +107,14 @@ def _hide_client_windows(pid: int) -> None:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
 
     def visit(hwnd, _):
         owner = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid:
-            user32.ShowWindow(hwnd, 0)
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            user32.ShowWindowAsync(hwnd, 0)
         return True
 
     callback = callback_type(visit)
@@ -132,6 +133,75 @@ def _view_requested(root: Path, state: dict[str, Any]) -> bool:
         and view.get("pid") == state.get("pid")
         and view.get("creation_time") == state["creation_time"]
     )
+
+
+def _wait_chain(tid):
+    """Windows wct.h. Keep object types and wait durations, never object names."""
+
+    class Node(ctypes.Structure):
+        # WAIT_CHAIN_NODE_INFO union, sized for WCHAR[128], LARGE_INTEGER, BOOL.
+        _fields_ = [("kind", wintypes.DWORD), ("status", wintypes.DWORD), ("payload", ctypes.c_uint64 * 34)]
+
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    api.OpenThreadWaitChainSession.restype = wintypes.HANDLE
+    api.CloseThreadWaitChainSession.argtypes = [wintypes.HANDLE]
+    api.GetThreadWaitChain.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_size_t,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.POINTER(Node),
+        ctypes.POINTER(wintypes.BOOL),
+    ]
+    session = api.OpenThreadWaitChainSession(0, None)
+    if not session:
+        return {}
+    try:
+        count, nodes, cycle = wintypes.DWORD(16), (Node * 16)(), wintypes.BOOL()
+        if not api.GetThreadWaitChain(session, 0, 0, tid, ctypes.byref(count), nodes, ctypes.byref(cycle)):
+            return {"error": ctypes.get_last_error()}
+        chain = []
+        for node in nodes[: count.value]:
+            row = dict(kind=node.kind, status=node.status)
+            if node.kind == 8:  # WctThreadType
+                thread = (wintypes.DWORD * 4).from_buffer(node.payload)
+                row.update(pid=thread[0], tid=thread[1], wait_ms=thread[2])
+            chain.append(row)
+        return dict(chain=chain, cycle=bool(cycle))
+    finally:
+        api.CloseThreadWaitChainSession(session)
+
+
+def hung_client(root):
+    """Inspect only the exact owned client's windows, without sending messages."""
+    if os.name != "nt":
+        return None
+    path = Path(root) / "agent-client" / "client-process.json"
+    if not path.exists():
+        return None
+    state = json.loads(path.read_text(encoding="utf-8"))
+    pid, created = state["pid"], state["creation_time"]
+    if not pid or not created or _identity(pid) != created:
+        return None
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.IsHungAppWindow.argtypes = [wintypes.HWND]
+    stalled = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        owner = wintypes.DWORD()
+        tid = user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user.IsHungAppWindow(hwnd):
+            stalled.append(tid)
+            return False
+        return True
+
+    user.EnumWindows(visit, 0)
+    if stalled and _identity(pid) == created:
+        return dict(pid=pid, tid=stalled[0], **_wait_chain(stalled[0]))
+    return None
 
 
 def _show_client_windows(pid: int, creation_time: int, *, activate=True) -> int:
@@ -245,6 +315,30 @@ def stop_crafting_client(cfg: Any) -> dict[str, Any]:
     return {"status": "stopped", "pid": pid}
 
 
+def client_defaults(cfg: Any, root: Path) -> str:
+    data = root / "data"
+    install = Path(cfg.factorio_exe).parent.parent.parent
+    return "\n".join(
+        [
+            "; version=13",
+            "[path]",
+            f"read-data={(install / 'data').as_posix()}",
+            f"write-data={data.as_posix()}",
+            "",
+            "[general]",
+            "locale=en",
+            "",
+            "[other]",
+            "check-updates=false",
+            "enable-blueprint-storage-cloud-sync=false",
+            "",
+            "[graphics]",
+            "full-screen=false",
+            "",
+        ]
+    )
+
+
 def prepare_client(cfg: Any) -> tuple[list[str], Path]:
     """Prepare only runtime/agent-client; never copy an authenticated profile."""
     root = (Path(cfg.runtime_dir) / "agent-client").resolve()
@@ -272,30 +366,11 @@ def prepare_client(cfg: Any) -> tuple[list[str], Path]:
         encoding="utf-8",
     )
     config = root / "client-config.ini"
-    install = Path(cfg.factorio_exe).parent.parent.parent
-    if not config.exists():
-        config.write_text(
-            "\n".join(
-                [
-                    "; version=13",
-                    "[path]",
-                    f"read-data={(install / 'data').as_posix()}",
-                    f"write-data={data.as_posix()}",
-                    "",
-                    "[general]",
-                    "locale=en",
-                    "",
-                    "[other]",
-                    "check-updates=false",
-                    "enable-blueprint-storage-cloud-sync=false",
-                    "",
-                    "[graphics]",
-                    "full-screen=false",
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-        )
+    defaults = client_defaults(cfg, root)
+    # Only upgrade our exact minimal template. Leave Factorio's expanded
+    # settings and any locally customized files untouched.
+    if not config.exists() or config.read_text(encoding="utf-8") == defaults:
+        config.write_text(defaults + "\n[sound]\nmaster-volume=0\n", encoding="utf-8")
     command = [
         str(cfg.factorio_exe),
         "--config",

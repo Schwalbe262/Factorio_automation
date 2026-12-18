@@ -15,7 +15,7 @@ import time
 from factorio_agent.core.config import load_config
 from factorio_agent.core.deterministic_game import DeterministicGame, counts_effect
 from factorio_agent.core.process_launch import spawn_console_independent
-from factorio_agent.core.deterministic_state import RunLock, _atomic_json
+from factorio_agent.core.deterministic_state import RunAlreadyOwnedError, RunLock, _atomic_json
 from factorio_agent.core.factorio import (
     build_create_no_mod_save_command,
     build_start_no_mod_server_command,
@@ -487,7 +487,16 @@ return {{ok=true,unit=d.actor.unit_number}}
 
 
 def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
-    """Reconnect only the owned client stranded at Factorio's server-drop dialog."""
+    """Stagger graphics startup across worlds. A busy sibling leaves this client intact."""
+    try:
+        with RunLock(root.parent / "client-reconnect.lock"):
+            return _reconnect_owned_player(root, world, inspected)
+    except RunAlreadyOwnedError:
+        return False
+
+
+def _reconnect_owned_player(root: Path, world: str, inspected: dict) -> bool:
+    """Reconnect a confirmed drop, including one retry after a fatal sound startup dialog."""
     from factorio_agent import actor_client
     from factorio_agent.core.deterministic_character import (
         _identity,
@@ -515,11 +524,29 @@ def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
         with log.open("rb") as stream:
             stream.seek(max(0, log.stat().st_size - 2048))
             tail = stream.read()
+        # Retry this exact startup failure only while the original generated
+        # config lacks the sound section. prepare_client upgrades it once.
+        if b"Audio is disabled" in tail and tail.rstrip().endswith(
+            b"Error Util.cpp:81: Value must be a dictionary in property tree at ROOT.sound"
+        ):
+            from .core.deterministic_character import client_defaults
+
+            config = client / "client-config.ini"
+            if config.read_text(encoding="utf-8") != client_defaults(configuration(root), client.resolve()):
+                return False
+            startup_failure = True
+        else:
+            startup_failure = False
     except (OSError, KeyError, ValueError, TypeError):
         return False
     if (
-        b"You have been dropped from the game." not in tail
-        or b"to(WaitingForUserToSaveOrQuitAfterServerLeft)" not in tail
+        (
+            not startup_failure
+            and (
+                b"You have been dropped from the game." not in tail
+                or b"to(WaitingForUserToSaveOrQuitAfterServerLeft)" not in tail
+            )
+        )
         or not record.get("pid")
         or not record.get("creation_time")
         or _identity(record["pid"]) != record["creation_time"]
