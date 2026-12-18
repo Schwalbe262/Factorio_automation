@@ -1924,6 +1924,82 @@ class Supervisor:
             raise ValueError("world/actor changed before queued request")
         return fresh["tick"]
 
+    def _return_mine_slot(self, context):
+        """Restore the same deferred expansion after its furnace job ends or admission failed."""
+        jobs = context[1]["jobs"]
+        for node in self.work.data["nodes"]:
+            target = node.get("yielded_to_furnace")
+            if not target:
+                continue
+            key = node["job_key"]
+            job = jobs.get(key)
+            if not job or job.get("world_id") != self.world or _unknown(job):
+                raise ValueError("deferred mine identity or outcome uncertain")
+            if job["status"] == "paused" and not node.get("paused"):
+                if jobs.get(target, {}).get("status") in ACTIVE or self._stop_requested():
+                    continue
+                if not self._control_command("resume", key):
+                    continue
+                self._event("mine_resumed_after_furnaces", key=key, target=target)
+            node.pop("yielded_to_furnace")
+            self.work.save()
+            return True
+        return False
+
+    def _give_furnaces_slot(self, context, used, busy):
+        """Only a waiting slack expansion can yield, and only if it frees a whole outpost slot."""
+        from .throughput_growth import CRITICAL_PRIORITY, NODE_PREFIX, SLACK_PRIORITY
+
+        if len(used) != MAX_ACTIVE_JOBS or self._stop_requested():
+            return None
+        jobs = context[1]["jobs"]
+        target = next(
+            (
+                q
+                for q in self.work.ready_nodes()
+                if q["id"].startswith(NODE_PREFIX)
+                and q["capability"] == "smelting_capacity"
+                and q["priority"] == CRITICAL_PRIORITY
+                and _lane(q) not in busy
+                and not q.get("submitted")
+            ),
+            None,
+        )
+        if not target:
+            return None
+        for key, job in jobs.items():
+            if job["capability"] != "mining_outpost" or job["status"] != "waiting" or _unknown(job):
+                continue
+            node = self.work.node_for_job(key)
+            if (
+                not node
+                or not node["id"].startswith(NODE_PREFIX)
+                or node["priority"] != SLACK_PRIORITY
+                or node.get("paused")
+            ):
+                continue
+            if node.get("yielded_to_furnace") or job.get("world_id") != self.world:
+                continue
+            resource = target["parameters"].get("resource")
+            plate = {"iron-ore": "iron-plate", "copper-ore": "copper-plate"}.get(resource)
+            if not plate or plate not in job.get("reason", "") or job["parameters"].get("resource") == resource:
+                continue
+            if len(slots_used([j for k, j in jobs.items() if k != key])) >= MAX_ACTIVE_JOBS:
+                continue
+            tick = self._fresh_tick(context[3])
+            node["yielded_to_furnace"] = target["job_key"]
+            self.work.save()
+            if not self._control_command("pause", key):
+                node.pop("yielded_to_furnace")
+                self.work.save()
+                return None
+            active = [k for k in _active_keys(list(jobs.values())) if k != key]
+            self._event("mine_yielded_to_furnaces", key=key, target=target["job_key"])
+            if not self._stop_requested() and self._submit(target, tick):
+                active.append(target["job_key"])
+            return active
+        return None
+
     def _dispatch(self, context):
         """Submit ready nodes, highest priority first, while fewer than MAX_ACTIVE_JOBS are active.
 
@@ -1938,6 +2014,10 @@ class Supervisor:
         # A job parked for research (early_start.parked) keeps its lane but holds no slot;
         # the per-resource outposts share one slot (jobs.slots_used).
         used = slots_used([j for j in jobs if j["status"] in ACTIVE])
+
+        switched = self._give_furnaces_slot(context, used, busy)
+        if switched is not None:
+            return switched
 
         def fits(node):
             return len(used) + slots_added(used, node["capability"]) <= MAX_ACTIVE_JOBS
@@ -2077,6 +2157,8 @@ class Supervisor:
         if self._belongings():
             context = self._snapshot()
         self._idle_watch(context)
+        if self._return_mine_slot(context):
+            context = self._snapshot()
         if self._resume_known(context):
             context = self._snapshot()
         if self._autopilot(context):

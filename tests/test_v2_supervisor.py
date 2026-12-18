@@ -811,6 +811,56 @@ class MultiJobTests(Fixture):
         # The test capabilities are not native job capabilities; queue validation is covered elsewhere.
         self.cli.validate_requests = lambda rows: None
 
+    def _congested(self):
+        patcher = patch.dict(
+            CAPS, {"mining_outpost": {"requires": []}, "smelting_capacity": {"requires": ["smelting_district"]}}
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        mine = dict(
+            node("auto_throughput_copper", "mining_outpost", priority=-599),
+            parameters=dict(resource="copper-ore", rate_per_minute=180),
+        )
+        furnaces = dict(
+            node("auto_throughput_iron", "smelting_capacity", priority=-52),
+            parameters=dict(resource="iron-ore", rate_per_minute=180),
+        )
+        self.s.work.merge([mine, furnaces], CAPS, self.cli.validate_requests, 1)
+        self.cli.jobs["district"] = job("district", "smelting_district", "succeeded")
+        for k in ("c1", "c2", "c3"):
+            self.cli.jobs[k] = job(k, k)
+        key = self.s.work.data["nodes"][0]["job_key"]
+        self.cli.jobs[key] = dict(
+            job(key, "mining_outpost", reason="waiting for drill-fed iron-plate production"),
+            parameters=mine["parameters"],
+        )
+        return key
+
+    def test_slack_mine_yields_and_resumes_with_unchanged_key_after_reload(self):
+        key = self._congested()
+        active = self.s._dispatch(self.s._snapshot())
+        self.assertEqual(len(active), 4)
+        self.assertNotIn(key, active)
+        self.assertEqual(self.cli.jobs[key]["status"], "paused")
+        furnace = self.s.work.data["nodes"][1]["job_key"]
+        self.assertIn(furnace, active)
+        self.s.work = type(self.s.work)(self.s.work.path, "w")
+        self.assertFalse(self.s._return_mine_slot(self.s._snapshot()))
+        self.cli.jobs[furnace]["status"] = "succeeded"
+        self.assertTrue(self.s._return_mine_slot(self.s._snapshot()))
+        self.assertEqual(self.cli.jobs[key]["status"], "waiting")
+        self.assertNotIn("yielded_to_furnace", self.s.work.node_for_job(key))
+
+    def test_shared_slot_or_unknown_mine_never_pauses(self):
+        key = self._congested()
+        self.cli.jobs[key]["pending_action"] = {"type": "mine"}
+        self.s._dispatch(self.s._snapshot())
+        self.cli.jobs[key].pop("pending_action")
+        self.cli.jobs["coal"] = dict(job("coal", "mining_outpost"), parameters=dict(resource="coal"))
+        self.s._dispatch(self.s._snapshot())
+        self.assertEqual(self.cli.jobs[key]["status"], "waiting")
+        self.assertFalse(self.requested())
+
     def requested(self):
         return [c for c in self.cli.calls if c[0] == "request"]
 
