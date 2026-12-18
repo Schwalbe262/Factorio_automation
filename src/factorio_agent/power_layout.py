@@ -408,6 +408,24 @@ return {ok=true,world_id=d.world_id,ground=ground}
         if not survey.get("ok") or survey.get("world_id") != observation["world_id"] or not survey.get("ground"):
             return None
         row = sorted(survey["ground"], key=lambda e: (e["position"]["x"], e["position"]["y"]))[0]
+        # A live inserter can refill the footprint between pickup and build.
+        # Collect the last stack in the paid build action itself.
+        if (
+            len(survey["ground"]) == 1
+            and self.game.backend == "assisted"
+            and entity["name"] in ("assembling-machine-1", "assembling-machine-2", "assembling-machine-3")
+            and observation.get("inventory", {}).get(entity["name"], 0) > 0
+            and row["quality"] == "normal"
+        ):
+            return dict(
+                type="build",
+                name=entity["name"],
+                item=entity["name"],
+                position=entity["position"],
+                direction=entity.get("direction", 0),
+                pickup_spill=row,
+                reason="collect the last spill and replace the assembler before the inserter drops again",
+            )
         return dict(
             row,
             type="take",

@@ -814,6 +814,10 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
 """
             if self.backend == "character":
                 body += 'if ((x.position.x-a.position.x)^2+(x.position.y-a.position.y)^2)^0.5>a.build_distance then return failure("out_of_reach") end; '
+            elif action.get("pickup_spill"):
+                from .deterministic_spill import PICKUP
+
+                body += PICKUP
             body += """
 if not s.can_place_entity{name=x.name,position=x.position,direction=x.direction or 0,force=f,type=x.belt_to_ground_type} then return failure("placement_blocked") end
 if inv.remove{name=item,count=1}~=1 then return failure("missing_item:"..item) end
