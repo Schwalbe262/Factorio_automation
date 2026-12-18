@@ -49,6 +49,26 @@ def obs(**extra):
 
 
 class PlanTests(unittest.TestCase):
+    def test_full_working_lab_row_promotes_supplied_speed_upgrade(self):
+        self.catalog.technologies["research-speed-2"] = tech(ingredients=(RED, GREEN))
+        state = obs(
+            research="cheap",
+            research_queue=["cheap", "base", "research-speed-2"],
+            technologies={"circuit-network": True},
+            entities=[dict(name="lab", status_name="working") for _ in range(8)],
+        )
+
+        def order():
+            return self.plan(
+                state, wanted_technologies=["base"], supplied_packs={"automation-science-pack", "logistic-science-pack"}
+            )
+
+        self.assertEqual(order()[:2], ["cheap", "research-speed-2"])
+        self.assertEqual(refinery_queue_action(state, order())["technologies"], ["research-speed-2"])
+        self.assertNotIn("research-speed-2", self.plan(state))
+        state["entities"][0]["status_name"] = "no_power"
+        self.assertEqual(order()[1], "base")
+
     def setUp(self):
         self.catalog = catalog(
             cheap=tech(unit_count=1),

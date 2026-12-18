@@ -63,6 +63,50 @@ class RoadmapConsistencyTests(unittest.TestCase):
 
 
 class AutopilotTests(unittest.TestCase):
+    def test_radar_sequence_after_steam_and_defense(self):
+        jobs = [dict(capability="steam_expansion", status="succeeded")]
+        obs = dict(enabled_recipes=["radar"])
+        self.assertFalse(pg.radar_nodes(jobs, [], obs, CAPABILITIES))
+        jobs.append(dict(capability="defense_perimeter", status="succeeded"))
+        for name in ("radar_network", "radar_coverage"):
+            nodes = pg.radar_nodes(jobs, [], obs, CAPABILITIES)
+            self.assertEqual(nodes[0]["capability"], name)
+            self.assertFalse(pg.radar_nodes(jobs, nodes, obs, CAPABILITIES))
+            jobs.append(dict(capability=name, status="succeeded"))
+        self.assertFalse(pg.radar_nodes(jobs, [], obs, CAPABILITIES))
+
+    def test_saturated_steel_with_starved_consumers_outweighs_low_claims(self):
+        jobs = [dict(capability="steel_production", status="succeeded")]
+        row = dict(
+            kind="steel",
+            nominal_capacity_per_minute=15,
+            full_block_capacity_per_minute=45,
+            claimed_port_demand_per_minute=11.3,
+        )
+        hit = dict(
+            block="steel_production",
+            item="steel-plate",
+            kind="at_capacity",
+            evidence=dict(samples=13, window_seconds=294),
+            consumers=[dict(block="engine")],
+        )
+        obs = dict(tick=40000, furnace_block_claims=dict(blocks=[row]), bottlenecks=dict(bottlenecks=[hit]))
+
+        def proposed():
+            return pg.steel_capacity_nodes(jobs, [], obs, CAPABILITIES)
+
+        self.assertGreater(proposed()[0]["parameters"]["rate_per_minute"], 15)
+        prior = dict(capability="steel_capacity", status="completed", parameters={"rate_per_minute": 14.1})
+        self.assertTrue(pg.steel_capacity_nodes(jobs, [prior], obs, CAPABILITIES))
+        self.assertFalse(pg.steel_capacity_nodes(jobs, [dict(prior, status="running")], obs, CAPABILITIES))
+        hit["kind"] = "transport"
+        self.assertFalse(proposed())
+        hit["kind"] = "at_capacity"
+        jobs.append(
+            dict(capability="steel_capacity", status="succeeded", last_tick=39000, parameters={"rate_per_minute": 14.1})
+        )
+        self.assertFalse(proposed())
+
     def propose(self, jobs=(), queue=(), observation=None, limit=3):
         return pg.autopilot_nodes(list(jobs), list(queue), observation or {}, CAPABILITIES, limit=limit)
 

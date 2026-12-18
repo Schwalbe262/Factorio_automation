@@ -817,6 +817,7 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     proposed += produce_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += smelting_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     proposed += steel_capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
+    proposed += radar_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit - len(proposed))]
     from .early_start import early_ready
     from .supply_cell import supply_cell_nodes  # temporary hand-fed cell: build once, retire once
 
@@ -987,6 +988,31 @@ def _science_growth_node(jobs, queue_nodes, parameters, suffix, row) -> dict | N
         "depends_on": [],
         "reason": f"science growth to {target}: {row.get('reason', '')}"[:300],
     }
+
+
+def radar_nodes(jobs, queue_nodes, observation, capabilities):
+    """Commission scanning once the defended base has steam expansion, then cover its footprint."""
+    done = {j.get("capability") for j in jobs if j.get("status") == "succeeded"}
+    if "steam_expansion" not in done or "radar" not in _names(observation.get("enabled_recipes")):
+        return []
+    for name in ("radar_network", "radar_coverage"):
+        if name in done:
+            continue
+        if name not in capabilities or not set(capabilities[name]["requires"]) <= done:
+            return []
+        if any(row.get("capability") == name for row in (*jobs, *queue_nodes)):
+            return []
+        return [
+            dict(
+                id=NODE_PREFIX + name,
+                capability=name,
+                parameters={},
+                priority=PRODUCE_PRIORITY,
+                depends_on=[],
+                reason="Commission powered radar visibility for the factory",
+            )
+        ]
+    return []
 
 
 def defense_growth_nodes(jobs, queue_nodes, observation, capabilities) -> list[dict]:
@@ -1448,7 +1474,7 @@ def smelting_capacity_nodes(jobs, queue_nodes, observation, capabilities) -> lis
                 return False
             rate = parameters.get("rate_per_minute")
             done = isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate >= target
-            return r.get("status") != "succeeded" or done
+            return r.get("status") not in ("succeeded", "completed") or done
 
         busy = any(covers(r) for r in list(jobs) + list(queue_nodes))
         if busy:
@@ -1499,9 +1525,29 @@ def steel_capacity_nodes(jobs, queue_nodes, observation, capabilities) -> list[d
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values):
             continue
         nominal, full, claimed = (float(v) for v in values)
-        if nominal <= 0 or claimed < nominal * SMELTING_GROW_AT or nominal >= full:
+        if nominal <= 0 or nominal >= full:
             continue
-        target = round(min(full, claimed * SMELTING_HEADROOM), 1)
+        # Declared port claims miss downstream starvation. Allow one step after a
+        # full fresh observation window at capacity, even with low declared demand.
+        demand = claimed
+        audit = observation.get("bottlenecks")
+        for b in (audit.get("bottlenecks") or ()) if isinstance(audit, Mapping) else ():
+            if (b.get("block"), b.get("item"), b.get("kind")) != ("steel_production", "steel-plate", "at_capacity"):
+                continue
+            evidence = b.get("evidence") or {}
+            seconds = evidence.get("window_seconds", 0)
+            if not b.get("consumers") or seconds < 60 or evidence.get("samples", 0) < 3:
+                continue
+            if any(
+                j.get("capability") == STEEL_CAPACITY
+                and observation.get("tick", 0) - j.get("last_tick", 0) < 60 * seconds
+                for j in jobs
+            ):
+                continue
+            demand = max(demand, nominal)
+        if demand < nominal * SMELTING_GROW_AT:
+            continue
+        target = round(min(full, demand * SMELTING_HEADROOM), 1)
         if target <= nominal:
             continue
 
@@ -1511,7 +1557,7 @@ def steel_capacity_nodes(jobs, queue_nodes, observation, capabilities) -> list[d
                 return False
             rate = parameters.get("rate_per_minute")
             done = isinstance(rate, (int, float)) and not isinstance(rate, bool) and rate >= target
-            return r.get("status") != "succeeded" or done
+            return r.get("status") not in ("succeeded", "completed") or done
 
         if any(covers(r) for r in list(jobs) + list(queue_nodes)):
             continue
@@ -1523,7 +1569,7 @@ def steel_capacity_nodes(jobs, queue_nodes, observation, capabilities) -> list[d
                 "priority": SMELTING_CAPACITY_PRIORITY,
                 "depends_on": [],
                 "reason": (
-                    f"consumers claim {claimed:g}/min of steel, block nominal {nominal:g}/min; "
+                    f"steel demand {demand:g}/min (claimed {claimed:g}), block nominal {nominal:g}/min; "
                     f"grow in reserved slots to {target:g}/min (block full at {full:g})"
                 )[:300],
             }
