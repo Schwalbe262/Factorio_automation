@@ -74,6 +74,20 @@ class SweepListenerTests(unittest.TestCase):
         self.assertEqual((action["uncommitted_group"], action["tick"]), ("g", 10820))
         self.assertEqual(json.loads((self.root / "nest-sweep.json").read_text()), self.doc)
 
+    def test_stopped_wave_requires_native_uncommitted_proof_before_reconnect(self):
+        self.doc.pop("verification")
+        self.doc.update(phase="stopped", wave=dict(group_id="g"), started_tick=20, deadline_tick=10820)
+        self.game.query.return_value = dict(ok=False, reason="sweep_cleanup_uncommitted_expiry_unproven")
+        with self.assertRaisesRegex(ValueError, "expiry_unproven"):
+            self.connect()
+        self.game.act.assert_not_called()
+        self.game.query.return_value = dict(ok=True, absent=False)
+        self.game.act.return_value = dict(ok=True, absent=True)
+        self.connect()
+        action = self.game.act.call_args.args[0]
+        self.assertEqual((action["uncommitted_group"], action["tick"]), ("g", 10820))
+        self.assertEqual(json.loads((self.root / "nest-sweep.json").read_text()), self.doc)
+
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_native_cleanup_requires_expiry_and_empty_payment_and_combat_records(self):
         for change in (

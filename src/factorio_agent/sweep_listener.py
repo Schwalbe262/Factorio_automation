@@ -38,7 +38,9 @@ def _intent(root):
     if not path.exists():
         return None
     state = json.loads(path.read_text(encoding="utf-8"))
-    if state.get("phase") == "deploy":
+    # The deadline handler changes deploy to stopped even if the group
+    # never launched. CHECK still requires an expired, unpaid operation.
+    if state.get("phase") in ("deploy", "stopped"):
         group = (state.get("wave") or {}).get("group_id")
         start, deadline = state.get("started_tick"), state.get("deadline_tick")
         if isinstance(group, str) and group and type(start) is int and deadline == start + 10800:
