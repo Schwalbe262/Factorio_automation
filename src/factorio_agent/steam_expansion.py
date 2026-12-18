@@ -58,7 +58,7 @@ def layout_record(layout: dict, found: dict) -> dict:
     for key in ("side", "index", "site", "water_run_tiles"):
         if key in layout:
             record[key] = deepcopy(layout[key])
-    record["degraded"] = layout["kind"] != "adjacent_bank"
+    record["degraded"] = layout["kind"] not in ("adjacent_bank", "mirrored_bank")
     return record
 
 

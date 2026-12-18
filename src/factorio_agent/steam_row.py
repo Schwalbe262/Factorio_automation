@@ -7,7 +7,7 @@ from .board import entity
 from .core.deterministic_builder import boiler_coal_per_minute
 from .core.deterministic_state import _atomic_json
 from .planning import overlap
-from .steam_layout import PITCH, adjacent_layouts, overlaps, plant_frame, reserved_area
+from .steam_layout import PITCH, adjacent_layouts, bank_at, overlaps, plant_frame, reserved_area, variant, world_point
 from .steam_siting import known_rows
 from .transport import underground_proof, xy
 
@@ -79,6 +79,54 @@ def buried_bridge(found, existing):
     return dict(found, entities=rows, fluid_underground_pairs=[pair])
 
 
+def mirrored_bank(frame, core, existing):
+    """Face a second boiler across the paid fuel belt and cross under it with water."""
+    entry = core["layout"].get("coal_entry")
+    if entry not in ("east", "west"):
+        return None
+
+    def point(x, y):
+        return world_point(frame, x, y)
+
+    rotation = frame["rotation"]
+    belt = next((e for e in core["entities"] if e["name"] == "transport-belt" and xy(e) == point(0, 3)), None)
+    if not belt or belt.get("direction", 0) != (rotation + (4 if entry == "west" else 12)) % 16:
+        return None
+    old = next(e for e in core["entities"] if e["name"] == "boiler")
+    x, y = point(0, 6)
+    facing = dict(anchor=dict(x=x, y=y), rotation=(rotation + 8) % 16)
+    bank = bank_at(facing, 0, "east" if entry == "west" else "west")
+    if not bank.get("ok"):
+        return None
+    bank["coal_entry"] = "shared"
+    bank["entities"] = [e for e in bank["entities"] if e["name"] not in ("pipe", "transport-belt")]
+    bank["ports"] = [p for p in bank["ports"] if p["item"] == "electricity"]
+    bank["ports"].append(
+        dict(
+            next(p for p in core["ports"] if p["item"] == "coal"),
+            position=belt["position"],
+            facing=belt.get("direction", 0),
+        )
+    )
+    first, last = point(-2, 2), point(-2, 4)
+    if any(
+        e["name"] in ("pipe", "pipe-to-ground") and xy(e) in (first, last, point(-2, 3), point(-2, 5)) for e in existing
+    ):
+        return None
+    direction = facing["rotation"]
+    pair = dict(first=list(first), last=list(last), direction=direction, span=2)
+    crossing = [
+        entity("pipe-to-ground", *first, rotation),
+        entity("pipe-to-ground", *last, direction),
+        entity("pipe", *point(-2, 5)),
+    ]
+    found = variant(bank, crossing, old, existing, [pair])
+    if not found:
+        return None
+    layout = dict(kind="mirrored_bank", rotation=direction, old_boiler=old)
+    return layout, dict(found, fluid_underground_pairs=[pair])
+
+
 def candidates(stage, obs, board):
     root = stage.path.parent
     existing = known_rows(stage.builder, board)
@@ -116,6 +164,15 @@ def candidates(stage, obs, board):
         frame = plant_frame(core)
         if not frame:
             continue
+        mirror = mirrored_bank(frame, core, existing)
+        if mirror:
+            layout, found = mirror
+            area = reserved_area(found["entities"])
+            if not any(
+                k != name and b.get("reserved_area") and overlap(area, b["reserved_area"])
+                for k, b in board["blocks"].items()
+            ):
+                yield layout, found, [], tap, name, rate, area
         for layout in adjacent_layouts(frame, core, existing):
             for found in layout["variants"]:
                 links = bridge(core, found, layout["side"])

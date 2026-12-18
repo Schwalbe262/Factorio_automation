@@ -9,6 +9,33 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_mirror_shares_exact_feed_tile_and_crosses_under_it_in_all_rotations(self):
+        from factorio_agent.steam_layout import tiles, world_point
+
+        for rotation in DIRECTIONS:
+            for entry in ("west", "east", "south"):
+                core = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry=entry)
+                core["layout"] = {"coal_entry": entry}
+                frame = plant_frame(core)
+                rows = core["entities"]
+                result = steam_row.mirrored_bank(frame, core, rows)
+                if entry == "south":
+                    self.assertIsNone(result)
+                    continue
+                layout, found = result
+                fresh = found["entities"]
+                self.assertFalse(tiles(rows) & tiles(fresh))
+                self.assertEqual(sum(e["name"] == "steam-engine" for e in fresh), 2)
+                self.assertNotIn("transport-belt", [e["name"] for e in fresh])
+                self.assertEqual(steam_row.xy(found["coal_port"]), world_point(frame, 0, 3))
+                arm = next(e for e in fresh if e["name"] == "burner-inserter")
+                self.assertEqual(steam_row.xy(arm), world_point(frame, 0, 4))
+                self.assertEqual(arm.get("direction", 0), rotation)
+                args = rows + fresh, layout["old_boiler"], found["boiler"]
+                self.assertFalse(water_connected(*args))
+                self.assertTrue(water_connected(*args, found["fluid_underground_pairs"]))
+                self.assertIsNone(steam_row.mirrored_bank(frame, core, rows + fresh))
+
     def test_only_extend_downstream_in_all_rotations(self):
         for rotation in DIRECTIONS:
             for entry, side in (("west", 1), ("east", -1), ("south", None)):
