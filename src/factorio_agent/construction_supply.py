@@ -538,9 +538,45 @@ class V2Bootstrap(DeterministicBootstrap):
                             tiles.add((e["position"]["x"], e["position"]["y"]))
         return tiles
 
+    def _stone_lane_tiles(self, observation):
+        """Only the verified lane's own ordinary belts, including its feed from the mine."""
+        root = getattr(getattr(getattr(self, "game", None), "cfg", None), "runtime_dir", None)
+        fingerprint = getattr(getattr(self, "catalog", None), "fingerprint", None)
+        if not isinstance(root, (str, Path)) or not fingerprint or not observation.get("world_id"):
+            return set()
+        try:
+            lane = json.loads((Path(root) / "bus-lane-stone.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return set()
+        if (
+            not isinstance(lane, dict)
+            or lane.get("world_id") != observation["world_id"]
+            or lane.get("catalog_fingerprint") != fingerprint
+            or lane.get("phase") != "verified"
+            or lane.get("item") != "stone"
+            or lane.get("lane", {}).get("material") != "stone"
+            or lane.get("plan", {}).get("owner") != "bus_lane"
+        ):
+            return set()
+        planned = {
+            (e["position"]["x"], e["position"]["y"], e["direction"])
+            for e in lane["plan"].get("entities", [])
+            if e.get("name") == "transport-belt" and _position(e.get("position")) and "direction" in e
+        }
+        return {
+            (e["position"]["x"], e["position"]["y"])
+            for e in observation["entities"]
+            if e.get("name") == "transport-belt"
+            and _position(e.get("position"))
+            and set(e.get("belt_inventory") or {}) == {"stone"}
+            and (e["position"]["x"], e["position"]["y"], e.get("direction")) in planned
+        }
+
     def _trunk_fuel_sources(self, observation, resource="coal") -> list[tuple[int, dict]]:
-        """``(coal, source)`` of trunk belts holding at least ``TRUNK_FUEL_TILE_MIN`` coal, fullest first."""
+        """Fullest belts of proven mining banks and the commissioned stone lane."""
         tiles = self._trunk_fuel_tiles(observation, resource)
+        if resource == "stone":
+            tiles = tiles | self._stone_lane_tiles(observation)
         if not tiles:
             return []
         rows = []
@@ -838,7 +874,7 @@ class V2Bootstrap(DeterministicBootstrap):
                         count=COLLECT_BATCH,
                         world_id=whole["world_id"],
                         sources=[s for _, s in sources],
-                        reason="collect a stone batch from the proven mining trunk",
+                        reason="collect a stone batch from verified supply belts",
                     )
             trunk = self.trunk_fuel(whole, item, count) if item in BELT_FUELS else None
             if trunk is not None and (action is None or action.get("count", 0) < min(count, trunk["count"])):

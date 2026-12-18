@@ -67,6 +67,27 @@ class TrunkFuelTests(unittest.TestCase):
         self.obs["entities"] = self.belts[:2]
         self.assertIsNone(self.bootstrap._take_output(self.obs, "stone", 5))
 
+    def test_use_loaded_stone_bus_when_mine_head_is_empty(self):
+        self.bootstrap.catalog = SimpleNamespace(fingerprint="c")
+        for b in self.belts:
+            b["belt_inventory"] = {"stone": 8}
+        lane = dict(
+            item="stone",
+            world_id=WORLD,
+            catalog_fingerprint="c",
+            phase="verified",
+            lane=dict(material="stone"),
+            plan=dict(owner="bus_lane", entities=self.belts),
+        )
+        path = self.root / "bus-lane-stone.json"
+        for change in (dict(world_id="other"), dict(catalog_fingerprint="bad"), dict(phase="build"), dict(item="coal")):
+            path.write_text(json.dumps(dict(lane, **change)))
+            self.assertFalse(self.bootstrap._trunk_fuel_sources(self.obs, "stone"))
+        path.write_text(json.dumps(lane))
+        self.belts[0]["direction"] = 4
+        self.belts[1]["belt_inventory"]["coal"] = 1
+        self.assertEqual(sum(n for n, _ in self.bootstrap._trunk_fuel_sources(self.obs, "stone")), 32)
+
     def test_full_fetch_from_the_bank_belts_fullest_first(self):
         self.belts[3]["belt_inventory"] = {"coal": 7}
         action = self.bootstrap.trunk_fuel(self.obs, "coal", 48)
