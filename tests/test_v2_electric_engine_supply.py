@@ -118,6 +118,54 @@ class ElectricSupply(unittest.TestCase):
         self.states["processing-unit"]["sources"].clear()
         self.assertIsNone(supply(self.rows, self.obs))
 
+    def test_science_shares_only_verified_spare_after_both_launch_bills(self):
+        from factorio_agent.advanced_circuits import _key
+        from factorio_agent.electric_engine_supply import science_circuits
+
+        meta = dict(world_id="w", catalog_fingerprint="c", phase="verified")
+        red = dict(meta, bindings={})
+        ex = SimpleNamespace(production_rows=self.rows, advanced_circuits=SimpleNamespace(state=red))
+        self.obs["research"] = "rocket-silo"
+        for i in range(2):
+            m = dict(
+                entity("assembling-machine-1", 25.5 + i * 4, 8.5),
+                recipe="advanced-circuit",
+                unit_number=101 + i,
+                electric_network_connected=True,
+                status_name="item_ingredient_shortage",
+                inventory={"plastic-bar": 2, "copper-cable": 4},
+            )
+            self.obs["entities"].append(m)
+            red["bindings"][_key(m)] = m["unit_number"]
+        pu = "processing-unit"
+        chest = dict(entity("steel-chest", 36.5, 4.5), unit_number=80, inventory={pu: 269})
+        self.obs["entities"].append(chest)
+        motor = self.states[PRODUCT]["line"]["tail"]["chest"]
+        motor.update(unit_number=81, inventory={PRODUCT: 199})
+        self.rows.catalog.recipes = {
+            n: dict(ingredients=[dict(name=CIRCUIT, amount=c)]) for n, c in ((pu, 20), (PRODUCT, 2))
+        }
+        belts = self.states[CIRCUIT + "__belt"]["line"]["entities"]
+        self.states[pu] = dict(
+            meta,
+            item=pu,
+            line=dict(tail=dict(chest=chest)),
+            plan=dict(entities=belts * 2),
+            sources=[dict(item=CIRCUIT, block="production_row_electronic-circuit__belt", kind="board_port")],
+        )
+        self.assertIsNone(science_circuits(ex, self.obs))
+        motor["inventory"][PRODUCT] = 200
+        action = science_circuits(ex, self.obs)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 10)
+        self.obs["inventory"][CIRCUIT] = 10
+        self.assertEqual(science_circuits(ex, self.obs)["type"], "insert")
+        chest["inventory"][pu] -= 1
+        self.assertIsNone(science_circuits(ex, self.obs))
+        chest["inventory"][pu] += 1
+        red["bindings"].clear()
+        self.assertIsNone(science_circuits(ex, self.obs))
+
     def test_processing_restock_uses_its_own_proven_circuit_source_and_yields_to_mine(self):
         from factorio_agent.electric_engine_supply import processing_iron
 

@@ -291,7 +291,7 @@ def research_step(ex, obs, parameters):
         from ..parallel_science import expand
         from ..concrete_supply import supplement as concrete_supply
         from ..plastic_supply import redistribute
-        from ..electric_engine_supply import processing_iron, supply as engine_supply
+        from ..electric_engine_supply import processing_iron, science_circuits, supply as engine_supply
 
         ex.next_electric_engine_supply = obs["tick"] + 180
         if obs.get("research") != "rocket-silo":
@@ -308,6 +308,7 @@ def research_step(ex, obs, parameters):
             or (engine_supply(ex.production_rows, obs) if obs.get("research") == "rocket-silo" else None)
             or _engine_iron(ex, obs, requested=requested)
             or _circuit_iron(ex, obs, requested=requested)
+            or science_circuits(ex, obs)
             or redistribute(ex, obs)
             or processing_iron(ex, obs)
             or engine_supply(

@@ -128,7 +128,11 @@ def supply(rows, obs, state=None, *, feed_iron=None):
                 per_unit = sum(i["amount"] for i in recipe.get("ingredients", []) if i["name"] == CIRCUIT)
                 if stored >= 270:
                     specs.extend(pu["plan"]["entities"])
-                elif obs.get("research") == "rocket-silo" and stored >= 200 and per_unit > 0:
+                elif (
+                    (obs.get("research") == "rocket-silo" or obs.get("technologies", {}).get("rocket-silo"))
+                    and stored >= 200
+                    and per_unit > 0
+                ):
                     reserve = (270 - stored) * per_unit
                     specs.extend(pu["plan"]["entities"])
             for spec in specs:
@@ -245,6 +249,81 @@ def processing_iron(ex, obs):
     return feed_circuit_machine(src, find, lambda e: _batch_iron(ex, obs, e, "supply launch processing unit circuits"))
 
 
+def science_circuits(ex, obs):
+    """Buy a batch for starved red assemblers only above both launch bills."""
+    from .advanced_circuits import _key
+
+    rows = getattr(ex, "production_rows", None)
+    if obs.get("research") != "rocket-silo" or getattr(getattr(rows, "game", None), "backend", None) != "assisted":
+        return None
+    red = getattr(getattr(ex, "advanced_circuits", None), "state", {}) or {}
+    pu = rows.state("processing-unit") or {}
+    motor = rows.state(PRODUCT) or {}
+    for state in (red, pu, motor):
+        if (
+            state.get("phase") != "verified"
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+        ):
+            return None
+    if dict(item=CIRCUIT, block="production_row_electronic-circuit__belt", kind="board_port") not in pu.get(
+        "sources", []
+    ):
+        return None
+    targets = [
+        e
+        for e in obs["entities"]
+        if e.get("recipe") == "advanced-circuit"
+        and e.get("unit_number")
+        and red.get("bindings", {}).get(_key(e)) == e["unit_number"]
+        and e.get("electric_network_connected")
+        and e.get("status_name") in ("working", "item_ingredient_shortage")
+        and e["inventory"].get(CIRCUIT, 0) < 2
+        and e["inventory"].get("plastic-bar", 0) >= 2
+        and e["inventory"].get("copper-cable", 0) >= 4
+    ]
+    if not targets:
+        return None
+    held = obs["inventory"].get(CIRCUIT, 0)
+    if held < COLLECT_BATCH and len(targets) < 2:
+        return None
+    live = {(e["name"], *xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    reserve = COLLECT_BATCH
+    for row, item, needed in ((pu, "processing-unit", 270), (motor, PRODUCT, 200)):
+        if row.get("item") != item:
+            return None
+        chest = row["line"]["tail"]["chest"]
+        output = live.get((chest["name"], *xy(chest)))
+        if not output:
+            return None
+        cost = sum(i["amount"] for i in rows.catalog.recipes[item]["ingredients"] if i["name"] == CIRCUIT)
+        if cost <= 0:
+            return None
+        reserve += cost * max(0, needed - output["inventory"].get(item, 0))
+    tiles = {xy(e): e.get("direction", 0) for e in pu["plan"]["entities"] if e["name"] == "transport-belt"}
+    belts = [
+        e
+        for (name, x, y), e in live.items()
+        if name == "transport-belt"
+        and tiles.get((x, y)) == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {CIRCUIT}
+    ]
+    if held >= COLLECT_BATCH:
+        if sum(e["belt_inventory"][CIRCUIT] for e in belts) < reserve:
+            return None
+        e = min(targets, key=lambda m: m["inventory"].get(CIRCUIT, 0))
+        return dict(
+            type="insert",
+            name=e["name"],
+            position=e["position"],
+            inventory="crafter_input",
+            item=CIRCUIT,
+            count=min(held, 30),
+            reason="feed the science circuit row",
+        )
+    return _collect_surplus(obs, belts, CIRCUIT, reserve, "collect spare circuits above both launch reserves")
+
+
 def _red_surplus(ex, obs, pu, machine):
     from .advanced_circuits import _key
 
@@ -278,10 +357,14 @@ def _red_surplus(ex, obs, pu, machine):
         and set(e.get("belt_inventory") or {}) == {item}
         and blue["bindings"].get(_key(e)) == e["unit_number"]
     ]
-    total = sum(e["belt_inventory"][item] for e in belts)
-    chosen = sorted(belts, key=lambda e: -e["belt_inventory"][item])[:MAX_SOURCES]
     # After silo research leave two delivery loads on the science feed.
     reserve = 60 if obs.get("technologies", {}).get("rocket-silo") else 150
+    return _collect_surplus(obs, belts, item, reserve, "collect surplus advanced circuits above the science reserve")
+
+
+def _collect_surplus(obs, belts, item, reserve, reason):
+    total = sum(e["belt_inventory"][item] for e in belts)
+    chosen = sorted(belts, key=lambda e: -e["belt_inventory"][item])[:MAX_SOURCES]
     count = min(30, total - reserve, sum(e["belt_inventory"][item] for e in chosen))
     if count < COLLECT_BATCH:
         return None
@@ -293,5 +376,5 @@ def _red_surplus(ex, obs, pu, machine):
         sources=[
             dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt") for e in chosen
         ],
-        reason="collect surplus advanced circuits above the science reserve",
+        reason=reason,
     )
