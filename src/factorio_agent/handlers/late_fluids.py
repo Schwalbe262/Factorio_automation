@@ -71,7 +71,11 @@ def fluid_product_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "fluid_product")
     if early is not None:
         return early
-    result = ex._fluid_products().step(obs, parameters or {})
+    return supply_pipe_wait(ex, obs, ex._fluid_products().step(obs, parameters or {}))
+
+
+def supply_pipe_wait(ex, obs, result):
+    """Refill only the commissioned pipe source named by construction supply."""
     if result.get("status") == "waiting" and result.get("reason") == "waiting for machine-made pipe":
         from .research import _stock_pipe_iron
 

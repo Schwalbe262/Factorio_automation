@@ -207,6 +207,10 @@ def produce_step(ex, obs, parameters):
         from ..concrete_supply import supplement
 
         return supplement(ex, obs, commissioning=True) or result
+    if (parameters or {}).get("fluid_source"):
+        from .late_fluids import supply_pipe_wait
+
+        return supply_pipe_wait(ex, obs, result)
     return result
 
 

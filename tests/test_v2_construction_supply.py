@@ -245,7 +245,17 @@ class ConstructionSupplyTests(unittest.TestCase):
         with patch("factorio_agent.handlers.late_fluids.shared_upkeep", return_value=(None, None)):
             current = dict(obs, research="rocket-fuel")
             self.assertEqual(fluid_product_step(ex, current, {})["position"], pipe["position"])
-            demand["evidence"]["machine"]["chest"] = pipe
+            from factorio_agent.handlers.bus_and_industry import produce_step
+
+            ex.production_rows.step = lambda *_: demand
+            params = dict(item="electric-engine-unit", fluid_source="electric-engine-unit-lubricant")
+            with patch("factorio_agent.handlers.bus_and_industry.growth_turn", return_value=True):
+                self.assertEqual(produce_step(ex, current, params)["position"], pipe["position"])
+                ex.reserve_mine_iron = True
+                self.assertIs(produce_step(ex, current, params), demand)
+                ex.reserve_mine_iron = False
+                demand["evidence"]["machine"]["chest"] = pipe
+                self.assertIs(produce_step(ex, current, params), demand)
             self.assertIs(fluid_product_step(ex, current, {}), demand)
         obs["inventory"]["pipe"] = 40
         self.assertIsNone(_stock_pipe_iron(ex, obs))
