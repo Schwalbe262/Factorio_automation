@@ -36,20 +36,20 @@ def include_peer(root, obs, catalog, args):
             args["source_units"].append(unit)
 
 
-def _publish(root, obs, catalog, state):
+def _publish(root, obs, catalog, state, name=NAME):
     path = root / "pcb-board.json"
     board = _read(path)
     if not pet._identity(obs, board, catalog):
         return False
-    old = board["blocks"].get(NAME)
+    old = board["blocks"].get(name)
     if old is not None:
         return old == state["plan"]
-    board["blocks"][NAME] = state["plan"]
+    board["blocks"][name] = state["plan"]
     pet._atomic_json(path, board)
     return True
 
 
-def _bind(obs, state):
+def _bind(obs, state, fluid=GAS):
     live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
     for t in state["taps"]:
         if live.get(("pipe", (t["pipe"]["x"], t["pipe"]["y"])), {}).get("unit_number") != t["unit"]:
@@ -62,7 +62,7 @@ def _bind(obs, state):
             continue
         if spec["name"] in ("pump", "pipe-to-ground") and e.get("direction") != spec["direction"]:
             return None
-        if any(name != GAS for name in (e.get("fluids") or {})):
+        if any(name != fluid for name in (e.get("fluids") or {})):
             return None
         bound[k] = e["unit_number"]
     if any(bound.get(k) != v for k, v in state["bindings"].items()):

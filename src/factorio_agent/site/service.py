@@ -118,6 +118,12 @@ class SiteService:
 
         return prepare(self.game, builder, obs, catalog, self.root)
 
+    def crude_link(self, builder, obs, catalog):
+        """Survey a short connection between two commissioned crude headers."""
+        from ..crude_link import prepare
+
+        return prepare(self.game, builder, obs, catalog, self.root)
+
     def collector_site(self):
         """Survey the delivered hub and resume its reserved construction site across saves."""
         from ..core.deterministic_collector import OBSERVE
