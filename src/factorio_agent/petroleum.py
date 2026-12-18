@@ -225,7 +225,8 @@ def compile_pipe_crossings(route, occupied, maximum_span):
 
 PIPE_SURVEY_LUA = r"""
 local args=helpers.json_to_table(PAYLOAD);local b=args.bounds;local hard={};local soft={}
-local function same(p,q)return p.x==q.x and p.y==q.y end
+local taps={}
+local function same(p,q)return q and p.x==q.x and p.y==q.y end
 for y=b.min_y,b.max_y do for x=b.min_x,b.max_x do local p={x=x,y=y};local area={{x-.49,y-.49},{x+.49,y+.49}};local blocked=false;local crossing=false
  for _,zone in ipairs(args.zones)do local z=zone.area;if x+.49>z[1][1]and x-.49<z[2][1]and y+.49>z[1][2]and y-.49<z[2][2]then blocked=true;break end end
  for _,z in ipairs(args.reservations)do if x+.49>z[1][1]and x-.49<z[2][1]and y+.49>z[1][2]and y-.49<z[2][2]then blocked=true;break end end
@@ -236,15 +237,29 @@ for y=b.min_y,b.max_y do for x=b.min_x,b.max_x do local p={x=x,y=y};local area={
   local natural=e.force.name=="neutral"and e.minable and(e.type=="tree"or rock)
   if e~=a and e.type~="resource"and e.type~="corpse"and not natural and not e.prototype.collision_mask.colliding_with_tiles_only then crossing=true end
  end
+ local tap=nil;local network=nil;local foreign=false;local free=not blocked and not crossing
  for _,e in pairs(s.find_entities_filtered{area={{x-1.49,y-1.49},{x+1.49,y+1.49}}})do
   if not(e.unit_number==args.source.unit_number and same(e.position,args.source.position))then
-   for _ in pairs(e.prototype.fluidbox_prototypes or{})do blocked=true;break end
+   for _ in pairs(e.prototype.fluidbox_prototypes or{})do
+    blocked=true
+    if args.networks and free then
+     local id=e.name=="pipe" and e.force==f and e.has_fluid_segment(1) and e.get_fluid_segment_id(1)
+     if not id or (id~=args.networks[1] and id~=args.networks[2]) or (network and network~=id) then foreign=true
+     elseif x==e.position.x or y==e.position.y then
+      if tap then foreign=true end
+      tap={id=id,position=p,pipe=e.position,unit=e.unit_number}
+     end
+     network=id
+    end
+    break
+   end
   end
  end
+ if tap and not foreign then taps[#taps+1]=tap end
  if same(p,args.source.position)then blocked=false;crossing=false end
  if blocked then hard[#hard+1]=p elseif crossing then soft[#soft+1]=p end
 end end
-return {ok=true,hard=hard,soft=soft}
+return {ok=true,hard=hard,soft=soft,taps=taps}
 """
 
 

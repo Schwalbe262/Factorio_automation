@@ -1050,6 +1050,9 @@ class FluidProducts:
                 output=output,
                 downstream=downstream,
             )
+            from .gas_link_build import include_peer
+
+            include_peer(self.path.parent, obs, self.catalog, args)
             native = self.game.query(FLUID_PRODUCT_PROOF_LUA.replace("PAYLOAD", _payload(args)))
             if not native.get("ok"):
                 self.last_proof_failure = native

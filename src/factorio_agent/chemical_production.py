@@ -1824,6 +1824,9 @@ end;return {ok=true,snapshots=snapshots}"""
                 unit_number=bindings[_key(dict(core["output_port"], name="transport-belt"))],
             ),
         }
+        from .gas_link_build import include_peer
+
+        include_peer(self.path.parent, obs, self.catalog, args)
         native = self.game.query(CHEMICAL_PROOF_LUA.replace("PAYLOAD", _payload(args)))
         if not native.get("ok"):
             self.last_proof_failure = native

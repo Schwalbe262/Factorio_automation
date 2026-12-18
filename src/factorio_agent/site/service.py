@@ -76,6 +76,12 @@ class SiteService:
         self.world_id = None
         self.surveys = 0
 
+    def gas_link(self, builder, obs, catalog):
+        """Survey a powered transfer line between commissioned petroleum networks."""
+        from ..gas_link import prepare
+
+        return prepare(self.game, builder, obs, catalog, self.root)
+
     def collector_site(self):
         """Survey the delivered hub and resume its reserved construction site across saves."""
         from ..core.deterministic_collector import OBSERVE
