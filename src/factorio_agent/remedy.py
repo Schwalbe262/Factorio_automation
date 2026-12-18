@@ -100,7 +100,7 @@ SITE_MORE_BLOCKS = Rung(
     "site:more_blocks",
     "site",
     {"block_site_candidates": 12},  # block_sites.CANDIDATES_MAX
-    kinds=("site", "tap", "route", "preflight", "plan"),
+    kinds=("site", "tap", "route", "preflight", "power", "plan"),
     note="twelve district blocks probed for a fixed oil/chemistry core instead of six (block_sites)",
 )
 

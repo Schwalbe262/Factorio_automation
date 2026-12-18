@@ -259,6 +259,14 @@ class PlannerNeedsTests(unittest.TestCase):
 
 
 class ResolverTests(unittest.TestCase):
+    def test_power_blocked_refinery_can_try_more_district_sites(self):
+        needs = plan_needs.make("power", "petroleum_power_failed", rejected_by={"reservation": 5, "power": 1})
+        tried = remedy.record([], remedy.REPLAN, needs, {"fits": False}, 0)
+        rung, _ = remedy.choose("basic_petroleum", needs, tried)
+        self.assertEqual(rung.options, {"block_site_candidates": 12})
+        tried = remedy.record(tried, rung, needs, {"fits": False}, 1)
+        self.assertIsNone(remedy.choose("basic_petroleum", needs, tried)[0])
+
     def test_rungs_come_in_ladder_order_once_per_needs_signature(self):
         needs = plan_needs.make("site", "no_green_science_site_with_clean_connections", block="logistic_science")
         order, tried = [], []
