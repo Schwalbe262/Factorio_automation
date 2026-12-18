@@ -95,6 +95,22 @@ def water_core(catalog, position, direction=0):
     )
 
 
+def _remote_acid_water(ports, world_id, limit):
+    """Keep a detour allowance when the original intake barely reaches the gas district."""
+    gas = ports.get("acid-gas") or {}
+    if gas.get("world_id") != world_id or gas.get("item") != "petroleum-gas" or not gas.get("position"):
+        return False
+
+    def distance(key):
+        source = ports.get(key) or {}
+        if source.get("world_id") != world_id or source.get("item") != "water" or not source.get("position"):
+            return None
+        return max(abs(a - b) for a, b in zip(xy(gas), xy(source), strict=True))
+
+    old, local = distance("acid-water"), distance("refinery-water")
+    return old is not None and local is not None and local <= limit * 0.85 < old
+
+
 class WaterGathering:
     def __init__(self, game, builder, catalog, perimeter, *, source_key="water"):
         if not isinstance(source_key, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", source_key):
@@ -182,7 +198,7 @@ class WaterGathering:
             native = self.game.query("return {ok=true,limit=prototypes.utility_constants.default_pipeline_extent}")
             if not native.get("ok"):
                 return native
-            if gas_along >= -native["limit"]:
+            if gas_along >= -native["limit"] and not _remote_acid_water(ports, obs["world_id"], native["limit"]):
                 return dict(ok=False, reason="acid_intake_only_for_remote_header")
             # Bias the shoreline search toward the gas header and bus head,
             # away from the occupied refinery pipe apron.

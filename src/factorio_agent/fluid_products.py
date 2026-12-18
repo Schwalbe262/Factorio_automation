@@ -470,9 +470,7 @@ class FluidProducts:
             return dict(ok=False, reason="acid_shared_bus_prerequisite_unavailable", detail=str(exc))
 
     def _upstream_acid(self, obs, bus, sources, build):
-        """When the gas header cannot reach even the bus head, site upstream
-        with 15% extent in reserve and tap on the header side of the bus.
-        """
+        """Place remote acid near its gas header or toward a dedicated intake."""
         from types import SimpleNamespace
         from . import block_sites
         from .site.busframe import Bus
@@ -483,11 +481,16 @@ class FluidProducts:
         gas = sources["sources"]["petroleum-gas"]
         along, lateral = frame.local_tile(*map(math.floor, xy(gas)))
         limit = sources["snapshots"]["petroleum-gas"]["limit"]
-        if along >= -limit:
-            return None
+        upstream = along < -limit
         # A refinery with its own local intake leaves the original intake free.
         # Re-run all source, handoff and native fill checks before reusing it.
         registry = self._read("fluid-sources.json")
+        if not upstream:
+            from .water_gathering import _remote_acid_water
+
+            ports = registry.get("sources", {})
+            if "acid-intake" not in ports or not _remote_acid_water(ports, obs["world_id"], limit):
+                return None
         local_intake = False
         if self.source_keys["sulfuric-acid"] == SOURCE_KEYS["sulfuric-acid"] and "refinery-water" in registry.get(
             "sources", {}
@@ -498,6 +501,22 @@ class FluidProducts:
                 sources = alternate
                 local_intake = key == "acid-intake"
         side = "right" if lateral >= 0 else "left"
+        if not upstream:
+            if not local_intake or frame.length < 2:
+                return None
+            # Aim along the bus toward the new shore. Keep the tap on the
+            # gas side so neither pipe needs to cross the whole trunk.
+            shore, _ = frame.local_tile(*map(math.floor, xy(sources["sources"]["water"])))
+            step = max(1, limit // 10)
+            centre = along + max(-step, min(step, shore - along))
+            edge = frame.half if side == "right" else -frame.half - 1
+            preferred = frame.local_point(centre + 0.5, (lateral + edge) // 2 + 0.5)
+            anchors = block_sites.fluid_sites(self.site, obs, build, preferred)
+            end = min(frame.length - 1, max(1, centre + 35))
+            allocation = SimpleNamespace(
+                name=None, side=side, along0=max(1, end - 69), along1=end, upstream=False, local_intake=True
+            )
+            return sources, [(a, allocation) for a in anchors]
         # With a local fill both pipes approach from upstream. Use the other
         # bus edge to leave the original crude corridor clear of splitters.
         if local_intake:

@@ -349,6 +349,37 @@ class FluidProductControllerTests(unittest.TestCase):
         ):
             return self.controller.prepare(self.obs, {"product": "sulfuric-acid"})
 
+    def test_remote_acid_routes_from_a_confirmed_closer_intake_on_the_gas_side(self):
+        from factorio_agent import block_sites
+
+        self.acid_on_planned_bus()
+        ports = self.registry["sources"]
+        gas = ports["acid-gas"]
+        ports["acid-water"]["position"] = dict(x=80.5, y=-360.5)
+        ports["refinery-water"] = dict(ports["acid-water"], position=dict(x=80.5, y=135.5), unit_number=111)
+        ports["acid-intake"] = dict(ports["acid-water"], position=dict(x=85.5, y=130.5), unit_number=112)
+        self.write("fluid-sources.json", self.registry)
+        sources = self.controller._sources(self.obs, "sulfuric-acid")
+        frame = SimpleNamespace(length=320, half=14, local_point=lambda a, b: (a, b))
+        frame.local_tile = lambda x, y: (272, 55) if y < 0 else (447, 50)
+        with (
+            patch("factorio_agent.site.busframe.Bus.from_dict", return_value=frame),
+            patch.object(block_sites, "fluid_sites", side_effect=lambda site, obs, build, p: [p]),
+        ):
+
+            def plan():
+                return self.controller._upstream_acid(self.obs, dict(frame={"ok": True}), sources, None)
+
+            selected, [(anchor, allocation)] = plan()
+            self.assertEqual(selected["sources"]["water"]["unit_number"], 112)
+            self.assertEqual(selected["sources"]["petroleum-gas"], gas)
+            self.assertEqual(anchor, (304.5, 34.5))
+            self.assertEqual(allocation.side, "right")
+            self.assertLess(allocation.along1, frame.length)
+            ports["acid-intake"]["world_id"] = "other"
+            self.write("fluid-sources.json", self.registry)
+            self.assertIsNone(plan())
+
     def test_acid_iron_comes_from_a_planned_bus_tap_on_a_planned_world(self):
         from factorio_agent import planned_bus as pb
         from factorio_agent.transport import xy

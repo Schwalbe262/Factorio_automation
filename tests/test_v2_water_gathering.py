@@ -166,6 +166,25 @@ class WaterGatheringTests(unittest.TestCase):
         self.assertFalse(acid_intake_nodes(jobs, nodes, caps))
         self.assertFalse(acid_intake_nodes(jobs[1:], [], caps))
 
+    def test_distant_acid_water_needs_a_closer_bound_refinery_shore(self):
+        from factorio_agent.water_gathering import _remote_acid_water
+
+        def port(item, x, y):
+            return dict(item=item, world_id="w", position=dict(x=x, y=y))
+
+        ports = {
+            "acid-gas": port("petroleum-gas", 10, 20),
+            "acid-water": port("water", 230, -297),
+            "refinery-water": port("water", 20, 203),
+        }
+        self.assertTrue(_remote_acid_water(ports, "w", 320))
+        self.assertFalse(_remote_acid_water(ports, "other", 320))
+        self.assertFalse(_remote_acid_water(ports, "w", 200))
+        ports["acid-water"] = port("water", 10, 292)
+        self.assertFalse(_remote_acid_water(ports, "w", 320))
+        del ports["acid-water"]
+        self.assertFalse(_remote_acid_water(ports, "w", 320))
+
     def test_acid_intake_requires_bound_shore_and_gas(self):
         c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="acid-intake")
         self.assertEqual(c.prepare(self.obs)["reason"], "acid_intake_requires_refinery_water_and_gas")
