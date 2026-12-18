@@ -550,11 +550,26 @@ class AdvancedCircuitProduction:
     def _save(self):
         _atomic_json(self.path, self.state)
 
-    def _plastic_source(self, obs):
+    def _plastic_source(self, obs, *, consumer=None):
         entry = self.chemical.state.get("products", {}).get("plastic-bar", {})
         if not self._identity(obs, self.chemical.state) or entry.get("phase") != "verified":
             return {"ok": False, "reason": "commissioned_automatic_plastic_factory_required"}
-        proof = self.chemical.proof(obs, {"product": "plastic-bar"})
+        # Only an already verified consumer can extend the evidence past the outlet.
+        options = {}
+        if (
+            consumer
+            and consumer.get("phase") == "verified"
+            and consumer.get("plastic_plan_revision") == _hash(entry["plan"])
+        ):
+            x, y = xy(consumer["plastic_source"])
+            options["downstream"] = [
+                consumer["bindings"][_key(e)]
+                for e in consumer["plan"]["entities"]
+                if e["name"] == "transport-belt"
+                and consumer["bindings"].get(_key(e))
+                and abs(xy(e)[0] - x) + abs(xy(e)[1] - y) <= 32
+            ]
+        proof = self.chemical.proof(obs, {"product": "plastic-bar"}, **options)
         if not proof:
             return {
                 "ok": False,
@@ -1607,7 +1622,7 @@ class AdvancedCircuitProduction:
                 or (spec["name"] != "small-electric-pole" and e.get("direction") != spec["direction"])
             ):
                 return fail("advanced_circuit_asset_identity_or_direction_changed", entity=spec)
-        plastic = self._plastic_source(obs)
+        plastic = self._plastic_source(obs, consumer=s)
         if (
             not plastic.get("ok")
             or plastic.get("source") != s["plastic_source"]

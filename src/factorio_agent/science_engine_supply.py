@@ -6,8 +6,13 @@ ENGINE = "engine-unit"
 BLUE = "chemical-science-pack"
 
 
-def uses_pack(ex, obs, pack=BLUE):
-    tech = obs.get("research")
+def uses_pack(ex, obs, pack=BLUE, *, requested=None):
+    if isinstance(requested, str) and not obs.get("technologies", {}).get(requested) and _needs(ex, requested, pack):
+        return True
+    return _needs(ex, obs.get("research"), pack)
+
+
+def _needs(ex, tech, pack):
     if tech == "rocket-silo":
         return pack in (BLUE, "automation-science-pack", "logistic-science-pack")
     technologies = getattr(getattr(ex, "catalog", None), "technologies", {}) or {}

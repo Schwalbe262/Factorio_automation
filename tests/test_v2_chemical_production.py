@@ -1421,6 +1421,30 @@ function target(p,name)return entities[name..":"..p.x..":"..p.y]end""")
         self.args["output_run"][0]["unit_number"] += 1
         self.assertEqual(self.run_proof()["reason"], "chemical_output_run_changed")
 
+    def test_bound_downstream_requires_single_reciprocal_feed_and_new_output(self):
+        entities = self.lua.globals().entities
+        outlet = entities[_key(self.args["output"])]
+        outlet.get_transport_line = self.lua.eval("function() return {get_contents=function()return{}end}end")
+        self.lua.globals().outlet = outlet
+        self.lua.execute("""
+        downstream={name="transport-belt",unit_number=999,force=outlet.force,surface=outlet.surface,
+         belt_neighbours={inputs={outlet},outputs={}},
+         get_transport_line=function()return {get_contents=function()return {{name=wrong and "coal" or "plastic-bar",count=1}}end}end}
+        outlet.belt_neighbours={outputs={downstream}}
+        """)
+        self.args["downstream"] = [999]
+        entities[_key(self.machine)].products_finished = 2
+        self.assertFalse(self.run_proof()["ok"])
+        self.args["commissioned_count"] = 1
+        self.assertEqual(self.run_proof()["on_route"], 2)
+        self.lua.execute("wrong=true")
+        self.assertEqual(self.run_proof()["reason"], "chemical_solid_output_contaminated")
+        self.lua.execute("wrong=false;downstream.belt_neighbours.inputs[2]=outlet")
+        self.assertFalse(self.run_proof()["ok"])
+        self.lua.execute("downstream.belt_neighbours.inputs[2]=nil")
+        self.args["downstream"] = [998]
+        self.assertFalse(self.run_proof()["ok"])
+
     def test_dry_pipe_requires_matching_machine_input_and_progress_since_commissioning(self):
         self.lua.execute("dry=true")
         self.args["commissioned_count"] = 1

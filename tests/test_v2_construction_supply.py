@@ -210,6 +210,9 @@ class ConstructionSupplyTests(unittest.TestCase):
         ex.catalog.technologies = {"fuel": dict(ingredients=[dict(name="chemical-science-pack")])}
         self.assertIsNone(_circuit_iron(ex, dict(obs, research="other")))
         self.assertEqual(_circuit_iron(ex, dict(obs, research="fuel"))["count"], 50)
+        queued = dict(obs, research="other")
+        self.assertEqual(_circuit_iron(ex, queued, requested="fuel")["count"], 50)
+        self.assertIsNone(_circuit_iron(ex, dict(queued, technologies={"fuel": True}), requested="fuel"))
         delivery = _circuit_iron(ex, obs)
         self.assertEqual(delivery["count"], 50)
         self.assertTrue({"expected_entity_unit", "expected_entity_world_id"}.isdisjoint(delivery))

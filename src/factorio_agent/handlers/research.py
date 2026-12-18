@@ -123,9 +123,9 @@ def bootstrap_logistics_record_action(ex, obs, action, receipt, parameters):
         ex.industry.record_action(action, receipt)
 
 
-def _circuit_iron(ex, obs, *, launch=False):
+def _circuit_iron(ex, obs, *, launch=False, requested=None):
     """Feed the bound green assembler when the advanced circuit row runs dry."""
-    if not uses_pack(ex, obs) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
+    if not uses_pack(ex, obs, requested=requested) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
         return None
     from ..advanced_circuits import _key
 
@@ -159,11 +159,11 @@ def _circuit_iron(ex, obs, *, launch=False):
     return None
 
 
-def _engine_iron(ex, obs):
+def _engine_iron(ex, obs, *, requested=None):
     """Keep engine lines supplied while labs consume chemical science."""
     if not getattr(ex, "production_rows", None):
         return None
-    if not uses_pack(ex, obs):
+    if not uses_pack(ex, obs, requested=requested):
         return None
     from ..advanced_circuits import _key
 
@@ -320,9 +320,11 @@ def research_step(ex, obs, parameters):
             refill = science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restore low science pack supply"))
             if refill:
                 return refill
+        # A queued low-tier technology can be running while our job waits for blue.
+        requested = (parameters or {}).get("technology")
         delivery = (
-            _engine_iron(ex, obs)
-            or _circuit_iron(ex, obs)
+            _engine_iron(ex, obs, requested=requested)
+            or _circuit_iron(ex, obs, requested=requested)
             or engine_supply(
                 ex.production_rows,
                 obs,

@@ -1734,7 +1734,7 @@ end;return {ok=true,snapshots=snapshots}"""
             "evidence": proof,
         }
 
-    def proof(self, obs, parameters):
+    def proof(self, obs, parameters, *, downstream=()):
         validate_chemical(parameters)
         self.last_proof_failure = None
         if not self.state or not _identity(obs, self.state, self.catalog):
@@ -1798,6 +1798,7 @@ end;return {ok=true,snapshots=snapshots}"""
         commissioned = entry.get("phase") == "verified" and prior.get("machine_unit") == machine["unit_number"]
         arms = [core["output_arm"]] + ([core["input_arm"]] if core["input_arm"] else [])
         args = {
+            "downstream": list(downstream) if commissioned else [],
             "commissioned_count": prior.get("products_finished") if commissioned else None,
             "output_run": [
                 dict(e, unit_number=bindings[_key(e)])
@@ -1928,6 +1929,25 @@ if type(args.commissioned_count)=="number" and args.commissioned_count>0 and mac
    if item.name~=args.product then return {ok=false,reason="chemical_solid_output_contaminated"}end
    moving=moving+item.count
   end end
+ end
+ if amount+moving==0 and args.product=="plastic-bar" and #(args.downstream or {})>0 then
+  local allowed={}
+  for _,unit in ipairs(args.downstream)do allowed[unit]=true end
+  local current=outlet
+  for step=1,32 do
+   local outputs=current.belt_neighbours.outputs
+   if #outputs~=1 then break end
+   local next_belt=outputs[1]
+   if next_belt.name~="transport-belt" or next_belt.force~=f or next_belt.surface~=s or not allowed[next_belt.unit_number] then break end
+   local inputs=next_belt.belt_neighbours.inputs
+   if #inputs~=1 or inputs[1].unit_number~=current.unit_number then break end
+   allowed[next_belt.unit_number]=nil
+   for i=1,2 do for _,item in pairs(next_belt.get_transport_line(i).get_contents())do
+    if item.name~=args.product then return {ok=false,reason="chemical_solid_output_contaminated"}end
+    moving=moving+item.count
+   end end
+   current=next_belt
+  end
  end
 end
 if amount+moving<=0 then return {ok=false,reason="chemical_actual_solid_output_required"}end
