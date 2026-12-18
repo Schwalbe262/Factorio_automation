@@ -370,7 +370,7 @@ CHEMICAL_CROSSING_WITNESS_LUA = r"""
 local crossing_types={["transport-belt"]=true,["underground-belt"]=true,["electric-pole"]=true,inserter=true}
 local function registered_pipe(e,fluid)
  fluid=fluid or "crude-oil"
- if fluid~="crude-oil" and fluid~="water" and fluid~="heavy-oil" then return false end
+ if fluid~="crude-oil" and fluid~="water" and fluid~="heavy-oil" and fluid~="petroleum-gas" then return false end
  if not e or not e.valid or e.name~="pipe" or e.type~="pipe" or e.force~=f or e.surface~=s
   or not e.unit_number or e.quality.name~="normal" then return false end
  for name in pairs(e.get_fluid_contents())do if name~=fluid then return false end end
@@ -634,6 +634,36 @@ PIPE_TURNS = 6  # typed pipe route caps without a remedy rung
 PIPE_DETOUR = 1.35
 
 
+def _plastic_crossings(obs, board, plastic, source, bounds):
+    """Only the bound gas line of the published plastic plant may be crossed."""
+    if (
+        not plastic
+        or plastic.get("phase") != "verified"
+        or plastic.get("product") != "plastic-bar"
+        or plastic.get("world_id") != obs["world_id"]
+        or plastic.get("catalog_fingerprint") != board.get("catalog_fingerprint")
+        or not plastic.get("plan")
+        or plastic["plan"] != board["blocks"].get("chemical_plastic-bar")
+    ):
+        return []
+    planned = {_key(e) for e in plastic["plan"]["entities"] if e["name"] == "pipe"}
+    sx, sy = xy(source)
+    result = []
+    for e in obs["entities"]:
+        if e["name"] != "pipe" or _key(e) not in planned or not e.get("unit_number"):
+            continue
+        x, y = xy(e)
+        if (
+            plastic["bindings"].get(_key(e)) == e["unit_number"]
+            and (e.get("fluids") or {}).get("petroleum-gas", 0) > 0
+            and max(abs(x - sx), abs(y - sy)) > 2
+            and bounds["min_x"] < x < bounds["max_x"]
+            and bounds["min_y"] < y < bounds["max_y"]
+        ):
+            result.append(dict(position=e["position"], unit_number=e["unit_number"], fluid="petroleum-gas"))
+    return result
+
+
 def plan_typed_fluid_connection(
     game,
     builder,
@@ -648,6 +678,7 @@ def plan_typed_fluid_connection(
     refinery_feed=False,
     acid_feed=False,
     remote_water=False,
+    plastic=None,
 ):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
     if (
@@ -727,7 +758,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
                 return {"ok": False, "reason": "chemical_source_apron_native_obstruction", "preflight": clear}
             apron_crossing = matches[0]
     reservations = [p["reserved_area"] for p in blocks]
-    oil = []
+    oil = _plastic_crossings(obs, board, plastic, source, bounds) if source["item"] == "petroleum-gas" else []
     if remote_acid:
         planned = {xy(e) for e in board["blocks"].get("basic_petroleum", {}).get("entities", []) if e["name"] == "pipe"}
         oil = [
@@ -1344,6 +1375,12 @@ end;return {ok=true,snapshots=snapshots}"""
             prior = []
             for item, destination in core["fluid_ports"].items():
                 kwargs = {}
+                if (
+                    product == "sulfur"
+                    and item == "petroleum-gas"
+                    and self.state.get("products", {}).get("plastic-bar")
+                ):
+                    kwargs["plastic"] = self.state["products"]["plastic-bar"]
                 if prior and all("independent_clear_cells" in p["route"] for p in fluid_plans.values()):
                     from .joint_fluid_routing import trusted_prior
 

@@ -1237,10 +1237,39 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
         self.assertFalse(fluid_crossing_proof(self.game, self.obs, self.plan)["ok"])
         self.assertEqual(len(self.survey([self.witness])["hard"]), 1)
 
+    def test_sulfur_underpass_only_uses_bound_published_plastic_pipe(self):
+        from factorio_agent.chemical_production import _plastic_crossings, _key
+
+        pipe = dict(name="pipe", position=dict(x=8.5, y=0.5))
+        plan = dict(entities=[pipe])
+        board = dict(catalog_fingerprint="c", blocks={"chemical_plastic-bar": plan})
+        state = dict(
+            phase="verified",
+            product="plastic-bar",
+            plan=plan,
+            bindings={_key(pipe): 7},
+            world_id="w",
+            catalog_fingerprint="c",
+        )
+        live = dict(pipe, unit_number=7, fluids={"petroleum-gas": 20})
+        obs = dict(world_id="w", entities=[live])
+
+        def candidates():
+            return _plastic_crossings(
+                obs, board, state, dict(position=dict(x=0.5, y=0.5)), dict(min_x=0, max_x=10, min_y=-1, max_y=1)
+            )
+
+        self.assertEqual(candidates()[0]["unit_number"], 7)
+        live["unit_number"] = 8
+        self.assertFalse(candidates())
+        live["unit_number"] = 7
+        board["blocks"].clear()
+        self.assertFalse(candidates())
+
     def test_refinery_pipe_requires_explicit_matching_fluid_at_survey_and_proof(self):
         self.lua.execute("""e.name="pipe";e.type="pipe";e.quality={name="normal"}
         e.prototype.fluidbox_prototypes={{}};e.get_fluid_contents=function()return contents end""")
-        for fluid in ("water", "heavy-oil"):
+        for fluid in ("water", "heavy-oil", "petroleum-gas"):
             self.witness.update(name="pipe", type="pipe", fluid=fluid)
             self.lua.execute('contents={["' + fluid + '"]=40}')
             self.assertEqual(len(self.survey()["hard"]), 1)
