@@ -25,6 +25,27 @@ def main(d):
 
 
 class EngineGrowth(unittest.TestCase):
+    def test_steel_cleanup_is_scoped_to_bound_science_units(self):
+        from factorio_agent.construction_supply import validate_take_many
+
+        with TemporaryDirectory() as root:
+            belt = dict(
+                entity("transport-belt", 1.5, 2.5, 4), unit_number=6, belt_inventory={"steel-plate": 4, pe.ITEM: 2}
+            )
+            blue = dict(world_id="w", catalog_fingerprint="c", phase="verified", bindings={pe._key(belt): 6})
+            obs = dict(world_id="w", entities=[belt])
+            board = dict(blocks={pe.MIRROR: {}, pe.BLUE_OWNER: dict(entities=[belt])})
+            ex = SimpleNamespace(
+                blue=SimpleNamespace(state=blue),
+                catalog=SimpleNamespace(fingerprint="c"),
+                production_rows=SimpleNamespace(root=Path(root), _board=lambda obs: board),
+            )
+            action = pe.recover_steel(ex, obs)
+            validate_take_many(action)
+            self.assertEqual((action["count"], action["item"]), (4, "steel-plate"))
+            belt["unit_number"] = 7
+            self.assertIsNone(pe.recover_steel(ex, obs))
+
     @patch.object(pe, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
     def test_outlet_feeds_existing_science_belt_in_every_orientation(self, check):
         for d in pe.VECTORS:
@@ -57,6 +78,46 @@ class EngineGrowth(unittest.TestCase):
             live[-1]["direction"] = d
             live.append(dict(machine, unit_number=99))
             self.assertIsNone(pe.prepare(None, builder, obs, board, row, outlet=True))
+
+    @patch.object(pe, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_mirror_shares_feeds_and_crosses_outlet_in_all_rotations(self, check):
+        for d in pe.VECTORS:
+            m = main(d)
+            plan = pe.layout(m, mirror=True)
+            machine, long, short, output, pole, first = plan["entities"][:6]
+            mixed, steel, receiver = plan["interfaces"]
+            for arm, reach, belt in ((short, 1, mixed), (long, 2, steel), (output, -1, first)):
+                x, y = pe.xy(arm)
+                dx, dy = pe.VECTORS[arm["direction"]]
+                self.assertEqual((x + reach * dx, y + reach * dy), pe.xy(belt))
+            dx, dy = pe.VECTORS[receiver["direction"]]
+            x, y = pe.xy(plan["entities"][-1])
+            turn = plan["entities"][-3]
+            self.assertEqual((x + dx, y + dy), pe.xy(turn))
+            tx, ty = pe.xy(turn)
+            vx, vy = pe.VECTORS[turn["direction"]]
+            self.assertEqual((tx + vx, ty + vy), pe.xy(receiver))
+            sx, sy = pe.xy(steel)
+            fx, fy = pe.VECTORS[d]
+            self.assertNotIn((sx + 3 * fx, sy + 3 * fy), {pe.xy(e) for e in plan["entities"]})
+            self.assertEqual(plan["underground_pairs"][0]["input"], list(pe.xy(plan["entities"][-2])))
+            row = dict(line=dict(main=m), plan=dict(entities=m["entities"] + [mixed, steel]))
+            board = dict(
+                blocks={
+                    pe.OWNER: row["plan"],
+                    pe.OUTLET: pe.layout(m, outlet=True),
+                    pe.BLUE_OWNER: dict(entities=[receiver]),
+                }
+            )
+            live = [
+                dict(e, unit_number=i, electric_network_connected=True, products_finished=1)
+                for i, e in enumerate(row["plan"]["entities"] + [receiver], 1)
+            ]
+            obs = dict(world_id="w", entities=live)
+            builder = FactoryBuilder.__new__(FactoryBuilder)
+            self.assertTrue(pe.prepare(None, builder, obs, board, row, mirror=True))
+            live[-1]["direction"] = d
+            self.assertIsNone(pe.prepare(None, builder, obs, board, row, mirror=True))
 
     def test_rotated_pickups_and_output_belt(self):
         for d in pe.VECTORS:

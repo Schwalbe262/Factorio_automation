@@ -115,18 +115,24 @@ def native_science_turn(ex, obs, result):
     if uses_pack(ex, obs):
         from .circuit_split import share, surplus_for_science
         from .parallel_oil import grow
-        from .parallel_engines import grow as grow_engine
+        from .parallel_engines import grow as grow_engine, recover_steel
         from .parallel_circuits import feed_green, grow as grow_red
+        from .parallel_science import grow as grow_blue
 
         rows = getattr(ex, "production_rows", None)
         if rows:
             copper = connect_science_copper(ex, obs)
             if copper:
                 return copper
-            engine = grow_engine(ex, obs, outlet=True)
+            engine = grow_engine(ex, obs, outlet=True) or grow_engine(ex, obs, mirror=True)
             if engine:
                 return engine
-            circuits = grow_red(ex, obs, tail=True) or feed_green(ex, obs)
+            circuits = (
+                recover_steel(ex, obs)
+                or grow_red(ex, obs, tail=True)
+                or grow_blue(ex, obs, tail=True)
+                or feed_green(ex, obs)
+            )
             if circuits:
                 return circuits
             split = share(rows, obs) or surplus_for_science(ex, obs)

@@ -14,11 +14,12 @@ KEY = "engine-unit__belt"
 OWNER = "production_row_" + KEY
 NAME = "parallel_engine_belt"
 OUTLET = "parallel_engine_outlet"
+MIRROR = "parallel_engine_mirror"
 BLUE_OWNER = "chemical_science_production"
 ITEM = "engine-unit"
 
 
-def layout(main, *, outlet=False):
+def layout(main, *, outlet=False, mirror=False, legacy=False):
     if main.get("layout_policy") != "recipe-row-main-bus-v1" or main.get("count") != 1:
         return None
     source = next((e for e in main["entities"] if e.get("recipe") == ITEM), None)
@@ -40,6 +41,36 @@ def layout(main, *, outlet=False):
         ):
             return None
     direction = (facing + 12) % 16
+    if mirror:
+        # Read the same lanes from the opposite side, then pass under the
+        # outlet machine to merge behind the science belt's first turn.
+        across = (facing + 4) % 16
+        interfaces = [
+            at("transport-belt", -4, -1, facing),
+            at("transport-belt", -3, -2, facing),
+            at("transport-belt", 3, -5, across),
+        ]
+        rows = [
+            at(MACHINE, -7, -2, recipe=ITEM),
+            at("long-handed-inserter", -5, -2, across),
+            at("fast-inserter", -5, -1, across),
+            at("fast-inserter", -7, -4, (facing + 8) % 16),
+            at("small-electric-pole", -5, -4),
+        ]
+        # Leave the steel lane's discharge tile empty. A crossing on that
+        # tile would side-load steel onto the engine lane.
+        if legacy:
+            rows.extend(at("transport-belt", i, -5, across) for i in range(-7, -2))
+        else:
+            rows.extend([at("transport-belt", -7, -5, across), at("transport-belt", -6, -5, facing)])
+            rows.extend(at("transport-belt", i, -6, across) for i in range(-6, -2))
+            rows.append(at("transport-belt", 3, -6, (facing + 8) % 16))
+        rows.extend(
+            dict(at("underground-belt", i, -5 if legacy else -6, across), belt_to_ground_type=role)
+            for i, role in ((-2, "input"), (2, "output"))
+        )
+        pair = dict(input=list(xy(rows[-2])), output=list(xy(rows[-1])), direction=across)
+        return _plan(rows, [], interfaces=interfaces, source=source, layout_policy=MIRROR, underground_pairs=[pair])
     if outlet:
         # Beyond the input ends, the existing science belt carries the output.
         # Stop the mixed extension one tile early to clear the feed's pole.
@@ -79,7 +110,7 @@ def _interfaces(obs, plan, state, board=None):
     ):
         return None
     units = {_key(plan["source"]): source["unit_number"]}
-    if plan.get("layout_policy") == OUTLET:
+    if plan.get("layout_policy") in (OUTLET, MIRROR):
         receiver = plan["interfaces"][-1]
         science = (board or {}).get("blocks", {}).get(BLUE_OWNER, {})
         belts = {_key(e): e for e in science.get("entities", []) if e["name"] == "transport-belt"}
@@ -94,8 +125,8 @@ def _interfaces(obs, plan, state, board=None):
     return units
 
 
-def prepare(game, builder, obs, board, state, *, outlet=False):
-    plan = layout(state["line"]["main"], outlet=outlet)
+def prepare(game, builder, obs, board, state, *, outlet=False, mirror=False):
+    plan = layout(state["line"]["main"], outlet=outlet, mirror=mirror)
     if not plan:
         return None
     units = _interfaces(obs, plan, state, board)
@@ -103,17 +134,25 @@ def prepare(game, builder, obs, board, state, *, outlet=False):
         return None
     cells = builder._occupied_by_plan(plan["entities"])
     areas = []
+    previous = board["blocks"].get(MIRROR) if mirror else None
+    if previous and previous["entities"] != layout(state["line"]["main"], mirror=True, legacy=True)["entities"]:
+        return None
     for name, block in board["blocks"].items():
+        if previous and name == MIRROR:
+            continue
         if cells & builder._occupied_by_plan(block.get("entities", [])):
             return None
         if name != OWNER and block.get("reserved_area"):
             areas.append(block["reserved_area"])
     areas.extend(r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area"))
+    if previous:
+        cells -= builder._occupied_by_plan(previous["entities"])
     if any(l <= x < r and t <= y < b for (l, t), (r, b) in areas for x, y in cells) or any(
         xy(e) in cells for e in obs["entities"]
     ):
         return None
-    check = preflight(game, builder, obs, plan["entities"])
+    fresh = [q for q in plan["entities"] if xy(q) in cells]
+    check = preflight(game, builder, obs, fresh)
     if check.get("ok"):
         return dict(
             plan, interface_units=units, clearance_world_id=obs["world_id"], clear_obstacles=check["clear_obstacles"]
@@ -121,9 +160,13 @@ def prepare(game, builder, obs, board, state, *, outlet=False):
     return None
 
 
-def grow(ex, obs, *, continuing=False, outlet=False):
+def grow(ex, obs, *, continuing=False, outlet=False, mirror=False):
     if not obs.get("enabled_recipes", {}).get(MACHINE):
         return None
+    if mirror:
+        outlet = True
+        if not getattr(getattr(ex, "site", None), "engine_mirror", None):
+            return None
     if outlet:
         from .science_engine_supply import uses_pack
 
@@ -131,7 +174,7 @@ def grow(ex, obs, *, continuing=False, outlet=False):
             return None
     elif obs.get("research") != "rocket-silo":
         return None
-    cooldown = "next_engine_outlet" if outlet else "next_belt_engine"
+    cooldown = "next_engine_mirror" if mirror else "next_engine_outlet" if outlet else "next_belt_engine"
     if not continuing and obs["tick"] < getattr(ex, cooldown, 0):
         return None
     setattr(ex, cooldown, obs["tick"] + 180)
@@ -152,12 +195,12 @@ def grow(ex, obs, *, continuing=False, outlet=False):
     board = ex.production_rows._board(obs)
     if not board or board["blocks"].get(OWNER) != row["plan"]:
         return None
-    name = OUTLET if outlet else NAME
+    name = MIRROR if mirror else OUTLET if outlet else NAME
     plan = board["blocks"].get(name)
     if not plan:
         if continuing or obs.get("research_progress", 1) >= 0.95:
             return None
-        locate = ex.site.engine_outlet if outlet else ex.site.parallel_engine
+        locate = ex.site.engine_mirror if mirror else ex.site.engine_outlet if outlet else ex.site.parallel_engine
         plan = locate(ex.builder, obs, board, row)
         if not plan:
             setattr(ex, cooldown, obs["tick"] + 18000)
@@ -171,7 +214,9 @@ def grow(ex, obs, *, continuing=False, outlet=False):
         or plan["interface_units"] != _interfaces(obs, plan, row, board)
     ):
         return None
-    path = root / ("parallel-engine-outlet.json" if outlet else "parallel-engine.json")
+    path = root / (
+        "parallel-engine-mirror.json" if mirror else "parallel-engine-outlet.json" if outlet else "parallel-engine.json"
+    )
     state = (
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
@@ -179,10 +224,89 @@ def grow(ex, obs, *, continuing=False, outlet=False):
     )
     if state["world_id"] != obs["world_id"] or state["catalog_fingerprint"] != ex.catalog.fingerprint:
         return None
+    if mirror:
+        old = layout(row["line"]["main"], mirror=True, legacy=True)
+        if old and plan["entities"] == old["entities"]:
+            replacement = ex.site.engine_mirror(ex.builder, obs, board, row)
+            if not replacement or not state.get("verified_tick"):
+                return None
+            retire = [q for q in old["entities"] if q not in replacement["entities"]]
+            if any(not state["bindings"].get(_key(q)) for q in retire):
+                return None
+            replacement["retire"] = [dict(q, unit_number=state["bindings"][_key(q)]) for q in reversed(retire)]
+            board["blocks"][name] = plan = replacement
+            _atomic_json(root / "pcb-board.json", board)
+        if plan.get("retire"):
+            live = {_key(q): q for q in obs["entities"] if q.get("unit_number")}
+            for q in sorted(plan["retire"], key=lambda t: t["name"] != "transport-belt"):
+                unit = live.get(_key(q))
+                if not unit:
+                    continue
+                if unit["unit_number"] != q["unit_number"] or unit["direction"] != q["direction"]:
+                    return None
+                return dict(
+                    type="mine",
+                    name=q["name"],
+                    position=q["position"],
+                    count=1,
+                    expected_entity_unit=q["unit_number"],
+                    expected_entity_world_id=obs["world_id"],
+                    reason="disconnect steel spill from the engine return",
+                )
+            for q in plan.pop("retire"):
+                state["bindings"].pop(_key(q), None)
+            state.pop("verified_tick", None)
+            _atomic_json(path, state)
+            _atomic_json(root / "pcb-board.json", board)
     action = commission(ex, obs, plan, path, state, ITEM, 1, cooldown)
     if not outlet and not continuing and action and action.get("type") in ("take", "take_many"):
         ex.engine_collection_steps = 4
     return action
+
+
+def recover_steel(ex, obs):
+    from .construction_supply import MAX_SOURCES, MAX_ITEMS
+    from .parallel_science import TAIL
+    from .gas_link_build import _read
+
+    blue = getattr(getattr(ex, "blue", None), "state", None) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    steel = "steel-plate"
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt" and e.get("unit_number") and (e.get("belt_inventory") or {}).get(steel)
+    ]
+    if not belts:
+        return None
+    board = ex.production_rows._board(obs) or {}
+    blocks = board.get("blocks", {})
+    if MIRROR not in blocks or blocks[MIRROR].get("retire"):
+        return None
+    tail = _read(ex.production_rows.root / "parallel-science-tail.json")
+    lane = {}
+    for name, state in ((BLUE_OWNER, blue), (TAIL, tail)):
+        if state.get("world_id") == obs["world_id"] and state.get("catalog_fingerprint") == ex.catalog.fingerprint:
+            for e in blocks.get(name, {}).get("entities", []):
+                if e["name"] == "transport-belt":
+                    lane[_key(e)] = (e["direction"], state["bindings"].get(_key(e)))
+    belts = [e for e in belts if lane.get(_key(e)) == (e["direction"], e["unit_number"])][:MAX_SOURCES]
+    if belts:
+        return dict(
+            type="take_many",
+            item=steel,
+            count=min(MAX_ITEMS, sum(e["belt_inventory"][steel] for e in belts)),
+            world_id=obs["world_id"],
+            sources=[
+                dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]) for e in belts
+            ],
+            reason="recover misplaced steel from the bound science belts",
+        )
 
 
 def additional_consumer(ex, obs, row, live):

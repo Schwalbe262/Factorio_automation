@@ -8,7 +8,9 @@ TARGETS = (
     ("parallel-circuit-tail", RED),
     ("parallel-engine", "engine-unit"),
     ("parallel-engine-outlet", "engine-unit"),
+    ("parallel-engine-mirror", "engine-unit"),
     ("parallel-science", "chemical-science-pack"),
+    ("parallel-science-tail", "chemical-science-pack"),
 )
 
 

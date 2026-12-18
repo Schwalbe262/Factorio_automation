@@ -82,6 +82,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, blue, board)
 
+    def science_tail(self, builder, obs, blue, board):
+        from ..parallel_science import prepare
+
+        return prepare(self.game, builder, obs, blue, board, tail=True)
+
     def ore_bypass(self, builder, obs, board, bank, tap):
         from ..ore_bypass import prepare
 
@@ -96,6 +101,11 @@ class SiteService:
         from ..parallel_engines import prepare
 
         return prepare(self.game, builder, obs, board, state, outlet=True)
+
+    def engine_mirror(self, builder, obs, board, state):
+        from ..parallel_engines import prepare
+
+        return prepare(self.game, builder, obs, board, state, mirror=True)
 
     def parallel_foundation(self, builder, obs, board, row):
         from ..parallel_foundation import prepare

@@ -79,6 +79,31 @@ class ParallelScienceTests(unittest.TestCase):
     def prepare(self):
         return row.prepare(None, self.geometry, self.obs, self.blue, self.board)
 
+    @patch.object(row, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_end_machine_requires_all_three_live_headers_and_free_space(self, check):
+        template = row.tail_layout(self.x, self.y)
+        self.obs["entities"] = [dict(q, unit_number=i) for i, q in enumerate(template["interfaces"], 1)]
+        self.board["blocks"][row.OWNER]["entities"] = template["interfaces"]
+        self.blue["bindings"] = {row._key(q): q["unit_number"] for q in self.obs["entities"]}
+
+        def locate():
+            return row.prepare(None, self.geometry, self.obs, self.blue, self.board, tail=True)
+
+        plan = locate()
+        poles = [xy(e) for e in plan["entities"] if e["name"] == "small-electric-pole"]
+        for e in plan["entities"]:
+            if "inserter" in e["name"]:
+                x, y = xy(e)
+                self.assertTrue(any(max(abs(x - i), abs(y - j)) <= 2 for i, j in poles + [(self.x + 23, self.y + 8)]))
+        self.assertEqual(plan["required_items"][row.MACHINE], 1)
+        self.assertEqual(len(self.geometry._occupied_by_plan(plan["entities"])), len(plan["entities"]) + 8)
+        self.obs["entities"].append(plan["entities"][0])
+        self.assertIsNone(locate())
+        self.obs["entities"].pop()
+        self.obs["entities"][2]["unit_number"] += 100
+        self.assertIsNone(locate())
+        check.assert_called_once()
+
     @patch.object(row, "preflight")
     def test_reject_turret_slot_but_retain_all_original_feeds_and_exit(self, check):
         check.side_effect = [

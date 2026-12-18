@@ -14,6 +14,7 @@ PACK = "chemical-science-pack"
 MACHINE = "assembling-machine-2"
 OWNER = "chemical_science_production"
 NAME = "chemical_science_parallel"
+TAIL = "chemical_science_tail"
 
 
 def _slot(x, y, c):
@@ -71,7 +72,21 @@ def _patterns():
     return sorted(patterns, key=lambda c: sum(abs(v - w) for v, w in zip(c, base)))
 
 
-def prepare(game, builder, obs, blue, board):
+def tail_layout(x, y):
+    interfaces = [entity("transport-belt", x + i, y + j, d) for i, j, d in ((21, 3, 4), (23, 2, 12), (21, 9, 12))]
+    rows = [
+        entity(MACHINE, x + 24, y + 6, recipe=PACK),
+        entity("inserter", x + 24, y + 4, 0),
+        entity("long-handed-inserter", x + 23, y + 4, 0),
+        entity("inserter", x + 24, y + 8, 0),
+        entity("small-electric-pole", x + 26, y + 5),
+    ]
+    rows.extend(entity("transport-belt", x + i, y + j, d) for i in range(22, 25) for j, d in ((3, 4), (9, 12)))
+    rows.append(entity("small-electric-pole", x + 22, y + 4))
+    return _plan(rows, [], interfaces=interfaces, layout_policy=TAIL)
+
+
+def prepare(game, builder, obs, blue, board, *, tail=False):
     core = blue["core"]
     if core.get("layout_policy") != "blue-science-three-item-headers-v1" or len(core["machines"]) != 4:
         return None
@@ -79,6 +94,25 @@ def prepare(game, builder, obs, blue, board):
     areas = [b["reserved_area"] for k, b in board["blocks"].items() if k != OWNER and b.get("reserved_area")]
     areas.extend(r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area"))
     occupied = builder._occupied_by_plan([e for b in board["blocks"].values() for e in b.get("entities", [])])
+    if tail:
+        plan = tail_layout(x, y)
+        fresh = plan["entities"]
+        previous = board["blocks"].get(TAIL)
+        if previous:
+            if previous["entities"] != fresh[:-1] or previous.get("clearance_world_id") != obs["world_id"]:
+                return None
+            fresh = fresh[-1:]
+        cells = builder._occupied_by_plan(fresh)
+        if not _connected(obs, blue, board, plan["interfaces"]):
+            return None
+        if any(l <= px < r and t <= py < b for (l, t), (r, b) in areas for px, py in cells):
+            return None
+        if occupied.intersection(cells) or any(xy(e) in cells for e in obs["entities"]):
+            return None
+        check = preflight(game, builder, obs, fresh)
+        if check.get("ok"):
+            return dict(plan, clear_obstacles=check["clear_obstacles"], clearance_world_id=obs["world_id"])
+        return None
     blocked = set()
     for centres in _patterns():
         if blocked.intersection(centres):
@@ -113,14 +147,16 @@ def prepare(game, builder, obs, blue, board):
     return None
 
 
-def grow(ex, obs):
+def grow(ex, obs, *, tail=False):
+    name = TAIL if tail else NAME
+    cooldown = "next_science_tail" if tail else "next_parallel_science"
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
     if (
         blue.get("phase") != "verified"
         or not obs.get("research")
         or not getattr(ex, "site", None)
         or not obs.get("enabled_recipes", {}).get(MACHINE)
-        or obs["tick"] < getattr(ex, "next_parallel_science", 0)
+        or obs["tick"] < getattr(ex, cooldown, 0)
     ):
         return None
     if (
@@ -129,22 +165,25 @@ def grow(ex, obs):
         or not any(p["name"] == PACK for p in ex.catalog.technologies.get(obs["research"], {}).get("ingredients", []))
     ):
         return None
-    ex.next_parallel_science = obs["tick"] + 540
+    setattr(ex, cooldown, obs["tick"] + (180 if tail else 540))
     board = ex.production_rows._board(obs)
     if not board:
         return None
-    plan = board["blocks"].get(NAME)
+    plan = board["blocks"].get(name)
     root = ex.production_rows.root
+    if tail and plan and plan["entities"] == tail_layout(**blue["core"]["anchor"])["entities"][:-1]:
+        plan = None
     if not plan:
-        plan = ex.site.parallel_science(ex.builder, obs, blue, board)
+        locate = ex.site.science_tail if tail else ex.site.parallel_science
+        plan = locate(ex.builder, obs, blue, board)
         if not plan:
-            ex.next_parallel_science = obs["tick"] + 18000
+            setattr(ex, cooldown, obs["tick"] + 18000)
             return None
-        board["blocks"][NAME] = plan
+        board["blocks"][name] = plan
         _atomic_json(root / "pcb-board.json", board)
-    if plan.get("layout_policy") != NAME or not _connected(obs, blue, board, plan["interfaces"]):
+    if plan.get("layout_policy") != name or not _connected(obs, blue, board, plan["interfaces"]):
         return None
-    path = root / "parallel-science.json"
+    path = root / ("parallel-science-tail.json" if tail else "parallel-science.json")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
@@ -152,7 +191,7 @@ def grow(ex, obs):
     )
     if state["world_id"] != obs["world_id"] or state["catalog_fingerprint"] != ex.catalog.fingerprint:
         return None
-    return commission(ex, obs, plan, path, state, PACK, 4, "next_parallel_science")
+    return commission(ex, obs, plan, path, state, PACK, 1 if tail else 4, cooldown)
 
 
 def commission(ex, obs, plan, path, state, recipe, count, cooldown, *, on_verified=None):
@@ -183,8 +222,12 @@ def commission(ex, obs, plan, path, state, recipe, count, cooldown, *, on_verifi
 
 
 def producing_units(ex, obs):
+    return _units(ex, obs, "parallel-science.json") | _units(ex, obs, "parallel-science-tail.json")
+
+
+def _units(ex, obs, file):
     root = getattr(ex.production_rows, "root", None)
-    if not root or not (path := root / "parallel-science.json").exists():
+    if not root or not (path := root / file).exists():
         return set()
     state = json.loads(path.read_text(encoding="utf-8"))
     if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != ex.catalog.fingerprint:
