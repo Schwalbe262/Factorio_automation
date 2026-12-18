@@ -115,6 +115,13 @@ class ElectricSupply(unittest.TestCase):
         take = supply(self.rows, self.obs)
         validate_take_many(take)
         self.assertEqual((take["item"], take["count"]), (CIRCUIT, 30))
+        self.rows.catalog.recipes["asteroid-collector"] = dict(ingredients=[dict(name="processing-unit", amount=5)])
+        chest["inventory"]["processing-unit"] = 0
+        self.assertIsNone(supply(self.rows, self.obs, orbital=True))
+        chest["inventory"]["processing-unit"] = 5
+        self.assertEqual(supply(self.rows, self.obs, orbital=True)["count"], 30)
+        self.assertIsNone(supply(self.rows, self.obs))
+        chest["inventory"]["processing-unit"] = 300
         self.states["processing-unit"]["sources"].clear()
         self.assertIsNone(supply(self.rows, self.obs))
 

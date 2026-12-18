@@ -87,6 +87,32 @@ class LaunchUpkeep(unittest.TestCase):
         self.assertIsNone(_foundation_steel(ex, obs))
         machine["electric_network_connected"] = True
         self.assertIsNone(_foundation_steel(ex, dict(obs, world_id="other")))
+        obs["launch"] = dict(delivery={})
+        chest["inventory"][item] = 14
+        self.assertEqual(_foundation_steel(ex, obs, orbital=True)["count"], 20)
+        chest["inventory"][item] += 1
+        self.assertIsNone(_foundation_steel(ex, obs, orbital=True))
+        chest["inventory"].clear()
+        obs["launch"]["delivery"]["loaded"] = {item: True}
+        self.assertIsNone(_foundation_steel(ex, obs, orbital=True))
+
+    def test_second_rocket_recovers_processors_and_stops_after_order(self):
+        from factorio_agent.handlers import rocket
+
+        ex = Mock()
+        obs = dict(launch=dict(delivery={}), technologies={"rocket-silo": True})
+        wait = dict(status="waiting", evidence=dict(item="processing-unit"))
+        with (
+            patch.object(rocket, "growth_turn", return_value=True),
+            patch.object(rocket, "defense_upkeep_while_waiting", side_effect=lambda ex, obs, result: result),
+            patch("factorio_agent.orbital_delivery.step", return_value=wait),
+            patch("factorio_agent.circuit_split.share", return_value=None),
+            patch("factorio_agent.electric_engine_supply.processing_iron", return_value=dict(type="insert")) as feed,
+        ):
+            self.assertEqual(rocket.orbital_step(ex, obs, {})["type"], "insert")
+            obs["launch"]["delivery"]["ordered"] = True
+            self.assertEqual(rocket.orbital_step(ex, obs, {}), wait)
+            feed.assert_called_once()
 
     def test_no_second_payload_during_craft_or_after_order(self):
         from factorio_agent.handlers import rocket

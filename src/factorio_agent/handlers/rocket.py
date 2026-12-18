@@ -11,7 +11,7 @@ def _no_parameters(parameters):
         raise ValueError("this capability accepts no parameters")
 
 
-def _foundation_steel(ex, obs):
+def _foundation_steel(ex, obs, *, orbital=False):
     """Use a backed-up steel feed to finish the paid launch payload."""
     from ..transport import xy
 
@@ -33,10 +33,20 @@ def _foundation_steel(ex, obs):
     tail = row["line"]["tail"]["chest"]
     chest = live.get((tail["name"], xy(tail)))
     pack = "space-platform-starter-pack"
-    if not chest or obs["inventory"].get(pack):
+    if not chest:
         return None
-    recipe = ex.catalog.recipe_for_product(pack) or {}
-    needs = {i["name"]: int(i["amount"]) for i in recipe.get("ingredients", [])}
+    if orbital:
+        from ..core.deterministic_cargo import PAYLOAD
+
+        trip = obs["launch"].get("delivery") or {}
+        if trip.get("ordered") or (trip.get("loaded") or {}).get(item):
+            return None
+        needs = PAYLOAD
+    else:
+        if obs["inventory"].get(pack):
+            return None
+        recipe = ex.catalog.recipe_for_product(pack) or {}
+        needs = {i["name"]: int(i["amount"]) for i in recipe.get("ingredients", [])}
     missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
     if missing <= 0:
         return None
@@ -94,6 +104,15 @@ def _stage_step(ex, obs, parameters, capability, controller):
     result = controller().step(obs, parameters or {})
     if capability == "rocket_launch" and launch.get("ordered"):
         return defense_upkeep_while_waiting(ex, obs, result)
+    result = _supply_wait(ex, obs, result, capability)
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def _supply_wait(ex, obs, result, capability):
+    """Keep the second rocket and its paid payload supplied during production waits."""
+    orbital = capability == "orbital_delivery"
+    if orbital and ((obs.get("launch") or {}).get("delivery") or {}).get("ordered"):
+        return result
     if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
         from ..circuit_split import share
         from ..electric_engine_supply import processing_iron
@@ -103,9 +122,26 @@ def _stage_step(ex, obs, parameters, capability, controller):
         # splitter priority before hauling material to a starved processor.
         split = share(ex.production_rows, obs) if obs.get("technologies", {}).get("rocket-silo") else None
         result = split or processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
+    if (
+        orbital
+        and result.get("status") == "waiting"
+        and (result.get("evidence") or {}).get("item") == "electric-engine-unit"
+    ):
+        from ..electric_engine_supply import supply
+        from .research import _batch_iron
+
+        result = (
+            supply(
+                ex.production_rows,
+                obs,
+                orbital=True,
+                feed_iron=lambda e: _batch_iron(ex, obs, e, "feed orbital motor circuits"),
+            )
+            or result
+        )
     if capability != "rocket_silo" and result.get("status") == "waiting":
-        result = _foundation_steel(ex, obs) or result
-    return defense_upkeep_while_waiting(ex, obs, result)
+        result = _foundation_steel(ex, obs, orbital=orbital) or result
+    return result
 
 
 def rocket_silo_step(ex, obs, parameters):
@@ -143,7 +179,8 @@ def orbital_step(ex, obs, parameters):
         early, _ = shared_upkeep(ex, obs, "orbital_delivery")
         if early is not None:
             return early
-    return defense_upkeep_while_waiting(ex, obs, step(ex, obs))
+    result = _supply_wait(ex, obs, step(ex, obs), "orbital_delivery")
+    return defense_upkeep_while_waiting(ex, obs, result)
 
 
 def orbital_proof(ex, obs, result, parameters):

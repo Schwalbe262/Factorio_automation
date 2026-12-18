@@ -46,7 +46,7 @@ def buffers(line):
     )
 
 
-def supply(rows, obs, state=None, *, feed_iron=None):
+def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
     if state is None:
         state = rows.state(PRODUCT)
         if state.get("phase") != "verified":
@@ -126,7 +126,21 @@ def supply(rows, obs, state=None, *, feed_iron=None):
                 stored = (find(pu["line"]["tail"]["chest"]).get("inventory") or {}).get("processing-unit", 0)
                 recipe = getattr(rows.catalog, "recipes", {}).get("processing-unit", {})
                 per_unit = sum(i["amount"] for i in recipe.get("ingredients", []) if i["name"] == CIRCUIT)
-                if stored >= 270:
+                if orbital and per_unit > 0:
+                    # Only called for missing equipment motors once rocket two
+                    # is ready. Leave the collector's processor bill intact.
+                    from .core.deterministic_cargo import PAYLOAD
+
+                    units = sum(
+                        n * i["amount"]
+                        for name, n in PAYLOAD.items()
+                        for i in rows.catalog.recipes.get(name, {}).get("ingredients", [])
+                        if i["name"] == "processing-unit"
+                    )
+                    if units > 0:
+                        reserve = max(0, units - stored) * per_unit
+                        specs.extend(pu["plan"]["entities"])
+                elif stored >= 270:
                     specs.extend(pu["plan"]["entities"])
                 elif (
                     (obs.get("research") == "rocket-silo" or obs.get("technologies", {}).get("rocket-silo"))
@@ -165,7 +179,7 @@ def supply(rows, obs, state=None, *, feed_iron=None):
                 )
             if (
                 feed_iron
-                and obs.get("research") == "rocket-silo"
+                and (orbital or obs.get("research") == "rocket-silo")
                 and state.get("phase") == "verified"
                 and src.get("key") == CIRCUIT + "__belt"
             ):
