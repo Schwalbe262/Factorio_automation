@@ -449,6 +449,7 @@ def _production_keepouts(
             )
 
         actual = {xy(e): e for e in obs.get("entities", []) if e["name"] == "transport-belt"}
+        crossing_port = None
         aprons = []
         source_prefix = []
         destination_suffix = []
@@ -516,6 +517,17 @@ def _production_keepouts(
                 if any(i != index and inside(p, b["reserved_area"]) for i, b in enumerate(blocks)):
                     return {"ok": False, "reason": "production_port_apron_hits_other_reservation"}
                 if role == "output" and (p["x"], p["y"]) in actual:
+                    # The last empty cell inside can host an underground input.
+                    # Leave the external belt foreign for compile_crossings.
+                    belt = actual[(p["x"], p["y"])]
+                    if (
+                        step >= 3
+                        and not inside(p, owner["reserved_area"])
+                        and belt.get("direction") in VECTORS
+                        and belt["direction"] % 8 != port["facing"] % 8
+                    ):
+                        crossing_port = matches[0]
+                        break
                     return {"ok": False, "reason": "production_source_apron_not_empty"}
                 points.append(p)
                 if not inside(p, owner["reserved_area"]):
@@ -586,7 +598,7 @@ def _production_keepouts(
                     outside = {"x": p["position"]["x"] + step * dx, "y": p["position"]["y"] + step * dy}
                     if not inside(outside, area):
                         cell = (outside["x"], outside["y"])
-                        if cell not in allowed:
+                        if cell not in allowed and p is not crossing_port:
                             hard.add(cell)
                         break
             for ix in range(

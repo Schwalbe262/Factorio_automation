@@ -173,6 +173,17 @@ class ProductionReservationTests(unittest.TestCase):
         self.assertEqual(p["aprons"][0]["units"], {"1": 1})
         self.preflight.assert_not_called()
 
+    def test_external_perpendicular_belt_can_be_crossed_after_two_empty_cells(self):
+        self.owner["reserved_area"][1][0] = 4
+        belt = dict(entity("transport-belt", 4.5, 0.5, 0), unit_number=2)
+        self.obs["entities"].append(belt)
+        result = self.keepouts()
+        self.assertEqual(result["source_prefix"][-1], {"x": 3.5, "y": 0.5})
+        self.assertNotIn((4.5, 0.5), result["hard"])
+        self.assertEqual(result["aprons"][0]["units"], {"1": 1})
+        belt["direction"] = 12
+        self.assertEqual(self.keepouts()["reason"], "production_source_apron_not_empty")
+
     def test_other_registered_fluid_port_first_outside_tile_keeps_future_access(self):
         self.owner["ports"].append(
             dict(

@@ -19,6 +19,7 @@ from factorio_agent.chemical_science import (
     blue_lab_extension,
     _bus_turn,
     _engine_bypass,
+    _cross_inlet_pipe,
 )
 from factorio_agent.science import lab_row
 from factorio_agent.smelting import port
@@ -418,6 +419,19 @@ class BlueControllerTests(unittest.TestCase):
         stage["growth_entities"] = []
         self.assertEqual(self.c.step(self.obs)["reason"], "original_owned_laboratory_asset_changed")
         self.science.grow.assert_called_once()
+
+    def test_northbound_pipe_crossing_turns_before_bus_boundary(self):
+        ext = _plan(
+            [entity("transport-belt", 2.5, 0.5, 0)],
+            [],
+            registered_port=port(PRODUCT, 2.5, 0.5, 0),
+            outside_port=port(PRODUCT, 2.5, 1.5, 0),
+        )
+        _cross_inlet_pipe(ext, {"entities": [entity("pipe", 2.5, 1.5)]}, (-20, 4, 10, 12))
+        self.assertEqual(xy(ext["outside_port"]), (1.5, 3.5))
+        self.assertEqual(ext["outside_port"]["facing"], 4)
+        self.assertIn(entity("transport-belt", 2.5, 3.5, 0), ext["entities"])
+        self.assertEqual(ext["required_items"], {"transport-belt": 1, "underground-belt": 2})
 
     def test_pipe_at_lab_inlet_is_crossed_without_hiding_a_pickup(self):
         old = blue_lab_extension(self.labs)

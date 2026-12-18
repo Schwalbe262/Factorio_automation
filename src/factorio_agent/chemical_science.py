@@ -290,10 +290,17 @@ def _arm_point(arm, distance):
 
 
 def _outer_turns(band, board, source, destination):
-    _, top, right, bottom = band
+    left, top, right, bottom = band
     if source["item"] == "engine-unit":
+        if source["facing"] == 12 and xy(destination)[0] < xy(source)[0]:
+            via = [(left - gap + 0.5, (top + bottom) // 2 + 0.5, 0) for gap in (4, 8)]
+            return dict(via=via, max_detour_ratio=6, short_legs=True)
         via = [(right + gap + 0.5, bottom + 3 * (bottom - top) // 2 + 0.5, 4) for gap in (1, 6, 12, 16)]
     elif source["item"] == PRODUCT:
+        if destination["facing"] == 4:
+            x, y = xy(destination)
+            via = [(x - gap, y - 13, 8) for gap in (15, 14, 16)]
+            return dict(via=via, max_detour_ratio=5, short_legs=True)
         red = board["blocks"].get("automation_science", {}).get("reserved_area")
         if not red:
             return {}
@@ -376,7 +383,7 @@ def blue_lab_extension(labs):
     )
 
 
-def _cross_inlet_pipe(extension, obs):
+def _cross_inlet_pipe(extension, obs, band=None):
     """Move the approach two tiles back if a pipe crosses the lab apron."""
     outside = extension["outside_port"]
     if not any(e["name"] == "pipe" and xy(e) == xy(outside) for e in obs["entities"]):
@@ -399,9 +406,17 @@ def _cross_inlet_pipe(extension, obs):
     end.update(name="underground-belt", belt_to_ground_type="output")
     moved = dict(outside, position=dict(x=x - 3 * dx, y=y - 3 * dy))
     pairs = extension.get("underground_pairs", []) + [dict(input=list(xy(entry)), output=[x, y], direction=d)]
-    extension.update(_plan(rows + [entry], [moved], underground_pairs=pairs))
+    approach = [entry]
+    if d == 0 and band and band[0] <= x < band[2] and y + 3.5 == band[1]:
+        # A northbound inlet against the bus needs the turn on the last
+        # available row. Feed it from the west, parallel to the pipe.
+        turn = entity("transport-belt", *xy(moved), d)
+        approach.insert(0, turn)
+        moved = dict(moved, facing=4, position=dict(x=x - 1, y=y + 3))
+        extension["west_approach"] = True
+    extension.update(_plan(rows + approach, [moved], underground_pairs=pairs))
     extension["outside_port"] = moved
-    extension["apron"] = [deepcopy(p["position"]) for p in (moved, entry, inside)]
+    extension["apron"] = [deepcopy(p["position"]) for p in (moved, *approach, inside)]
 
 
 def _cross_header_poles(extension, obs):
@@ -601,7 +616,9 @@ class ChemicalScience:
                 return {"ok": False, "reason": "blue_laboratory_authorities_disagree"}
             extension = blue_lab_extension(labs)
             _cross_header_poles(extension, obs)
-            _cross_inlet_pipe(extension, obs)
+            from .transport import bus_band
+
+            _cross_inlet_pipe(extension, obs, bus_band(self.path.parent, obs["world_id"]))
         except (OSError, KeyError, TypeError, ValueError) as exc:
             return {"ok": False, "reason": "blue_laboratory_interface_incompatible", "detail": str(exc)}
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
@@ -689,7 +706,7 @@ class ChemicalScience:
                 self.site is not None
                 and band
                 and band[2] - band[0] > band[3] - band[1]
-                and lab["extension"]["outside_port"]["facing"] == 0
+                and (lab["extension"]["outside_port"]["facing"] == 0 or lab["extension"].get("west_approach"))
                 and xy(sources["sources"]["engine-unit"])[1] >= band[3]
                 and xy(sources["sources"]["advanced-circuit"])[1] < band[1]
             ):
@@ -698,6 +715,8 @@ class ChemicalScience:
                 rx, ry = xy(sources["sources"]["advanced-circuit"])
                 preferred = (rx - 3 * (band[2] - band[0]) // 8, ry - 40)
                 near = block_sites.fluid_sites(self.site, obs, footprint, preferred)[:2]
+                if not near:
+                    near = block_sites.fluid_sites(self.site, obs, footprint, (rx, ry - 65))[:2]
                 outer = set(near)
                 sited = [(point, None) for point in near] + list(sited or [])
             if bypass and sited == []:
