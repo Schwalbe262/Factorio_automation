@@ -1,0 +1,97 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from factorio_agent import parallel_circuits as pc
+from factorio_agent.advanced_circuits import _key
+from factorio_agent.core.deterministic_builder import FactoryBuilder
+from factorio_agent.transport import xy
+
+
+class ParallelCircuits(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.builder = FactoryBuilder.__new__(FactoryBuilder)
+        self.plan = pc.layout(1.5, -10.5)
+        headers = [dict(e, unit_number=i) for i, e in enumerate(self.plan["interfaces"], 1)]
+        self.red = dict(
+            world_id="w",
+            catalog_fingerprint="f",
+            phase="verified",
+            core=dict(
+                layout_policy="dedicated-advanced-circuit-subcells-v2",
+                red_machines=[{}] * 4,
+                anchor=dict(x=1.5, y=-10.5),
+            ),
+            bindings={_key(e): e["unit_number"] for e in headers},
+        )
+        self.board = dict(blocks={pc.OWNER: dict(entities=headers)})
+        self.obs = dict(
+            world_id="w", entities=headers.copy(), tick=30, research="t", enabled_recipes={pc.MACHINE: True}
+        )
+        self.ex = SimpleNamespace(
+            advanced_circuits=SimpleNamespace(state=self.red),
+            blue=SimpleNamespace(state=dict(self.red)),
+            site=Mock(),
+            builder=Mock(),
+            catalog=SimpleNamespace(fingerprint="f"),
+            production_rows=Mock(root=self.root),
+        )
+        self.ex.production_rows._board.return_value = self.board
+        self.ex.site.parallel_circuits.return_value = self.plan
+
+    @patch.object(pc, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_headers_and_outlet_are_shared_without_removal(self, check):
+        plan = pc.prepare(None, self.builder, self.obs, self.red, self.board)
+        self.assertEqual(plan["required_items"][pc.MACHINE], 2)
+        cells = self.builder._occupied_by_plan(plan["entities"])
+        self.assertEqual(len(cells), len(plan["entities"]) + 16)
+        self.assertFalse(cells & {xy(e) for e in self.obs["entities"]})
+        pair = plan["underground_pairs"][0]
+        x, y = pair["output"]
+        self.assertEqual((x, y + 1), xy(plan["interfaces"][0]))
+        self.assertEqual(y - pair["input"][1], 5)
+        self.board["blocks"]["other"] = dict(reserved_area=[[x - 1, y - 1], [x + 1, y + 1]])
+        self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board))
+        del self.board["blocks"]["other"]
+        self.obs["entities"][0]["unit_number"] += 1
+        self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board))
+        check.assert_called_once()
+
+    def test_restart_and_proof_require_both_outputs_and_live_pair(self):
+        self.ex.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(pc.grow(self.ex, self.obs)["type"], "build")
+        self.assertEqual(json.loads((self.root / "pcb-board.json").read_text())["blocks"][pc.NAME], self.plan)
+        self.ex.builder.ensure_plan.return_value = dict(status="succeeded")
+        live = [
+            dict(e, unit_number=i, products_finished=1, electric_network_connected=True)
+            for i, e in enumerate(self.plan["entities"], 10)
+        ]
+        self.obs["entities"].extend(live)
+        path = self.root / "parallel-circuits.json"
+
+        def step():
+            self.obs["tick"] += 370
+            pc.grow(self.ex, self.obs)
+            return json.loads(path.read_text()).get("verified_tick")
+
+        self.assertIsNone(step())
+        a, b = [e for e in live if e["name"] == "underground-belt"]
+        a.update(underground_pair_verified=True, underground_neighbour=b)
+        b["underground_pair_verified"] = True
+        machine = next(e for e in live if e["name"] == pc.MACHINE)
+        machine["products_finished"] = 0
+        self.assertIsNone(step())
+        machine["products_finished"] = 1
+        self.assertEqual(step(), self.obs["tick"])
+        self.ex.site.parallel_circuits.assert_called_once()
+        self.ex.builder.ensure_plan.reset_mock()
+        machine["unit_number"] += 200
+        self.obs["tick"] += 4000
+        pc.grow(self.ex, self.obs)
+        self.ex.builder.ensure_plan.assert_not_called()

@@ -49,8 +49,8 @@ def _interfaces(x, y, centres):
     ]
 
 
-def _connected(obs, blue, board, interfaces):
-    planned = {_key(e): e for e in board["blocks"].get(OWNER, {}).get("entities", [])}
+def _connected(obs, blue, board, interfaces, owner=OWNER):
+    planned = {_key(e): e for e in board["blocks"].get(owner, {}).get("entities", [])}
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number") and e["name"] == "transport-belt"}
     for spec in interfaces:
         k = _key(spec)
@@ -152,6 +152,11 @@ def grow(ex, obs):
     )
     if state["world_id"] != obs["world_id"] or state["catalog_fingerprint"] != ex.catalog.fingerprint:
         return None
+    return commission(ex, obs, plan, path, state, PACK, 4, "next_parallel_science")
+
+
+def commission(ex, obs, plan, path, state, recipe, count, cooldown):
+    """Bind the added machines separately from the original block and require actual production."""
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
     bound = {_key(q): live[_key(q)]["unit_number"] for q in plan["entities"] if _key(q) in live}
     if any(bound.get(k) != v for k, v in state["bindings"].items()):
@@ -164,14 +169,14 @@ def grow(ex, obs):
         return result
     if result.get("status") == "succeeded" and underground_proof(obs, plan):
         machines = [live[_key(q)] for q in plan["entities"] if q["name"] == MACHINE]
-        if len(machines) == 4 and all(
-            e.get("recipe") == PACK and e.get("electric_network_connected") and e.get("products_finished", 0) > 0
+        if len(machines) == count and all(
+            e.get("recipe") == recipe and e.get("electric_network_connected") and e.get("products_finished", 0) > 0
             for e in machines
         ):
             if not state.get("verified_tick"):
                 state["verified_tick"] = obs["tick"]
                 _atomic_json(path, state)
-            ex.next_parallel_science = obs["tick"] + 3600
+            setattr(ex, cooldown, obs["tick"] + 3600)
     return None
 
 
@@ -238,6 +243,7 @@ def grow_engines(ex, obs):
 def expand(ex, obs, *, feed_pipe):
     """Reserve every third opportunity for feed work and ordinary research."""
     from .gas_link_build import build
+    from .parallel_circuits import grow as grow_circuits
     from .planned_tap import restore_science_iron
 
     turn = getattr(ex, "science_build_turn", 0)
@@ -255,4 +261,4 @@ def expand(ex, obs, *, feed_pipe):
             if action:
                 return action
         return grow_engines(ex, obs) or grow(ex, obs) or build(ex, obs, feed_pipe=feed_pipe)
-    return build(ex, obs, feed_pipe=feed_pipe) or grow(ex, obs)
+    return build(ex, obs, feed_pipe=feed_pipe) or grow_circuits(ex, obs) or grow(ex, obs)

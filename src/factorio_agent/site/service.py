@@ -82,6 +82,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, blue, board)
 
+    def parallel_circuits(self, builder, obs, red, board):
+        from ..parallel_circuits import prepare
+
+        return prepare(self.game, builder, obs, red, board)
+
     def gas_link(self, builder, obs, catalog):
         """Survey a powered transfer line between commissioned petroleum networks."""
         from ..gas_link import prepare
