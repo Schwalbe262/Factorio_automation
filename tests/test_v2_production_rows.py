@@ -169,6 +169,70 @@ class FluidRowTests(unittest.TestCase):
             self.assertTrue(_fluid_blocks(*args, board={"blocks": {}}))
             self.assertEqual(survey.call_args.args[-1], (2.5, 22.5))
 
+    def test_eastbound_concrete_uses_inner_intake_and_south_side(self):
+        from factorio_agent.production_site import _fluid_blocks, _fluid_route
+
+        design = dict(
+            inputs=[
+                dict(kind="item", item="stone-brick"),
+                dict(kind="item", item="iron-ore"),
+                dict(kind="fluid", item="water"),
+            ],
+            fluid_source="concrete-water",
+            spec=dict(product="concrete"),
+            reserved_area=[[0, 0], [9, 11]],
+        )
+        game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir="test"))
+
+        def feed(x, y):
+            return dict(ok=True, kind="board_port", source=dict(position=dict(x=x, y=y)))
+
+        intake = feed(5.5, 20.5)
+        with (
+            patch("factorio_agent.production_fluids.source", side_effect=[intake, feed(300.5, 25.5), intake]),
+            patch(SITE + "resolve", return_value=feed(50.5, -8.5)),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(58.5, 45.5)]) as survey,
+            patch("factorio_agent.production_fluids.route", return_value={"ok": True}) as route,
+        ):
+            blocks = _fluid_blocks(game, {}, None, Mock(), design, board={"shared_main_bus": {"flow_direction": 4}})
+            self.assertTrue(blocks[0].south_concrete)
+            self.assertEqual(survey.call_args.args[-1], (58.5, 45.5))
+            _fluid_route(game, None, {}, None, design, [], design, "concrete", dedicated=True)
+            self.assertEqual(route.call_args.args[-1], intake["source"])
+
+    def test_south_tap_skips_protected_pole_before_routing(self):
+        from factorio_agent.production_site import _concrete_tap
+        from factorio_agent import mine_trunk as mt
+
+        board = dict(
+            blocks=dict(smelting_district=dict(reserved_area=[[2, 2], [8, 8]])), shared_main_bus=dict(flow_direction=4)
+        )
+        port = dict(item="iron-ore", position=dict(x=20.5, y=30.5))
+        taps = [
+            dict(port=dict(position=dict(x=i + 0.5, y=9.5), facing=8), entities=[], remove_units=[i]) for i in (1, 2)
+        ]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(mt, "patch_bank", return_value={"ready": True}),
+            patch.object(mt, "patch_seed"),
+            patch.object(mt, "trunk_key"),
+            patch.object(mt, "stations"),
+            patch.object(mt, "plan_tap", return_value=dict(ok=True, taps=taps)) as make,
+            patch(SITE + "input_demand", return_value=4),
+            patch(SITE + "preflight", side_effect=[dict(ok=False), dict(ok=True)]),
+            patch(SITE + "plan_connection", return_value={"ok": True}) as route,
+        ):
+            game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=directory))
+            (Path(directory) / "mining-outposts.json").write_text(
+                '{"world_id":"w","catalog_fingerprint":"c","banks":[]}'
+            )
+            result = _concrete_tap(
+                game, None, dict(world_id="w"), "test", port, [], SimpleNamespace(fingerprint="c"), {}, board
+            )
+            self.assertTrue(make.call_args.kwargs["accept"](taps[1]))
+            self.assertEqual(result["tap"], taps[1])
+            self.assertEqual(route.call_args.kwargs["ignored_units"], [2])
+
     def test_concrete_mine_tap_rejects_wrong_world_before_planning(self):
         from factorio_agent.production_site import _concrete_tap
         from tempfile import TemporaryDirectory

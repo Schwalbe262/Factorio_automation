@@ -140,6 +140,7 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
     demand = round(input_demand(catalog, line, item), 3)
     west, north = district[0]
     east = district[1][0]
+    south = xy(port)[1] > district[1][1] and board.get("shared_main_bus", {}).get("flow_direction") == 4
     planned = mine_trunk.plan_tap(
         bank,
         obs,
@@ -148,7 +149,9 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
         demand=demand,
         stations=mine_trunk.stations(root, obs["world_id"], mine_trunk.trunk_key(bank), exclude=name),
         accept=lambda t: (
-            (t["port"]["facing"] == 4 and xy(t["port"])[0] >= east and xy(t["port"])[1] < north + 8)
+            t["port"]["facing"] == 8 and xy(t["port"])[1] > district[1][1]
+            if south
+            else (t["port"]["facing"] == 4 and xy(t["port"])[0] >= east and xy(t["port"])[1] < north + 8)
             or (t["port"]["facing"] == 12 and xy(t["port"])[0] < west)
         ),
         extended_attempts=36,
@@ -156,10 +159,13 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
     if not planned["ok"]:
         return planned
     for tap in sorted(planned["taps"], key=lambda t: xy(t["port"])[1])[:3]:
+        # A routable exit can still put the splitter's other tile on a pole.
+        if not preflight(game, builder, obs, tap["entities"], ignored_units=tap["remove_units"]).get("ok"):
+            continue
         with remedy.applied({"route_relax": 2}):
             # A westward trunk already clears the furnaces. Send it directly
             # to the west-side row instead of doubling back through the bypass.
-            direct = tap["port"]["facing"] == 12
+            direct = south or tap["port"]["facing"] == 12
             connect = plan_connection if direct else waypoint_connection
             route = connect(
                 game,
@@ -217,8 +223,7 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
         product == "concrete"
         and district
         and ore
-        and xy(ore)[0] < district[0][0]
-        and ore["facing"] == 12
+        and ((xy(ore)[0] < district[0][0] and ore["facing"] == 12) or getattr(block, "south_concrete", False))
         and all(f["kind"] == "board_port" for _, f in found_by_port)
     )
     for port, found in found_by_port:
@@ -543,6 +548,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
 
     preferred = (anchor[0] + 6, anchor[1] - h // 2)
     assisted = False
+    south_concrete = False
     if (
         product == "concrete"
         and board
@@ -557,6 +563,11 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         bx, by = xy(feed["source"])
         # Balance the water and mine survey rectangles on a distant west shore.
         preferred = (bx - 55, by - 40) if bx - xy(shore["source"])[0] > 224 else (bx - 11, by - 68)
+        # On an eastbound bus with the brick intake far beyond the kilns,
+        # stay on the same side as the dedicated water and the mine's south exit.
+        if board.get("shared_main_bus", {}).get("flow_direction") == 4 and x < bx < xy(shore["source"])[0] and y > by:
+            preferred = (bx + 8, by + 54)
+            south_concrete = True
     elif product == "electric-engine-unit" and board and getattr(game, "backend", None) == "assisted":
         if not all(
             k in board["blocks"] for k in ("production_row_engine-unit", "production_row_electronic-circuit__belt")
@@ -597,6 +608,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
                 output_side="",
                 output_point=(x + 2 * w, y),
                 assisted_inputs=assisted,
+                south_concrete=south_concrete,
             )
         )
     return blocks
@@ -663,7 +675,17 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             if not routed["ok"]:
                 failures.append({"allocation": block.name, **routed})
                 continue
-            fluid = _fluid_route(game, builder, obs, catalog, line, routed["entities"], design, product)
+            fluid = _fluid_route(
+                game,
+                builder,
+                obs,
+                catalog,
+                line,
+                routed["entities"],
+                design,
+                product,
+                dedicated=getattr(block, "south_concrete", False),
+            )
             if not fluid["ok"]:
                 failures.append({"allocation": block.name, **fluid})
                 continue
@@ -724,7 +746,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     }
 
 
-def _fluid_route(game, builder, obs, catalog, line, entities, design, product) -> dict:
+def _fluid_route(game, builder, obs, catalog, line, entities, design, product, *, dedicated=False) -> dict:
     """The typed pipe route of a fluid row's header port (``production_fluids``); ``{"ok": True}`` without one."""
     from pathlib import Path
 
@@ -735,13 +757,13 @@ def _fluid_route(game, builder, obs, catalog, line, entities, design, product) -
         return {"ok": True}
     root = Path(game.cfg.runtime_dir)
     found = production_fluids.source(root, obs, catalog, design.get("fluid_source"), ports[0]["item"], product)
-    if product == "concrete" and design.get("fluid_source") == "concrete-water":
+    if product == "concrete" and design.get("fluid_source") == "concrete-water" and not dedicated:
         local = production_fluids.source(root, obs, catalog, "brick-water", ports[0]["item"], product)
         if local["ok"]:
             found = local
     if not found["ok"]:
         return found
-    if product == "processing-unit":
+    if product == "processing-unit" or dedicated:
         with remedy.applied({"route_relax": 2}):
             return production_fluids.route(game, builder, obs, line, entities, ports[0], found["source"])
     return production_fluids.route(game, builder, obs, line, entities, ports[0], found["source"])
