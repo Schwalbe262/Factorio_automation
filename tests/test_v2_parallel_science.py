@@ -1,0 +1,99 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from factorio_agent import parallel_science as row
+from factorio_agent.core.deterministic_builder import FactoryBuilder
+from factorio_agent.transport import xy
+
+
+class ParallelScienceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.geometry = FactoryBuilder.__new__(FactoryBuilder)
+        self.x, self.y = -0.5, 25.5
+        headers = {row._key(e): e for c in row._patterns() for e in row._interfaces(self.x, self.y, c)}
+        self.obs = dict(
+            world_id="w",
+            tick=2000,
+            research="blue",
+            enabled_recipes={row.MACHINE: True},
+            entities=[dict(e, unit_number=i) for i, e in enumerate(headers.values(), 1)],
+        )
+        self.blue = dict(
+            world_id="w",
+            phase="verified",
+            catalog_fingerprint="f",
+            core=dict(
+                layout_policy="blue-science-three-item-headers-v1", anchor=dict(x=self.x, y=self.y), machines=[{}] * 4
+            ),
+            bindings={row._key(e): e["unit_number"] for e in self.obs["entities"]},
+        )
+        self.board = dict(blocks={row.OWNER: dict(entities=list(headers.values()))})
+
+    def prepare(self):
+        return row.prepare(None, self.geometry, self.obs, self.blue, self.board)
+
+    @patch.object(row, "preflight")
+    def test_reject_turret_slot_but_retain_all_original_feeds_and_exit(self, check):
+        check.side_effect = [
+            dict(ok=False, position=dict(x=self.x + 9, y=self.y - 1)),
+            dict(ok=True, clear_obstacles=[]),
+        ]
+        plan = self.prepare()
+        self.assertTrue(plan["ok"])
+        self.assertEqual(plan["required_items"][row.MACHINE], 4)
+        self.assertEqual(plan["required_items"]["underground-belt"], 4)
+        self.assertNotIn((self.x + 9, self.y - 1), [xy(e) for e in plan["entities"] if e["name"] == row.MACHINE])
+        cells = self.geometry._occupied_by_plan(plan["entities"])
+        self.assertEqual(len(cells), len(plan["entities"]) + 4 * 8)
+        self.assertFalse(cells & {xy(e) for e in self.obs["entities"]})
+        self.assertEqual(len(plan["interfaces"]), 9)
+        self.assertEqual(xy(plan["interfaces"][0]), (self.x - 4, self.y + 9))
+
+    @patch.object(row, "preflight")
+    def test_no_claim_on_missing_or_replaced_outlet_or_sibling_reservation(self, check):
+        outlet = self.obs["entities"][0]
+        outlet["unit_number"] += 200
+        self.assertIsNone(self.prepare())
+        outlet["unit_number"] -= 200
+        self.board["blocks"]["existing"] = dict(reserved_area=[[-6, 20], [25, 26]], entities=[])
+        self.assertIsNone(self.prepare())
+        check.assert_not_called()
+
+    @patch.object(row, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_restart_uses_published_plan_and_fails_closed_on_changed_unit(self, check):
+        plan = self.prepare()
+        ex = SimpleNamespace(
+            blue=SimpleNamespace(state=self.blue),
+            site=Mock(),
+            builder=Mock(),
+            production_rows=Mock(root=self.root),
+            catalog=SimpleNamespace(fingerprint="f", technologies={"blue": dict(ingredients=[dict(name=row.PACK)])}),
+        )
+        ex.site.parallel_science.return_value = plan
+        ex.production_rows._board.return_value = self.board
+        ex.builder.ensure_plan.return_value = dict(type="build_many")
+        self.assertEqual(row.grow(ex, self.obs)["type"], "build_many")
+        published = json.loads((self.root / "pcb-board.json").read_text())
+        self.assertEqual(published["blocks"][row.NAME], plan)
+        self.obs["entities"].append(dict(plan["entities"][0], unit_number=555))
+        self.obs["tick"] += 600
+        self.assertEqual(row.grow(ex, self.obs)["type"], "build_many")
+        self.obs["entities"][-1]["unit_number"] = 556
+        self.obs["tick"] += 600
+        self.assertIsNone(row.grow(ex, self.obs))
+        ex.site.parallel_science.assert_called_once()
+
+    @patch("factorio_agent.gas_link_build.build", return_value={"type": "pipe"})
+    @patch.object(row, "grow", return_value={"type": "science"})
+    def test_alternate_while_leaving_refill_turn(self, science, pipe):
+        ex = SimpleNamespace()
+        self.assertEqual(
+            [row.expand(ex, {}, feed_pipe=None) for _ in range(3)], [{"type": "science"}, {"type": "pipe"}, None]
+        )

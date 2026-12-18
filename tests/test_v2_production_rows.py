@@ -386,6 +386,22 @@ class ProductionRowsTests(unittest.TestCase):
         self.assertEqual(self.rows._board(obs)["blocks"]["production_row_" + key], saved["plan"])
         live["splitter_output_priority"] = "none"
         self.assertIsNone(share(self.rows, obs))
+        # The processor is green-starved. Release new reds back to blue
+        # until processing consumes the excess already on its own branch.
+        belts = [dict(name="transport-belt", position=dict(x=i + 0.5, y=10.5)) for i in range(10)]
+        saved["plan"]["entities"].extend(belts)
+        self.rows.save(key, saved)
+        self.rows._publish(obs, saved)
+        obs["entities"].extend(dict(b, belt_inventory={"advanced-circuit": 5}) for b in belts)
+        priority = share(self.rows, obs)
+        self.assertEqual(priority["output_priority"], splitter["splitter_output_priority"])
+        live["splitter_output_priority"] = priority["output_priority"]
+        for belt in obs["entities"][1:]:
+            belt["belt_inventory"]["advanced-circuit"] = 2
+        self.assertIsNone(share(self.rows, obs))
+        for belt in obs["entities"][1:]:
+            belt["belt_inventory"] = {"electronic-circuit": 4}
+        self.assertEqual(share(self.rows, obs)["output_priority"], "none")
 
     def test_existing_structure_row_shares_plastic_without_rebuilding_or_changing_other_taps(self):
         item = "low-density-structure"

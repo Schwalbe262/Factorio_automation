@@ -76,6 +76,12 @@ class SiteService:
         self.world_id = None
         self.surveys = 0
 
+    def parallel_science(self, builder, obs, blue, board):
+        """Use the reverse side of a built science header and its own delivery belt."""
+        from ..parallel_science import prepare
+
+        return prepare(self.game, builder, obs, blue, board)
+
     def gas_link(self, builder, obs, catalog):
         """Survey a powered transfer line between commissioned petroleum networks."""
         from ..gas_link import prepare

@@ -313,10 +313,10 @@ def research_step(ex, obs, parameters):
         return carried
     if getattr(ex, "production_rows", None) and obs.get("tick", 0) >= getattr(ex, "next_electric_engine_supply", 0):
         from ..circuit_split import share
-        from ..gas_link_build import build
+        from ..parallel_science import expand
         from ..concrete_supply import supplement as concrete_supply
         from ..plastic_supply import redistribute
-        from ..electric_engine_supply import supply as engine_supply
+        from ..electric_engine_supply import processing_iron, supply as engine_supply
 
         ex.next_electric_engine_supply = obs["tick"] + 180
         if obs.get("research") != "rocket-silo":
@@ -326,11 +326,12 @@ def research_step(ex, obs, parameters):
         # A queued low-tier technology can be running while our job waits for blue.
         requested = (parameters or {}).get("technology")
         delivery = (
-            build(ex, obs, feed_pipe=_stock_pipe_iron)
+            share(ex.production_rows, obs)
+            or expand(ex, obs, feed_pipe=_stock_pipe_iron)
             or _engine_iron(ex, obs, requested=requested)
             or _circuit_iron(ex, obs, requested=requested)
-            or share(ex.production_rows, obs)
             or redistribute(ex, obs)
+            or processing_iron(ex, obs)
             or engine_supply(
                 ex.production_rows,
                 obs,

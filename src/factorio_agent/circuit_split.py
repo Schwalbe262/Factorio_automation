@@ -35,9 +35,27 @@ def share(rows, obs):
     return None
 
 
+def _target(state, obs, tap):
+    # Budget ten green circuits per red. A blocked processor can otherwise
+    # fill hundreds of belt tiles with the labs' only circuit supply.
+    tiles = {xy(e) for e in state["plan"]["entities"] if e["name"] == "transport-belt"}
+    red = green = 0
+    for e in obs["entities"]:
+        stock = e.get("belt_inventory")
+        if stock and e["name"] == "transport-belt" and xy(e) in tiles:
+            red += stock.get(RED, 0)
+            green += stock.get("electronic-circuit", 0)
+    spare = red - green // 10
+    if spare >= 40:
+        return "after"
+    if spare <= 12:
+        return "balanced"
+    return tap["serve"]
+
+
 def _balance(rows, obs, state, tap):
-    # Only migrate the original trunk-first setting on the registered splitter.
-    original = dict(tap, serve="after")
+    target = _target(state, obs, tap)
+    original = dict(tap, serve="after" if target == "balanced" else "balanced")
     if not mine_trunk.tap_standing(obs, original):
         return None
     spec = tap["splitter"]
@@ -57,8 +75,8 @@ def _balance(rows, obs, state, tap):
     # A restart between state and board publication may leave the old priority.
     if published != previous and published != state["plan"]:
         return None
-    changed = tap["serve"] != "balanced"
-    tap["serve"] = "balanced"
+    changed = tap["serve"] != target
+    tap["serve"] = target
     wanted = mine_trunk.tap_priorities(tap)
     spec.update(wanted)
     for e in tap["entities"] + state["plan"]["entities"]:
