@@ -981,6 +981,8 @@ class StarterExecutors:
         """Give unqueued or completed research a turn even during continuous maintenance."""
         from .research_queue import native_queue
 
+        from .science_engine_supply import uses_pack
+
         # A drill batch needs several trips. Spending each haul on steel between
         # trips can exhaust the last iron on the map before a new mine starts.
         remote = [
@@ -995,7 +997,7 @@ class StarterExecutors:
             and (jobs[k].get("parameters") or {}).get("resource") == "iron-ore"
             for k in order
         ) and any(not bank.get("ready") for bank in remote)
-        if self.reserve_mine_iron and obs.get("research") == "rocket-silo" and obs["tick"] % 10800 >= 3600:
+        if self.reserve_mine_iron and uses_pack(self, obs) and obs["tick"] % 10800 >= 3600:
             # Once a proven remote mine is producing, reserve one minute in
             # three for growing it. Keep science and processing units supplied.
             working = {

@@ -207,6 +207,9 @@ class ConstructionSupplyTests(unittest.TestCase):
         )
         ex = SimpleNamespace(advanced_circuits=SimpleNamespace(state=state), catalog=SimpleNamespace(fingerprint="c"))
         obs = dict(research="rocket-silo", world_id="w", entities=[green, red], inventory={"iron-plate": 70})
+        ex.catalog.technologies = {"fuel": dict(ingredients=[dict(name="chemical-science-pack")])}
+        self.assertIsNone(_circuit_iron(ex, dict(obs, research="other")))
+        self.assertEqual(_circuit_iron(ex, dict(obs, research="fuel"))["count"], 50)
         delivery = _circuit_iron(ex, obs)
         self.assertEqual(delivery["count"], 50)
         self.assertTrue({"expected_entity_unit", "expected_entity_world_id"}.isdisjoint(delivery))

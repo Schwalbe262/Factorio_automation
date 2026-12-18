@@ -301,6 +301,13 @@ class IdleActionTests(unittest.TestCase):
         obs.update(tick=4200, entities=[dict(drill, status_name="working")])
         ex.research_turn(obs, jobs, ["mine"])
         self.assertFalse(ex.reserve_mine_iron)
+        self.catalog.technologies["fuel"] = dict(ingredients=[dict(name="chemical-science-pack")])
+        obs["research"] = "cheap"
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertTrue(ex.reserve_mine_iron)
+        obs["research"] = "fuel"
+        ex.research_turn(obs, jobs, ["mine"])
+        self.assertFalse(ex.reserve_mine_iron)
         obs["tick"] = 10800
         ex.research_turn(obs, jobs, ["mine"])
         self.assertTrue(ex.reserve_mine_iron)

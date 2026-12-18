@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from ..capability_registry import register
 from ..science_engine_supply import batch_iron as _batch_iron
+from ..science_engine_supply import uses_pack
 from .upkeep import shared_upkeep
 
 
@@ -124,7 +125,7 @@ def bootstrap_logistics_record_action(ex, obs, action, receipt, parameters):
 
 def _circuit_iron(ex, obs, *, launch=False):
     """Feed the bound green assembler when the advanced circuit row runs dry."""
-    if obs.get("research") != "rocket-silo" and not (launch and obs.get("technologies", {}).get("rocket-silo")):
+    if not uses_pack(ex, obs) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
         return None
     from ..advanced_circuits import _key
 
@@ -162,11 +163,7 @@ def _engine_iron(ex, obs):
     """Keep engine lines supplied while labs consume chemical science."""
     if not getattr(ex, "production_rows", None):
         return None
-    tech = obs.get("research")
-    if tech != "rocket-silo" and not any(
-        part["name"] == "chemical-science-pack"
-        for part in getattr(ex.catalog, "technologies", {}).get(tech, {}).get("ingredients", [])
-    ):
+    if not uses_pack(ex, obs):
         return None
     from ..advanced_circuits import _key
 
@@ -309,7 +306,7 @@ def silo_supply_turn(ex, obs):
 def research_step(ex, obs, parameters):
     from ..lab_lane_recovery import supply
     from ..oil_speed import upgrade
-    from ..science_engine_supply import supplement
+    from ..science_engine_supply import science_gears, supplement
 
     carried = supply(ex, obs) or supplement(ex, obs) or upgrade(ex, obs)
     if carried:
@@ -319,6 +316,10 @@ def research_step(ex, obs, parameters):
         from ..electric_engine_supply import supply as engine_supply
 
         ex.next_electric_engine_supply = obs["tick"] + 180
+        if obs.get("research") != "rocket-silo":
+            refill = science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restore low science pack supply"))
+            if refill:
+                return refill
         delivery = (
             _engine_iron(ex, obs)
             or _circuit_iron(ex, obs)

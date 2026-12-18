@@ -23,6 +23,15 @@ report_run = load("report_run")
 replay_tool = load("luna_incident_replay")
 
 
+class ScienceReport(unittest.TestCase):
+    def test_flow_is_not_lab_utilization(self):
+        row = dict(active=True, technology="fuel", labs=8, working=2, packs={"blue": dict(produced=0, consumed=7)})
+        lines = list(report_run.science_lines(row))
+        self.assertIn("2/8", lines[0])
+        self.assertIn("produced 0.0, consumed 7.0", lines[1])
+        self.assertEqual(list(report_run.science_lines(dict(active=False))), ["science: no active research"])
+
+
 class FakeClient:
     last_usage = {"input_tokens": 7, "cached_input_tokens": 0, "output_tokens": 2}
 

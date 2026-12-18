@@ -59,6 +59,10 @@ class EngineSupply(unittest.TestCase):
         self.obs.update(research="rocket-silo", production={"logistic-science-pack": dict(produced=14)})
         self.obs["entities"].append(arm)
         self.assertIs(science_gears(self.ex, self.obs, lambda e: e), arm)
+        self.obs["research"] = "t"
+        self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
+        self.ex.catalog.technologies["t"]["ingredients"].append(dict(name="logistic-science-pack"))
+        self.assertIs(science_gears(self.ex, self.obs, lambda e: e), arm)
         arm["inventory"]["iron-plate"] = 1
         self.assertIsNone(science_gears(self.ex, self.obs, lambda e: e))
 

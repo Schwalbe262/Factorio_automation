@@ -6,6 +6,14 @@ ENGINE = "engine-unit"
 BLUE = "chemical-science-pack"
 
 
+def uses_pack(ex, obs, pack=BLUE):
+    tech = obs.get("research")
+    if tech == "rocket-silo":
+        return pack in (BLUE, "automation-science-pack", "logistic-science-pack")
+    technologies = getattr(getattr(ex, "catalog", None), "technologies", {}) or {}
+    return bool(tech) and any(p["name"] == pack for p in technologies.get(tech, {}).get("ingredients", []))
+
+
 def batch_iron(ex, obs, e, reason):
     if getattr(ex, "reserve_mine_iron", False) is True:
         return None
@@ -28,9 +36,11 @@ def science_gears(ex, obs, feed):
     """Top up paid gear assemblers when red or green science is nearly exhausted."""
     from .transport import xy
 
-    if obs.get("research") != "rocket-silo" or getattr(ex, "reserve_mine_iron", False) is True:
+    if not uses_pack(ex, obs) or getattr(ex, "reserve_mine_iron", False) is True:
         return None
     for attr, pack in (("science", "automation-science-pack"), ("green", "logistic-science-pack")):
+        if not uses_pack(ex, obs, pack):
+            continue
         state = getattr(getattr(ex, attr, None), "state", {}) or {}
         if (
             not state.get("ok")

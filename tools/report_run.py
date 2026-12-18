@@ -455,13 +455,48 @@ def tidiness_lines(value, top=15):
     return lines
 
 
+def live_science(game):
+    """Read production, consumption and lab status together on the bound surface."""
+    result = game.query("""local tech=f.current_research
+if not tech then return {ok=true,tick=game.tick,active=false} end
+local stats=f.get_item_production_statistics(s)
+local packs={}
+for _,p in pairs(tech.research_unit_ingredients) do
+ local function flow(category)
+  return stats.get_flow_count{name=p.name,category=category,precision_index=defines.flow_precision_index.one_minute}
+ end
+ packs[p.name]={amount=p.amount,produced=flow("input"),consumed=flow("output")}
+end
+local labs=s.find_entities_filtered{type="lab",force=f}
+local working=0
+for _,lab in pairs(labs) do if lab.status==defines.entity_status.working then working=working+1 end end
+return {ok=true,tick=game.tick,active=true,technology=tech.name,working=working,labs=#labs,packs=packs}""")
+    if not result.get("ok"):
+        raise RuntimeError(result.get("reason", "science query failed"))
+    return result
+
+
+def science_lines(row):
+    if not row["active"]:
+        yield "science: no active research"
+        return
+    yield "science: {technology}, labs working now {working}/{labs}, last game minute".format(**row)
+    for name, counts in sorted(row["packs"].items()):
+        yield f"  {name} produced {counts['produced']:.1f}, consumed {counts['consumed']:.1f}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("runtime", type=Path)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--gap-seconds", type=float, default=30.0)
+    parser.add_argument("--science", action="store_true", help="query live lab activity and pack flow per minute")
     args = parser.parse_args(argv)
     data = report(args.runtime, args.gap_seconds)
+    if args.science:
+        from factorio_agent.runtime import game_for
+
+        data["live_science"] = live_science(game_for(args.runtime))
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=1))
         return
@@ -495,6 +530,8 @@ def main(argv=None):
                     "  {window:>7s} min  actions={actions:4d}  hand logistics {hand_logistics_share:.0%}"
                     "  building {building_share:.0%}".format(**row)
                 )
+        elif key == "live_science":
+            print("\n".join(science_lines(value)))
         elif key == "tidiness":
             print("\n".join(tidiness_lines(value)))
         elif key == "incidents":
