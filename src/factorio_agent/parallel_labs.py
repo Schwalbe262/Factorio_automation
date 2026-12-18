@@ -1,0 +1,141 @@
+"""Extend commissioned lab rows across their mixed belt, one paid receiver at a time."""
+
+from .advanced_circuits import _key
+from .board import entity
+from .core.deterministic_builder import _plan
+from .core.deterministic_state import _atomic_json
+from .planning import preflight
+from .transport import xy, VECTORS
+
+PREFIX = "parallel_lab_"
+PACK = "chemical-science-pack"
+
+
+def layout(source, direction, side):
+    # The short input faces the belt. A neighbouring long arm reaches from
+    # the lab centre line over that belt to the near edge of another lab.
+    x, y = xy(source)
+    dx, dy = VECTORS[direction]
+
+    def at(name, distance, offset, facing=0):
+        return entity(name, x + distance * dx + offset * dy, y + distance * dy - offset * dx, facing)
+
+    return _plan(
+        [
+            at("small-electric-pole", 4, 2 * side),
+            at("lab", 5, 0),
+            at("long-handed-inserter", 2, side, (direction + 8) % 16),
+        ],
+        [],
+        source=source["unit_number"],
+        layout_policy=PREFIX,
+    )
+
+
+def prepare(game, builder, obs, board, sources):
+    blocked = set()
+    areas = []
+    for name, block in board["blocks"].items():
+        blocked.update(builder._occupied_by_plan(block.get("entities", [])))
+        if name != "laboratories" and block.get("reserved_area"):
+            areas.append(block["reserved_area"])
+    areas.extend(r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area"))
+    original = {_key(e): e for e in board["blocks"]["laboratories"]["entities"]}
+    live = {_key(e): e for e in obs["entities"]}
+    for source in sources:
+        x, y = xy(source)
+        for direction, (dx, dy) in VECTORS.items():
+            key = _key(entity("inserter", x + 2 * dx, y + 2 * dy))
+            if any(index.get(key, {}).get("direction") != direction for index in (original, live)):
+                continue
+            for side in (1, -1):
+                plan = layout(source, direction, side)
+                cells = builder._occupied_by_plan(plan["entities"])
+                if blocked & cells or any(xy(e) in cells for e in obs["entities"]):
+                    continue
+                if any(l <= a < r and t <= b < d for (l, t), (r, d) in areas for a, b in cells):
+                    continue
+                check = preflight(game, builder, obs, plan["entities"])
+                if check.get("ok"):
+                    return dict(plan, clearance_world_id=obs["world_id"], clear_obstacles=check["clear_obstacles"])
+    return None
+
+
+def grow(ex, obs):
+    blue = getattr(getattr(ex, "blue", None), "state", None) or {}
+    units = set(blue.get("commissioning_proof", {}).get("lab_units", []))
+    if (
+        obs.get("research") != "rocket-silo"
+        or len(units) != 8
+        or blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or obs["tick"] < getattr(ex, "next_parallel_lab", 0)
+    ):
+        return None
+    ex.next_parallel_lab = obs["tick"] + 360
+    board = ex.production_rows._board(obs)
+    if not board or "laboratories" not in board["blocks"]:
+        return None
+    original = {_key(e) for e in board["blocks"]["laboratories"]["entities"] if e["name"] == "lab"}
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    donors = {
+        live[k]["unit_number"]: live[k] for k in original if k in live and live[k].get("electric_network_connected")
+    }
+    if set(donors) != units:
+        return None
+    path = ex.production_rows.root / "pcb-board.json"
+    labs = list(donors.values())
+    for name, plan in board["blocks"].items():
+        if not name.startswith(PREFIX):
+            continue
+        source = plan.get("source")
+        if (
+            source not in donors
+            or plan.get("layout_policy") != PREFIX
+            or plan.get("clearance_world_id") != obs["world_id"]
+        ):
+            return None
+        donors.pop(source)
+        bound = {_key(e): live[_key(e)]["unit_number"] for e in plan["entities"] if _key(e) in live}
+        if any(bound.get(k) != v for k, v in plan.get("bindings", {}).items()):
+            return None
+        if plan.get("bindings") != bound:
+            plan["bindings"] = bound
+            _atomic_json(path, board)
+        if len(bound) != len(plan["entities"]):
+            return _build(ex, obs, plan)
+        pole, lab, arm = (live[_key(e)] for e in plan["entities"])
+        if arm["direction"] != plan["entities"][-1]["direction"] or not lab.get("electric_network_connected"):
+            return None
+        if not plan.get("verified_tick"):
+            if lab.get("status_name") != "working" or not arm.get("electric_network_connected"):
+                return None
+            plan["verified_tick"] = obs["tick"]
+            _atomic_json(path, board)
+        labs.append(lab)
+    # Build ahead by at most two idle labs. Don't spend the last minute of
+    # research on new equipment, or starve an already underfed row.
+    if (
+        not donors
+        or obs.get("research_progress", 1) >= 0.97
+        or sum(e.get("status_name") == "working" for e in labs) < len(labs) - 2
+    ):
+        return None
+    ready = [
+        e for e in donors.values() if e.get("status_name") == "working" and e.get("inventory", {}).get(PACK, 0) >= 2
+    ]
+    if not ready:
+        return None
+    plan = ex.site.parallel_lab(ex.builder, obs, board, sorted(ready, key=lambda e: e["unit_number"]))
+    if not plan:
+        ex.next_parallel_lab = obs["tick"] + 3600
+        return None
+    board["blocks"][PREFIX + str(plan["source"])] = plan
+    _atomic_json(path, board)
+    return _build(ex, obs, plan)
+
+
+def _build(ex, obs, plan):
+    result = ex.builder.ensure_plan(obs, plan)
+    return result if result.get("type") else None

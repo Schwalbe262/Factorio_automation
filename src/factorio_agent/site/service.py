@@ -82,6 +82,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, blue, board)
 
+    def parallel_lab(self, builder, obs, board, sources):
+        from ..parallel_labs import prepare
+
+        return prepare(self.game, builder, obs, board, sources)
+
     def parallel_circuits(self, builder, obs, red, board, *, wire=False):
         from ..parallel_circuits import prepare
 
