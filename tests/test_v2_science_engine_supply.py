@@ -5,6 +5,19 @@ from factorio_agent.science_engine_supply import supplement, ENGINE, BLUE
 
 
 class EngineSupply(unittest.TestCase):
+    def test_native_blue_research_refills_engine_inputs_before_expansion(self):
+        from unittest.mock import patch
+        from factorio_agent.science_engine_supply import native_science_turn
+
+        self.obs.update(
+            tick=600,
+            launch=dict(status="succeeded", baseline=0, ordered=True, platform_hub_valid=True, rockets_launched=3),
+        )
+        iron = dict(type="insert", item="iron-plate", count=50)
+        with patch("factorio_agent.handlers.research._engine_iron", return_value=iron) as refill:
+            self.assertIs(native_science_turn(self.ex, self.obs, dict(status="waiting")), iron)
+            refill.assert_called_once_with(self.ex, self.obs)
+
     def test_native_green_research_gets_iron_only_on_free_postlaunch_turns(self):
         from factorio_agent.science_engine_supply import native_science_turn
 

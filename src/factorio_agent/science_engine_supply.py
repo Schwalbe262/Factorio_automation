@@ -118,6 +118,7 @@ def native_science_turn(ex, obs, result):
         from .parallel_engines import grow as grow_engine, recover_steel
         from .parallel_circuits import feed_green, grow as grow_red
         from .parallel_science import grow as grow_blue
+        from .handlers.research import _engine_iron
 
         rows = getattr(ex, "production_rows", None)
         if rows:
@@ -129,6 +130,7 @@ def native_science_turn(ex, obs, result):
                 return engine
             circuits = (
                 recover_steel(ex, obs)
+                or _engine_iron(ex, obs)
                 or grow_red(ex, obs, tail=True)
                 or grow_blue(ex, obs, tail=True)
                 or feed_green(ex, obs)
