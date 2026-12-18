@@ -83,6 +83,22 @@ class ParallelCircuits(unittest.TestCase):
             self.assertEqual(expand(self.ex, self.obs, feed_pipe=None), take)
         self.assertIsNone(expand(self.ex, self.obs, feed_pipe=None))
 
+    @patch.object(pc, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_extra_wire_shares_copper_and_cable_tails_without_displacing_red(self, check):
+        self.board["blocks"][pc.NAME] = self.plan
+        wire = pc.wire_layout(**self.red["core"]["anchor"])
+        for i, spec in enumerate(wire["interfaces"], 100):
+            e = dict(spec, unit_number=i)
+            self.board["blocks"][pc.OWNER]["entities"].append(e)
+            self.obs["entities"].append(e)
+            self.red["bindings"][_key(e)] = i
+        plan = pc.prepare(None, self.builder, self.obs, self.red, self.board, wire=True)
+        self.assertEqual(plan["required_items"][pc.MACHINE], 1)
+        self.assertEqual(len(self.builder._occupied_by_plan(plan["entities"])), len(plan["entities"]) + 8)
+        self.assertEqual([e["recipe"] for e in plan["entities"] if e.get("recipe")], ["copper-cable"])
+        self.red["bindings"][_key(e)] += 1
+        self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board, wire=True))
+
     def test_restart_and_proof_require_both_outputs_and_live_pair(self):
         self.ex.builder.ensure_plan.return_value = dict(type="build")
         self.assertEqual(pc.grow(self.ex, self.obs)["type"], "build")
@@ -109,7 +125,8 @@ class ParallelCircuits(unittest.TestCase):
         self.assertIsNone(step())
         machine["products_finished"] = 1
         self.assertEqual(step(), self.obs["tick"])
-        self.ex.site.parallel_circuits.assert_called_once()
+        self.assertEqual(self.ex.site.parallel_circuits.call_count, 2)
+        self.assertTrue(self.ex.site.parallel_circuits.call_args.kwargs["wire"])
         self.ex.builder.ensure_plan.reset_mock()
         machine["unit_number"] += 200
         self.obs["tick"] += 4000

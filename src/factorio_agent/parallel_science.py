@@ -155,7 +155,7 @@ def grow(ex, obs):
     return commission(ex, obs, plan, path, state, PACK, 4, "next_parallel_science")
 
 
-def commission(ex, obs, plan, path, state, recipe, count, cooldown):
+def commission(ex, obs, plan, path, state, recipe, count, cooldown, *, on_verified=None):
     """Bind the added machines separately from the original block and require actual production."""
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
     bound = {_key(q): live[_key(q)]["unit_number"] for q in plan["entities"] if _key(q) in live}
@@ -176,6 +176,8 @@ def commission(ex, obs, plan, path, state, recipe, count, cooldown):
             if not state.get("verified_tick"):
                 state["verified_tick"] = obs["tick"]
                 _atomic_json(path, state)
+            if on_verified:
+                return on_verified()
             setattr(ex, cooldown, obs["tick"] + 3600)
     return None
 

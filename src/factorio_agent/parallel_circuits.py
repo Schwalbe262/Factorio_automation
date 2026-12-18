@@ -12,6 +12,7 @@ from .transport import xy
 OWNER = "advanced_circuit_production"
 NAME = "advanced_circuit_parallel"
 RED = "advanced-circuit"
+WIRE = "advanced_circuit_wire"
 
 
 def layout(x, y):
@@ -36,11 +37,35 @@ def layout(x, y):
     return _plan(rows, [], underground_pairs=[pair], interfaces=interfaces, layout_policy=NAME)
 
 
-def prepare(game, builder, obs, red, board):
+def wire_layout(x, y):
+    # Feed the direct cable lane from its tail so both original machines
+    # can spend more of their output on the centre green assembler.
+    interfaces = [entity("transport-belt", x + 11, y + j, d) for j, d in ((0, 4), (6, 12))]
+    rows = [entity("transport-belt", x + i, y, 4) for i in range(12, 17)]
+    rows.extend(
+        [
+            entity("small-electric-pole", x + 14, y - 1),
+            entity(MACHINE, x + 16, y - 3, recipe="copper-cable"),
+            entity("fast-inserter", x + 16, y - 1, 8),
+            entity("fast-inserter", x + 14, y - 3, 4),
+            entity("transport-belt", x + 13, y - 3, 8),
+            entity("transport-belt", x + 13, y + 5, 12),
+            entity("transport-belt", x + 12, y + 5, 8),
+            entity("transport-belt", x + 12, y + 6, 12),
+        ]
+    )
+    rows.extend(entity("transport-belt", x + 13, y + j, 8) for j in range(2, 5))
+    for j, role in ((-2, "input"), (1, "output")):
+        rows.append(dict(entity("underground-belt", x + 13, y + j, 8), belt_to_ground_type=role))
+    pair = dict(input=[x + 13, y - 2], output=[x + 13, y + 1], direction=8)
+    return _plan(rows, [], underground_pairs=[pair], interfaces=interfaces, layout_policy=WIRE)
+
+
+def prepare(game, builder, obs, red, board, *, wire=False):
     core = red["core"]
     if core.get("layout_policy") != "dedicated-advanced-circuit-subcells-v2" or len(core["red_machines"]) != 4:
         return None
-    plan = layout(**core["anchor"])
+    plan = (wire_layout if wire else layout)(**core["anchor"])
     if not _connected(obs, red, board, plan["interfaces"], OWNER):
         return None
     cells = builder._occupied_by_plan(plan["entities"])
@@ -64,34 +89,36 @@ def prepare(game, builder, obs, red, board):
     return None
 
 
-def grow(ex, obs):
+def grow(ex, obs, *, wire=False):
     red = getattr(getattr(ex, "advanced_circuits", None), "state", None) or {}
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
     if not obs.get("research") or not obs.get("enabled_recipes", {}).get(MACHINE) or not getattr(ex, "site", None):
         return None
-    if obs["tick"] < getattr(ex, "next_parallel_circuits", 0) or any(
+    cooldown = "next_parallel_wire" if wire else "next_parallel_circuits"
+    if obs["tick"] < getattr(ex, cooldown, 0) or any(
         s.get("phase") != "verified"
         or s.get("world_id") != obs["world_id"]
         or s.get("catalog_fingerprint") != ex.catalog.fingerprint
         for s in (red, blue)
     ):
         return None
-    ex.next_parallel_circuits = obs["tick"] + 180
+    setattr(ex, cooldown, obs["tick"] + 180)
     board = ex.production_rows._board(obs)
     if not board:
         return None
     root = ex.production_rows.root
-    plan = board["blocks"].get(NAME)
+    name = WIRE if wire else NAME
+    plan = board["blocks"].get(name)
     if not plan:
-        plan = ex.site.parallel_circuits(ex.builder, obs, red, board)
+        plan = ex.site.parallel_circuits(ex.builder, obs, red, board, wire=wire)
         if not plan:
-            ex.next_parallel_circuits = obs["tick"] + 18000
+            setattr(ex, cooldown, obs["tick"] + 18000)
             return None
-        board["blocks"][NAME] = plan
+        board["blocks"][name] = plan
         _atomic_json(root / "pcb-board.json", board)
-    if plan.get("layout_policy") != NAME or not _connected(obs, red, board, plan["interfaces"], OWNER):
+    if plan.get("layout_policy") != name or not _connected(obs, red, board, plan["interfaces"], OWNER):
         return None
-    path = root / "parallel-circuits.json"
+    path = root / ("parallel-wire.json" if wire else "parallel-circuits.json")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
         if path.exists()
@@ -99,4 +126,6 @@ def grow(ex, obs):
     )
     if state["world_id"] != obs["world_id"] or state["catalog_fingerprint"] != ex.catalog.fingerprint:
         return None
-    return commission(ex, obs, plan, path, state, RED, 2, "next_parallel_circuits")
+    if wire:
+        return commission(ex, obs, plan, path, state, "copper-cable", 1, cooldown)
+    return commission(ex, obs, plan, path, state, RED, 2, cooldown, on_verified=lambda: grow(ex, obs, wire=True))
