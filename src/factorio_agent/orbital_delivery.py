@@ -42,12 +42,17 @@ def step(ex, obs):
         return dict(status="blocked", reason="orbital_silo_changed")
     if silo.get("rocket_silo_status") != "rocket_ready":
         return ex._rocket_parts().step(obs, {})
+    solar_ready = (obs.get("enabled_recipes") or {}).get("solar-panel")
     for item in PAYLOAD:
+        if item == "solar-panel" and not solar_ready:
+            continue
         if (trip.get("loaded") or {}).get(item) or obs["inventory"].get(item, 0) >= PAYLOAD[item]:
             continue
         if any(row.get("recipe") == item for row in obs.get("crafting_queue") or ()):
             return dict(status="waiting", reason="orbital_crafting_" + item)
         return ex._rocket_launch().supply.next(obs, item, PAYLOAD[item], stage="orbital_delivery", collect_top=True)
+    if not solar_ready:
+        return dict(status="waiting", reason="orbital_waiting_for_solar_energy")
     return dict(
         type="orbital_delivery",
         name="rocket-silo",

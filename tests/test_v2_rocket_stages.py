@@ -748,6 +748,9 @@ class OrbitalTests(unittest.TestCase):
         supply.next.assert_called_once_with(obs, "crusher", 1, stage="orbital_delivery", collect_top=True)
         obs["inventory"]["crusher"] = 1
         self.assertEqual(step(ex, obs)["type"], "craft")
+        supply.next.assert_called_with(obs, "space-platform-foundation", 27, stage="orbital_delivery", collect_top=True)
+        obs["enabled_recipes"] = {"solar-panel": True}
+        self.assertEqual(step(ex, obs)["type"], "craft")
         supply.next.assert_called_with(obs, "solar-panel", 1, stage="orbital_delivery", collect_top=True)
         obs["inventory"]["solar-panel"] = 1
         obs["inventory"]["space-platform-foundation"] = 17
@@ -757,6 +760,9 @@ class OrbitalTests(unittest.TestCase):
         self.assertEqual(step(ex, obs)["type"], "craft")
         supply.next.assert_called_with(obs, "inserter", 1, stage="orbital_delivery", collect_top=True)
         obs["inventory"]["inserter"] = 1
+        obs["enabled_recipes"] = {}
+        self.assertEqual(step(ex, obs)["reason"], "orbital_waiting_for_solar_energy")
+        obs["enabled_recipes"]["solar-panel"] = True
         self.assertEqual(step(ex, obs)["platform_index"], 4)
 
 

@@ -482,7 +482,8 @@ CAPABILITIES = {
     "orbital_delivery": {
         "parameters": {},
         "requires": ["rocket_launch"],
-        "native_recipes": ["asteroid-collector", "crusher", "solar-panel", "space-platform-foundation", "inserter"],
+        # Solar is checked at the payload step so the silo can run during research.
+        "native_recipes": ["asteroid-collector", "crusher", "space-platform-foundation", "inserter"],
         "effect": "feed a second rocket and prove paid collector, crusher and solar panel arrive in the same hub",
     },
     "rocket_launch": {

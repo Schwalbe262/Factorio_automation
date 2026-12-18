@@ -1206,7 +1206,8 @@ def receipt(
                 rows.append(
                     dict(id=solar, capability="research", parameters={"technology": "solar-energy"}, after=after)
                 )
-            after = [STAGE_LAUNCH, solar]
+            # The second rocket can be assembled during solar research.
+            # orbital_delivery enforces the panel unlock before dispatch.
         rows.append(dict(id="orbital_delivery", capability="orbital_delivery", parameters={}, after=after))
         if "orbital_collector" in capabilities:
             rows.append(
