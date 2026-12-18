@@ -95,6 +95,13 @@ class EngineGrowth(unittest.TestCase):
             obs["tick"] += 500
             pe.grow(ex, obs)
             self.assertNotIn("verified_tick", json.loads(path.read_text()))
+            live[5]["inventory"] = {"steel-plate": 2}
+            machines = {pe._key(e): e for e in live if e.get("recipe")}
+            self.assertEqual(pe.additional_consumer(ex, obs, row, machines), {"steel-plate": 2})
+            self.assertIsNone(pe.additional_consumer(ex, dict(obs, world_id="other"), row, machines))
+            live[5]["unit_number"] += 1
+            self.assertIsNone(pe.additional_consumer(ex, obs, row, machines))
+            live[5]["unit_number"] -= 1
             live[5]["products_finished"] = 1
             obs["tick"] += 500
             pe.grow(ex, obs)

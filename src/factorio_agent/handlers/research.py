@@ -159,6 +159,12 @@ def _engine_iron(ex, obs, *, requested=None):
             if not any(e["recipe"] == "engine-unit" and e.get("products_finished", 0) > 0 for e in machines):
                 continue
         engines = [e["inventory"] for e in machines if e["recipe"] == "engine-unit"]
+        if key == "engine-unit__belt" and not extending:
+            from ..parallel_engines import additional_consumer
+
+            extra = additional_consumer(ex, obs, state, live)
+            if extra:
+                engines.append(extra)
         for part, needed in (("pipe", 2), ("iron-gear-wheel", 1)):
             if not any(
                 inv.get("steel-plate") and inv.get(part, 0) < needed and not inv.get("engine-unit") for inv in engines

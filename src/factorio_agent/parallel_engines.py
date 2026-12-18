@@ -151,6 +151,31 @@ def grow(ex, obs, *, continuing=False):
     return action
 
 
+def additional_consumer(ex, obs, row, live):
+    """Include the new machine in component refills, even before its first craft."""
+    main = row["line"].get("main") or {}
+    plan = layout(main)
+    if not plan:
+        return None
+    key = _key(next(e for e in plan["entities"] if e.get("recipe") == ITEM))
+    machine = live.get(key)
+    if not machine or machine.get("recipe") != ITEM or not machine.get("electric_network_connected"):
+        return None
+    path = ex.production_rows.root / "parallel-engine.json"
+    if not path.exists():
+        return None
+    state = json.loads(path.read_text(encoding="utf-8"))
+    unit = machine.get("unit_number")
+    if (
+        unit
+        and state.get("world_id") == obs["world_id"]
+        and state.get("catalog_fingerprint") == ex.catalog.fingerprint
+        and state.get("bindings", {}).get(key) == unit
+    ):
+        return machine["inventory"]
+    return None
+
+
 def finish_batch(ex, obs):
     n = getattr(ex, "engine_collection_steps", 0)
     if type(n) is not int or n <= 0:
