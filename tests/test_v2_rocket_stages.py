@@ -107,6 +107,34 @@ class LaunchUpkeep(unittest.TestCase):
                 self.assertEqual(rocket.rocket_launch_step(ex, obs, {}), stage.return_value)
             steel.assert_not_called()
 
+    def test_silo_craft_does_not_trigger_a_second_bill(self):
+        from factorio_agent.handlers import rocket
+
+        ex = Mock()
+        with (
+            patch.object(rocket, "growth_turn", return_value=True),
+            patch.object(rocket, "defense_upkeep_while_waiting", side_effect=lambda ex, obs, result: result),
+        ):
+            obs = dict(crafting_queue=[dict(recipe="rocket-silo")])
+            self.assertEqual(rocket.rocket_silo_step(ex, obs, {})["reason"], "rocket_silo_crafting")
+            ex._rocket_silo.assert_not_called()
+
+    def test_launch_releases_research_priority_before_collecting_more_iron(self):
+        from factorio_agent.handlers import rocket
+
+        ex = Mock()
+        obs = dict(technologies={"rocket-silo": True})
+        ex._rocket_parts.return_value.step.return_value = dict(status="waiting", evidence=dict(item="processing-unit"))
+        with (
+            patch.object(rocket, "growth_turn", return_value=True),
+            patch.object(rocket, "defense_upkeep_while_waiting", side_effect=lambda ex, obs, result: result),
+            patch("factorio_agent.circuit_split.share", return_value=dict(type="configure_splitter")) as split,
+            patch("factorio_agent.electric_engine_supply.processing_iron") as iron,
+        ):
+            self.assertEqual(rocket.rocket_parts_step(ex, obs, {})["type"], "configure_splitter")
+            split.assert_called_once_with(ex.production_rows, obs)
+            iron.assert_not_called()
+
     def test_every_launch_stage_can_restore_starved_processing_inputs(self):
         from factorio_agent.handlers import rocket
 

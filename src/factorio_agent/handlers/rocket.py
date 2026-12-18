@@ -78,6 +78,12 @@ def _stage_step(ex, obs, parameters, capability, controller):
         if early is not None:
             return early
     launch = obs.get("launch") or {}
+    if capability == "rocket_silo" and any(
+        row.get("recipe") == "rocket-silo" for row in obs.get("crafting_queue") or ()
+    ):
+        # The first silo has already consumed its materials. Do not collect
+        # another bill while the engine finishes the queued craft.
+        return defense_upkeep_while_waiting(ex, obs, dict(status="waiting", reason="rocket_silo_crafting"))
     if (
         capability == "rocket_launch"
         and not launch.get("ordered")
@@ -89,10 +95,14 @@ def _stage_step(ex, obs, parameters, capability, controller):
     if capability == "rocket_launch" and launch.get("ordered"):
         return defense_upkeep_while_waiting(ex, obs, result)
     if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
+        from ..circuit_split import share
         from ..electric_engine_supply import processing_iron
         from .research import _circuit_iron
 
-        result = processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
+        # Research no longer owns a turn after silo unlock. Release its
+        # splitter priority before hauling material to a starved processor.
+        split = share(ex.production_rows, obs) if obs.get("technologies", {}).get("rocket-silo") else None
+        result = split or processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
     if capability != "rocket_silo" and result.get("status") == "waiting":
         result = _foundation_steel(ex, obs) or result
     return defense_upkeep_while_waiting(ex, obs, result)
