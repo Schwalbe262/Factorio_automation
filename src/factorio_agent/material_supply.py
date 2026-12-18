@@ -624,6 +624,12 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         self._save()
         if action is not None:
             return action
+        # The branch and its parent mine own separate defense scopes. The
+        # mine may have run under a quiet-start deferral that has since expired.
+        if bank.get("defense_scope_id"):
+            defense = self.outposts._construction_coverage(obs, bank)
+            if defense is not None:
+                return defense
         entry["bank"] = deepcopy(bank)
         return self._finish(obs, parameters, entry, "material output tapped from the patch bank's trunk")
 

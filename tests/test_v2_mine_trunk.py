@@ -340,6 +340,21 @@ class MaterialSupplyOnTrunk(unittest.TestCase):
                 live.update(mine_trunk.tap_priorities(tap))
             self.obs["entities"].append(dict(live, unit_number=900 + i))
 
+    def test_built_material_tap_rechecks_parent_mine_defense_before_proof(self):
+        controller = self.controller()
+        params = dict(resource="coal")
+        controller.step(self.obs, params)
+        self.build(controller)
+        saved = json.loads(self.outposts.path.read_text())
+        saved["banks"][0]["defense_scope_id"] = "mining-old"
+        self.outposts.path.write_text(json.dumps(saved))
+        self.outposts._construction_coverage = Mock(return_value=dict(type="build", name="gun-turret"))
+        action = controller.step(self.obs, params)
+        self.assertEqual(action["name"], "gun-turret")
+        self.assertEqual(self.outposts._construction_coverage.call_args.args[1]["defense_scope_id"], "mining-old")
+        self.outposts._construction_coverage.return_value = None
+        self.assertEqual(controller.step(self.obs, params)["status"], "succeeded")
+
     def test_built_tap_publishes_typed_sources(self):
         controller = self.controller()
         controller.step(self.obs, {"resource": "coal"})
