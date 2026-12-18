@@ -9,6 +9,28 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_feeder_bank_uses_owned_belt_and_unobstructed_water_crossing(self):
+        for d in DIRECTIONS:
+            frame = dict(anchor=dict(x=10.5, y=20.5), rotation=d)
+            x, y = steam_row.world_point(frame, 6, -19)
+            base = build_template("steam_bank", anchor=dict(x=x, y=y), rotation=(d + 8) % 16, coal_entry="east")
+            belt = steam_row.entity("transport-belt", 10.5, 20.5, d)
+            existing = base["entities"] + [belt]
+            options = list(steam_row.feeder_banks(base, [belt], existing))
+            self.assertTrue(options)
+            self.assertFalse(list(steam_row.feeder_banks(base, [], existing)))
+            blockers = []
+            for layout, found in options:
+                self.assertEqual(found["coal_port"]["position"], belt["position"])
+                self.assertFalse(overlaps(existing, found["entities"]))
+                pairs = found["fluid_underground_pairs"]
+                self.assertTrue(
+                    water_connected(existing + found["entities"], layout["old_boiler"], found["boiler"], pairs)
+                )
+                a, b = pairs[0]["first"], pairs[0]["last"]
+                blockers.append(steam_row.entity("pipe-to-ground", (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, d))
+            self.assertFalse(list(steam_row.feeder_banks(base, [belt], existing + blockers)))
+
     def test_mirror_across_owned_return_belt_shares_both_water_and_fuel(self):
         for rotation in DIRECTIONS:
             base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="west")
