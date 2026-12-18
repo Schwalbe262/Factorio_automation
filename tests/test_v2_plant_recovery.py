@@ -108,6 +108,36 @@ class PlantRecoveryTests(unittest.TestCase):
         self.assertIsNone(_published_rows(self.root, "w", {}, rows, [self.spec]))
         self.assertIsNone(_published_rows(self.root, "other", live, rows, [self.spec]))
 
+    def test_only_released_matching_blue_tap_may_finish_its_build(self):
+        from factorio_agent.bus_lane import ROUTE_TAPS_FILE
+        from factorio_agent.plant_recovery import _finish_blue_tap
+        from unittest.mock import patch
+
+        name = "production_row_processing-unit:advanced-circuit"
+        belt = dict(name="transport-belt", position=dict(x=1.5, y=4.5))
+        splitter = dict(name="splitter", direction=12, position=dict(x=1.5, y=5))
+        record = dict(splitter=splitter, remove=[belt["position"]], tapped_block="chemical_science_production")
+        (self.root / ROUTE_TAPS_FILE).write_text(json.dumps(dict(world_id="w", taps={name: record})))
+        plan = dict(clearance_world_id="w", entities=[splitter])
+        board = dict(blocks={"production_row_processing-unit": plan})
+        tap = dict(record, name=name, released=True, entities=[splitter])
+        state = dict(
+            world_id="w", catalog_fingerprint="c", phase="build", key="processing-unit", plan=plan, route_taps=[tap]
+        )
+        self.ex.production_rows = SimpleNamespace(state=lambda key: state)
+        args = (self.ex, self.obs, self.root, board, {}, [belt, self.spec])
+        with patch("factorio_agent.mine_trunk.cutover", return_value=dict(type="build", **splitter)) as cut:
+            self.assertEqual(_finish_blue_tap(*args, [self.spec])["name"], "splitter")
+            self.assertIsNone(_finish_blue_tap(*args, []))
+            cut.return_value = dict(type="mine")
+            self.assertIsNone(_finish_blue_tap(*args, [self.spec]))
+            tap["released"] = False
+            self.assertIsNone(_finish_blue_tap(*args, [self.spec]))
+            tap["released"] = True
+            state["world_id"] = "another"
+            self.assertIsNone(_finish_blue_tap(*args, [self.spec]))
+            self.assertEqual(cut.call_count, 2)
+
     def test_blue_arm_rebind_requires_exact_direction_and_paid_receipt(self):
         self.spec = dict(name="long-handed-inserter", position=dict(x=2.5, y=4.5), direction=8)
         plan = dict(clearance_world_id="w", entities=[self.spec])

@@ -111,6 +111,62 @@ def _published_rows(root, world, live, expected, published):
     return rows if rows == published else None
 
 
+def _finish_blue_tap(ex, obs, root, board, live, expected, published):
+    """Only finish construction between paid belt removal and the splitter standing."""
+    from .bus_lane import ROUTE_TAPS_FILE
+    from .mine_trunk import cutover
+
+    world = obs["world_id"]
+    ledger = _read(root / ROUTE_TAPS_FILE) if (root / ROUTE_TAPS_FILE).exists() else {}
+    if ledger.get("world_id") != world or not getattr(ex, "production_rows", None):
+        return None
+    for name, record in ledger.get("taps", {}).items():
+        if record.get("tapped_block") != "chemical_science_production":
+            continue
+        owner = name.split(":", 1)[0]
+        plan = board["blocks"].get(owner)
+        if not plan or not owner.startswith("production_row_") or plan.get("clearance_world_id") != world:
+            continue
+        key = owner.removeprefix("production_row_")
+        if not key or not key.replace("-", "").replace("_", "").isalnum():
+            continue
+        state = ex.production_rows.state(key)
+        if (
+            not _same_frame(state, world, ex.catalog.fingerprint)
+            or state.get("key") != key
+            or state.get("phase") != "build"
+            or state.get("plan") != plan
+        ):
+            continue
+        spec = record["splitter"]
+        if _location(spec) in live or len(record["remove"]) != 1:
+            continue
+        pos = record["remove"][0]
+        tile = ("transport-belt", pos["x"], pos["y"])
+        if tile in live or not any(_location(e) == tile for e in expected):
+            continue
+        # Verify the exact board delta. This projection never changes a binding or proves a build.
+        projected = {**live, _location(spec): spec}
+        if _published_rows(root, world, projected, expected, published) is None:
+            continue
+        for tap in state.get("route_taps", []):
+            if (
+                tap.get("name") != name
+                or not tap.get("released")
+                or tap.get("built")
+                or tap.get("remove") != record["remove"]
+                or tap.get("tapped_block") != record["tapped_block"]
+                or any(tap["splitter"].get(k) != v for k, v in spec.items())
+                or tap["splitter"] not in tap["entities"]
+                or not all(e in plan["entities"] for e in tap["entities"])
+            ):
+                continue
+            action = cutover(ex.builder, obs, tap)
+            if action and action.get("type") in ("build", "build_many"):
+                return action
+    return None
+
+
 def restore(ex, obs):
     """Called under the executor writer lock after defense and unresolved-action checks."""
     world, cat = obs["world_id"], ex.catalog.fingerprint
@@ -168,7 +224,15 @@ def restore(ex, obs):
             plan = board["blocks"].get(block, {})
             if published is None:
                 published = _published_rows(root, world, live, state["plan"]["entities"], plan.get("entities"))
-            if not _same_frame(board, world, cat) or published is None or plan.get("clearance_world_id") != world:
+            if not _same_frame(board, world, cat) or plan.get("clearance_world_id") != world:
+                return {"status": "blocked", "reason": "plant_recovery_plan_changed"}
+            if published is None:
+                if controller is blue:
+                    action = _finish_blue_tap(
+                        ex, obs, root, board, live, state["plan"]["entities"], plan.get("entities")
+                    )
+                    if action:
+                        return action
                 return {"status": "blocked", "reason": "plant_recovery_plan_changed"}
             if spec not in published:
                 continue
