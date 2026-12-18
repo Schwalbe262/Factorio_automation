@@ -41,6 +41,18 @@ def obs(carried, *entities, **extra):
 
 
 class AllowanceTests(unittest.TestCase):
+    def test_automatic_boiler_keeps_fuel_slot_for_native_coal_until_sampled(self):
+        surplus = cs.CarriedSurplus(CATALOG)
+        target = boiler(0)
+        state = dict(world_id=WORLD, core=dict(entities=[target]), samples=[dict(tick=10)])
+        surplus.steam = SimpleNamespace(_stage_states=lambda: [state])
+        world = obs(150, target)
+        for item in ("wood", "coal"):
+            self.assertEqual(surplus.sink_room(world, item), 0)
+            self.assertIsNone(surplus.sink_action(world, item, 50, "test"))
+        state["samples"].append(dict(tick=1810))
+        self.assertEqual(surplus.sink_action(world, "coal", 50, "test")["name"], "boiler")
+
     def test_allowance_is_one_boiler_fill_plus_one_burner_fetch(self):
         self.assertEqual(ALLOW, boiler_sizing(CATALOG)["target"] + FUEL_FETCH)
         small = SimpleNamespace(items={"coal": {"stack_size": 50}}, entities={"boiler": {"energy_usage": 5000}})

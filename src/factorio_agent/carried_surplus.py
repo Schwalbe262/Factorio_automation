@@ -214,6 +214,7 @@ class CarriedSurplus:
         self.return_feeds = return_feeds  # trunk_return_feed.TrunkReturnFeed: chest(obs, item) on the patch trunk
         self.reserve = reserve  # reserve(obs, item) -> carried items held for a hand-fed boiler
         self.root = root  # runtime directory for the disposal trip log (None: not logged)
+        self.steam = None
 
     def held_back(self, obs, item) -> int:
         return max(0, int(self.reserve(obs, item) or 0)) if callable(self.reserve) else 0
@@ -240,8 +241,19 @@ class CarriedSurplus:
                 units.add(chest.get("unit_number"))
         return units
 
-    def _excluded(self, obs):
-        return self.retirement.cell_keys(obs) if self.retirement is not None else set()
+    def _excluded(self, obs, item):
+        excluded = set(self.retirement.cell_keys(obs)) if self.retirement is not None else set()
+        if item in FUELS and self.steam is not None:
+            # Direct fuel would mask a broken coal belt or keep its only
+            # inventory slot occupied with wood during the generation test.
+            for state in self.steam._stage_states():
+                if state.get("world_id") != obs.get("world_id"):
+                    continue
+                samples = state.get("samples") or []
+                if len(samples) >= 2 and samples[-1]["tick"] - samples[0]["tick"] >= 1800:
+                    continue
+                excluded.update(_key(e) for e in state.get("core", {}).get("entities", []) if e["name"] == "boiler")
+        return excluded
 
     def depots(self, obs) -> list[dict]:
         """Registered paid storage chests standing in this world, nearest first (never a feed chest)."""
@@ -259,7 +271,7 @@ class CarriedSurplus:
 
     def sink_room(self, obs, item) -> int:
         """Items of ``item`` that consumers, its feed chest and depots accept now."""
-        room = sum(r["room"] for r in consumers(obs, item, self.catalog, self._excluded(obs)))
+        room = sum(r["room"] for r in consumers(obs, item, self.catalog, self._excluded(obs, item)))
         feed = self.feed_chest(obs, item)
         room += chest_room(feed, item, self.catalog) if feed else 0
         return room + sum(chest_room(c, item, self.catalog) for c in self.depots(obs))
@@ -293,7 +305,7 @@ class CarriedSurplus:
         return action
 
     def _other_sink(self, obs, item, amount, reason, feed) -> dict | None:
-        rows = consumers(obs, item, self.catalog, self._excluded(obs))
+        rows = consumers(obs, item, self.catalog, self._excluded(obs, item))
         if item == WOOD and feed is not None and chest_room(feed, item, self.catalog) > 0:
             boilers = [r for r in rows if r["entity"].get("name") == "boiler"]
             rows = boilers + [{"chest": feed}] + [r for r in rows if r not in boilers]

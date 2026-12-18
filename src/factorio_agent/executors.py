@@ -160,6 +160,7 @@ class StarterExecutors:
 
         # Carried fuel/ore beyond known demand goes into consumers, then storage chests (depots).
         self.carried_surplus = CarriedSurplus(catalog, storage=self.storage, retirement=self.starter_retirement)
+        self.carried_surplus.steam = self.steam_expansion
         self.starter_retirement.surplus = self.carried_surplus
         self.bootstrap.fuel_depot = self.carried_surplus.depot_take
         from .power_coal_feed import hand_fed_wood_reserve
