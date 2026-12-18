@@ -573,6 +573,15 @@ class FluidProducts:
             def build(ax, ay):
                 return fluid_product_core(self.catalog, product, ax, ay)
 
+            def reserved(area):
+                return any(overlap(area, a) for a in areas) or any(
+                    area[0][0] < px + 0.49
+                    and px - 0.49 < area[1][0]
+                    and area[0][1] < py + 0.49
+                    and py - 0.49 < area[1][1]
+                    for px, py in future
+                )
+
             remote = self._upstream_acid(obs, bus, sources, build)
             if remote:
                 sources, sited = remote
@@ -580,16 +589,24 @@ class FluidProducts:
             else:
                 sited = block_sites.blocks(self.site, obs, owner, build)
             refinery_feed = False
-            if product == "lubricant" and sited:
+            if product == "lubricant" and sited is not None and (sited or hasattr(self.site, "world")):
                 limit = sources["snapshots"]["heavy-oil"]["limit"]
-                if all(max(abs(x - sx), abs(y - sy)) > limit for (x, y), _ in sited):
+                reachable = [(x, y) for (x, y), _ in sited if max(abs(x - sx), abs(y - sy)) <= limit]
+                if not reachable or all(reserved(build(x, y)["reserved_area"]) for x, y in reachable):
                     from types import SimpleNamespace
 
                     # A single heavy-oil input needs no bus tap. Leave space for
                     # the refinery and a service aisle before the consumer.
                     width, height, _, _ = block_sites.footprint(build)
                     preferred = (sx + round(width / 3), sy + round(4.5 * height))
-                    nearby = block_sites.fluid_sites(self.site, obs, build, preferred)
+                    nearby = []
+                    for centre in (preferred, (sx - width, sy), (sx + width, sy), (sx, sy - 2 * height)):
+                        for point in block_sites.fluid_sites(self.site, obs, build, centre):
+                            if point not in nearby and not reserved(build(*point)["reserved_area"]):
+                                nearby.append(point)
+                        if len(nearby) >= block_sites.CANDIDATES_MAX:
+                            break
+                    nearby = nearby[: block_sites.CANDIDATES_MAX]
                     if nearby:
                         refinery_feed = True
                         sited = [(point, SimpleNamespace(name=None)) for point in nearby]
@@ -608,13 +625,7 @@ class FluidProducts:
                     return budget.failure(candidate_failures=failures[-4:])
                 core = fluid_product_core(self.catalog, product, x, y)
                 area = core["reserved_area"]
-                if any(overlap(area, a) for a in areas) or any(
-                    area[0][0] < px + 0.49
-                    and px - 0.49 < area[1][0]
-                    and area[0][1] < py + 0.49
-                    and py - 0.49 < area[1][1]
-                    for px, py in future
-                ):
+                if reserved(area):
                     failures.append({"anchor": {"x": x, "y": y}, "reason": "fluid_product_area_meets_planned_block"})
                     continue
                 land = survey_slots(budget.game, [[area]])

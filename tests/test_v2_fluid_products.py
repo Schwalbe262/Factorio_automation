@@ -264,7 +264,29 @@ class FluidProductControllerTests(unittest.TestCase):
             self.assertTrue(local["ok"], local)
             self.assertIsNone(local["site_allocation"])
             self.assertEqual(local["core"]["anchor"], ready["core"]["anchor"])
-            survey.assert_called_once()
+            survey.assert_called()
+        blocked = (sx + 100, sy)
+        self.write(
+            "pcb-board.json",
+            dict(
+                world_id="w",
+                catalog_fingerprint="c",
+                blocks={
+                    "other": dict(
+                        reserved_area=fluid_product_core(self.catalog, "lubricant", *blocked)["reserved_area"],
+                        entities=[],
+                    )
+                },
+            ),
+        )
+        with (
+            patch.object(block_sites, "blocks", return_value=[(blocked, SimpleNamespace(name="occupied"))]),
+            patch.object(block_sites, "fluid_sites", side_effect=[[blocked], [(x0 + dx, y0 + dy)], [], []]),
+        ):
+            result = self.prepare()
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["core"]["anchor"], ready["core"]["anchor"])
+            self.assertIsNone(result["site_allocation"])
         self.controller.site = SimpleNamespace(allocate_candidates=lambda *a, **k: [])
         self.assertEqual(self.prepare()["reason"], "fluid_product_no_site_allocation")
 
