@@ -46,6 +46,23 @@ def buffers(line):
     )
 
 
+def _running_processor_extension(rows, obs, pu, find):
+    """An unfinished extension can still have an operating original processor."""
+    if pu.get("phase") != "build" or not pu.get("extended") or pu.get("key") != "processing-unit":
+        return False
+    board = rows._board(obs)
+    if not board or board["blocks"].get("production_row_processing-unit") != pu.get("plan"):
+        return False
+    return any(
+        spec.get("recipe") == "processing-unit"
+        and (machine := find(spec)).get("recipe") == "processing-unit"
+        and machine.get("unit_number")
+        and machine.get("electric_network_connected")
+        and machine.get("products_finished", 0) > 0
+        for spec in pu["line"]["entities"]
+    )
+
+
 def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
     if state is None:
         state = rows.state(PRODUCT)
@@ -119,7 +136,7 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
             if (
                 current(pu)
                 and pu.get("item") == "processing-unit"
-                and pu.get("phase") == "verified"
+                and (pu.get("phase") == "verified" or (orbital and _running_processor_extension(rows, obs, pu, find)))
                 and {"item": CIRCUIT, "block": "production_row_electronic-circuit__belt", "kind": "board_port"}
                 in pu.get("sources", [])
             ):
@@ -138,7 +155,8 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
                         if i["name"] == "processing-unit"
                     )
                     if units > 0:
-                        reserve = max(0, units - stored) * per_unit
+                        carried = obs.get("inventory", {}).get("processing-unit", 0)
+                        reserve = max(0, units - stored - carried) * per_unit
                         specs.extend(pu["plan"]["entities"])
                 elif stored >= 270:
                     specs.extend(pu["plan"]["entities"])

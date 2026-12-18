@@ -118,6 +118,25 @@ class ElectricSupply(unittest.TestCase):
         self.rows.catalog.recipes["asteroid-collector"] = dict(ingredients=[dict(name="processing-unit", amount=5)])
         chest["inventory"]["processing-unit"] = 0
         self.assertIsNone(supply(self.rows, self.obs, orbital=True))
+        pu = self.states["processing-unit"]
+        pu.update(phase="build", extended=1, key="processing-unit")
+        machine = entity("assembling-machine-2", 12.5, 22.5, recipe="processing-unit")
+        pu["line"]["entities"] = [machine]
+        self.obs["inventory"]["processing-unit"] = 5
+        board = {}
+        self.rows._board = lambda obs: dict(blocks=board)
+        self.assertIsNone(supply(self.rows, self.obs, orbital=True))
+        board["production_row_processing-unit"] = pu["plan"]
+        self.assertIsNone(supply(self.rows, self.obs, orbital=True))
+        self.obs["entities"].append(
+            dict(machine, unit_number=88, products_finished=12, electric_network_connected=True)
+        )
+        self.assertEqual(supply(self.rows, self.obs, orbital=True)["count"], 30)
+        self.assertIsNone(supply(self.rows, self.obs))
+        self.obs["inventory"]["processing-unit"] = 4
+        self.assertIsNone(supply(self.rows, self.obs, orbital=True))
+        pu.update(phase="verified")
+        self.obs["inventory"].clear()
         chest["inventory"]["processing-unit"] = 5
         self.assertEqual(supply(self.rows, self.obs, orbital=True)["count"], 30)
         self.assertIsNone(supply(self.rows, self.obs))
