@@ -116,6 +116,8 @@ class BlueCoreTests(unittest.TestCase):
         self.assertEqual(labs, before)
         self.assertEqual(new["outside_port"]["facing"], 12)
         self.assertEqual(xy(new["outside_port"]), (-15.5, 108.5))
+        end = min((e for e in new["entities"] if e["name"] == "transport-belt"), key=xy)
+        self.assertEqual(end["direction"], 8)
         self.assertNotIn((-15.5, 107.5), {xy(e) for e in new["entities"]})
         self.assertEqual([e["direction"] for e in new["entities"] if e["name"] == "long-handed-inserter"], [0] * 8)
 

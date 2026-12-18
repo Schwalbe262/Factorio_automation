@@ -186,7 +186,13 @@ def chemical_science_step(ex, obs, parameters):
 
     rate = (parameters or {}).get("rate_per_minute")
     ex.blue.count = count_for_rate(ex.catalog, rate) if rate else 2
-    return ex.blue.step(obs)
+    result = ex.blue.step(obs)
+    if result.get("reason") == "waiting_for_real_blue_science_at_all_eight_labs" and ex.blue.state.get("isolated_tip"):
+        from ..lab_lane_recovery import proposal
+
+        ex.green.proof(obs)
+        return proposal(ex, obs) or result
+    return result
 
 
 def validate_chemical_science_parameters(parameters):

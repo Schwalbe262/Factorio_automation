@@ -59,6 +59,102 @@ def proposal(ex, obs):
     )
 
 
+def isolate_end(controller, obs):
+    """Retrofit only the bound final blue pickup that spills onto another belt."""
+    from .advanced_circuits import _key
+    from .core.deterministic_state import _atomic_json
+
+    state = controller.state
+    interface = state["lab_interface"]
+    if not interface.get("labs") or getattr(controller.game, "backend", None) != "assisted":
+        return None
+    north = interface.get("layout_policy") == "owned-eight-lab-north-blue-v1"
+    step = -1 if north else 1
+    lab = sorted(interface["labs"], key=lambda e: e["position"]["x"])[0 if north else -1]["position"]
+    x, y = lab["x"], lab["y"] + 4 * step
+    old, new = (12, 8) if north else (4, 0)
+
+    def at(row):
+        return row["name"] == "transport-belt" and row["position"] == dict(x=x, y=y)
+
+    specs = [e for doc in (interface, state["plan"]) for e in doc["entities"] if at(e)]
+    if len(specs) != 2 or any(e["direction"] != old for e in specs):
+        return None
+    live = next((e for e in obs["entities"] if at(e)), None)
+    if not live or live.get("unit_number") != state["bindings"].get(_key(specs[0])) or live["direction"] != old:
+        return None
+    if not any(e["name"] == "transport-belt" and e["position"] == dict(x=x + step, y=y) for e in obs["entities"]):
+        return None
+    if any(
+        e["name"] in ("transport-belt", "underground-belt", "splitter") and e["position"] == dict(x=x, y=y - step)
+        for e in obs["entities"]
+    ):
+        return dict(status="blocked", reason="blue_terminal_turn_obstructed")
+    path = controller.path.parent / "pcb-board.json"
+    board = json.loads(path.read_text(encoding="utf-8"))
+    if not controller._identity(obs, board) or board["blocks"].get("chemical_science_production") != state["plan"]:
+        return dict(status="blocked", reason="blue_registered_plan_changed")
+    tip = dict(position=dict(x=x, y=y), unit=live["unit_number"], before=old, after=new)
+    for e in specs:
+        e["direction"] = new
+    state["isolated_tip"] = tip
+    board["blocks"]["chemical_science_production"] = state["plan"]
+    _atomic_json(path, board)
+    controller._save()
+    return dict(
+        type="turn_blue_lab_tip",
+        world=obs["world_id"],
+        actor=obs["actor_unit_number"],
+        tick=obs["tick"],
+        catalog=controller.catalog.fingerprint,
+        tip=tip,
+        reason="isolate the final blue pickup from the green approach",
+    )
+
+
+def turn(game, action):
+    from .advanced_circuits import _key
+
+    root = Path(game.cfg.runtime_dir)
+    blue = json.loads((root / "chemical-science.json").read_text(encoding="utf-8"))
+    board = json.loads((root / "pcb-board.json").read_text(encoding="utf-8"))
+    tip = action["tip"]
+    key = _key(dict(name="transport-belt", position=tip["position"]))
+    if (
+        game.backend != "assisted"
+        or game.expected_world != action["world"]
+        or not action["world"]
+        or any(
+            d.get("world_id") != action["world"] or d.get("catalog_fingerprint") != action["catalog"]
+            for d in (blue, board)
+        )
+        or board["blocks"].get("chemical_science_production") != blue["plan"]
+        or blue.get("phase") != "build"
+        or blue.get("isolated_tip") != tip
+        or blue["bindings"].get(key) != tip["unit"]
+        or (tip["before"], tip["after"]) not in ((12, 8), (4, 0))
+        or not all(
+            any(_key(e) == key and e["direction"] == tip["after"] for e in doc["entities"])
+            for doc in (blue["plan"], blue["lab_interface"])
+        )
+    ):
+        raise ValueError("published blue terminal binding required")
+    return game.query("local x=helpers.json_to_table(" + json.dumps(json.dumps(action)) + ");" + TURN_BODY)
+
+
+TURN_BODY = """
+if not d or d.world_id~=x.world or game.tick<x.tick or not a or not a.valid or a.unit_number~=x.actor
+ or a.force~=f or a.surface~=s then return failure("blue_turn_actor_changed")end
+local p=x.tip.position;local e=target(p,"transport-belt")
+if not e or e.unit_number~=x.tip.unit or e.force~=f or e.surface~=s or e.direction~=x.tip.before
+ or e.position.x~=p.x or e.position.y~=p.y then return failure("blue_turn_binding_changed")end
+local dest={x=p.x,y=p.y+(x.tip.after==8 and 1 or -1)}
+if s.count_entities_filtered{position=dest,type={"transport-belt","underground-belt","splitter"}}>0 then return failure("blue_turn_exit_changed")end
+if not e.rotate{reverse=true} or e.direction~=x.tip.after then return failure("blue_turn_failed")end
+return {ok=true,tick=game.tick,unit=e.unit_number}
+"""
+
+
 def execute(game, action):
     if (
         game.backend != "assisted"
@@ -76,15 +172,30 @@ def execute(game, action):
         if (
             state.get("world_id") != action["world"]
             or state.get("catalog_fingerprint") != action["catalog"]
-            or (states and state.get("phase") != "verified")
+            or (
+                states
+                and state.get("phase") != "verified"
+                and not (
+                    name == "chemical"
+                    and state.get("phase") == "build"
+                    and state.get("isolated_tip")
+                    and state.get("construction_authorized")
+                    and len(state.get("bindings", {})) == len(state["plan"]["entities"])
+                )
+            )
         ):
             raise ValueError("commissioned science identity changed")
         states.append(state)
     red, green, blue = states
+    if blue.get("phase") == "build":
+        from .advanced_circuits import _key
+
+        if any(type(blue["bindings"].get(_key(e))) is not int for e in blue["plan"]["entities"]):
+            raise ValueError("all paid blue assets required before lab cleanup")
     belts = [e for e in red["labs"]["entities"] if e["name"] == "transport-belt"]
     if not 1 <= len(belts) <= 128 or not blue["lab_interface"].get("ok") or not green.get("published"):
         raise ValueError("bounded original lab row required")
-    data = dict(action, belts=belts, join=green["lab_join"])
+    data = dict(action, belts=belts, join=green["lab_join"], tip=blue.get("isolated_tip"))
     return game.query(
         "local x=helpers.json_to_table(" + json.dumps(json.dumps(data, separators=(",", ":"))) + ");" + BODY
     )
@@ -94,6 +205,10 @@ BODY = """
 if not d or d.world_id~=x.world or game.tick<x.tick or not a or not a.valid or a.unit_number~=x.actor
  or a.force~=f or a.surface~=s then return failure("lab_recovery_identity_changed") end
 local j=target(x.join.position,x.join.name)
+if x.tip then
+ local e=target(x.tip.position,"transport-belt")
+ if not e or e.unit_number~=x.tip.unit or e.direction~=x.tip.after or e.force~=f then return failure("blue_tip_not_isolated")end
+end
 if not j or j.unit_number~=x.join.unit_number or j.direction~=x.join.direction then return failure("lab_join_changed") end
 local item="chemical-science-pack";local total=0;local lines={}
 for _,b in ipairs(x.belts)do

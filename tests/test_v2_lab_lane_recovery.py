@@ -10,6 +10,27 @@ except ImportError:
 
 
 class LabRecovery(unittest.TestCase):
+    @unittest.skipUnless(LuaRuntime, "optional executable Lua fixture")
+    def test_tip_rotation_requires_bound_belt_and_free_exit(self):
+        from factorio_agent.lab_lane_recovery import TURN_BODY
+
+        lua = LuaRuntime()
+        lua.execute("""
+        d={world_id="w"};game={tick=11};x={world="w",tick=10,actor=3,tip={unit=4,before=12,after=8,position={x=1.5,y=2.5}}}
+        f={};blocked=1;s={count_entities_filtered=function()return blocked end}
+        a={valid=true,unit_number=3,force=f,surface=s}
+        function failure(r)return {ok=false,reason=r}end
+        e={unit_number=4,position=x.tip.position,direction=12,force=f,surface=s}
+        function e.rotate(args)if args.reverse then e.direction=8;return true end end
+        function target()return e end
+        """)
+        self.assertFalse(lua.execute(TURN_BODY)["ok"])
+        lua.execute("blocked=0;e.unit_number=9")
+        self.assertFalse(lua.execute(TURN_BODY)["ok"])
+        lua.execute("e.unit_number=4")
+        self.assertTrue(lua.execute(TURN_BODY)["ok"])
+        self.assertFalse(lua.execute(TURN_BODY)["ok"])
+
     def test_current_research_can_clear_mixed_lane_after_queue_admission(self):
         from unittest.mock import patch
         from factorio_agent.handlers.research import research_step

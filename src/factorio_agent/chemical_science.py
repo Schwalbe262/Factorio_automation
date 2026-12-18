@@ -326,6 +326,10 @@ def blue_lab_extension(labs):
             e["name"] == "inserter" and xy(e) == p and e["direction"] == (8 if rotated else 0) for e in labs["entities"]
         ):
             raise ValueError("original north lab inserter changed")
+    # Turn the last belt toward its pickup arm. A straight end can side-load
+    # blue science onto the independent green approach outside the header.
+    end = header[0] if rotated else header[-1]
+    end["direction"] = 8 if rotated else 0
     return _plan(
         header + arms,
         [outside],
@@ -360,10 +364,10 @@ def _cross_header_poles(extension, obs):
     route = compile_crossings(dict(ok=True, segments=straight, metrics={"length": len(straight)}), foreign)
     if not route.get("ok"):
         return
-    available = {xy(e)[0] for e in route["entities"] if e["name"] == "transport-belt"}
-    if any(xy(lab)[0] not in available for lab in extension["labs"]):
-        return
     rest = [e for e in rows if xy(e) not in positions]
+    available = {xy(e) for e in route["entities"] + rest if e["name"] == "transport-belt"}
+    if any((xy(lab)[0], xy(straight[0])[1]) not in available for lab in extension["labs"]):
+        return
     extension.update(_plan(route["entities"] + rest, extension["ports"], underground_pairs=route["underground_pairs"]))
 
 
@@ -976,6 +980,12 @@ end;return {ok=true}""")
             result = guard(obs)
             if result:
                 return result
+        if self.state["phase"] == "build" and self.state.get("construction_authorized"):
+            from .lab_lane_recovery import isolate_end
+
+            action = isolate_end(self, obs)
+            if action:
+                return action
         result = self.perimeter.ensure_coverage(obs, SCOPE_ID, [self.state["core"]["reserved_area"]])
         if result is not None:
             return result
