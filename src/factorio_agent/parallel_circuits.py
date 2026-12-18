@@ -76,7 +76,7 @@ def grow(ex, obs):
         for s in (red, blue)
     ):
         return None
-    ex.next_parallel_circuits = obs["tick"] + 360
+    ex.next_parallel_circuits = obs["tick"] + 180
     board = ex.production_rows._board(obs)
     if not board:
         return None

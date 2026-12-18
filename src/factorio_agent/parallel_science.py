@@ -247,6 +247,17 @@ def expand(ex, obs, *, feed_pipe):
     from .planned_tap import restore_science_iron
 
     turn = getattr(ex, "science_build_turn", 0)
+    # A machine can need two plate batches plus copper. Interleaving iron
+    # deliveries after each withdrawal can prevent the recipe ever starting.
+    # Replan each step from the new observation and then yield the feed turn.
+    remaining = getattr(ex, "circuit_collection_steps", 0)
+    if remaining:
+        ex.circuit_collection_steps = remaining - 1
+        action = grow_circuits(ex, obs)
+        if not action or action.get("type") not in ("take", "take_many"):
+            ex.circuit_collection_steps = 0
+        if action:
+            return action
     ex.science_build_turn = (turn + 1) % 3
     if turn == 2:
         return None
@@ -261,4 +272,10 @@ def expand(ex, obs, *, feed_pipe):
             if action:
                 return action
         return grow_engines(ex, obs) or grow(ex, obs) or build(ex, obs, feed_pipe=feed_pipe)
-    return build(ex, obs, feed_pipe=feed_pipe) or grow_circuits(ex, obs) or grow(ex, obs)
+    action = build(ex, obs, feed_pipe=feed_pipe)
+    if action:
+        return action
+    action = grow_circuits(ex, obs)
+    if action and action.get("type") in ("take", "take_many"):
+        ex.circuit_collection_steps = 4
+    return action or grow(ex, obs)

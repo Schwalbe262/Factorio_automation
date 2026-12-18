@@ -63,6 +63,26 @@ class ParallelCircuits(unittest.TestCase):
         self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board))
         check.assert_called_once()
 
+    @patch("factorio_agent.gas_link_build.build", return_value=None)
+    @patch.object(pc, "grow")
+    def test_finish_collection_before_delivery_but_bound_failed_collection(self, grow, gas):
+        from factorio_agent.parallel_science import expand
+
+        self.ex.science_build_turn = 1
+        take = dict(type="take_many", item="iron-plate")
+        craft = dict(type="craft", recipe=pc.MACHINE)
+        grow.side_effect = [take, take, dict(take, item="copper-plate"), craft]
+        self.assertEqual(
+            [(expand(self.ex, self.obs, feed_pipe=None) or {}).get("type") for _ in range(5)],
+            ["take_many", "take_many", "take_many", "craft", None],
+        )
+        grow.side_effect = None
+        grow.return_value = take
+        self.ex.science_build_turn = 1
+        for _ in range(5):
+            self.assertEqual(expand(self.ex, self.obs, feed_pipe=None), take)
+        self.assertIsNone(expand(self.ex, self.obs, feed_pipe=None))
+
     def test_restart_and_proof_require_both_outputs_and_live_pair(self):
         self.ex.builder.ensure_plan.return_value = dict(type="build")
         self.assertEqual(pc.grow(self.ex, self.obs)["type"], "build")
