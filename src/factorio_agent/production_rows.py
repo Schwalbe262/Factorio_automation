@@ -739,6 +739,13 @@ class ProductionRows:
         evidence = self._own_proof(obs, parameters, key)
         if evidence is None:
             where = "on the output belt" if is_belt_output(state["line"]) else "in the stock chest"
+            if (
+                item == "concrete"
+                and key == "concrete"
+                and state.get("phase") == "build"
+                and not is_belt_output(state["line"])
+            ):
+                return dict(status="waiting", reason=f"waiting for machine-made {item} {where}", concrete_built=True)
             return {"status": "waiting", "reason": f"waiting for machine-made {item} {where}"}
         if state.get("phase") != "verified":
             state["phase"] = "verified"

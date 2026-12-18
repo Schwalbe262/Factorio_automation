@@ -188,18 +188,26 @@ def produce_step(ex, obs, parameters):
         if coverage is not None:
             return coverage
     # Finish paid launch-material rows even when quiet maintenance is continuous.
-    if (parameters or {}).get("item") in {
-        "electric-engine-unit",
-        "processing-unit",
-        "concrete",
-        "rocket-fuel",
-        "low-density-structure",
-    } and growth_turn(ex, obs):
-        return ex.production_rows.step(obs, parameters)
-    early, _ = shared_upkeep(ex, obs, "produce")
-    if early is not None:
-        return early
-    return ex.production_rows.step(obs, parameters or {})
+    if not (
+        (parameters or {}).get("item")
+        in {
+            "electric-engine-unit",
+            "processing-unit",
+            "concrete",
+            "rocket-fuel",
+            "low-density-structure",
+        }
+        and growth_turn(ex, obs)
+    ):
+        early, _ = shared_upkeep(ex, obs, "produce")
+        if early is not None:
+            return early
+    result = ex.production_rows.step(obs, parameters or {})
+    if result.get("concrete_built") and result.get("status") == "waiting":
+        from ..concrete_supply import supplement
+
+        return supplement(ex, obs, commissioning=True) or result
+    return result
 
 
 def produce_proof(ex, obs, result, parameters):

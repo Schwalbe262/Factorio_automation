@@ -38,6 +38,26 @@ class ConcreteSupplyTests(TestCase):
         )
         self.ex = SimpleNamespace(production_rows=rows, outposts=SimpleNamespace(state=dict(**ids, banks=[self.bank])))
 
+    def test_commission_only_after_construction_before_first_craft(self):
+        from factorio_agent.handlers.bus_and_industry import produce_step
+        from unittest.mock import patch
+
+        self.state["phase"] = "build"
+        self.machine.update(products_finished=0, status_name="item_ingredient_shortage")
+        self.assertIsNone(supplement(self.ex, self.obs))
+        self.obs.pop("research")
+        result = dict(status="waiting")
+        self.ex.production_rows.step = lambda obs, params: result
+        with patch("factorio_agent.handlers.bus_and_industry.growth_turn", return_value=True):
+            step = lambda: produce_step(self.ex, self.obs, {"item": "concrete"})
+            self.assertIs(step(), result)
+            result["concrete_built"] = True
+            self.assertEqual(step()["type"], "take_many")
+            self.obs["inventory"]["iron-ore"] = 10
+            self.assertEqual(step()["type"], "insert")
+            self.machine["products_finished"] = 1
+            self.assertIs(step(), result)
+
     def test_collection_reserves_two_batches_and_excludes_dedicated_mines(self):
         action = supplement(self.ex, self.obs)
         self.assertEqual((action["type"], action["count"], len(action["sources"])), ("take_many", 10, 5))

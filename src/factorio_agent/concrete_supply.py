@@ -6,16 +6,21 @@ from .transport import xy
 ORE = "iron-ore"
 
 
-def supplement(ex, obs):
+def supplement(ex, obs, *, commissioning=False):
     rows = getattr(ex, "production_rows", None)
-    if not rows or not obs.get("research") or getattr(getattr(rows, "game", None), "backend", None) != "assisted":
+    if (
+        not rows
+        or (not commissioning and not obs.get("research"))
+        or getattr(getattr(rows, "game", None), "backend", None) != "assisted"
+    ):
         return None
     state = rows.state("concrete")
 
     def current(s):
         return s.get("world_id") == obs["world_id"] and s.get("catalog_fingerprint") == rows.catalog.fingerprint
 
-    if not state or state.get("phase") != "verified" or state.get("item") != "concrete" or not current(state):
+    phase = "build" if commissioning else "verified"
+    if not state or state.get("phase") != phase or state.get("item") != "concrete" or not current(state):
         return None
     if not any(t.get("built") and t.get("item") == ORE for t in state.get("route_taps", [])):
         return None
@@ -29,6 +34,10 @@ def supplement(ex, obs):
         return None
     target = next((find(e) for e in state["plan"]["entities"] if e.get("recipe") == "concrete"), {})
     inv = target.get("inventory") or {}
+    if commissioning and (
+        target.get("products_finished") != 0 or target.get("status_name") != "item_ingredient_shortage"
+    ):
+        return None
     if (
         target.get("recipe") != "concrete"
         or not target.get("electric_network_connected")
