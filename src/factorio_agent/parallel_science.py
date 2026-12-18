@@ -247,6 +247,7 @@ def expand(ex, obs, *, feed_pipe):
     from .gas_link_build import build
     from .parallel_circuits import grow as grow_circuits
     from .parallel_labs import grow as grow_labs
+    from .parallel_engines import grow as grow_belt_engine
     from .ore_bypass import step as bypass
     from .planned_tap import restore_science_iron
 
@@ -278,7 +279,13 @@ def expand(ex, obs, *, feed_pipe):
             action = restore_science_iron(ex.production_rows.root, ex.builder, obs, ex.catalog.fingerprint)
             if action:
                 return action
-        return grow_labs(ex, obs) or grow_engines(ex, obs) or grow(ex, obs) or build(ex, obs, feed_pipe=feed_pipe)
+        return (
+            grow_belt_engine(ex, obs)
+            or grow_labs(ex, obs)
+            or grow_engines(ex, obs)
+            or grow(ex, obs)
+            or build(ex, obs, feed_pipe=feed_pipe)
+        )
     action = build(ex, obs, feed_pipe=feed_pipe)
     if action:
         return action

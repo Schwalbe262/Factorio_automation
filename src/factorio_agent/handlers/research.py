@@ -251,8 +251,9 @@ def silo_supply_turn(ex, obs):
     from ..science_engine_supply import science_gears
     from ..silo_steel_supply import supply as steel_feed
     from ..parallel_labs import finish_batch
+    from ..parallel_engines import finish_batch as finish_engine
 
-    construction = finish_batch(ex, obs)
+    construction = finish_batch(ex, obs) or finish_engine(ex, obs)
     if construction:
         return construction
 
