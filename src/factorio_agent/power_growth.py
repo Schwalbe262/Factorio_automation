@@ -86,6 +86,36 @@ def _stages(jobs) -> tuple[int, bool]:
     return done, open_
 
 
+def _silo_shortfall_kw(jobs, tick):
+    """Only count a native shortfall measured since the last commissioned pair."""
+    from .rocket_stages import POWER_RECHECK_TICKS, POWER_RESERVE_SHARE
+
+    latest = max(
+        (j.get("last_tick") or 0 for j in jobs if j.get("capability") == CAPABILITY and j.get("status") == "succeeded"),
+        default=0,
+    )
+    for job in jobs:
+        if (
+            job.get("capability") != "rocket_silo"
+            or job.get("status") != "waiting"
+            or job.get("reason") != "rocket_silo_power_headroom_short"
+        ):
+            continue
+        evidence = job.get("evidence") or {}
+        sampled, watts = evidence.get("tick"), evidence.get("short_watts")
+        if (
+            type(sampled) is int
+            and sampled >= latest
+            and 0 <= tick - sampled < POWER_RECHECK_TICKS
+            and type(watts) in (int, float)
+            and math.isfinite(watts)
+            and watts > 0
+        ):
+            # The silo reserves a share of every additional watt offered.
+            return watts / 1000 / (1 - POWER_RESERVE_SHARE)
+    return 0
+
+
 def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dict:
     """``power_growth`` receipt: capacity, demand, brownout, upcoming loads, needed pairs (pure)."""
     from .power_grid import generating
@@ -121,6 +151,9 @@ def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dic
     if any(s["kw"] is None for s in sources):
         need = max(need, capacity + pair)  # a declared headroom wait without a known load: one pair more
     needed = round(need * MARGIN, 1)
+    measured = _silo_shortfall_kw(jobs or (), observation.get("tick", 0))
+    if measured:
+        needed = max(needed, capacity + math.ceil(measured))
     pairs = max(0, math.ceil((needed - capacity) / pair - 1e-9)) if pair > 0 else 0
     done, open_ = _stages(jobs)
     return {

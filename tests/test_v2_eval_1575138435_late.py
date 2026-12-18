@@ -346,6 +346,25 @@ class PowerGrowthTests(unittest.TestCase):
         )
         self.assertTrue(headroom["grow"])
 
+    def test_silo_measured_shortfall_overrides_quiet_grid_until_next_pair(self):
+        from factorio_agent import power_growth as pg
+
+        obs = dict(
+            tick=100, entities=[dict(name="steam-engine", status_name="working", energy=5, electric_network_id=1)] * 16
+        )
+        job = dict(
+            capability="rocket_silo",
+            status="waiting",
+            reason="rocket_silo_power_headroom_short",
+            evidence=dict(tick=98, short_watts=1208017),
+        )
+        self.assertEqual(pg.power_receipt(obs, self.CATALOG, [job])["pairs_short"], 1)
+        job["evidence"]["short_watts"] = 1500000
+        self.assertEqual(pg.power_receipt(obs, self.CATALOG, [job])["pairs_short"], 2)
+        done = dict(capability="steam_expansion", status="succeeded", last_tick=99, parameters={})
+        self.assertFalse(pg.power_receipt(obs, self.CATALOG, [job, done])["grow"])
+        self.assertFalse(pg.power_receipt(dict(obs, tick=5000), self.CATALOG, [job])["grow"])
+
     def test_stage_parameters(self):
         from factorio_agent.power_growth import stage_of
 
