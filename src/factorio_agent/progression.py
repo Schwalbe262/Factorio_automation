@@ -578,12 +578,17 @@ def _rocket_inputs_ready(step: Step, observation: Mapping) -> bool:
 
 
 def _natively_queued(step: Step, observation: Mapping) -> bool:
-    """A research step whose technology already sits in the native research queue needs no job.
+    """Skip native queue entries unless the running research needs a supply owner.
 
     The queue researches it; the step is satisfied once it is researched, so
     roadmap research steps no longer wait behind each other as separate jobs.
     """
     if step.capability != RESEARCH_CAPABILITY:
+        return False
+    # During the long silo research, the research handler grows pack lines,
+    # supplies engines and stages silo materials. Future queue entries still
+    # wait their turn. Normal admission enforces one research owner.
+    if observation.get("research") == step.parameters.get("technology") == "rocket-silo":
         return False
     queue = observation.get("research_queue")
     names = set(queue) if isinstance(queue, list) else set()

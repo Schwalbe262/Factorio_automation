@@ -207,6 +207,13 @@ class RoadmapStepTests(unittest.TestCase):
         power = next(step for step in progression.ROADMAP if step.id == "power")
         self.assertFalse(progression._natively_queued(power, {"research_queue": ["a"]}))
 
+    def test_silo_supply_job_only_when_the_native_queue_reaches_it(self):
+        step = progression.Step("research_rocket_silo", "research", {"technology": "rocket-silo"})
+        obs = dict(research="logistics-2", research_queue=["logistics-2", "rocket-silo"])
+        self.assertTrue(progression._natively_queued(step, obs))
+        obs["research"] = "rocket-silo"
+        self.assertFalse(progression._natively_queued(step, obs))
+
 
 class PlannerTargetTests(unittest.TestCase):
     def test_capacity_targets_follow_the_native_queue(self):
