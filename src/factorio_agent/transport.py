@@ -84,7 +84,7 @@ def _valid_pipe_witness(pipe):
 
 
 def compile_crossings(route, foreign, *, maximum_span=5, verified_pipes=()):
-    """Cross surface belts or exact verified pipes without modifying them.
+    """Cross surface belts, single-tile poles or exact verified pipes without modifying them.
 
     Every crossing is a straight input/output pair. Reject turns in buried
     spans, overlapping pairs and nearby same-axis mouths that could steal pairs.
@@ -108,7 +108,8 @@ def compile_crossings(route, foreign, *, maximum_span=5, verified_pipes=()):
             and (xy(pipe) not in pipes or pipes[xy(pipe)]["unit_number"] != pipe.get("unit_number"))
         ):
             return {"ok": False, "reason": "surface_pipe_crossing_requires_verified_identity"}
-    crossable = {**surface, **pipes}
+    poles = {xy(e): e for e in foreign if e["name"] in ("small-electric-pole", "medium-electric-pole")}
+    crossable = {**surface, **pipes, **poles}
     underground = [e for e in foreign if e["name"] == "underground-belt"]
     hits = [i for i, p in enumerate(positions) if p in crossable]
     spans = []

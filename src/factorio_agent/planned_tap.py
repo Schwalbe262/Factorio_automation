@@ -226,6 +226,13 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
             ext = _extension(view, current, target, foreign, span)
             if not ext.get("ok"):
                 return {"ok": False, "reason": "tap_trunk_extension_blocked", "lane": index, "detail": ext}
+            # An underground crossing may hide an entire splitter or dive window.
+            visible = {xy(e) for e in ext["entities"]}
+            if any(
+                i == index and row >= view.lengths[index] and _tile(view.world(row, current.offset)) not in visible
+                for i, row in replaced
+            ):
+                return {"ok": False, "reason": "tap_rows_meet_trunk_crossing", "lane": index}
             for e in ext["entities"]:
                 row = bus.local_tile(math.floor(e["position"]["x"]), math.floor(e["position"]["y"]))[0]
                 if (index, row) in replaced:
@@ -601,6 +608,7 @@ def _connect_in_order(game, builder, obs, bus: dict, *, owner, allocation, input
     # Trunk extensions cross other blocks' planned belts too and may not meet their hardware.
     blocks = _board_blocks(game, obs)
     observed = foreign_belts(obs, blocks, exclude=(owner,))
+    observed.extend(e for e in obs["entities"] if e["name"] in ("small-electric-pole", "medium-electric-pole"))
     live = {(e["name"], *xy(e)): e for e in obs["entities"]}
     routes, taps, sources, ignored = [], [], {}, []
 

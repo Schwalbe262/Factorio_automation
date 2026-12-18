@@ -292,6 +292,20 @@ class LayoutTests(unittest.TestCase):
             pt.layout(view, "copper-plate", "right", 20, span=4)["reason"], "tap_branch_cannot_tunnel_under_lanes"
         )
 
+    def test_trunk_extension_dives_under_pole_but_never_buries_splitter(self):
+        for facing in "NESW":
+            view = pt.BusView(published(facing, length=120))
+            lane = view.lanes[2]
+            pole = dict(name="small-electric-pole", position=view.world(71, lane.offset))
+            tap = pt.layout(view, "copper-plate", "left", 80, span=SPAN, foreign=[pole])
+            self.assertTrue(tap["ok"], tap)
+            self.assertNotIn(xy(pole), {xy(e) for e in tap["entities"]})
+            mouths = {local(view, e["position"]) for e in tap["entities"] if e["name"] == "underground-belt"}
+            self.assertTrue({(70, lane.offset), (72, lane.offset)} <= mouths)
+            pole["position"] = view.world(80, lane.offset)
+            failed = pt.layout(view, "copper-plate", "left", 80, span=SPAN, foreign=[pole])
+            self.assertEqual(failed["reason"], "tap_rows_meet_trunk_crossing")
+
     def test_tap_past_the_trunk_extends_it_and_past_the_bus_is_a_blocker(self):
         view = pt.BusView(published("W", length=120))
         tap = pt.layout(view, "copper-plate", "left", 80, span=SPAN)
