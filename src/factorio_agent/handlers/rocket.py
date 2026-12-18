@@ -169,6 +169,32 @@ def collector_proof(ex, obs, result, parameters):
     return None
 
 
+def crusher_step(ex, obs, parameters):
+    result = ex.site.crusher_site()
+    if not result.get("ok"):
+        return dict(status="blocked", reason=result.get("reason", "platform_survey_failed"))
+    if result["status"] == "ready":
+        site = result["site"]
+        return dict(
+            type="orbital_crusher",
+            position=site["position"],
+            platform_index=site["platform_index"],
+            direction=site["direction"],
+            reason="build the delivered crusher beside a hub transfer lane",
+        )
+    if result["status"] == "succeeded":
+        return dict(status="succeeded", reason="platform crusher has native power", evidence=result)
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def crusher_proof(ex, obs, result, parameters):
+    live = ex.site.crusher_site()
+    if live.get("ok") and live.get("status") == "succeeded" and live.get("crusher_energy", 0) > 0:
+        return live
+    return None
+
+
+register("orbital_crusher", step=crusher_step, proof=crusher_proof, validate=_no_parameters)
 register("orbital_collector", step=collector_step, proof=collector_proof, validate=_no_parameters)
 register("orbital_delivery", step=orbital_step, proof=orbital_proof, validate=_no_parameters)
 register("rocket_silo", step=rocket_silo_step, proof=rocket_silo_proof, validate=_no_parameters)

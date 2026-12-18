@@ -82,6 +82,11 @@ class SiteService:
 
         return self.game.query(OBSERVE)
 
+    def crusher_site(self):
+        from ..core.deterministic_collector import OBSERVE_CRUSHER
+
+        return self.game.query(OBSERVE_CRUSHER)
+
     def solar_site(self):
         from ..core.deterministic_collector import OBSERVE_SOLAR
 

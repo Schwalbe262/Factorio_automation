@@ -12,14 +12,20 @@ local h=p.hub
 local surface=h.surface
 local inventory=h.get_inventory(defines.inventory.hub_main)
 local function count(name) return inventory.get_item_count{name=name,quality="normal"} end
-local collector=solar and "solar-panel" or "asteroid-collector"
-local key=solar and "orbital_solar" or "orbital_collector"
+local collector=crusher and "crusher" or solar and "solar-panel" or "asteroid-collector"
+local key=crusher and "orbital_crusher" or solar and "orbital_solar" or "orbital_collector"
 local built=nil
 if solar then
  local prior=d.orbital_collector
  if not prior or not prior.ordered or prior.site.platform_index~=p.index then return failure("platform_collector_missing") end
  built=surface.find_entity("asteroid-collector",prior.site.position)
  if not built or not built.valid or built.force~=f then return failure("platform_collector_missing") end
+end
+if crusher then
+ local prior=d.orbital_solar
+ if not prior or not prior.ordered or prior.site.platform_index~=p.index then return failure("platform_panel_missing") end
+ local panel=surface.find_entity("solar-panel",prior.site.position)
+ if not panel or not panel.valid or panel.force~=f then return failure("platform_panel_missing") end
 end
 local tile="space-platform-foundation"
 local function plan(dx,dy,dir,offset)
@@ -50,7 +56,34 @@ local function plan(dx,dy,dir,offset)
  if #missing==0 and not surface.can_place_entity{name=collector,position=pos,direction=dir,force=f} then return nil end
  return {position=pos,direction=solar and 0 or dir,missing=missing,platform_index=p.index}
 end
+local function crushing_site()
+ local box=h.bounding_box
+ local best=nil
+ for _,side in ipairs({-1,1}) do
+  local edge=side<0 and math.floor(box.left_top.x) or math.ceil(box.right_bottom.x)
+  for _,shift in ipairs({0,-1,1,-2,2}) do
+   local y=math.floor(h.position.y)+0.5+shift
+   local candidate={platform_index=p.index,position={x=edge+side*2,y=y},direction=0,missing={}}
+   local valid=true
+   for i=0,2 do
+    for j=-1,1 do
+     local pos={x=edge+side*(i+0.5),y=y+j}
+     local t=surface.get_tile(pos).name
+     if t=="empty-space" then table.insert(candidate.missing,pos)
+     elseif t~=tile then valid=false end
+    end
+   end
+   local cx=edge+side*1.5
+   local area={{cx-1.4,y-1.4},{cx+1.4,y+1.4}}
+   if valid and surface.count_entities_filtered{area=area}==0 and
+    (#candidate.missing>0 or surface.can_place_entity{name=collector,position=candidate.position,direction=0,force=f}) and
+    (not best or #candidate.missing<#best.missing) then best=candidate end
+  end
+ end
+ return best
+end
 local function best()
+ if crusher then return crushing_site() end
  local choice=nil
  for _,offset in ipairs({0,-1,1,-2,2}) do
   for _,v in ipairs({{0,-1,0},{1,0,4},{0,1,8},{-1,0,12}}) do
@@ -87,9 +120,10 @@ local function view()
   if not f.technologies["space-science-pack"].researched then
    return success{status="waiting",reason="platform_collector_trigger_pending"}
   end
+  if crusher and not (e.energy>0) then return success{status="waiting",reason="crusher_power_pending"} end
   if solar and not (built.energy>0) then return success{status="waiting",reason="collector_power_pending"} end
   return success{status="succeeded",unit=e.unit_number,site=site,tick=game.tick,foundation_used=#site.missing,
-    collector_energy=solar and built.energy or nil}
+    collector_energy=solar and built.energy or nil,crusher_energy=crusher and e.energy or nil}
  end
  if project.ordered then return success{status="waiting",reason="platform_collector_pending"} end
  return success{status="ready",site=site}
@@ -118,11 +152,13 @@ if count(collector)<1 or not surface.can_place_entity{name=collector,position=si
 local ghost=surface.create_entity{name="entity-ghost",inner_name=collector,position=site.position,direction=site.direction,force=f,expires=false}
 if not ghost then return failure("platform_collector_ghost_rejected") end
 project.ordered=true
-return success{status="running",reason=solar and "platform_panel_ordered" or "platform_collector_ordered"}
+return success{status="running",reason=crusher and "platform_crusher_ordered" or solar and "platform_panel_ordered" or "platform_collector_ordered"}
 """
 
-SURVEY = "local solar=false;" + _SURVEY
+SURVEY = "local crusher,solar=false,false;" + _SURVEY
 OBSERVE = SURVEY + "return view()"
 BUILD = SURVEY + _BUILD
-OBSERVE_SOLAR = "local solar=true;" + _SURVEY + "return view()"
-BUILD_SOLAR = "local solar=true;" + _SURVEY + _BUILD
+OBSERVE_SOLAR = "local crusher,solar=false,true;" + _SURVEY + "return view()"
+BUILD_SOLAR = "local crusher,solar=false,true;" + _SURVEY + _BUILD
+OBSERVE_CRUSHER = "local crusher,solar=true,true;" + _SURVEY + "return view()"
+BUILD_CRUSHER = "local crusher,solar=true,true;" + _SURVEY + _BUILD

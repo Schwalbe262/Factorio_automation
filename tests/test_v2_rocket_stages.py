@@ -691,6 +691,10 @@ class OrbitalTests(unittest.TestCase):
         self.assertEqual(step(ex, obs)["type"], "craft")
         supply.next.assert_called_with(obs, "solar-panel", 1, stage="orbital_delivery", collect_top=True)
         obs["inventory"]["solar-panel"] = 1
+        obs["inventory"]["space-platform-foundation"] = 17
+        self.assertEqual(step(ex, obs)["type"], "craft")
+        supply.next.assert_called_with(obs, "space-platform-foundation", 18, stage="orbital_delivery", collect_top=True)
+        obs["inventory"]["space-platform-foundation"] = 18
         self.assertEqual(step(ex, obs)["platform_index"], 4)
 
 
@@ -919,6 +923,14 @@ end
         self.assertEqual(send(), "orbital_item_loaded")
         self.assertEqual(send(), "orbital_item_loaded")
         self.assertEqual(send(), "orbital_item_loaded")
+        self.assertEqual(send(), "orbital_item_missing")
+        self.lua.execute('carried["space-platform-foundation"]=18')
+        self.lua.execute("original=cargo.insert;cargo.insert=function(q) cargo_items[q.name]=3;return 3 end")
+        self.assertEqual(send(), "orbital_insert_failed")
+        self.assertEqual(self.lua.eval('carried["space-platform-foundation"]'), 18)
+        self.assertEqual(self.lua.eval('cargo_items["space-platform-foundation"]'), 0)
+        self.lua.execute("cargo.insert=original")
+        self.assertEqual(send(), "orbital_item_loaded")
         self.assertEqual(self.decode(self.lua.eval("carried")), dict.fromkeys(orbital_delivery.PAYLOAD, 0))
         self.assertEqual(send(), "orbital_launch_ordered")
         self.assertEqual(send(), "orbital_in_transit")
@@ -929,7 +941,9 @@ end
         self.assertEqual(orbital_delivery.step(None, observe())["status"], "waiting")
         self.lua.execute("hub_stock.crusher=3")
         self.assertIsNone(orbital_delivery.proof(observe()))
-        self.lua.execute('hub_stock["solar-panel"]=1')
+        self.lua.execute('hub_stock["solar-panel"]=1;hub_stock["space-platform-foundation"]=17')
+        self.assertIsNone(orbital_delivery.proof(observe()))
+        self.lua.execute('hub_stock["space-platform-foundation"]=18')
         self.assertEqual(orbital_delivery.step(None, observe())["status"], "succeeded")
         self.lua.execute("platform.index=5")
         self.assertIsNone(orbital_delivery.proof(observe()))

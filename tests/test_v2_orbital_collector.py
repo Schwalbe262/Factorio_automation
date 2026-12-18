@@ -7,7 +7,7 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 SETUP = """
 local tiles={}
-local stock={["asteroid-collector"]=1,["space-platform-foundation"]=10,["solar-panel"]=1}
+local stock={crusher=1,["asteroid-collector"]=1,["space-platform-foundation"]=10,["solar-panel"]=1}
 local function key(pos) return pos.x..","..pos.y end
 local s={}
 function s.get_tile(pos)
@@ -15,11 +15,13 @@ function s.get_tile(pos)
  return {name=placed and "space-platform-foundation" or "empty-space"}
 end
 function s.count_entities_filtered(q)
+ if q.area and panel and q.area[1][1]>4 then return 1 end
  if q.area and collector and q.area[1][2]<-4 then return 1 end
  return ghost and 1 or 0
 end
 function s.can_place_entity(q) return true end
 function s.find_entity(name,pos)
+ if name=="crusher" then return machine end
  if name=="solar-panel" then return panel end
  return collector
 end
@@ -33,6 +35,7 @@ function finish()
  local q=ghost
  stock[q.inner_name]=stock[q.inner_name]-1
  if q.name=="tile-ghost" then tiles[key(q.position)]=true
+ elseif q.inner_name=="crusher" then machine={valid=true,unit_number=21,direction=q.direction,force=f,energy=0}
  elseif q.inner_name=="solar-panel" then panel={valid=true,unit_number=20,direction=q.direction,force=f}
  else collector={valid=true,unit_number=19,direction=q.direction,force=f,energy=0} end
  ghost=nil
@@ -100,6 +103,36 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(solar().collector_energy, 250)
         self.assertEqual(solar().foundation_used, 6)
         self.assertEqual(self.view().status, "succeeded")
+
+    def test_crusher_requires_paid_foundation_hub_gap_and_native_power(self):
+        from factorio_agent.core.deterministic_collector import OBSERVE_CRUSHER, BUILD_CRUSHER
+
+        def survey():
+            return self.lua.execute(_one_line(OBSERVE_CRUSHER))
+
+        self.assertEqual(survey().reason, "platform_collector_missing")
+        self.lua.execute("change(28)")
+        for _ in range(4):
+            self.order()
+            self.lua.execute("finish()")
+        self.lua.execute('f.technologies["space-science-pack"].researched=true;collector.energy=250')
+        self.assertEqual(survey().reason, "platform_panel_missing")
+        for _ in range(7):
+            self.lua.globals().x = self.lua.execute(_one_line(OBSERVE_SOLAR)).site
+            self.lua.execute(_one_line(BUILD_SOLAR))
+            self.lua.execute("finish()")
+        self.assertEqual(survey().site.position.x, -6)
+        for i in range(7):
+            self.lua.globals().x = survey().site
+            result = self.lua.execute(_one_line(BUILD_CRUSHER))
+            self.assertEqual(result.reason, "platform_foundation_ordered" if i < 6 else "platform_crusher_ordered")
+            self.lua.execute("finish()")
+        self.assertEqual(survey().reason, "crusher_power_pending")
+        self.lua.execute("machine.energy=120")
+        self.assertEqual(survey().crusher_energy, 120)
+        self.assertEqual(survey().foundation_used, 6)
+        self.lua.execute("change(28)")
+        self.assertEqual(survey().reason, "platform_payment_unproven")
 
     def test_prefers_existing_tiles_and_refuses_unsupported_orders(self):
         self.lua.execute("change(0)")

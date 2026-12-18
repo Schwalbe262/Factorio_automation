@@ -18,7 +18,7 @@ def proof(obs):
     for item in PAYLOAD:
         before = (trip.get("before") or {}).get(item)
         stock = (trip.get("stock") or {}).get(item, 0)
-        if not (trip.get("loaded") or {}).get(item) or before is None or stock <= before:
+        if not (trip.get("loaded") or {}).get(item) or before is None or stock < before + PAYLOAD[item]:
             return None
     return dict(tick=obs["tick"], rockets_launched=launch["rockets_launched"], **trip)
 
@@ -32,7 +32,9 @@ def step(ex, obs):
         evidence = proof(obs)
         if evidence:
             return dict(
-                status="succeeded", reason="platform received collector, crusher and solar panel", evidence=evidence
+                status="succeeded",
+                reason="platform received collector, crusher, solar panel and foundations",
+                evidence=evidence,
             )
         return dict(status="waiting", reason="orbital_in_transit")
     silo, _ = ex._rocket_silo().silo(obs)
@@ -41,11 +43,11 @@ def step(ex, obs):
     if silo.get("rocket_silo_status") != "rocket_ready":
         return ex._rocket_parts().step(obs, {})
     for item in PAYLOAD:
-        if (trip.get("loaded") or {}).get(item) or obs["inventory"].get(item, 0):
+        if (trip.get("loaded") or {}).get(item) or obs["inventory"].get(item, 0) >= PAYLOAD[item]:
             continue
         if any(row.get("recipe") == item for row in obs.get("crafting_queue") or ()):
             return dict(status="waiting", reason="orbital_crafting_" + item)
-        return ex._rocket_launch().supply.next(obs, item, 1, stage="orbital_delivery", collect_top=True)
+        return ex._rocket_launch().supply.next(obs, item, PAYLOAD[item], stage="orbital_delivery", collect_top=True)
     return dict(
         type="orbital_delivery",
         name="rocket-silo",
