@@ -92,13 +92,60 @@ def _published_plan(controller, obs, board):
     return projected if projected == published else None
 
 
+def _approach(green, tip):
+    """Only the green approach within eight tiles of the repaired blue pickup."""
+    from .advanced_circuits import _key
+    from .transport import xy
+
+    x, y = xy(tip)
+    return {
+        _key(e): e
+        for e in green["plan"]["entities"]
+        if e["name"] in ("transport-belt", "underground-belt") and abs(xy(e)[0] - x) + abs(xy(e)[1] - y) <= 8
+    }
+
+
+def _spill(ex, obs, tip):
+    from .advanced_circuits import _key
+
+    green = getattr(getattr(ex, "green", None), "state", {}) or {}
+    if (
+        green.get("phase") != "verified"
+        or not green.get("published")
+        or green.get("world_id") != obs["world_id"]
+        or green.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or getattr(ex.game, "backend", None) != "assisted"
+        or not any(e.get("unit_number") == tip["unit"] and e.get("direction") == tip["after"] for e in obs["entities"])
+    ):
+        return None
+    approach = _approach(green, tip)
+    units = {
+        _key(e): e["unit_number"]
+        for e in obs["entities"]
+        if (e.get("belt_inventory") or {}).get(ITEM)
+        and e.get("unit_number")
+        and _key(e) in approach
+        and e["direction"] == approach[_key(e)]["direction"]
+    }
+    if units:
+        return dict(
+            type=ACTION,
+            world=obs["world_id"],
+            actor=obs["actor_unit_number"],
+            catalog=ex.catalog.fingerprint,
+            tick=obs["tick"],
+            approach=units,
+            reason="recover blue packs trapped behind the green lab join",
+        )
+    return None
+
+
 def retrofit(ex, obs):
     controller = getattr(ex, "blue", None)
     state = getattr(controller, "state", {}) or {}
     if (
         state.get("phase") != "verified"
         or not state.get("construction_authorized")
-        or state.get("isolated_tip")
         or not state.get("lab_interface", {}).get("labs")
         or state.get("world_id") != obs.get("world_id")
         or state.get("catalog_fingerprint") != ex.catalog.fingerprint
@@ -106,6 +153,8 @@ def retrofit(ex, obs):
     ):
         return None
     ex.next_tip_check = obs["tick"] + 3600
+    if state.get("isolated_tip"):
+        return _spill(ex, obs, state["isolated_tip"])
     action = isolate_end(controller, obs)
     return action if action and action.get("type") else None
 
@@ -250,6 +299,14 @@ def execute(game, action):
     belts = [e for e in red["labs"]["entities"] if e["name"] == "transport-belt"]
     if not 1 <= len(belts) <= 128 or not blue["lab_interface"].get("ok") or not green.get("published"):
         raise ValueError("bounded original lab row required")
+    if "approach" in action:
+        if blue.get("phase") != "verified" or not blue.get("isolated_tip"):
+            raise ValueError("isolated blue terminal required")
+        allowed = _approach(green, blue["isolated_tip"])
+        units = action["approach"]
+        if not 1 <= len(units) <= 32 or any(k not in allowed or type(v) is not int or v <= 0 for k, v in units.items()):
+            raise ValueError("bound green approach required")
+        belts = [dict(allowed[k], unit_number=v) for k, v in units.items()]
     data = dict(action, belts=belts, join=green["lab_join"], tip=blue.get("isolated_tip"))
     return game.query(
         "local x=helpers.json_to_table(" + json.dumps(json.dumps(data, separators=(",", ":"))) + ");" + BODY
@@ -267,9 +324,10 @@ end
 if not j or j.unit_number~=x.join.unit_number or j.direction~=x.join.direction then return failure("lab_join_changed") end
 local item="chemical-science-pack";local total=0;local lines={}
 for _,b in ipairs(x.belts)do
- local e=target(b.position,"transport-belt")
- if not e or e.force~=f or e.direction~=b.direction then return failure("lab_feed_changed")end
- for i=1,2 do
+ local e=target(b.position,b.name or "transport-belt")
+ if not e or e.force~=f or e.direction~=b.direction or (b.unit_number and b.unit_number~=e.unit_number)then return failure("lab_feed_changed")end
+ local limit=b.name=="underground-belt" and e.get_max_transport_line_index() or 2
+ for i=1,limit do
   local line=e.get_transport_line(i)
   for _,v in pairs(line.get_contents())do
    if v.name==item then

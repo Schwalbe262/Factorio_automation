@@ -166,3 +166,15 @@ class LabRecovery(unittest.TestCase):
         self.assertEqual(lua.execute(BODY)["moved"], 4)
         self.assertEqual(lua.eval("held+stock"), 4)
         self.assertFalse(lua.execute(BODY)["ok"])
+        lua.execute("""
+        x.tick=10;stock=6
+        x.belts={{direction=4,name="underground-belt",unit_number=99}}
+        function target()return {unit_number=2,direction=4,force=f,get_max_transport_line_index=function()return 4 end,
+        get_transport_line=function(i)
+        if i==3 and stock>0 then return line else return {get_contents=function()return {}end}end end} end
+        """)
+        self.assertFalse(lua.execute(BODY)["ok"])
+        self.assertEqual(lua.eval("stock"), 6)
+        lua.execute("x.belts[1].unit_number=2")
+        self.assertEqual(lua.execute(BODY)["moved"], 6)
+        self.assertEqual(lua.eval("held+stock"), 10)
