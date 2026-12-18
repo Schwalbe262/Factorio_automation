@@ -574,6 +574,7 @@ def summary(obs: dict, ledger: Ledger) -> dict:
         "adaptive_defense_risk": obs.get("adaptive_defense_risk"),
         "production_rate_measurement": obs.get("production_rate_measurement"),
         "known_project_construction_budget": obs.get("known_project_construction_budget"),
+        "belt_upgrade": obs.get("belt_upgrade"),
         "belt_lane_observation": obs.get("belt_lane_observation"),
         "smelting_throughput_bounds": obs.get("smelting_throughput_bounds"),
         "furnace_block_claims": obs.get("furnace_block_claims"),

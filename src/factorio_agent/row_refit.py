@@ -95,6 +95,67 @@ def prepare(rows, obs, state, target, needs, options):
     return None
 
 
+def belt_upgrade(rows, obs):
+    """Compare finishing published belt runs at observed speed with a paid arm upgrade."""
+    from .blocks.params import inserter_rate
+    from .progression import COVER_MINUTES, _net_rate, raw_cost
+    from .row_growth import options
+    from .throughput_growth import MAX_RATIO, MIN_SAVING_SECONDS
+
+    item = "transport-belt"
+    bill = (obs.get("known_project_construction_budget") or {}).get("remaining_placement_items") or {}
+    stats = obs.get("production_rate_measurement") or {}
+    rate = ((stats.get("rates_per_game_minute") or {}).get(item) or {}).get("produced", 0)
+    if stats.get("status") != "measured" or stats.get("window_game_seconds", 0) < 60 or rate <= 0:
+        return None
+    if bill.get(item, 0) <= rate * COVER_MINUTES:
+        return None
+    state = rows.state(item)
+    if (
+        not state
+        or state.get("world_id") != obs.get("world_id")
+        or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or state.get("phase") != "verified"
+        or state.get("refit")
+        or state.get("sibling")
+    ):
+        return None
+    needs = rows._requirements(obs, item)
+    if not needs.get("ok"):
+        return None
+    tail = state["line"]["tail"]
+    chest = tail["chest"]
+    stock = next(
+        (
+            e.get("inventory", {}).get(item, 0)
+            for e in obs["entities"]
+            if e["name"] == chest["name"] and xy(e) == xy(chest)
+        ),
+        0,
+    )
+    remaining = bill[item] - stock
+    if stock <= 0 or remaining <= rate * COVER_MINUTES:
+        return None
+    target = min(inserter_rate(rows.catalog, needs["inserter"]), remaining / COVER_MINUTES)
+    for plate, amount in raw_cost(rows.catalog, {item: 1}).items():
+        net = _net_rate(obs, plate)
+        if not net or net <= 0 or amount <= 0:
+            return None
+        target = min(target, rate + net / amount)
+    target = int(target)
+    limit = inserter_rate(rows.catalog, tail["arm"]["name"])
+    if target <= max(rate, limit, state["requested_rate"]):
+        return None
+    change = prepare(rows, obs, state, target, needs, options(state, target, output_limit=limit))
+    if not change:
+        return None
+    wait = remaining * 60 / rate
+    expand = change["seconds"] + change["lost_output_seconds"] + remaining * 60 / target
+    if wait - expand < MIN_SAVING_SECONDS or expand > MAX_RATIO * wait:
+        return None
+    return dict(rate=target, remaining=remaining, measured=round(rate, 2), saved_seconds=round(wait - expand))
+
+
 def _stock_action(action):
     if action and action.get("status") != "succeeded":
         return action

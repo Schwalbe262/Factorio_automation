@@ -669,7 +669,7 @@ for _,name in ipairs({'iron-ore','copper-ore','coal','stone','crude-oil'}) do
 end
 local stats=f.get_item_production_statistics(s)
 local production={}
-for _,name in ipairs({'iron-plate','copper-plate','coal','automation-science-pack','logistic-science-pack','chemical-science-pack','electronic-circuit','rocket-part'}) do
+for _,name in ipairs({'iron-plate','copper-plate','coal','automation-science-pack','logistic-science-pack','chemical-science-pack','electronic-circuit','rocket-part','transport-belt'}) do
  production[name]={produced=stats.get_input_count(name),consumed=stats.get_output_count(name)}
 end
 local current=f.current_research

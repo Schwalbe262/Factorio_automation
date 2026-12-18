@@ -19,7 +19,9 @@ class RateEvidenceTests(unittest.TestCase):
             o = {"world_id": "w", "tick": 10000, "production": {"iron-plate": {"produced": 5000, "consumed": 4000}}}
             self.assertEqual(production_rates(root, o)["status"], "sampling")
             o = {"world_id": "w", "tick": 13600, "production": {"iron-plate": {"produced": 5060, "consumed": 4030}}}
+            o["production"]["transport-belt"] = {"produced": 7360, "consumed": 2622}
             r = production_rates(root, o)
+            self.assertNotIn("transport-belt", r["rates_per_game_minute"])
             self.assertEqual(r["rates_per_game_minute"]["iron-plate"], {"produced": 60, "consumed": 30})
             o["tick"] = 9000
             r = production_rates(root, o)

@@ -1552,6 +1552,34 @@ def _produce_taken(item: str, jobs, queue_nodes) -> bool:
     return False
 
 
+def _belt_upgrade_node(jobs, queue_nodes, observation):
+    offer = observation.get("belt_upgrade")
+    if not offer:
+        return []
+    item = "transport-belt"
+    rate = offer["rate"]
+    completed = False
+    for row in [*jobs, *queue_nodes]:
+        params = row.get("parameters") or {}
+        if row.get("capability") != PRODUCE_CAPABILITY or params.get("item") != item or params.get("output") == "belt":
+            continue
+        if row.get("status") not in ("succeeded", "completed") or params.get("rate_per_minute", 0) >= rate:
+            return []
+        completed = True
+    if not completed:
+        return []
+    return [
+        dict(
+            id=f"{NODE_PREFIX}produce_transport-belt_{rate}",
+            capability=PRODUCE_CAPABILITY,
+            parameters=dict(item=item, rate_per_minute=rate),
+            priority=PRODUCE_PRIORITY,
+            depends_on=[],
+            reason=f"{offer['remaining']} belts left, {offer['measured']}/min measured, refit saves {offer['saved_seconds']}s",
+        )
+    ]
+
+
 def produce_nodes(jobs, queue_nodes, observation, capabilities) -> list[dict]:
     """Queue nodes for machine-made construction stock (``produce``).
 
@@ -1573,7 +1601,7 @@ def produce_nodes(jobs, queue_nodes, observation, capabilities) -> list[dict]:
     demand = observation.get("bulk_item_demand")
     if not isinstance(demand, Mapping):
         return []
-    nodes = []
+    nodes = _belt_upgrade_node(jobs, queue_nodes, observation)
     ranked = sorted(demand.items(), key=lambda row: (-float((row[1] or {}).get("count", 0) or 0), row[0]))
     for item, row in ranked:
         count = row.get("count") if isinstance(row, Mapping) else None

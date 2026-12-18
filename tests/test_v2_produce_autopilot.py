@@ -46,6 +46,16 @@ class BulkDemandTests(unittest.TestCase):
 
 
 class ProduceNodeTests(unittest.TestCase):
+    def test_paid_belt_upgrade_is_admitted_once_for_a_completed_stock_row(self):
+        obs = observation({}, belt_upgrade=dict(remaining=860, measured=60, rate=120, saved_seconds=320))
+        jobs = DONE + [
+            dict(capability="produce", status="succeeded", parameters=dict(item="transport-belt", rate_per_minute=2.6))
+        ]
+        (node,) = produce_nodes(jobs, [], obs, CAPABILITIES)
+        self.assertEqual(node["parameters"], dict(item="transport-belt", rate_per_minute=120))
+        for status in ("running", "blocked", "completed"):
+            self.assertFalse(produce_nodes(jobs, [dict(node, status=status)], obs, CAPABILITIES))
+
     def test_need_above_threshold_proposes_a_row_capped_by_plate_net(self):
         nodes = produce_nodes(DONE, [], observation(BELTS), CAPABILITIES)
         self.assertEqual(len(nodes), 1)

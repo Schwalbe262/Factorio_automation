@@ -173,6 +173,8 @@ def production_rates(root, obs):
     minutes = (last["tick"] - first["tick"]) / 3600
     rates = {}
     for name, row in last["production"].items():
+        if name not in first["production"]:
+            continue  # newly instrumented counters need their own baseline
         baseline = first["production"].get(name, {})
         rates[name] = {kind: (row.get(kind, 0) - baseline.get(kind, 0)) / minutes for kind in ("produced", "consumed")}
     return {

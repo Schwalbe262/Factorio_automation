@@ -536,6 +536,33 @@ class ProductionRowsTests(unittest.TestCase):
         self.assertIn("second automation-science-pack row", needs["change"])
         self.assertIn("rebuild", needs["change"])
 
+    def test_paid_belt_refit_depends_on_remaining_builds_and_measured_plate_margin(self):
+        from factorio_agent.row_refit import belt_upgrade
+
+        item = "transport-belt"
+        initial = self.obs()
+        initial["enabled_recipes"].pop("fast-inserter", None)
+        self.rows.step(initial, {"item": item, "rate_per_minute": 2.6})
+        state = self.rows.state(item)
+        self.rows.save(item, dict(state, phase="verified"))
+        obs = self.obs(self.live(state["plan"], item, stock=10))
+        obs["enabled_recipes"]["fast-inserter"] = True
+        obs["production_rate_measurement"] = dict(
+            status="measured", window_game_seconds=120, rates_per_game_minute={item: dict(produced=60)}
+        )
+        obs["known_project_construction_budget"] = dict(remaining_placement_items={item: 869})
+        obs["resource_supply_options"] = {"iron-plate": dict(evidence=dict(net_per_minute=90))}
+        offer = belt_upgrade(self.rows, obs)
+        self.assertEqual(offer["remaining"], 859)
+        self.assertGreater(offer["saved_seconds"], 60)
+        self.assertLessEqual(offer["rate"], 120)
+        self.assertNotIn("refit", self.rows.state(item))
+        obs["resource_supply_options"]["iron-plate"]["evidence"]["net_per_minute"] = 1
+        self.assertIsNone(belt_upgrade(self.rows, obs))
+        obs["resource_supply_options"]["iron-plate"]["evidence"]["net_per_minute"] = 90
+        obs["known_project_construction_budget"]["remaining_placement_items"][item] = 100
+        self.assertIsNone(belt_upgrade(self.rows, obs))
+
     def test_a_higher_rate_the_built_hardware_carries_is_a_re_rate_not_a_frame_limit(self):
         # br-steel2-1114 seed 2121061131: the transport-belt row (two machines at 4% of nameplate,
         # rated 4.4/min at its first request) was refused 8.8 and 17.6/min as beyond its frame.

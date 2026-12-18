@@ -345,6 +345,13 @@ def execute(argv=None, services=None):
             except Exception as exc:  # a demand estimate must never break observe
                 obs["bulk_item_demand"] = {}
                 obs["bulk_item_demand_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            try:
+                from .production_rows import ProductionRows
+                from .row_refit import belt_upgrade
+
+                obs["belt_upgrade"] = belt_upgrade(ProductionRows(game, None, services.catalog(root, game)), obs)
+            except (OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
+                obs["belt_upgrade_error"] = str(exc)[:200]
             from .rocket_plan import receipt as rocket_receipt
 
             try:  # the generated roadmap tail to a launch (progression.roadmap_for)
