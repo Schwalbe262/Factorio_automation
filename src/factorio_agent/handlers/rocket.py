@@ -194,6 +194,25 @@ def crusher_proof(ex, obs, result, parameters):
     return None
 
 
+def collection_step(ex, obs, parameters):
+    current = ex.site.collection_site()
+    if not current.get("ok"):
+        return dict(status="blocked", reason=current.get("reason", "collection_survey_failed"))
+    if current["status"] == "ready":
+        return dict(type="orbital_collection", **current["site"], reason="unload asteroid chunks into the platform hub")
+    if current["status"] == "succeeded":
+        return dict(status="succeeded", reason="asteroid chunks entered the hub", evidence=current)
+    return defense_upkeep_while_waiting(ex, obs, current)
+
+
+def collection_proof(ex, obs, result, parameters):
+    current = ex.site.collection_site()
+    if current.get("ok") and current.get("status") == "succeeded" and current.get("received", 0) > 0:
+        return current
+    return None
+
+
+register("orbital_collection", step=collection_step, proof=collection_proof, validate=_no_parameters)
 register("orbital_crusher", step=crusher_step, proof=crusher_proof, validate=_no_parameters)
 register("orbital_collector", step=collector_step, proof=collector_proof, validate=_no_parameters)
 register("orbital_delivery", step=orbital_step, proof=orbital_proof, validate=_no_parameters)

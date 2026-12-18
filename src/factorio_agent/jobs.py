@@ -461,6 +461,12 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_collection": {
+        "parameters": {},
+        "requires": ["orbital_crusher"],
+        "native_recipes": ["inserter"],
+        "effect": "install a paid collector-to-hub inserter and observe the first native asteroid chunk delivery",
+    },
     "orbital_crusher": {
         "parameters": {},
         "requires": ["orbital_collector"],
@@ -476,7 +482,7 @@ CAPABILITIES = {
     "orbital_delivery": {
         "parameters": {},
         "requires": ["rocket_launch"],
-        "native_recipes": ["asteroid-collector", "crusher", "solar-panel", "space-platform-foundation"],
+        "native_recipes": ["asteroid-collector", "crusher", "solar-panel", "space-platform-foundation", "inserter"],
         "effect": "feed a second rocket and prove paid collector, crusher and solar panel arrive in the same hub",
     },
     "rocket_launch": {

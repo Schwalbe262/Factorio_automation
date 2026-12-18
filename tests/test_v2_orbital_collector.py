@@ -7,7 +7,7 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 SETUP = """
 local tiles={}
-local stock={crusher=1,["asteroid-collector"]=1,["space-platform-foundation"]=10,["solar-panel"]=1}
+local stock={inserter=1,crusher=1,["asteroid-collector"]=1,["space-platform-foundation"]=27,["solar-panel"]=1}
 local function key(pos) return pos.x..","..pos.y end
 local s={}
 function s.get_tile(pos)
@@ -21,6 +21,7 @@ function s.count_entities_filtered(q)
 end
 function s.can_place_entity(q) return true end
 function s.find_entity(name,pos)
+ if name=="inserter" then return arm end
  if name=="crusher" then return machine end
  if name=="solar-panel" then return panel end
  return collector
@@ -35,6 +36,9 @@ function finish()
  local q=ghost
  stock[q.inner_name]=stock[q.inner_name]-1
  if q.name=="tile-ghost" then tiles[key(q.position)]=true
+ elseif q.inner_name=="inserter" then
+  arm={valid=true,unit_number=22,direction=q.direction,force=f,energy=10,
+    pickup_position={x=0.5,y=-5.5},drop_position={x=0.5,y=-3.5}}
  elseif q.inner_name=="crusher" then machine={valid=true,unit_number=21,direction=q.direction,force=f,energy=0}
  elseif q.inner_name=="solar-panel" then panel={valid=true,unit_number=20,direction=q.direction,force=f}
  else collector={valid=true,unit_number=19,direction=q.direction,force=f,energy=0} end
@@ -44,11 +48,12 @@ function success(t) t.ok=true;return t end
 function failure(r) return {ok=false,reason=r} end
 game={tick=120}
 f={rockets_launched=2,technologies={["space-science-pack"]={researched=false}}}
-local h={surface=s,valid=true,position={x=0,y=0},bounding_box={left_top={x=-3.9,y=-3.9},right_bottom={x=3.9,y=3.9}}}
-function h.get_inventory(i) return {get_item_count=function(q) return stock[q.name] end} end
+local h={force=f,surface=s,valid=true,position={x=0,y=0},bounding_box={left_top={x=-3.9,y=-3.9},right_bottom={x=3.9,y=3.9}}}
+function h.get_inventory(i) return {get_item_count=function(q) return stock[q.name] or 0 end} end
 d={first_rocket_launch={platform={valid=true,index=4,hub=h}},
  orbital_delivery={ordered=true,baseline=1,platform_index=4}}
 defines={inventory={hub_main=1}}
+function receive()stock["oxide-asteroid-chunk"]=1 end
 function change(n) stock["space-platform-foundation"]=n end
 function cover(x,y) tiles[key({x=x,y=y})]=true end
 """
@@ -68,8 +73,8 @@ class PlatformTests(unittest.TestCase):
         return self.lua.execute(_one_line(BUILD))
 
     def test_ghosts_are_paid_by_the_hub_and_require_a_native_trigger(self):
-        self.assertEqual(self.view().site.position.y, -5.5)
-        for _ in range(3):
+        self.assertEqual(self.view().site.position.y, -6.5)
+        for _ in range(6):
             self.assertEqual(self.order().reason, "platform_foundation_ordered")
             self.assertEqual(self.view().reason, "platform_foundation_pending")
             self.lua.execute("finish()")
@@ -79,8 +84,8 @@ class PlatformTests(unittest.TestCase):
         self.assertEqual(self.view().reason, "platform_collector_trigger_pending")
         self.lua.execute('f.technologies["space-science-pack"].researched=true')
         self.assertEqual(self.view().status, "succeeded")
-        self.assertEqual(self.view().foundation_used, 3)
-        self.lua.execute("change(10)")
+        self.assertEqual(self.view().foundation_used, 6)
+        self.lua.execute("change(27)")
         self.assertEqual(self.view().reason, "platform_payment_unproven")
 
     def test_solar_uses_six_remaining_edge_tiles_and_proves_collector_energy(self):
@@ -88,7 +93,7 @@ class PlatformTests(unittest.TestCase):
             return self.lua.execute(_one_line(OBSERVE_SOLAR))
 
         self.assertEqual(solar().reason, "platform_collector_missing")
-        for _ in range(4):
+        for _ in range(7):
             self.order()
             self.lua.execute("finish()")
         self.lua.execute('f.technologies["space-science-pack"].researched=true')
@@ -112,7 +117,7 @@ class PlatformTests(unittest.TestCase):
 
         self.assertEqual(survey().reason, "platform_collector_missing")
         self.lua.execute("change(28)")
-        for _ in range(4):
+        for _ in range(7):
             self.order()
             self.lua.execute("finish()")
         self.lua.execute('f.technologies["space-science-pack"].researched=true;collector.energy=250')
@@ -134,14 +139,41 @@ class PlatformTests(unittest.TestCase):
         self.lua.execute("change(28)")
         self.assertEqual(survey().reason, "platform_payment_unproven")
 
+    def test_unload_requires_paid_inserter_bound_targets_and_new_hub_chunk(self):
+        from factorio_agent.core.deterministic_collection import OBSERVE, BUILD
+
+        for _ in range(7):
+            self.order()
+            self.lua.execute("finish()")
+        self.lua.execute("""
+        collector.energy=100
+        collector.bounding_box={left_top={x=-0.9,y=-7.9},right_bottom={x=1.9,y=-5.1}}
+        """)
+
+        def survey():
+            return self.lua.execute(_one_line(OBSERVE))
+
+        self.lua.globals().x = survey().site
+        self.assertEqual(self.lua.globals().x.position.y, -4.5)
+        self.assertEqual(self.lua.execute(_one_line(BUILD)).reason, "orbital_transfer_ordered")
+        self.assertEqual(self.lua.execute(_one_line(BUILD)).reason, "orbital_transfer_pending")
+        self.lua.execute("finish()")
+        self.assertEqual(survey().reason, "orbital_chunk_pending")
+        self.lua.execute("receive()")
+        self.assertEqual(survey().received, 1)
+        self.lua.execute("arm.drop_position.y=-6")
+        self.assertFalse(survey().ok)
+        self.lua.execute("collector.unit_number=999")
+        self.assertEqual(survey().reason, "orbital_transfer_binding_changed")
+
     def test_prefers_existing_tiles_and_refuses_unsupported_orders(self):
         self.lua.execute("change(0)")
         self.assertEqual(self.view().reason, "platform_materials_missing")
-        self.lua.execute("cover(5.5,-0.5);cover(5.5,0.5);cover(5.5,1.5)")
+        self.lua.execute("cover(5.5,-0.5);cover(5.5,0.5);cover(5.5,1.5);cover(6.5,-0.5);cover(6.5,0.5);cover(6.5,1.5)")
         self.assertEqual(self.view().site.direction, 4)
         self.lua.globals().x = self.view().site
         self.lua.execute("x.platform_index=2")
         self.assertEqual(self.lua.execute(_one_line(BUILD)).reason, "platform_site_changed")
         self.assertIsNone(self.lua.globals().ghost)
-        self.lua.execute("cover(6.5,0.5)")
+        self.lua.execute("cover(7.5,0.5)")
         self.assertEqual(self.view().reason, "platform_materials_missing")

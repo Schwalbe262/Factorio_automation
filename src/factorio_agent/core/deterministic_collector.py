@@ -38,13 +38,22 @@ local function plan(dx,dy,dir,offset)
  local x=edge(box.left_top.x,box.right_bottom.x,dx,h.position.x)
  local y=edge(box.left_top.y,box.right_bottom.y,dy,h.position.y)
  local missing={}
+ local transfer=nil
+ if not solar then
+  transfer={x=x-dx,y=y-dy}
+  if surface.count_entities_filtered{position=transfer,force=f}>0 then return nil end
+  local floor=surface.get_tile(transfer).name
+  if floor=="empty-space" then table.insert(missing,transfer)
+  elseif floor~=tile then return nil end
+  x=x+dx;y=y+dy
+ end
  for i=-1,1 do
   for j=-1,(solar and 1 or 4) do
    local pos={x=x+dx*j-dy*i,y=y+dy*j+dx*i}
    local t=surface.get_tile(pos).name
    if not solar and j>=1 then
     if t~="empty-space" then return nil end
-   elseif t=="empty-space" and (j==0 or solar and j==1) then
+   elseif t=="empty-space" and (not solar or j>=0) then
     table.insert(missing,pos)
    elseif t~=tile then return nil end
   end
@@ -54,7 +63,7 @@ local function plan(dx,dy,dir,offset)
  if surface.count_entities_filtered{area=area,type={"resource","entity-ghost","tile-ghost"}}>0 then return nil end
  local pos={x=x,y=y}
  if #missing==0 and not surface.can_place_entity{name=collector,position=pos,direction=dir,force=f} then return nil end
- return {position=pos,direction=solar and 0 or dir,missing=missing,platform_index=p.index}
+ return {position=pos,direction=solar and 0 or dir,missing=missing,platform_index=p.index,transfer=transfer}
 end
 local function crushing_site()
  local box=h.bounding_box

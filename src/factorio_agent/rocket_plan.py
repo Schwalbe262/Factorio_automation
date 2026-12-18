@@ -1216,6 +1216,15 @@ def receipt(
                 rows.append(
                     dict(id="orbital_crusher", capability="orbital_crusher", parameters={}, after=["orbital_collector"])
                 )
+                if "orbital_collection" in capabilities:
+                    rows.append(
+                        dict(
+                            id="orbital_collection",
+                            capability="orbital_collection",
+                            parameters={},
+                            after=["orbital_crusher"],
+                        )
+                    )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

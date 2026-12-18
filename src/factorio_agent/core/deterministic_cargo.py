@@ -1,6 +1,6 @@
 """Second launch to the existing hub, using the silo and ordinary actor stock."""
 
-PAYLOAD = {"asteroid-collector": 1, "crusher": 1, "solar-panel": 1, "space-platform-foundation": 18}
+PAYLOAD = {"asteroid-collector": 1, "crusher": 1, "solar-panel": 1, "space-platform-foundation": 27, "inserter": 1}
 _MANIFEST = ",".join(f'{{name="{name}",count={count}}}' for name, count in PAYLOAD.items())
 
 CARGO_LUA = r"""
