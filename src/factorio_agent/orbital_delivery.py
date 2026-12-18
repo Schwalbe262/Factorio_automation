@@ -50,6 +50,16 @@ def step(ex, obs, *, workshop=False):
                 else "platform received collector, crusher, solar panel and foundations",
                 evidence=evidence,
             )
+        if workshop and trip.get("spilled"):
+            silo, _ = ex._rocket_silo().silo(obs)
+            if silo and silo.get("unit_number") == launch.get("silo_unit_number"):
+                return dict(
+                    type=stage,
+                    name="rocket-silo",
+                    position=silo["position"],
+                    platform_index=launch["platform_index"],
+                    reason="recover spilled workshop cargo from the platform",
+                )
         return dict(status="waiting", reason="orbital_in_transit")
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != launch.get("silo_unit_number"):

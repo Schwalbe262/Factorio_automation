@@ -68,23 +68,79 @@ end
 trip.ordered=true
 return success{status="running",reason="orbital_launch_ordered"}
 """
+_UNLOAD = r"""
+if trip and trip.ordered and f.rockets_launched>trip.baseline and trip.platform_index==p.index then
+ local surface=p.surface
+ local hub=p.hub.get_inventory(defines.inventory.hub_main)
+ local site=d.orbital_collection.site
+ local arm=surface.find_entity("inserter",site.position)
+ if not arm or arm.force~=f or arm.direction~=site.direction then return failure("orbital_intake_changed")end
+ local remaining={}
+ for _,q in ipairs({MANIFEST})do
+  if not trip.loaded[q.name] then return failure("orbital_manifest_changed")end
+  remaining[q.name]=trip.before[q.name]+q.count-hub.get_item_count{name=q.name,quality="normal"}
+ end
+ local drops=surface.find_entities_filtered{type="item-entity"}
+ local found=false
+ for _,e in ipairs(drops)do
+  if (remaining[e.stack.name]or 0)>0 and e.stack.quality.name=="normal" then found=true;break end
+ end
+ if found then
+  if arm.inserter_filter_mode~="whitelist" then return failure("orbital_intake_filter_changed")end
+  arm.use_filters=true
+  arm.set_filter(1,"oxide-asteroid-chunk")
+  local metal="metallic-asteroid-chunk"
+  local n=math.min(12-hub.count_empty_stacks(),hub.get_item_count{name=metal,quality="normal"}-4)
+  if n>0 then
+   local removed=hub.remove{name=metal,count=n,quality="normal"}
+   local moved=surface.spill_item_stack{position=p.hub.position,stack={name=metal,count=removed},force=f,
+    enable_looted=false,allow_belts=false}
+   local count=0
+   for _,e in pairs(moved)do count=count+e.stack.count end
+   if count<removed then hub.insert{name=metal,count=removed-count}end
+  end
+  local total=0
+  for _,e in ipairs(drops)do
+   if e.valid and e.stack.valid_for_read and e.stack.quality.name=="normal" then
+    local name=e.stack.name
+    if (remaining[name]or 0)>=e.stack.count and hub.can_insert(e.stack)then
+     local count=e.stack.count
+     local paid=hub.insert(e.stack)
+     if paid==count then e.destroy()elseif paid>0 then e.stack.count=count-paid end
+     remaining[name]=remaining[name]-paid
+     total=total+paid
+    end
+   end
+  end
+  return success{status="running",reason="orbital_unloaded",count=total}
+ end
+end
+"""
 CARGO_LUA = _CARGO.replace("PROJECT", "orbital_delivery").replace("MANIFEST", _manifest(PAYLOAD))
 WORKSHOP_LUA = r"""
 local previous=d.orbital_delivery
 if not previous or not previous.ordered or previous.platform_index~=x.platform_index
  or not d.orbital_collection or d.orbital_collection.site.platform_index~=x.platform_index
  or f.rockets_launched<=previous.baseline then return failure("workshop_previous_delivery_missing") end
-""" + _CARGO.replace("PROJECT", "orbital_workshop").replace("MANIFEST", _manifest(WORKSHOP))
+""" + _CARGO.replace("local trip=d.PROJECT", "local trip=d.PROJECT " + _UNLOAD).replace(
+    "PROJECT", "orbital_workshop"
+).replace("MANIFEST", _manifest(WORKSHOP))
 
 OBSERVE_CARGO_LUA = r"""
 if not trip then return nil end
 local stock={}
+local spilled=false
 if hub and hub.valid and platform.index==trip.platform_index then
  local inventory=hub.get_inventory(defines.inventory.hub_main)
  if inventory then
   for name in pairs(trip.loaded) do stock[name]=inventory.get_item_count{name=name,quality="normal"} end
+  if trip==d.orbital_workshop and trip.ordered and f.rockets_launched>trip.baseline and platform.surface then
+   for _,e in ipairs(platform.surface.find_entities_filtered{type="item-entity"})do
+    if trip.loaded[e.stack.name] and e.stack.quality.name=="normal" then spilled=true;break end
+   end
+  end
  end
 end
 return {platform_index=trip.platform_index,loaded=trip.loaded,ordered=trip.ordered or false,
- baseline=trip.baseline,before=trip.before,stock=stock}
+ baseline=trip.baseline,before=trip.before,stock=stock,spilled=spilled or nil}
 """

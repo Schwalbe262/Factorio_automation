@@ -1037,7 +1037,28 @@ end
             'f.rockets_launched=3;hub_stock.inserter=7;hub_stock["assembling-machine-2"]=1;hub_stock["solar-panel"]=6;hub_stock["space-platform-foundation"]=54'
         )
         self.assertIsNone(orbital_delivery.proof(observe(), workshop=True))
-        self.lua.execute('hub_stock["iron-plate"]=100')
+        self.lua.execute("""
+arm={force=f,inserter_filter_mode="whitelist",set_filter=function(_,v)filtered=v end}
+drop={valid=true,stack={valid_for_read=true,name="iron-plate",count=100,quality={name="normal"}}}
+function drop.destroy() drop.valid=false end
+platform.surface={find_entity=function()return arm end,
+ find_entities_filtered=function()return drop.valid and {drop} or {} end,
+ spill_item_stack=function(v) displaced=v.stack.count;return {{stack=v.stack}} end}
+hub_stock["metallic-asteroid-chunk"]=34
+function platform.hub.get_inventory()
+ return {get_item_count=function(v)return hub_stock[v.name] or 0 end,
+ count_empty_stacks=function()return 0 end,
+ remove=function(v)hub_stock[v.name]=hub_stock[v.name]-v.count;return v.count end,
+ can_insert=function()return true end,
+ insert=function(v)hub_stock[v.name]=(hub_stock[v.name]or 0)+v.count;return v.count end}
+end
+""")
+        self.assertTrue(observe()["launch"]["workshop"]["spilled"])
+        self.assertEqual(workshop(), "orbital_unloaded")
+        self.assertFalse(self.lua.eval("drop.valid"))
+        self.assertTrue(self.lua.eval('arm.use_filters and filtered=="oxide-asteroid-chunk"'))
+        self.assertEqual(self.lua.eval('hub_stock["metallic-asteroid-chunk"]+displaced'), 34)
+        self.assertEqual(workshop(), "orbital_in_transit")
         self.assertEqual(orbital_delivery.step(None, observe(), workshop=True)["status"], "succeeded")
         self.lua.execute("platform.index=5")
         self.assertIsNone(orbital_delivery.proof(observe()))

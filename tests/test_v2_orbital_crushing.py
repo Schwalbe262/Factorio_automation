@@ -13,7 +13,9 @@ f={rockets_launched=3,recipes={["oxide-asteroid-crushing"]={enabled=true},["carb
 stock={inserter=6,["oxide-asteroid-chunk"]=1,["carbonic-asteroid-chunk"]=2}
 local s={}
 local h={valid=true,position={x=0,y=0},surface=s,force=f,bounding_box={left_top={x=-3.9,y=-3.9},right_bottom={x=3.9,y=3.9}}}
-function h.get_inventory(i)return {get_item_count=function(q)return stock[q.name] or 0 end} end
+function h.get_inventory(i)return {get_item_count=function(q)return stock[q.name] or 0 end,
+ count_empty_stacks=function()return free or 1 end,
+ remove=function(q)stock[q.name]=stock[q.name]-q.count;return q.count end} end
 m={valid=true,unit_number=17,direction=0,position={x=side*6,y=0.5},products_finished=0,force=f,crafting_progress=0,
  bounding_box={left_top={x=side*6-0.7,y=-0.7},right_bottom={x=side*6+0.7,y=1.7}}}
 function m.get_recipe()return recipe end
@@ -63,6 +65,15 @@ class Crushing(unittest.TestCase):
             lua.globals().x = view().site
             self.assertEqual(act().reason, "crushing_recipe_set")
             self.assertEqual(lua.globals().recipe.name, "oxide-asteroid-crushing")
+            lua.execute('free=0;stock["metallic-asteroid-chunk"]=17')
+            lua.globals().x = view().site
+            lua.execute("free=1")
+            self.assertEqual(act().reason, "crushing_products_pending")
+            lua.execute("free=0")
+            self.assertEqual(act().reason, "crushing_surplus_jettisoned")
+            self.assertEqual(lua.eval('stock["metallic-asteroid-chunk"]'), 12)
+            lua.execute('stock["metallic-asteroid-chunk"]=30')
+            self.assertEqual(view().reason, "crushing_products_pending")
             lua.execute("stock.ice=2;busy=true")
             self.assertEqual(view().reason, "crushing_drain_previous_recipe")
             lua.execute("busy=false")

@@ -46,6 +46,9 @@ local function view()
  if carbon>0 and ice>0 and m.products_finished>project.products then
   return success{status="succeeded",tick=game.tick,unit=m.unit_number,carbon=carbon,ice=ice}
  end
+ if inv.count_empty_stacks()==0 and stock("metallic-asteroid-chunk")>12 and not project.jettisoned then
+  return success{status="ready",site={position=m.position,platform_index=p.index,unit=m.unit_number,slot=4}}
+ end
  local wanted=nil
  if ice<=0 and stock("oxide-asteroid-chunk")>0 then wanted="oxide-asteroid-crushing"
  elseif carbon<=0 and stock("carbonic-asteroid-chunk")>0 then wanted="carbonic-asteroid-crushing" end
@@ -69,6 +72,13 @@ local a=q.site
 if a.unit~=x.unit or a.platform_index~=x.platform_index or a.slot~=x.slot or a.direction~=x.direction
  or a.position.x~=x.position.x or a.position.y~=x.position.y or a.recipe~=x.recipe
  then return failure("crushing_site_changed")end
+if a.slot==4 then
+ local metal="metallic-asteroid-chunk"
+ local count=inv.remove{name=metal,quality="normal",count=math.min(12,stock(metal)-12)}
+ if count<=0 then return failure("crushing_buffer_unavailable")end
+ project.jettisoned=count
+ return success{status="running",reason="crushing_surplus_jettisoned",count=count}
+end
 if a.recipe then
  m.set_recipe(a.recipe)
  local chosen=m.get_recipe()
