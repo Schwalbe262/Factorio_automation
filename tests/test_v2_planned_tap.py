@@ -257,6 +257,27 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("tap_window_taken", rejected)
         self.assertEqual(pt.layout(view, "iron-plate", "right", 1, span=SPAN)["reason"], "tap_row_too_close_to_head")
 
+    def test_coal_branch_crosses_empty_inner_lanes_and_preserves_future_trunks(self):
+        for direction in ("N", "E", "S", "W"):
+            view = pt.BusView(published(direction))
+            lane = view.lanes[4]
+            view.items["coal"] = 4
+            view.lengths[4] = 64
+            for e in pb.trunk_plan(view.bus, lane, 64, [], SPAN)["entities"]:
+                view.tiles[xy(e)] = e
+            tap = pt.layout(view, "coal", "right", 20, span=SPAN)
+            self.assertTrue(tap["ok"], tap)
+            used = {xy(e): e["name"] for e in tap["entities"]}
+            for index in (6, 7):
+                crossing = xy(dict(position=view.world(22, view.lanes[index].offset)))
+                self.assertEqual(used[crossing], "transport-belt")
+                future = pb.trunk_plan(view.bus, view.lanes[index], 64, tap["entities"], SPAN)
+                self.assertTrue(future["ok"], future)
+            first = xy(dict(position=view.world(21, lane.offset + 1)))
+            self.assertIsNotNone(follow(tap["entities"], tap["underground_pairs"], first, xy(tap["port"])))
+            other = dict(name="transport-belt", direction=view.facing, position=view.world(22, view.lanes[6].offset))
+            self.assertFalse(pt.layout(view, "coal", "right", 20, span=SPAN, foreign=[other])["ok"])
+
     def test_short_span_cannot_tunnel_a_lane_group(self):
         view = pt.BusView(published("S"))
         self.assertEqual(

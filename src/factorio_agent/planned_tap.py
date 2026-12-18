@@ -300,6 +300,18 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
     if edge_belts:
         edge_belts.extend(e for e in foreign if e["name"] == "underground-belt")
     branch = compile_crossings(route, virtual + edge_belts, maximum_span=span)
+    if not branch.get("ok") and virtual and len(segments) > 1 and xy(virtual[0]) == xy(segments[1]):
+        # The first gap is too short for a straight entrance. Cross the
+        # contiguous unbuilt lanes on the surface so future trunks can dive.
+        prefix = []
+        for index, spare in enumerate(virtual, 1):
+            if xy(spare) != xy(segments[index]) or xy(spare) in by_position:
+                break
+            prefix.append(xy(spare))
+        if prefix:
+            trial = compile_crossings(route, virtual[len(prefix) :] + edge_belts, maximum_span=span)
+            if trial.get("ok") and set(prefix) <= {xy(e) for e in trial["entities"] if e["name"] == "transport-belt"}:
+                branch = trial
     if not branch.get("ok") and internal:
         # A later trunk can dive under a plain branch belt on one unbuilt lane.
         # Never leave an underground mouth there or sacrifice an observed belt.
