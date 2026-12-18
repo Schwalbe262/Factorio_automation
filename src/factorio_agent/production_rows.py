@@ -135,6 +135,53 @@ def state_output(state: dict) -> str:
     return "belt" if is_belt_output(state.get("line") or {}) else "stock_chest"
 
 
+def _hardware(line: dict) -> tuple:
+    entities = sorted(
+        (e["name"], *xy(e), e.get("direction", 0), e.get("recipe") or "") for e in line.get("entities") or ()
+    )
+    ports = sorted(
+        (p.get("item"), *xy(p), p.get("direction")) for p in [*line.get("inputs", []), line.get("output")] if p
+    )
+    return tuple(entities), tuple(ports)
+
+
+def same_hardware(a: dict, b: dict) -> bool:
+    """Two lines with the same entities (name, tile, direction, recipe) and the same ports."""
+    return bool(a.get("entities")) and _hardware(a) == _hardware(b)
+
+
+def _parts(line: dict) -> list:
+    """The line's entities as a placement-free multiset (name, recipe)."""
+    return sorted((e["name"], e.get("recipe") or "") for e in line.get("entities") or ())
+
+
+# Keys whose values are placement (kept from the built line when it is re-rated in place).
+GEOMETRY_KEYS = frozenset(
+    {"entities", "position", "inputs", "output", "ports", "reserved_area", "power_port", "chest", "arm", "growth"}
+)
+
+
+def rated_like(built, designed):
+    """``built`` (a placed line or a part of it) with the rate figures of ``designed`` (same hardware).
+
+    Every value under a ``GEOMETRY_KEYS`` key stays ``built``'s; dicts and equally long lists are
+    merged element by element; any other value (rates, crafts, plates, edges' per-minute) is
+    ``designed``'s."""
+    if isinstance(built, dict) and isinstance(designed, dict):
+        out = {}
+        for key, value in built.items():
+            if key in GEOMETRY_KEYS or key not in designed:
+                out[key] = value
+            else:
+                out[key] = rated_like(value, designed[key])
+        return out
+    if isinstance(built, list) and isinstance(designed, list) and len(built) == len(designed):
+        return [rated_like(a, b) for a, b in zip(built, designed)]
+    if isinstance(built, (dict, list)) or isinstance(designed, (dict, list)):
+        return built
+    return designed
+
+
 class ProductionRows:
     """One state file and one board block per produced item; see the module docstring."""
 
@@ -186,10 +233,10 @@ class ProductionRows:
             }
         return {"ok": True, "enabled": enabled, "inserter": inserter, "chest": chest, "recipe": recipe}
 
-    def design(self, obs, board: dict, parameters: dict) -> dict:
+    def design(self, obs, board: dict, parameters: dict, *, key: str | None = None) -> dict:
         """Canonical line for the request, or a failure dict (tap needed, unsupported, locked)."""
         item = parameters["item"]
-        owner = BLOCK_PREFIX + row_key(parameters)
+        owner = BLOCK_PREFIX + (key or row_key(parameters))
         needs = self._requirements(obs, item)
         if not needs["ok"]:
             return needs
@@ -280,17 +327,17 @@ class ProductionRows:
         usable.sort(key=lambda c: (selection.score(c["descriptor"], demand)[0], c["descriptor"]["id"]))
         return usable, found, demand
 
-    def prepare(self, obs, parameters: dict) -> dict:
+    def prepare(self, obs, parameters: dict, *, key: str | None = None) -> dict:
         validate_parameters(parameters)
         board = self._board(obs)
         if board is None:
             return {"ok": False, "reason": "production_row_board_identity_changed"}
-        designed = self.design(obs, board, parameters)
+        designed = self.design(obs, board, parameters, key=key)
         if not designed["ok"]:
             return designed
         from . import layout_selection as selection
 
-        owner = BLOCK_PREFIX + row_key(parameters)
+        owner = BLOCK_PREFIX + (key or row_key(parameters))
         design = dict(
             designed["line"],
             arguments=designed["arguments"],
@@ -409,6 +456,57 @@ class ProductionRows:
         self.save(state.get("key", state["item"]), state)
         return None
 
+    def _rerate(self, obs, state: dict, rate: float, target: float) -> bool:
+        """Re-rate the row in place when its built hardware carries ``target``; True when done.
+
+        A row is rated at the rate it was first asked for (``rated_per_minute``), not at what its
+        machines and arms can carry. The line is designed again at ``target`` with the saved
+        layout genome; when that design has exactly the same entities and ports, nothing is built:
+        the line, the declared input demand and its bus taps' demand are re-declared."""
+        line = state["line"]
+        needs = self._requirements(obs, state["item"])
+        if not needs["ok"] or not isinstance(state.get("canonical"), dict):
+            return False
+        inputs = {p["item"] for p in line.get("inputs") or ()}  # the sources the built line is fed from
+        spec = line.get("spec") or {}
+
+        def designed(at):
+            return design_line(
+                self.catalog,
+                state["item"],
+                at,
+                inserter=spec.get("inserter") or needs["inserter"],  # the built arms, not a faster one now enabled
+                enabled=needs["enabled"],
+                sourced=lambda name: name in inputs,
+                chest=spec.get("chest") or needs["chest"],
+                genome=line.get("genome"),
+                output=state_output(state),
+            )
+
+        try:
+            # Both at the design origin: the same hardware at both rates means a re-rate.
+            now, wanted = designed(line["rated_per_minute"]), designed(target)
+        except (ValueError, KeyError, TypeError):
+            return False
+        if not same_hardware(now, wanted) or _parts(now) != _parts(line):
+            return False
+        world, canonical = rated_like(line, wanted), rated_like(state["canonical"], wanted)
+        if audit_line(self.catalog, world):
+            return False
+        taps = []
+        for tap in state.get("taps") or []:
+            demand = round(input_demand(self.catalog, world, tap["item"]), 3)
+            taps.append(dict(tap, demand_per_minute=max(float(tap.get("demand_per_minute") or 0), demand)))
+        if taps:
+            blocked = planned_tap.redeclare(self.root, obs["world_id"], taps)
+            if blocked is not None:
+                return False
+            state["taps"] = taps
+        state.update(line=world, canonical=canonical, requested_rate=rate, rate=target)
+        state.setdefault("rerated", []).append({"tick": obs.get("tick"), "rate": target})
+        self.save(state.get("key", state["item"]), state)
+        return True
+
     def _extend(self, obs, state: dict, rate: float) -> dict | None:
         """Fill reserved slots for a higher rate; None when nothing changes."""
         line = state["line"]
@@ -418,28 +516,28 @@ class ProductionRows:
         extra = math.ceil(target / per - 1e-9) - line["main"]["count"]
         if extra <= 0:
             return None
+        if self._rerate(obs, state, rate, target):
+            # The built hardware carries the higher rate (br-steel2-1114 seed 2121061131: the
+            # transport-belt cluster, rated at its first request of 4.4/min, runs its two machines at
+            # 4% of nameplate; 8.8 and 17.6/min were refused as beyond its frame).
+            return None
         remaining = line["main"]["growth"]["remaining_slots"]
         if extra > remaining:
-            # br-steel-1114 seed 2121061131: the transport-belt row (one machine, no free slot) was
-            # asked for 8.8 and 17.6/min and stayed blocked without needs. The frame cannot grow in
-            # place: name the change (a second row or the row rebuilt in a larger frame).
-            reason = "production_row_extension_exceeds_reserved_slots"
-            return {
-                "status": "blocked",
-                "reason": reason,
-                "extra": extra,
-                "plan_needs": {
-                    "kind": "site",
-                    "reason": reason,
-                    "item": state["item"],
-                    "tried": extra,
-                    "limit": f"{extra} more machines > {remaining} reserved slots",
-                    "change": (
-                        f"a second {state['item']} row, or the row rebuilt in a frame with "
-                        f"{line['main']['count'] + extra} machine slots"
-                    ),
-                },
-            }
+            # Beyond the frame: a sibling row or a rebuild, by cost (row_growth). The frame's own slots
+            # are filled first; the sibling takes the rest.
+            from . import row_growth
+
+            key = state.get("key", state["item"])
+            rows_ = row_growth.options(state, target)
+            chosen = row_growth.choose(rows_)
+            if chosen is None or chosen["kind"] != "sibling" or key.endswith(row_growth.SIBLING_SUFFIX):
+                return self._frame_need(state, extra, remaining, rows_)
+            state["sibling"] = {"key": key + row_growth.SIBLING_SUFFIX, "rate": chosen["rate"], "options": rows_}
+            state["requested_rate"] = rate
+            if remaining <= 0:
+                self.save(key, state)
+                return None
+            extra = remaining
         try:
             canonical = extend_line(self.catalog, state["canonical"], extra)
         except ValueError as exc:
@@ -454,13 +552,54 @@ class ProductionRows:
         self.save(state.get("key", state["item"]), state)
         return None
 
-    def step(self, obs, parameters: dict) -> dict:
+    def _frame_need(self, state: dict, extra: int, remaining: int, priced: list) -> dict:
+        """The frame cannot hold the rate and no sibling is chosen: the need names both changes, priced."""
+        line = state["line"]
+        reason = "production_row_extension_exceeds_reserved_slots"
+        cost = "; ".join(f"{r['kind']} {r['seconds']:g} s, {r['actions']} actions" for r in priced)
+        return {
+            "status": "blocked",
+            "reason": reason,
+            "extra": extra,
+            "options": priced,
+            "plan_needs": {
+                "kind": "site",
+                "reason": reason,
+                "item": state["item"],
+                "tried": extra,
+                "limit": f"{extra} more machines > {remaining} reserved slots",
+                "change": (
+                    f"a second {state['item']} row, or the row rebuilt in a frame with "
+                    f"{line['main']['count'] + extra} machine slots ({cost})"
+                ),
+            },
+        }
+
+    def _sibling_step(self, obs, parameters: dict, state: dict) -> dict | None:
+        """Drive the row's sibling (``row_growth``) to its proof; None once it is proven."""
+        sibling = state.get("sibling")
+        if not sibling:
+            return None
+        from . import row_growth
+
+        wanted = dict(parameters, rate_per_minute=max(0.1, min(float(MAX_RATE), float(sibling["rate"]))))
+        result = self.step(obs, wanted, key=sibling["key"])
+        if result.get("status") == "succeeded":
+            return None
+        if result.get("status") == "blocked" and not result.get("plan_needs"):
+            # The sibling found no site: the need names the rebuild too (priced, row_growth).
+            priced = sibling.get("options") or row_growth.options(state, state["requested_rate"])
+            blocked = self._frame_need(state, int(sibling.get("machines") or 1), 0, priced)
+            return dict(blocked, sibling_reason=result.get("reason"))
+        return dict(result, sibling=sibling["key"])
+
+    def step(self, obs, parameters: dict, *, key: str | None = None) -> dict:
         validate_parameters(parameters)
         item = parameters["item"]
-        key = row_key(parameters)
+        key = key or row_key(parameters)
         state = self.state(key)
         if not state:
-            prepared = self.prepare(obs, parameters)
+            prepared = self.prepare(obs, parameters, key=key)
             if prepared.get("reason") == "production_row_needs_bus_tap":
                 return self._install_tap(obs, prepared["tap"])
             if not prepared.get("ok"):
@@ -522,14 +661,22 @@ class ProductionRows:
             delivery = supply(self, obs, state)
             if delivery:
                 return delivery
-        evidence = self.proof(obs, parameters)
+        evidence = self._own_proof(obs, parameters, key)
         if evidence is None:
             where = "on the output belt" if is_belt_output(state["line"]) else "in the stock chest"
             return {"status": "waiting", "reason": f"waiting for machine-made {item} {where}"}
-        state["phase"] = "verified"
-        if isinstance(state.get("layout"), dict) and state["layout"].get("verified_tick") is None:
-            state["layout"]["verified_tick"] = obs.get("tick")
-        self.save(key, state)
+        if state.get("phase") != "verified":
+            state["phase"] = "verified"
+            if isinstance(state.get("layout"), dict) and state["layout"].get("verified_tick") is None:
+                state["layout"]["verified_tick"] = obs.get("tick")
+            self.save(key, state)
+        pending = self._sibling_step(obs, parameters, state)
+        if pending is not None:
+            return pending
+        if state.get("sibling"):
+            evidence = self.proof(obs, parameters, key=key)
+            if evidence is None:
+                return {"status": "waiting", "reason": "production_row_joint_proof_pending"}
         reason = (
             f"belt-fed assemblers put {item} on a published output belt"
             if is_belt_output(state["line"])
@@ -600,9 +747,31 @@ class ProductionRows:
                 changed.append(other)
         return changed
 
-    def proof(self, obs, parameters: dict) -> dict | None:
+    def proof(self, obs, parameters: dict, *, key: str | None = None) -> dict | None:
+        """The row's proof and, when it has one, its sibling row's (``row_growth``) too."""
+        key = key or row_key(parameters)
+        evidence = self._own_proof(obs, parameters, key)
+        sibling = (self.state(key).get("sibling") or {}) if evidence is not None else {}
+        if not sibling.get("key"):
+            return evidence
+        other = self._own_proof(obs, parameters, sibling["key"])
+        if other is None:
+            failure = dict(self.last_proof_failure or {}, row=sibling["key"])
+            self.last_proof_failure = failure
+            return None
+        units = set(evidence["machine_units"])
+        if None in units or None in other["machine_units"] or units.intersection(other["machine_units"]):
+            self.last_proof_failure = {"reason": "production_row_machine_identity_overlap"}
+            return None
+        return dict(
+            evidence,
+            sibling=other,
+            combined_rated_per_minute=evidence["rated_per_minute"] + other["rated_per_minute"],
+        )
+
+    def _own_proof(self, obs, parameters: dict, key: str) -> dict | None:
         self.last_proof_failure = None
-        state = self.state(row_key(parameters))
+        state = self.state(key)
         if not state or state["world_id"] != obs["world_id"] or not underground_proof(obs, state["plan"]):
             return None
         if parameters["item"] in ("processing-unit", "concrete"):

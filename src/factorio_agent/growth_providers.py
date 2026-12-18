@@ -360,7 +360,7 @@ def produce_options(b, observation, state) -> list[dict]:
     (its bulk demand sizes it). No time comparison: the row's bill is small and
     its demand already waits.
     """
-    from .production_rows import MAX_RATE
+    from .production_rows import BLOCK_PREFIX, MAX_RATE, row_key
     from .progression import PRODUCE_CAPABILITY, PRODUCE_PRIORITY, produce_nodes
 
     item = b.get("item")
@@ -397,14 +397,21 @@ def produce_options(b, observation, state) -> list[dict]:
         ]
     if b.get("kind") != "at_capacity":
         return [_option("produce_row", feasible=False, reason=f"row {b.get('kind')}: not a capacity limit")]
-    rates = [
-        _number((j.get("parameters") or {}).get("rate_per_minute"))
+    # A belt row and a construction chest for the same item feed different
+    # consumers. Grow the family actually measured by the bottleneck audit.
+    block = str(b.get("block") or "").split("__row", 1)[0]
+    requests = [
+        j["parameters"]
         for j in state["jobs"]
-        if j.get("capability") == PRODUCE_CAPABILITY and (j.get("parameters") or {}).get("item") == item
+        if j.get("capability") == PRODUCE_CAPABILITY
+        and (j.get("parameters") or {}).get("item") == item
+        and BLOCK_PREFIX + row_key(j["parameters"]) == block
+        and _number(j["parameters"].get("rate_per_minute"))
     ]
-    current = max((r for r in rates if r), default=None)
-    if current is None:
+    if not requests:
         return [_option("produce_row", feasible=False, reason=f"no produce job for {item}")]
+    base = max(requests, key=lambda p: float(p["rate_per_minute"]))
+    current = float(base["rate_per_minute"])
     if float(b.get("lost_seconds_per_minute") or 0) < MIN_LOST_SECONDS:
         return [_option("produce_row", feasible=False, reason=f"consumers lose < {MIN_LOST_SECONDS:g} s/min")]
     share = _starved_share(b)
@@ -414,9 +421,9 @@ def produce_options(b, observation, state) -> list[dict]:
         return [
             _option("produce_row", feasible=False, reason=f"{item} row already at {current:g}/min (cap {MAX_RATE})")
         ]
-    parameters = {"item": item, "rate_per_minute": target}
+    parameters = dict(base, rate_per_minute=target)
     node = {
-        "id": f"auto_produce_{item}_{int(target)}",
+        "id": f"auto_produce_{row_key(parameters)}_{target:g}".replace(".", "_"),
         "capability": PRODUCE_CAPABILITY,
         "parameters": parameters,
         "priority": PRODUCE_PRIORITY,

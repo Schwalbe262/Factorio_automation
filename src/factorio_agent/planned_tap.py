@@ -746,6 +746,35 @@ def publish(root, world_id: str, taps) -> dict | None:
     return None
 
 
+def redeclare(root, world_id: str, taps) -> dict | None:
+    """Update the declared ``demand_per_minute`` of recorded taps (built or not) and republish.
+
+    A consumer re-rated in place on the same hardware (``ProductionRows._rerate``) declares its
+    higher draw; nothing is built. A tap not recorded yet is left to :func:`publish`."""
+    root = Path(root)
+    state = _read(root / STATE_FILE)
+    board = _read(root / "pcb-board.json")
+    if state.get("world_id") != world_id or board.get("world_id") != world_id:
+        return {"status": "blocked", "reason": "planned_bus_tap_bus_world_changed"}
+    wanted = {t["name"]: t.get("demand_per_minute") for t in taps if isinstance(t, dict) and t.get("name")}
+    changed = False
+    for tap in state.get("taps", []):
+        demand = wanted.get(tap.get("name"))
+        if isinstance(demand, (int, float)) and tap.get("demand_per_minute") != demand:
+            tap["demand_per_minute"] = demand
+            changed = True
+    if not changed:
+        return None
+    _atomic_json(root / STATE_FILE, state)
+    from .planned_bus import publication
+
+    bus = publication(state)
+    if board.get("shared_main_bus") != bus:
+        board["shared_main_bus"] = bus
+        _atomic_json(root / "pcb-board.json", board)
+    return None
+
+
 def released_tiles(root, world_id: str, *, include_pending=False) -> dict:
     """Tile -> splitter of every built bus tap that replaced a trunk belt there (``remove``).
 

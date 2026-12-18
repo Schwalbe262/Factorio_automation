@@ -127,6 +127,15 @@ class FloorAllocationTests(unittest.TestCase):
         self.assertEqual((grown.along1, grown.growth), (engine.along1 + 10, 8))
         self.assertEqual(self.plan.validate(self.world), [])
 
+    def test_a_sibling_row_takes_its_rows_frame_room_like_the_belt_row(self):
+        # row_growth: a produce row beyond its reserved slots grows by a sibling ``<row>__row2``.
+        engine = self.plan.allocate(self.world, "production", 24, 20, name="engine#0")
+        twin = self.plan.allocate(self.world, "production", 14, 20, name="engine__row2#0")
+        gap = self.plan.config.district_gap
+        self.assertEqual((twin.side, twin.along0), (engine.side, engine.along1 + gap))
+        self.plan.release(self.world, twin.name)
+        self.assertEqual(placed(self.plan, "engine").growth, 18)
+
     def test_belt_row_takes_the_frame_room_and_gives_it_back(self):
         engine = self.plan.allocate(self.world, "production", 24, 20, name="engine#0")
         belt = self.plan.allocate(self.world, "production", 14, 20, name="engine__belt#0")

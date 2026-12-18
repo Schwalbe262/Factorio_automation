@@ -37,6 +37,23 @@ class MachineStock:
         state = self.rows.state(item)
         if state.get("world_id") != observation.get("world_id"):
             return None
+        found = self._row(observation, state, item, item)
+        sibling = (state.get("sibling") or {}).get("key")
+        if found is None or sibling != item + "__row2" or not self.rows.path(sibling).exists():
+            return found
+        second = self.rows.state(sibling)
+        if second.get("world_id") != observation["world_id"] or second.get("item") != item:
+            return found
+        other = self._row(observation, second, sibling, item)
+        if (
+            other
+            and other["status"] == "producing"
+            and (found["status"] != "producing" or other["stock"] > found["stock"])
+        ):
+            return other
+        return found
+
+    def _row(self, observation, state, key, item):
         if (state.get("line") or {}).get("tail", {}).get("mode") == "belt":
             return None  # a belt-output row feeds other rows; it holds no stock (production_layout.belt_tail)
         if state.get("phase") != "verified":
@@ -51,10 +68,10 @@ class MachineStock:
         stock = int((chest.get("inventory") or {}).get(item, 0))
         finished = sum(int(m.get("products_finished") or 0) for m in machines)
         tick = int(observation.get("tick") or 0)
-        seen = self._progress.get(item)
+        seen = self._progress.get(key)
         if seen is None or finished > seen[0]:
-            self._progress[item] = (finished, tick)
-            seen = self._progress[item]
+            self._progress[key] = (finished, tick)
+            seen = self._progress[key]
         idle = tick - seen[1]
         status = "producing" if stock > 0 or idle <= STALL_TICKS else "stalled"
         return {

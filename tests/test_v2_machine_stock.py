@@ -72,6 +72,21 @@ class Fixture(unittest.TestCase):
 
 
 class MachineStockTests(Fixture):
+    def test_second_row_supplies_its_own_stock_even_during_primary_repair(self):
+        key = ITEM + "__row2"
+        self.rows.save(ITEM, dict(self.state, sibling=dict(key=key)))
+        chest = dict(CHEST, position=dict(x=30.5, y=0.5))
+        machine = dict(MACHINE, position=dict(x=22.5, y=0.5))
+        state = dict(self.state, line=dict(tail=dict(chest=chest), main=dict(entities=[machine])))
+        self.rows.save(key, state)
+        obs = self.obs(chest=3)
+        obs["entities"].extend([live(machine, 4, products_finished=2), live(chest, 5, inventory={ITEM: 42})])
+        self.assertEqual(self.stock(obs, ITEM)["stock"], 42)
+        obs["entities"].pop(0)
+        self.assertEqual(self.stock(obs, ITEM)["stock"], 42)
+        self.rows.save(key, dict(state, world_id="another"))
+        self.assertEqual(self.stock(obs, ITEM)["status"], "broken")
+
     def test_absent_building_producing_stalled_broken(self):
         self.assertIsNone(self.stock(self.obs(), "pipe"))
         self.assertEqual(self.stock(self.obs(chest=4), ITEM)["status"], "producing")

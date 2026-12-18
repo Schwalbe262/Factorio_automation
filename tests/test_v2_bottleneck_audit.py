@@ -608,6 +608,23 @@ class GenericProduceRowTests(unittest.TestCase):
         self.assertEqual(proposal["option"]["parameters"], {"item": "transport-belt", "rate_per_minute": 20.0})
         self.assertEqual(proposal["nodes"], ["auto_produce_transport-belt_20"])
 
+    def test_parallel_growth_keeps_the_measured_output_and_fluid_source(self):
+        item = "processing-unit"
+        belt = dict(item=item, rate_per_minute=12.0, output="belt", fluid_source="sulfuric-acid")
+        stock = dict(item=item, rate_per_minute=60.0)
+        jobs = BASE_JOBS + [job("produce", parameters=p) for p in (belt, stock)]
+        state = dict(jobs=jobs, queue_nodes=[], capabilities=CAPABILITIES)
+        b = dict(
+            block="production_row_processing-unit__belt__row2",
+            item=item,
+            kind="at_capacity",
+            consumers=[dict(block="module", n=4, lost_seconds_per_minute=48.0)],
+            lost_seconds_per_minute=48.0,
+        )
+        option = gp.produce_options(b, {}, state)[0]
+        self.assertEqual(option["parameters"], dict(belt, rate_per_minute=15.0))
+        self.assertEqual(option["nodes"][0]["id"], "auto_produce_processing-unit__belt_15")
+
     def test_partial_starvation_sizes_one_over_one_minus_share(self):
         b = {
             "block": "production_row_inserter",

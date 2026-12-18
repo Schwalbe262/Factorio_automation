@@ -40,10 +40,11 @@ class FakeSite:
 
     def allocate_candidates(self, kind, along, depth, *, name, count, returns_to_bus, world_id):
         self.allocated.append((kind, along, depth, name, returns_to_bus))
-        rect = Rect(100, 50, 100 + along, 50 + depth)
-        tap = Rect(97, 50, 100, 50 + depth)
+        y = 50 + (60 if "__row" in name else 0)  # a sibling row's block lies elsewhere
+        rect = Rect(100, y, 100 + along, y + depth)
+        tap = Rect(97, y, 100, y + depth)
         block = Allocation(
-            f"{name}#0", kind, "E", 0, along, depth, rect, "N", "W", tap, "W", "E", (100.0 + along, 50.0), False
+            f"{name}#0", kind, "E", 0, along, depth, rect, "N", "W", tap, "W", "E", (100.0 + along, float(y)), False
         )
         return [block]
 
@@ -430,14 +431,67 @@ class ProductionRowsTests(unittest.TestCase):
         tight = json.loads(json.dumps(after))
         tight["line"]["main"]["growth"]["remaining_slots"] = 0
         self.rows.save(item, tight)
-        blocked = self.rows.step(self.obs(), {"item": item, "rate_per_minute": 18})
-        self.assertEqual(blocked["reason"], "production_row_extension_exceeds_reserved_slots")
-        # No dead block: the need names the change (a second row or a larger frame).
+        # Beyond the frame: a sibling row (cheaper than a rebuild, row_growth) takes the shortfall.
+        # (Before: blocked production_row_extension_exceeds_reserved_slots with a bare site need.)
+        request = {"item": item, "rate_per_minute": 18}
+        self.rows.step(self.obs(), request)
+        sibling = self.rows.state(item)["sibling"]
+        self.assertEqual(sibling["key"], item + "__row2")
+        self.assertEqual([o["kind"] for o in sibling["options"]], ["sibling", "rebuild"])
+        cheaper = sibling["options"][0]["seconds"] < sibling["options"][1]["seconds"]
+        self.assertTrue(cheaper, sibling["options"])
+        main = self.rows.state(item)
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text(encoding="utf-8"))
+        for port in (dict(IRON_PORT, position={"x": 60.5, "y": 36.5}), dict(copper, position={"x": 60.5, "y": 34.5})):
+            board["blocks"]["smelting_district"]["ports"].append(port)  # the sibling's own plate ports
+        path.write_text(json.dumps(board), encoding="utf-8")
+        from factorio_agent.core.deterministic_builder import FactoryBuilder
+
+        self.builder._occupied_by_plan = FactoryBuilder.__new__(FactoryBuilder)._occupied_by_plan  # two rows' hardware
+        self.rows.step(self.obs(self.live(main["plan"], item)), request)  # main proven: the sibling is planned
+        twin = self.rows.state(item + "__row2")
+        self.assertTrue(twin, "the sibling row is planned")
+        self.assertEqual(self.site.allocated[-1][3], BLOCK_PREFIX + item + "__row2")
+        both = self.live(main["plan"], item) + [
+            dict(e, unit_number=1000 + i) for i, e in enumerate(self.live(twin["plan"], item))
+        ]
+        done = self.rows.step(self.obs(both), request)
+        self.assertEqual(done["status"], "succeeded", done)
+        self.assertIn("sibling", done["evidence"])
+        self.assertGreaterEqual(done["evidence"]["combined_rated_per_minute"], 18)
+        for e in both:
+            if e.get("recipe"):
+                e["unit_number"] = 42
+        self.assertIsNone(self.rows.proof(self.obs(both), request))
+        self.assertEqual(self.rows.last_proof_failure["reason"], "production_row_machine_identity_overlap")
+        self.assertIsNone(self.rows.proof(self.obs(self.live(main["plan"], item)), request))  # sibling required
+        # No sibling site: the need names both changes with their prices.
         from factorio_agent import plan_needs
 
+        blocked = self.rows._frame_need(main, 3, 0, sibling["options"])
         needs = plan_needs.from_result("produce", blocked, {"item": item})
         self.assertEqual(needs["kind"], "site")
         self.assertIn("second automation-science-pack row", needs["change"])
+        self.assertIn("rebuild", needs["change"])
+
+    def test_a_higher_rate_the_built_hardware_carries_is_a_re_rate_not_a_frame_limit(self):
+        # br-steel2-1114 seed 2121061131: the transport-belt row (two machines at 4% of nameplate,
+        # rated 4.4/min at its first request) was refused 8.8 and 17.6/min as beyond its frame.
+        item = "transport-belt"
+        self.rows.step(self.obs(), {"item": item, "rate_per_minute": 4.4})
+        before = self.rows.state(item)
+        tight = json.loads(json.dumps(before))
+        tight["line"]["main"]["growth"]["remaining_slots"] = 0
+        tight["phase"] = "verified"
+        self.rows.save(item, tight)
+        result = self.rows.step(self.obs(), {"item": item, "rate_per_minute": 17.6})
+        self.assertNotEqual(result.get("reason"), "production_row_extension_exceeds_reserved_slots", result)
+        after = self.rows.state(item)
+        self.assertEqual(after["plan"]["entities"], before["plan"]["entities"])  # nothing new to build
+        self.assertEqual(after["requested_rate"], 17.6)
+        self.assertEqual(after["line"]["rated_per_minute"], 17.6)
+        self.assertEqual(after["rerated"][-1]["rate"], 17.6)
 
     def test_missing_plate_with_a_bus_drives_one_bus_tap(self):
         self.board(science=True, ports=(), bus={"ports": [], "stations": [], "entities": []})

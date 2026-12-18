@@ -436,9 +436,17 @@ def _as_placed(slot: FloorSlot) -> _Placed:
 
 
 # ----- run time ------------------------------------------------------------------------------------
+_SIBLING_ROW = re.compile(r"__row\d+$")
+
+
 def slot_of(plan, name: str) -> FloorSlot | None:
+    """The slot of ``name``'s block; a sibling produce row (``<row>__row<n>``, ``row_growth``) uses its
+    row's slot, so it is placed in the family's frame like the ``__belt`` row."""
     base = base_name(name)
-    return next((s for s in plan.floor or () if base in s.names), None)
+    family = _SIBLING_ROW.sub("", base)
+    return next((s for s in plan.floor or () if base in s.names), None) or next(
+        (s for s in plan.floor or () if family != base and family in s.names), None
+    )
 
 
 def _partners(plan, slot) -> list[_Placed]:
