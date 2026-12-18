@@ -7,7 +7,17 @@ from .board import entity
 from .core.deterministic_builder import boiler_coal_per_minute
 from .core.deterministic_state import _atomic_json
 from .planning import overlap
-from .steam_layout import PITCH, adjacent_layouts, bank_at, overlaps, plant_frame, reserved_area, variant, world_point
+from .steam_layout import (
+    PITCH,
+    adjacent_layouts,
+    bank_at,
+    overlaps,
+    plant_frame,
+    reserved_area,
+    variant,
+    world_point,
+    tiles,
+)
 from .steam_siting import known_rows
 from .transport import underground_proof, xy
 
@@ -173,10 +183,20 @@ def compact_bank(frame, core, existing):
     return dict(kind="compact_bank", rotation=rotation, old_boiler=old, pitch=pitch), found
 
 
+def shared_feed_clear(rows, mirror):
+    """Only a coal belt may cross empty space in the opposite bank's envelope."""
+    if overlaps(rows, mirror["entities"]):
+        return False
+    (x0, y0), (x1, y1) = mirror["reserved_area"]
+    inside = [e for e in rows if any(x0 <= x < x1 and y0 <= y < y1 for x, y in tiles([e]))]
+    return bool(inside) and all(e["name"] == "transport-belt" for e in inside)
+
+
 def candidates(stage, obs, board):
     root = stage.path.parent
     existing = known_rows(stage.builder, board)
     actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+    mirrors = {}
     for number in range(stage.stage - 1, 0, -1):
         suffix = f"-{number}" if number > 1 else ""
         name = "steam_expansion" + suffix.replace("-", "_")
@@ -210,6 +230,10 @@ def candidates(stage, obs, board):
         frame = plant_frame(core)
         if not frame:
             continue
+        # Newer stages are inspected first. Only remember live, proven sibling
+        # banks attached to this exact parent and registered fuel tap.
+        if core["layout"].get("kind") == "mirrored_bank" and source.get("shared_coal_from"):
+            mirrors[name] = (source["shared_coal_from"], tap["trunk"], tap["name"])
         for design in (mirrored_bank, compact_bank):
             option = design(frame, core, existing)
             if not option:
@@ -217,7 +241,14 @@ def candidates(stage, obs, board):
             layout, found = option
             area = reserved_area(found["entities"])
             if not any(
-                k != name and b.get("reserved_area") and overlap(area, b["reserved_area"])
+                k != name
+                and b.get("reserved_area")
+                and overlap(area, b["reserved_area"])
+                and not (
+                    layout["kind"] == "compact_bank"
+                    and mirrors.get(k) == (name, tap["trunk"], tap["name"])
+                    and shared_feed_clear(found["entities"], b)
+                )
                 for k, b in board["blocks"].items()
             ):
                 yield layout, found, [], tap, name, rate, area

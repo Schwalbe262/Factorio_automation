@@ -430,6 +430,18 @@ def _guard_space(builder, core, entities):
     return "advanced_petroleum", tile_rectangles(occupied)
 
 
+def _crossing_plan(state):
+    """Expose the input tunnels to the shared proof without revising a published board."""
+    plan = state["plan"]
+    if "fluid_underground_pairs" in plan or not (
+        plan.get("owned_fluid_crossings") or plan.get("preserved_fluid_crossings")
+    ):
+        return plan
+    # Core tunnels are internal machine plumbing. Only routes carry crossing witnesses.
+    pairs = [p for r in state["routes"].values() for p in r["underground_pairs"]]
+    return dict(plan, fluid_underground_pairs=[p for p in pairs if p in plan["underground_pairs"]])
+
+
 class AdvancedPetroleum:
     def __init__(self, game, builder, catalog, perimeter, *, site=None):
         self.game, self.builder, self.catalog, self.perimeter = game, builder, catalog, perimeter
@@ -612,9 +624,21 @@ class AdvancedPetroleum:
             core = candidates[i - 1]
             routes = {}
             prior = []
-            for fluid in ("crude-oil", "water"):
+            # The water inlet is above crude on the west edge. When the
+            # sources are inverted, route water first so crude can legally
+            # pass underneath an independently cleared, still-unbuilt pipe.
+            inputs = sources["sources"]
+            inverted = inputs["water"]["position"]["y"] > inputs["crude-oil"]["position"]["y"]
+            order = ("water", "crude-oil") if inverted else ("crude-oil", "water")
+            for fluid in order:
+                options = {}
+                if inverted and routes:
+                    from .joint_fluid_routing import trusted_prior
+
+                    options["owned_prior"] = trusted_prior(obs["world_id"], core, {"water": {"route": routes["water"]}})
+                    options["remote_water"] = True
                 route = plan_typed_fluid_connection(
-                    budget.game, self.builder, obs, sources["sources"][fluid], core["inputs"][fluid], core, prior
+                    budget.game, self.builder, obs, inputs[fluid], core["inputs"][fluid], core, prior, **options
                 )
                 if not route.get("ok"):
                     failures.append({"stage": "input_route", "fluid": fluid, "reason": route.get("reason")})
@@ -880,7 +904,7 @@ end;return {ok=true}"""
             return cover
         for guard in (
             surface_pipe_proof(self.game, obs, self.state["plan"]),
-            fluid_crossing_proof(self.game, obs, self.state["plan"], owned_bindings=self.state["bindings"]),
+            fluid_crossing_proof(self.game, obs, _crossing_plan(self.state), owned_bindings=self.state["bindings"]),
         ):
             if not guard.get("ok"):
                 return {"status": "blocked", "reason": "advanced_preserved_crossing_changed", "evidence": guard}
@@ -984,7 +1008,7 @@ end;return {ok=true}"""
             return None
         for guard in (
             surface_pipe_proof(self.game, obs, self.state["plan"]),
-            fluid_crossing_proof(self.game, obs, self.state["plan"], owned_bindings=self.state["bindings"]),
+            fluid_crossing_proof(self.game, obs, _crossing_plan(self.state), owned_bindings=self.state["bindings"]),
         ):
             if not guard.get("ok"):
                 self.last_proof_failure = guard

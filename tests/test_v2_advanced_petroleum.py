@@ -255,7 +255,7 @@ class AdvancedControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 2)
 
-    def _whole_prepare(self):
+    def _whole_prepare(self, inverted=False):
         c = self.controller
         self.write(
             "pcb-board.json",
@@ -280,6 +280,8 @@ class AdvancedControllerTests(unittest.TestCase):
             )
             for i, (f, y) in enumerate((("crude-oil", 6.5), ("water", 3.5)))
         }
+        if inverted:
+            src["water"]["position"]["y"] = 9.5
         c._sources = Mock(
             return_value=dict(
                 ok=True,
@@ -300,10 +302,19 @@ class AdvancedControllerTests(unittest.TestCase):
         self.obs["entities"] = [pole]
         self.perimeter.prepare_coverage = Mock(return_value={"ok": True})
 
-        def route(game, builder, obs, source, dest, core, prior):
+        def route(game, builder, obs, source, dest, core, prior, **options):
+            if inverted and source["item"] == "crude-oil":
+                self.assertTrue(prior)
+                self.assertEqual(options["owned_prior"].world_id, "w")
+                self.assertTrue(options["remote_water"])
             es = [entity("pipe", 32.5 + i, source["position"]["y"]) for i in range(1, 5)]
             return _plan(
-                es, [], underground_pairs=[], first_neighbor=dict(es[0], fluidbox_index=1), maximum_underground_span=10
+                es,
+                [],
+                underground_pairs=[],
+                first_neighbor=dict(es[0], fluidbox_index=1),
+                maximum_underground_span=10,
+                independent_clear_cells=[],
             )
 
         with (
@@ -318,6 +329,22 @@ class AdvancedControllerTests(unittest.TestCase):
         ):
             prepared = c.prepare(self.obs)
         return c, src, prepared
+
+    def test_inverted_sources_plan_water_before_crude(self):
+        _, _, prepared = self._whole_prepare(inverted=True)
+        self.assertTrue(prepared["ok"], prepared)
+        self.assertEqual(list(prepared["routes"]), ["water", "crude-oil"])
+
+    def test_crossing_proof_matches_published_input_pairs_only(self):
+        from factorio_agent.advanced_petroleum import _crossing_plan
+
+        pair = dict(span=4, first=[0, 0], last=[4, 0], direction=4)
+        plan = dict(underground_pairs=[pair, dict(span=2)], owned_fluid_crossings=[dict(pair=pair)])
+        state = dict(plan=plan, routes={"crude-oil": dict(underground_pairs=[pair])})
+        self.assertEqual(_crossing_plan(state)["fluid_underground_pairs"], [pair])
+        self.assertNotIn("fluid_underground_pairs", plan)
+        plan["underground_pairs"].remove(pair)
+        self.assertEqual(_crossing_plan(state)["fluid_underground_pairs"], [])
 
     def test_whole_prepare_uses_real_isolation_pair_contract_and_keeps_both_paid_source_gaps(self):
         c, src, prepared = self._whole_prepare()

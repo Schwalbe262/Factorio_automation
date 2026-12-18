@@ -9,6 +9,13 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_shared_feed_only_uses_empty_belt_space(self):
+        belt = steam_row.entity("transport-belt", 3.5, 4.5, 4)
+        mirror = dict(reserved_area=[[2, 3], [6, 5]], entities=[steam_row.entity("burner-inserter", 4.5, 4.5)])
+        self.assertTrue(steam_row.shared_feed_clear([belt], mirror))
+        self.assertFalse(steam_row.shared_feed_clear([dict(belt, name="pipe")], mirror))
+        self.assertFalse(steam_row.shared_feed_clear([dict(belt, position=dict(x=4.5, y=4.5))], mirror))
+
     def test_compact_pair_on_existing_east_inlet_needs_no_new_belt_or_poles(self):
         from factorio_agent.steam_layout import tiles, world_point
 
