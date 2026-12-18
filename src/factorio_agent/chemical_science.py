@@ -256,6 +256,21 @@ def audit_chemical_science_core(plan, catalog):
     }
 
 
+def _engine_bypass(engine, circuit, entities):
+    """A pipe tight against the circuit bank leaves no straight belt past its input taps."""
+    if not circuit or not circuit.get("reserved_area") or engine.get("facing") != 8:
+        return None
+    (left, top), (right, bottom) = circuit["reserved_area"]
+    x, y = xy(engine)
+    if not (left <= x < right and y < top - 6):
+        return None
+    pipes = {xy(e) for e in entities if e["name"] == "pipe"}
+    if not all((left - 0.5, row) in pipes for row in (top + 0.5, bottom - 0.5)):
+        return None
+    # Leave room for the circuit outlet and a full underground crossing approach.
+    return right + 2.5, top - 5.5, 8
+
+
 def _bus_turn(band, source, destination):
     """Route opposing flows around the far end of a vertical bus on distinct rows."""
     if not band:
@@ -582,9 +597,23 @@ class ChemicalScience:
             from . import block_sites
 
             # Planned world: district blocks from the master plan; the producer-relative rows only without one.
-            sited = block_sites.anchors(
-                self.site, obs, OWNER, lambda ax, ay: chemical_science_core(self.catalog, ax, ay, self.count)
+            bypass = (
+                _engine_bypass(sources["sources"]["engine-unit"], self.advanced.state.get("plan"), obs["entities"])
+                if self.site is not None
+                else None
             )
+
+            def footprint(ax, ay):
+                layout = chemical_science_core(self.catalog, ax, ay, self.count)
+                if bypass:
+                    # SiteService reserves room for separate input and lab belts on the west side.
+                    layout["reserved_area"][0][0] -= 4
+                return layout
+
+            sited = block_sites.anchors(self.site, obs, OWNER, footprint)
+            if bypass and sited == []:
+                bypass = None
+                sited = block_sites.anchors(self.site, obs, OWNER, footprint)
             self._allocations = dict(sited or ())
             if sited is not None:
                 anchors = list(self._allocations)
@@ -668,6 +697,8 @@ end;return {ok=true}""")
                 if budget.expired() or attempts >= 12:
                     return budget.failure(failures=failures[-6:], route_attempts=attempts)
                 via = _bus_turn(band, source, destination)
+                if not via and bypass and source["item"] == "engine-unit" and xy(destination)[1] > bypass[1]:
+                    via = bypass
                 route = (waypoint_connection if via else plan_connection)(
                     budget.game,
                     adapter,
@@ -676,6 +707,7 @@ end;return {ok=true}""")
                     destination,
                     reserved + merge_entities(*(r["entities"] for r in groups)),
                     **({"via": [via], "max_detour_ratio": 1.6} if via else {}),
+                    **({"short_legs": True} if via and via == bypass else {}),
                 )
                 attempts += 1
                 if not route.get("ok"):

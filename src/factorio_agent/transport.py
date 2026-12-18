@@ -832,6 +832,7 @@ def _plan_connection(
     max_detour_ratio=None,
     keep_clear=(),
     released_block=None,
+    short_legs=False,
 ):
     """Route one belt from ``source`` to ``destination`` port.
 
@@ -1130,6 +1131,9 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
     node_budget = max(150000, min(400000, int(distance + 1) * 2000))
     # Remedy ladder route relaxation (remedy.ROUTE_RELAX): longer fallback reach, more turns, more detour.
     relax = remedy.route_limits()
+    if short_legs and not relax["long_route_distance"]:
+        # A long bypass split at a waypoint can have two sub-96-tile legs.
+        relax = remedy.ROUTE_RELAX[1]
     long_turns = relax["long_route_turns"] or LONG_ROUTE_TURNS
     if relax["max_detour_ratio"] is not None:
         max_detour_ratio = max(max_detour_ratio or 1.35, relax["max_detour_ratio"])

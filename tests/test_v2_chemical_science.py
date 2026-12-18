@@ -18,6 +18,7 @@ from factorio_agent.chemical_science import (
     audit_chemical_science_core,
     blue_lab_extension,
     _bus_turn,
+    _engine_bypass,
 )
 from factorio_agent.science import lab_row
 from factorio_agent.smelting import port
@@ -297,6 +298,33 @@ class BlueControllerTests(unittest.TestCase):
         self.assertEqual(ready["site_allocation"], "chemical_science_production#0")
         self.c.step(self.obs)
         self.assertIn(("chemical_science_production#", "chemical_science_production#0"), kept)
+
+    def test_pipe_beside_circuit_bank_reserves_separate_blue_return_and_engine_bypass(self):
+        from factorio_agent.site.geometry import Rect
+
+        engine = self.sources["engine-unit"]
+        engine["facing"] = 8
+        next(e for e in self.obs["entities"] if e.get("unit_number") == 100)["direction"] = 8
+        circuit = self.components["advanced-circuit"].state["plan"]
+        circuit["reserved_area"] = [[189, -38], [220, -16]]
+        pipes = [entity("pipe", 188.5, y) for y in (-37.5, -16.5)]
+        self.assertIsNone(_engine_bypass(engine, circuit, pipes[:1]))
+        self.assertIsNone(_engine_bypass(dict(engine, facing=4), circuit, pipes))
+        self.obs["entities"].extend(pipes)
+        site = self.c.site = Mock()
+        site.allocate_candidates.side_effect = lambda kind, w, h, **kw: [
+            SimpleNamespace(name=kw["name"] + "#0", rect=Rect(189, 12, 189 + w, 12 + h))
+        ]
+        with patch(
+            "factorio_agent.transport.waypoint_connection",
+            return_value=_plan([], [], underground_pairs=[], route_metrics={"length": 100, "turns": 8}),
+        ) as waypoint:
+            ready = self.c.prepare(self.obs)
+        self.assertTrue(ready["ok"], ready)
+        self.assertEqual(ready["core"]["reserved_area"][0][0], 193)
+        self.assertEqual(waypoint.call_args.kwargs["via"], [(222.5, -43.5, 8)])
+        self.assertTrue(waypoint.call_args.kwargs["short_legs"])
+        self.assertEqual(self.route.call_count, 3)
 
     def test_a_verified_block_extends_in_place_into_its_reserved_slots(self):
         from factorio_agent import pack_growth, postmortem
