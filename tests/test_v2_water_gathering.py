@@ -44,6 +44,36 @@ def catalog():
 
 
 class WaterGatheringTests(unittest.TestCase):
+    @unittest.skipUnless(LuaRuntime, "optional Lua runtime")
+    def test_blocked_pipe_corridors_do_not_use_up_the_shoreline_shortlist(self):
+        from factorio_agent.water_gathering import outlet_offsets, WATER_SITES_LUA
+
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        args = dict(goal=dict(x=0, y=0), offsets=outlet_offsets(catalog()))
+        self.assertEqual(args["offsets"]["4"][-1], [-5, 0])
+        lua.globals().survey = lua.table_from(args, recursive=True)
+        lua.execute("""
+            prototypes={entity={["offshore-pump"]={}}}
+            s={find_entities_filtered=function(args)
+                 if args.area and args.area[1][2]<23 and args.area[1][2]>22 then
+                   return {{prototype={fluidbox_prototypes={true}}}}
+                 end
+                 return {}
+               end,
+               find_tiles_filtered=function()
+                 local tiles={}
+                 for i=0,30 do tiles[#tiles+1]={position={x=10,y=i}} end
+                 return tiles
+               end,
+               can_place_entity=function(q)
+                 if q.name=="offshore-pump" then return q.direction==4 end
+                 return q.position.x~=4.5 or q.position.y>=24
+               end}
+        """)
+        result = lua.execute(WATER_SITES_LUA.replace("helpers.json_to_table(PAYLOAD)", "survey"))
+        self.assertEqual(len(result.sites), 6)
+        self.assertEqual(result.sites[1].position.y, 25.5)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

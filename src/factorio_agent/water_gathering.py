@@ -26,6 +26,16 @@ def _payload(value):
     return json.dumps(json.dumps(value, separators=(",", ":")))
 
 
+def outlet_offsets(catalog):
+    """Survey the same rotated pipe and continuation cells as the complete intake."""
+    offsets = {}
+    for direction in VECTORS:
+        core = water_core(catalog, dict(x=0.5, y=0.5), direction)
+        points = [e["position"] for e in core["pipes"]] + core["output_access"]
+        offsets[str(direction)] = [[p["x"] - 0.5, p["y"] - 0.5] for p in points]
+    return offsets
+
+
 def water_core(catalog, position, direction=0):
     """Derive the rotated native output and place three straight normal pipes."""
     proto = catalog.entities["offshore-pump"]
@@ -204,6 +214,10 @@ class WaterGathering:
             ):
                 return {"ok": False, "reason": "refinery_water_requires_advanced_crude"}
             goal = crude["position"]
+        try:
+            offsets = outlet_offsets(self.catalog)
+        except (KeyError, TypeError, ValueError) as exc:
+            return {"ok": False, "reason": "unsupported_native_water_intake", "detail": str(exc)}
         budget = PlanningBudget(self.game)
         sites = budget.game.query(
             WATER_SITES_LUA.replace(
@@ -211,6 +225,7 @@ class WaterGathering:
                 _payload(
                     {
                         "goal": goal,
+                        "offsets": offsets,
                         "local_intake": local_intake,
                         "refinery": self.source_key == "refinery-water",
                         "sulfur": self.source_key == "sulfur-intake",
@@ -222,7 +237,9 @@ class WaterGathering:
             # A second overlapping shore survey reaches eight chunks out
             # without widening the bounded native scan.
             outer = dict(x=goal["x"] + (-96 if x < band[0] else 96), y=goal["y"])
-            sites = budget.game.query(WATER_SITES_LUA.replace("PAYLOAD", _payload(dict(goal=outer, local_intake=True))))
+            sites = budget.game.query(
+                WATER_SITES_LUA.replace("PAYLOAD", _payload(dict(goal=outer, local_intake=True, offsets=offsets)))
+            )
         if not sites.get("ok"):
             return sites
         failures = []
@@ -465,7 +482,21 @@ for _,origin in ipairs(anchors)do for _,tile in pairs(s.find_tiles_filtered{area
  end
 end end
 table.sort(rows,function(a,b)if a.score~=b.score then return a.score<b.score end;if a.position.x~=b.position.x then return a.position.x<b.position.x end;if a.position.y~=b.position.y then return a.position.y<b.position.y end;return a.direction<b.direction end)
-local selected={};for i=1,math.min(24,#rows)do selected[#selected+1]=rows[i]end
+local function adjacent(p,r)
+ for _,e in pairs(s.find_entities_filtered{area={{p.x-r,p.y-r},{p.x+r,p.y+r}}})do
+  for _ in pairs(e.prototype.fluidbox_prototypes or{})do return true end
+ end
+ return false
+end
+local selected={}
+for i=1,math.min(192,#rows)do
+ local q=rows[i];local clear=not adjacent(q.position,2.49)
+ for _,delta in ipairs(args.offsets[tostring(q.direction)])do
+  local p={x=q.position.x+delta[1],y=q.position.y+delta[2]}
+  if not clear or adjacent(p,1.49) or not s.can_place_entity{name="pipe",position=p,force=f}then clear=false;break end
+ end
+ if clear then selected[#selected+1]=q;if #selected==24 then break end end
+end
 return {ok=true,sites=selected,preserved_pumps=preserved}
 """
 
