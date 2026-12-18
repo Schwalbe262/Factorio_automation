@@ -124,6 +124,11 @@ class SiteService:
 
         return self.game.query(OBSERVE)
 
+    def orbital_science_site(self):
+        from ..core.deterministic_space_science import OBSERVE
+
+        return self.game.query(OBSERVE)
+
     def crushing_site(self):
         from ..core.deterministic_crushing import OBSERVE
 

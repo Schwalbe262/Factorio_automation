@@ -461,6 +461,12 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_science": {
+        "parameters": {},
+        "requires": ["orbital_crushing"],
+        "native_recipes": ["space-science-pack"],
+        "effect": "assemble space science from paid iron and crushed chunks and verify delivery to the hub",
+    },
     "orbital_crushing": {
         "parameters": {},
         "requires": ["orbital_workshop"],

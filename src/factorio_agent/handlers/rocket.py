@@ -301,6 +301,25 @@ def crushing_proof(ex, obs, result, parameters):
     return None
 
 
+def space_science_step(ex, obs, parameters):
+    current = ex.site.orbital_science_site()
+    if not current.get("ok"):
+        return dict(status="blocked", reason=current.get("reason", "space_science_survey_failed"))
+    if current["status"] == "ready":
+        return dict(type="orbital_science", **current["site"], reason="build and run the platform science line")
+    if current["status"] == "succeeded":
+        return dict(status="succeeded", reason="space science received in the platform hub", evidence=current)
+    return defense_upkeep_while_waiting(ex, obs, current)
+
+
+def space_science_proof(ex, obs, result, parameters):
+    current = ex.site.orbital_science_site()
+    if current.get("ok") and current.get("status") == "succeeded" and current.get("received", 0) > 0:
+        return current
+    return None
+
+
+register("orbital_science", step=space_science_step, proof=space_science_proof, validate=_no_parameters)
 register("orbital_crushing", step=crushing_step, proof=crushing_proof, validate=_no_parameters)
 register("orbital_workshop", step=workshop_step, proof=workshop_proof, validate=_no_parameters)
 register("orbital_collection", step=collection_step, proof=collection_proof, validate=_no_parameters)

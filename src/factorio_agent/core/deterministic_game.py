@@ -948,6 +948,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD
 
             body += BUILD
+        elif kind == "orbital_science":
+            from .deterministic_space_science import BUILD
+
+            body += BUILD
         elif kind == "orbital_crushing":
             from .deterministic_crushing import BUILD
 
