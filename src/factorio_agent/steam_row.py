@@ -225,8 +225,53 @@ def shared_feed_clear(rows, mirror):
     return bool(inside) and all(e["name"] == "transport-belt" for e in inside)
 
 
+def corner_banks(core, feed, existing):
+    """Cross under the feeder beside a water elbow and draw coal from the same belt."""
+    old = next(e for e in core["entities"] if e["name"] == "boiler")
+    pipes = {xy(e) for e in core["entities"] if e["name"] == "pipe"}
+    mouths = {xy(e) for e in existing if e["name"] == "pipe-to-ground"}
+    for belt in feed:
+        if belt["name"] != "transport-belt":
+            continue
+        d = belt.get("direction", 0)
+        frame = dict(anchor=belt["position"], rotation=d)
+
+        def point(x, y, frame=frame):
+            return world_point(frame, x, y)
+
+        for side in (3, 4, 5, 6, -3, -4, -5, -6):
+            step = 1 if side > 0 else -1
+            if point(-2, side - step) not in pipes or point(-1, side) in pipes:
+                continue
+            if any(point(i, side) in mouths for i in range(-1, 2)):
+                continue
+            x, y = point(3, 0)
+            rotation = (d + 4) % 16
+            bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, "east")
+            if not bank.get("ok"):
+                continue
+            bank["entities"] = [e for e in bank["entities"] if e["name"] not in ("pipe", "transport-belt")]
+            bank["coal_entry"] = "shared"
+            bank["ports"] = [p for p in bank["ports"] if p["item"] != "water"]
+            coal = next(p for p in bank["ports"] if p["item"] == "coal")
+            coal.update(position=dict(belt["position"]), facing=d)
+            first, last = point(-1, side), point(1, side)
+            pair = dict(first=list(first), last=list(last), direction=rotation, span=2)
+            link = [
+                entity("pipe", *point(-2, side)),
+                entity("pipe-to-ground", *first, (rotation + 8) % 16),
+                entity("pipe-to-ground", *last, rotation),
+            ]
+            link.extend(entity("pipe", *point(2, i)) for i in range(side, step, -step))
+            found = variant(bank, link, old, existing, [pair])
+            if found:
+                found["fluid_underground_pairs"] = [pair]
+                yield dict(kind="feeder_bank", rotation=rotation, old_boiler=old), found
+
+
 def feeder_banks(core, feed, existing):
     """Reach past a congested row along its proven coal feeder, crossing pipes underground."""
+    yield from corner_banks(core, feed, existing)
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     pipes = {xy(e) for e in core["entities"] if e["name"] == "pipe"}
     mouths = {xy(e) for e in existing if e["name"] == "pipe-to-ground"}

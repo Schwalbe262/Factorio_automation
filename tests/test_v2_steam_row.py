@@ -9,6 +9,29 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_turn_under_shared_fuel_at_a_water_elbow(self):
+        for d in DIRECTIONS:
+            frame = dict(anchor=dict(x=10.5, y=20.5), rotation=d)
+            for side in (1, -1):
+                boiler = steam_row.entity("boiler", *steam_row.world_point(frame, -1.5, 0), (d + 4) % 16)
+                pipe = steam_row.entity("pipe", *steam_row.world_point(frame, -2, 2 * side))
+                belt = steam_row.entity("transport-belt", 10.5, 20.5, d)
+                core = dict(entities=[boiler, pipe])
+                existing = core["entities"] + [belt]
+                options = list(steam_row.corner_banks(core, [belt], existing))
+                self.assertEqual(len(options), 1)
+                layout, found = options[0]
+                self.assertEqual(found["coal_port"]["position"], belt["position"])
+                self.assertFalse(any(e["name"] == "transport-belt" for e in found["entities"]))
+                pair = found["fluid_underground_pairs"][0]
+                self.assertEqual(pair["span"], 2)
+                args = (existing + found["entities"], boiler, found["boiler"])
+                self.assertTrue(water_connected(*args, [pair]))
+                self.assertFalse(water_connected(*args))
+                block = steam_row.entity("pipe-to-ground", *pair["first"], d)
+                self.assertFalse(list(steam_row.corner_banks(core, [belt], existing + [block])))
+                self.assertFalse(list(steam_row.corner_banks(core, [], existing)))
+
     def test_feeder_bank_uses_owned_belt_and_unobstructed_water_crossing(self):
         for d in DIRECTIONS:
             frame = dict(anchor=dict(x=10.5, y=20.5), rotation=d)
