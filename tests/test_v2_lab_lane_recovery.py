@@ -10,6 +10,66 @@ except ImportError:
 
 
 class LabRecovery(unittest.TestCase):
+    def test_verified_tip_accepts_only_a_registered_live_splitter_and_preserves_its_release(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        from factorio_agent.lab_lane_recovery import retrofit, turn
+        from factorio_agent.advanced_circuits import _key
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            meta = dict(world_id="w", catalog_fingerprint="c")
+            tip = dict(name="transport-belt", position=dict(x=0.5, y=1.5), direction=12)
+            released = dict(tip, position=dict(x=7.5, y=4.5), direction=8)
+            splitter = dict(name="splitter", position=dict(x=8, y=4.5), direction=8)
+            path = root / "chemical-science.json"
+            state = dict(
+                meta,
+                phase="verified",
+                construction_authorized=True,
+                core=dict(reserved_area=[[10, 10], [20, 20]]),
+                bindings={_key(tip): 5, _key(released): 6},
+                plan=dict(entities=[dict(tip), released]),
+                lab_interface=dict(
+                    layout_policy="owned-eight-lab-north-blue-v1",
+                    labs=[dict(position=dict(x=0.5, y=5.5))],
+                    entities=[dict(tip)],
+                ),
+            )
+            board = dict(meta, blocks={"chemical_science_production": dict(entities=[tip])})
+            (root / "pcb-board.json").write_text(json.dumps(board))
+            game = SimpleNamespace(
+                backend="assisted", expected_world="w", cfg=SimpleNamespace(runtime_dir=root), query=Mock()
+            )
+            ctrl = SimpleNamespace(
+                state=state,
+                path=path,
+                game=game,
+                catalog=SimpleNamespace(fingerprint="c"),
+                _identity=lambda *a: True,
+                _save=lambda: path.write_text(json.dumps(state)),
+            )
+            obs = dict(
+                world_id="w",
+                actor_unit_number=1,
+                tick=10,
+                entities=[dict(tip, unit_number=5), dict(tip, position=dict(x=-0.5, y=1.5), direction=8)],
+            )
+            ex = SimpleNamespace(blue=ctrl, catalog=ctrl.catalog)
+            with patch("factorio_agent.bus_lane.route_tap_tiles", return_value={(7.5, 4.5): splitter}):
+                self.assertIsNone(retrofit(ex, obs))
+                self.assertFalse(path.exists())
+                obs["entities"].append(dict(splitter, unit_number=7))
+                obs["tick"] += 3600
+                action = retrofit(ex, obs)
+            self.assertEqual(action["tip"]["after"], 8)
+            self.assertEqual(len(state["plan"]["entities"]), 1)
+            turn(game, action)
+            game.query.assert_called_once()
+            self.assertIsNone(retrofit(ex, obs))
+
     @unittest.skipUnless(LuaRuntime, "optional executable Lua fixture")
     def test_tip_rotation_requires_bound_belt_and_free_exit(self):
         from factorio_agent.lab_lane_recovery import TURN_BODY

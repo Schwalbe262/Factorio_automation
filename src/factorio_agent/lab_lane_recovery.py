@@ -59,6 +59,57 @@ def proposal(ex, obs):
     )
 
 
+def _published_plan(controller, obs, board):
+    """Accept only registered live splitter replacements outside the production core."""
+    from .advanced_circuits import _key
+    from .bus_lane import route_tap_tiles, tapped_belt_stands
+    from .transport import xy
+
+    state = controller.state
+    name = "chemical_science_production"
+    plan = state["plan"]
+    published = board["blocks"].get(name)
+    if published == plan:
+        return plan
+    if state.get("phase") != "verified" or not published:
+        return None
+    taps = route_tap_tiles(controller.path.parent, obs["world_id"], tapped_block=name)
+    actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+    (x0, y0), (x1, y1) = state["core"]["reserved_area"]
+    retained = []
+    for e in plan["entities"]:
+        x, y = xy(e)
+        if (
+            (e["name"], x, y) not in actual
+            and type(state["bindings"].get(_key(e))) is int
+            and not (x0 <= x < x1 and y0 <= y < y1)
+            and tapped_belt_stands(actual, taps, e)
+            and e["direction"] == taps[x, y]["direction"]
+        ):
+            continue
+        retained.append(e)
+    projected = dict(plan, entities=retained)
+    return projected if projected == published else None
+
+
+def retrofit(ex, obs):
+    controller = getattr(ex, "blue", None)
+    state = getattr(controller, "state", {}) or {}
+    if (
+        state.get("phase") != "verified"
+        or not state.get("construction_authorized")
+        or state.get("isolated_tip")
+        or not state.get("lab_interface", {}).get("labs")
+        or state.get("world_id") != obs.get("world_id")
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or obs["tick"] < getattr(ex, "next_tip_check", 0)
+    ):
+        return None
+    ex.next_tip_check = obs["tick"] + 3600
+    action = isolate_end(controller, obs)
+    return action if action and action.get("type") else None
+
+
 def isolate_end(controller, obs):
     """Retrofit only the bound final blue pickup that spills onto another belt."""
     from .advanced_circuits import _key
@@ -94,11 +145,13 @@ def isolate_end(controller, obs):
         return dict(status="blocked", reason="blue_terminal_turn_obstructed")
     path = controller.path.parent / "pcb-board.json"
     board = json.loads(path.read_text(encoding="utf-8"))
-    if not controller._identity(obs, board) or board["blocks"].get("chemical_science_production") != state["plan"]:
+    plan = _published_plan(controller, obs, board) if controller._identity(obs, board) else None
+    if not plan:
         return dict(status="blocked", reason="blue_registered_plan_changed")
     tip = dict(position=dict(x=x, y=y), unit=live["unit_number"], before=old, after=new)
     for e in specs:
         e["direction"] = new
+    state["plan"] = plan
     state["isolated_tip"] = tip
     board["blocks"]["chemical_science_production"] = state["plan"]
     _atomic_json(path, board)
@@ -131,7 +184,7 @@ def turn(game, action):
             for d in (blue, board)
         )
         or board["blocks"].get("chemical_science_production") != blue["plan"]
-        or blue.get("phase") != "build"
+        or blue.get("phase") not in ("build", "verified")
         or blue.get("isolated_tip") != tip
         or blue["bindings"].get(key) != tip["unit"]
         or (tip["before"], tip["after"]) not in ((12, 8), (4, 0))
