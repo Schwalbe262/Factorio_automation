@@ -90,6 +90,25 @@ class EngineSupply(unittest.TestCase):
                 )
             )
 
+    def test_prefill_during_other_research_only_from_surplus_and_below_buffer(self):
+        self.obs.update(research="logistics-2", production={BLUE: dict(produced=200)})
+        self.ex.catalog.technologies["logistics-2"] = dict(ingredients=[dict(name="logistic-science-pack")])
+        chest = self.obs["entities"][0]["inventory"]
+        chest[ENGINE] = 60
+        self.assertEqual(supplement(self.ex, self.obs)["count"], 10)
+        chest[ENGINE] = 50
+        self.assertIsNone(supplement(self.ex, self.obs))
+        self.obs["inventory"][ENGINE] = 10
+        self.assertEqual(supplement(self.ex, self.obs)["type"], "insert")
+        self.obs["entities"].append(dict(name="transport-belt", belt_inventory={BLUE: 90}))
+        self.obs["inventory"][BLUE] = 10
+        self.assertIsNone(supplement(self.ex, self.obs))
+        self.obs["inventory"].clear()
+        chest[ENGINE] = 100
+        self.assertEqual(supplement(self.ex, self.obs)["count"], 20)
+        self.obs["research"] = None
+        self.assertIsNone(supplement(self.ex, self.obs))
+
     def test_batches_and_commissioned_units_only(self):
         action = supplement(self.ex, self.obs)
         self.assertEqual((action["type"], action["count"]), ("take", 20))

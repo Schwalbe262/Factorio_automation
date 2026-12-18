@@ -95,8 +95,21 @@ def supplement(ex, obs):
     blue = getattr(getattr(ex.normal_research, "blue", None), "state", {}) or {}
     if blue.get("phase") != "verified":
         return None
-    if not any(p["name"] == BLUE for p in ex.catalog.technologies.get(obs["research"], {}).get("ingredients", [])):
-        return None
+    prefill = not uses_pack(ex, obs)
+    if prefill:
+        # A red/green technology can run for minutes with the engine chest full.
+        # Count real stock, including packs already moving to the labs.
+        stats = obs.get("production", {}).get(BLUE, {})
+        if (
+            not stats.get("produced")
+            or sum(
+                (e.get("inventory") or {}).get(BLUE, 0) + (e.get("belt_inventory") or {}).get(BLUE, 0)
+                for e in obs["entities"]
+            )
+            + obs.get("inventory", {}).get(BLUE, 0)
+            >= 100
+        ):
+            return None
     source = ex.production_rows.state(ENGINE)
     if any(
         state.get("phase") != "verified"
@@ -125,7 +138,8 @@ def supplement(ex, obs):
             and not inv.get(BLUE)
         ):
             targets.append(e)
-    if not targets:
+    reserve = (5 if prefill else 1) * COLLECT_BATCH
+    if not targets or (prefill and available < reserve):
         return None
     held = obs.get("inventory", {}).get(ENGINE, 0)
     if held >= COLLECT_BATCH:
@@ -139,9 +153,9 @@ def supplement(ex, obs):
             count=COLLECT_BATCH,
             reason="batch supply idle chemical science assemblers with produced engines",
         )
-    # Keep one collection batch for construction. Never request handcrafting.
-    if available >= 2 * COLLECT_BATCH:
-        batches = min(2, available // COLLECT_BATCH - 1, len(targets))
+    # Keep a larger reserve when making packs ahead of demand.
+    if available >= reserve + COLLECT_BATCH:
+        batches = min(2, (available - reserve) // COLLECT_BATCH, len(targets))
         return dict(
             type="take",
             name=chest["name"],
