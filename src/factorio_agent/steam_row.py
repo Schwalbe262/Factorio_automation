@@ -171,7 +171,11 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
     if shared_leg is not None:
         if entry != "shared":
             return None
-        entry = "west"
+        pickup = world_point(frame, 0, 3)
+        belt = next((e for e in shared_leg if e["name"] == "transport-belt" and xy(e) == pickup), None)
+        if not belt:
+            return None
+        entry = {4: "west", 12: "east"}.get((belt.get("direction", 0) - frame["rotation"]) % 16)
     if entry not in ("west", "east"):
         return None
     rotation = frame["rotation"]
@@ -316,6 +320,7 @@ def candidates(stage, obs, board):
     mirrors = {}
     opposite = []
     proven_feeds = {}
+    shared_rows = []
     feeders = []
     compact = []
     for number in range(stage.stage - 1, 0, -1):
@@ -352,6 +357,12 @@ def candidates(stage, obs, board):
         if not frame:
             continue
         proven_feeds[(name, tap["trunk"], tap["name"])] = plan["entities"]
+        if (
+            core["layout"].get("kind") in ("feeder_bank", "compact_bank")
+            and core["layout"].get("coal_entry") == "shared"
+            and source.get("shared_coal_from")
+        ):
+            shared_rows.append((name, source["shared_coal_from"], frame, core, tap, rate))
         feeders.append((name, core, plan["entities"], tap, rate))
         option = mirrored_bank(frame, core, existing, return_feed=plan["entities"])
         if option:
@@ -416,6 +427,22 @@ def candidates(stage, obs, board):
                 buried = buried_bridge(found, existing + obs["entities"])
                 if buried:
                     yield layout, buried, links, tap, name, rate, area
+    for name, owner, frame, core, tap, rate in shared_rows:
+        # The long inlet belongs to the original tap holder. Its boilers
+        # can face either way along the leg. Keep the belt under that owner.
+        leg = proven_feeds.get((owner, tap["trunk"], tap["name"]))
+        if not leg:
+            continue
+        option = compact_bank(frame, core, existing, shared_leg=leg)
+        if not option:
+            continue
+        layout, found = option
+        area = reserved_area(found["entities"])
+        if not any(
+            k != name and b.get("reserved_area") and overlap(area, b["reserved_area"])
+            for k, b in board["blocks"].items()
+        ):
+            yield layout, found, [], tap, owner, rate, area
     for name, frame, core, tap, rate in opposite:
         identity = mirrors[name]
         if identity not in proven_feeds:
