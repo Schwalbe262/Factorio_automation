@@ -390,6 +390,8 @@ return {ok=true,spans=out}""")
         max_turns=6,
         max_detour_ratio=max(1.35, relax["max_detour_ratio"] or 1.35),
         candidate_validator=accepts,
+        # Keep straight underground mouths feasible during the long-route search.
+        crossing=(soft, boxes["spans"][0]),
         long_route_turns=relax["long_route_turns"] or LONG_ROUTE_TURNS,
         **reach,
     )
