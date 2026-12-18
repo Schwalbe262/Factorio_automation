@@ -3,7 +3,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from factorio_agent.board import entity
-from factorio_agent.parallel_green import PACK, MACHINE, OWNER, feed, prepare, layout
+from factorio_agent.parallel_green import PACK, MACHINE, OWNER, NAME, feed, prepare, layout
 from factorio_agent.core.deterministic_builder import FactoryBuilder
 from factorio_agent.transport import VECTORS, xy
 
@@ -43,6 +43,19 @@ class GreenExtension(TestCase):
         self.board["blocks"][OWNER]["reserved_area"][1][1] = 8
         self.assertIsNone(plan())
         check.assert_called_once()
+
+    @patch("factorio_agent.parallel_green.preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_one_more_slot_preserves_commissioned_entities_and_checks_only_new_tiles(self, check):
+        base = prepare(None, self.builder, self.obs, self.board)
+        self.board["blocks"][NAME] = base
+        self.assertIsNone(prepare(None, self.builder, self.obs, self.board))
+        self.board["blocks"][OWNER]["reserved_area"][1][1] = 15
+        extended = prepare(None, self.builder, self.obs, self.board)
+        self.assertEqual(extended["required_items"][MACHINE], 3)
+        self.assertEqual(extended["entities"][: len(base["entities"])], base["entities"])
+        self.assertEqual(len(check.call_args.args[-1]), 7)
+        self.board["blocks"][NAME] = extended
+        self.assertIsNone(prepare(None, self.builder, self.obs, self.board))
 
     def test_feed_only_machine_stocks_and_keep_batches(self):
         ex = SimpleNamespace(bootstrap=Mock())

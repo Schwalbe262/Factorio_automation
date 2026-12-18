@@ -15,7 +15,7 @@ OWNER = "logistic_science"
 NAME = "logistic_science_parallel"
 
 
-def layout(machine, arm, belt):
+def layout(machine, arm, belt, count=2):
     d = arm["direction"]
     flow = belt["direction"]
     if flow % 8 == d % 8:
@@ -29,8 +29,8 @@ def layout(machine, arm, belt):
 
     if xy(arm) != point(0, 2) or xy(belt) != point(0, 3):
         return []
-    rows = [entity("transport-belt", *point(i, 3), flow) for i in range(1, 9)]
-    for i in (4, 8):
+    rows = [entity("transport-belt", *point(i, 3), flow) for i in range(1, 4 * count + 1)]
+    for i in range(4, 4 * count + 1, 4):
         rows.extend(
             [
                 entity(MACHINE, *point(i, 0), recipe=PACK),
@@ -61,6 +61,14 @@ def prepare(game, builder, obs, board):
         interfaces = [machines[0], arm, belt]
         if any(_key(m) not in live or live[_key(m)].get("direction", 0) != m.get("direction", 0) for m in interfaces):
             continue
+        prior = board["blocks"].get(NAME)
+        if prior:
+            # Only extend the exact two-machine row. Keep all commissioned
+            # identities and audit just the additional slot and its belt.
+            if prior.get("layout_policy") != NAME or prior.get("entities") != rows:
+                continue
+            old = {_key(m) for m in rows}
+            rows = [m for m in layout(machines[0], arm, belt, 3) if _key(m) not in old]
         cells = builder._occupied_by_plan(rows)
         if any(not (left <= x < right and top <= y < bottom) for x, y in cells):
             continue
@@ -82,7 +90,7 @@ def prepare(game, builder, obs, board):
         check = preflight(game, builder, obs, rows)
         if check.get("ok"):
             return _plan(
-                rows,
+                (prior["entities"] if prior else []) + rows,
                 [],
                 layout_policy=NAME,
                 clearance_world_id=obs["world_id"],
@@ -164,7 +172,8 @@ def grow(ex, obs, *, start=False):
         return None
     if not path.exists():
         _atomic_json(path, state)
-    result = commission(ex, obs, plan, path, state, PACK, 2, "next_green_cell", on_verified=lambda: None)
+    count = plan["required_items"][MACHINE]
+    result = commission(ex, obs, plan, path, state, PACK, count, "next_green_cell", on_verified=lambda: None)
     if result:
         return result
     if any(
@@ -173,5 +182,21 @@ def grow(ex, obs, *, start=False):
     ):
         return None
     machines = [live[_key(q)] for q in plan["entities"] if q["name"] == MACHINE]
-    if len(machines) == 2 and all(m.get("recipe") == PACK and m.get("electric_network_connected") for m in machines):
+    if len(machines) == count and all(
+        m.get("recipe") == PACK and m.get("electric_network_connected") for m in machines
+    ):
+        if (
+            start
+            and count == 2
+            and state.get("verified_tick")
+            and obs["tick"] >= max(state["verified_tick"] + 7200, getattr(ex, "next_green_extension", 0))
+            and all(m.get("products_finished", 0) > 0 and m.get("status_name") == "working" for m in machines)
+        ):
+            ex.next_green_extension = obs["tick"] + 3600
+            extended = ex.site.parallel_green(ex.builder, obs, board)
+            if extended:
+                state.pop("verified_tick", None)
+                _atomic_json(path, state)
+                board["blocks"][NAME] = extended
+                _atomic_json(root / "pcb-board.json", board)
         return feed(ex, obs, machines)
