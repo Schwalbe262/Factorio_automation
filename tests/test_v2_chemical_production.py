@@ -1202,6 +1202,12 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
         }
         return self.execute(CHEMICAL_PIPE_SURVEY_LUA.replace("PAYLOAD", _payload(args)))
 
+    def test_diagonal_pipe_has_no_fluid_contact_but_cardinal_pipe_blocks(self):
+        self.lua.execute('e.name="pipe";e.type="pipe";e.prototype.fluidbox_prototypes={{}};e.position={x=94.5,y=-24.5}')
+        self.assertEqual(len(self.survey()["hard"]), 0)
+        self.lua.execute("e.position.y=-25.5")
+        self.assertEqual(len(self.survey()["hard"]), 1)
+
     def test_own_iron_belt_over_acid_tunnel_requires_exact_binding_and_native_direction(self):
         self.lua.execute('e.quality={name="normal"}')
         self.plan.update(

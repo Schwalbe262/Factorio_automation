@@ -420,7 +420,8 @@ for y=b.min_y,b.max_y do for x=b.min_x,b.max_x do local p={x=x,y=y};local area={
   end
  end
  for _,e in pairs(s.find_entities_filtered{area={{x-1.49,y-1.49},{x+1.49,y+1.49}}})do
-  if not preserved(e) and not(e.unit_number==args.source.unit_number and same(e.position,args.source.position))then
+  local diagonal=e.name=="pipe" and math.abs(x-e.position.x)==1 and math.abs(y-e.position.y)==1
+  if not diagonal and not preserved(e) and not(e.unit_number==args.source.unit_number and same(e.position,args.source.position))then
    for _ in pairs(e.prototype.fluidbox_prototypes or{})do blocked=true;break end
   end
  end
@@ -759,7 +760,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             apron_crossing = matches[0]
     reservations = [p["reserved_area"] for p in blocks]
     oil = _plastic_crossings(obs, board, plastic, source, bounds) if source["item"] == "petroleum-gas" else []
-    if remote_acid:
+    if remote_acid or (remote_water and source["item"] == "water"):
         planned = {xy(e) for e in board["blocks"].get("basic_petroleum", {}).get("entities", []) if e["name"] == "pipe"}
         oil = [
             dict(position=e["position"], unit_number=e["unit_number"])
@@ -1031,7 +1032,8 @@ for _,unit in ipairs(args.sources)do allowed[unit]=true end
 for _,q in ipairs(args.nodes)do if not(q.unit_number and allowed[q.unit_number])then
  local p=q.position;local radius=q.name=="chemical-plant"and 2.49 or 1.49
  for _,e in pairs(s.find_entities_filtered{area={{p.x-radius,p.y-radius},{p.x+radius,p.y+radius}}})do
-  if not allowed[e.unit_number]then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return {ok=false,reason="chemical_prospective_foreign_fluid_peer",position=p,foreign_unit=e.unit_number}end end
+  local diagonal=q.name=="pipe" and e.name=="pipe" and math.abs(p.x-e.position.x)==1 and math.abs(p.y-e.position.y)==1
+  if not diagonal and not allowed[e.unit_number]then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return {ok=false,reason="chemical_prospective_foreign_fluid_peer",position=p,foreign_unit=e.unit_number}end end
  end
  if q.name=="pipe-to-ground"then for _,e in pairs(s.find_entities_filtered{area={{p.x-args.span,p.y-args.span},{p.x+args.span,p.y+args.span}},name="pipe-to-ground"})do
   local aligned=(q.direction%8==0 and p.x==e.position.x)or(q.direction%8==4 and p.y==e.position.y)

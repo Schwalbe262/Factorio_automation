@@ -561,10 +561,13 @@ class AdvancedPetroleum:
         sited = block_sites.anchors(self.site, obs, OWNER, lambda x, y: advanced_refinery_core(self.catalog, x, y))
         self._allocations = {anchor: name for anchor, name in sited or ()}
         points = list(self._allocations) if sited is not None else [(bx + dx, by + dy) for dx, dy in LEGACY_OFFSETS]
+        remote_supply = False
         if sited is not None and hasattr(self.site, "world"):
             crude = sources["sources"]["crude-oil"]["position"]
             water = sources["sources"]["water"]["position"]
-            if max(abs(crude[k] - water[k]) for k in ("x", "y")) <= 128:
+            distance = max(abs(crude[k] - water[k]) for k in ("x", "y"))
+            remote_supply = distance > 128
+            if not remote_supply or (not points and distance <= 192):
 
                 def build(x, y):
                     return advanced_refinery_core(self.catalog, x, y)
@@ -631,7 +634,7 @@ class AdvancedPetroleum:
             inverted = inputs["water"]["position"]["y"] > inputs["crude-oil"]["position"]["y"]
             order = ("water", "crude-oil") if inverted else ("crude-oil", "water")
             for fluid in order:
-                options = {}
+                options = {"remote_water": True} if remote_supply and inverted and fluid == "water" else {}
                 if inverted and routes:
                     from .joint_fluid_routing import trusted_prior
 
@@ -738,6 +741,8 @@ end;return {ok=true}"""
                 )
             )
             if not power_gate.get("ok"):
+                if power_gate.get("reason") == "radar_measured_power_headroom_insufficient":
+                    return budget.failure(power_gate["reason"], power_preview=power_gate)
                 failures.append({"stage": "power_capacity", "reason": power_gate.get("reason")})
                 continue
             scope = OWNER + "-" + _digest([obs["world_id"], core["ports"]])[:16]

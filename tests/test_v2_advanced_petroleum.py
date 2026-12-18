@@ -255,7 +255,7 @@ class AdvancedControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 2)
 
-    def _whole_prepare(self, inverted=False):
+    def _whole_prepare(self, inverted=False, remote=False):
         c = self.controller
         self.write(
             "pcb-board.json",
@@ -281,7 +281,7 @@ class AdvancedControllerTests(unittest.TestCase):
             for i, (f, y) in enumerate((("crude-oil", 6.5), ("water", 3.5)))
         }
         if inverted:
-            src["water"]["position"]["y"] = 9.5
+            src["water"]["position"]["y"] = 166.5 if remote else 9.5
         c._sources = Mock(
             return_value=dict(
                 ok=True,
@@ -303,6 +303,8 @@ class AdvancedControllerTests(unittest.TestCase):
         self.perimeter.prepare_coverage = Mock(return_value={"ok": True})
 
         def route(game, builder, obs, source, dest, core, prior, **options):
+            if remote and source["item"] == "water":
+                self.assertTrue(options["remote_water"])
             if inverted and source["item"] == "crude-oil":
                 self.assertTrue(prior)
                 self.assertEqual(options["owned_prior"].world_id, "w")
@@ -329,6 +331,15 @@ class AdvancedControllerTests(unittest.TestCase):
         ):
             prepared = c.prepare(self.obs)
         return c, src, prepared
+
+    def test_full_district_uses_native_sites_for_distant_water(self):
+        self.controller.site = Mock(world="w")
+        with (
+            patch("factorio_agent.block_sites.anchors", return_value=[]),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(80.5, -39.5)]),
+        ):
+            _, _, prepared = self._whole_prepare(inverted=True, remote=True)
+        self.assertTrue(prepared["ok"], prepared)
 
     def test_inverted_sources_plan_water_before_crude(self):
         _, _, prepared = self._whole_prepare(inverted=True)
