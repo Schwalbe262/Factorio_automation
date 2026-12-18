@@ -35,7 +35,18 @@ def share(rows, obs):
     return None
 
 
-def _target(state, obs, tap):
+def _target(state, obs, tap, catalog=None):
+    # Once the silo itself is funded, fill the lab branch first until the
+    # research ends. Surplus can still reach the processor branch.
+    output = state.get("line", {}).get("output") or {}
+    if obs.get("research") == "rocket-silo" and output.get("item") == UNIT and catalog:
+        recipe = catalog.recipes.get("rocket-silo", {})
+        needed = sum(i["amount"] for i in recipe.get("ingredients", []) if i["name"] == UNIT)
+        if needed > 0 and any(
+            e["name"] == output["name"] and xy(e) == xy(output) and e.get("inventory", {}).get(UNIT, 0) >= needed
+            for e in obs["entities"]
+        ):
+            return "after"
     # Budget ten green circuits per red. A blocked processor can otherwise
     # fill hundreds of belt tiles with the labs' only circuit supply.
     tiles = {xy(e) for e in state["plan"]["entities"] if e["name"] == "transport-belt"}
@@ -60,7 +71,7 @@ def _target(state, obs, tap):
 
 
 def _balance(rows, obs, state, tap):
-    target = _target(state, obs, tap)
+    target = _target(state, obs, tap, rows.catalog)
     original = dict(tap, serve="after" if target == "balanced" else "balanced")
     if not mine_trunk.tap_standing(obs, original):
         return None

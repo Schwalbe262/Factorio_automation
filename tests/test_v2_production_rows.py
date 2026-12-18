@@ -410,6 +410,23 @@ class ProductionRowsTests(unittest.TestCase):
         obs["entities"][3]["belt_inventory"] = {}
         self.assertEqual(_target(state, obs, dict(serve="after")), "balanced")
 
+    def test_stocked_silo_prioritises_labs_only_while_researching(self):
+        from types import SimpleNamespace
+        from factorio_agent.circuit_split import _target
+
+        output = dict(name="steel-chest", item="processing-unit", position=dict(x=1.5, y=2.5))
+        state = dict(plan=dict(entities=[output]), line=dict(output=output))
+        chest = dict(output, inventory={"processing-unit": 201})
+        obs = dict(entities=[chest], research="rocket-silo")
+        catalog = SimpleNamespace(recipes={"rocket-silo": dict(ingredients=[dict(name="processing-unit", amount=201)])})
+        self.assertEqual(_target(state, obs, dict(serve="balanced"), catalog), "after")
+        chest["inventory"]["processing-unit"] = 200
+        self.assertEqual(_target(state, obs, dict(serve="after"), catalog), "balanced")
+        chest["inventory"]["processing-unit"] = 201
+        self.assertEqual(_target(state, dict(obs, research=None), dict(serve="after"), catalog), "balanced")
+        chest["position"] = dict(x=2.5, y=2.5)
+        self.assertEqual(_target(state, obs, dict(serve="after"), catalog), "balanced")
+
     def test_verified_processing_shares_red_after_registration_and_resumes_cutover(self):
         from factorio_agent.bus_lane import record_route_tap
         from factorio_agent.circuit_split import share
