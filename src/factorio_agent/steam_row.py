@@ -129,36 +129,43 @@ def mirrored_bank(frame, core, existing):
 
 def compact_bank(frame, core, existing):
     """Alternate two engines sharing the previous pole line and a flush boiler with its own poles."""
-    if core["layout"].get("coal_entry") != "west":
+    entry = core["layout"].get("coal_entry")
+    if entry not in ("west", "east"):
         return None
     rotation = frame["rotation"]
-    direction = (rotation + 4) % 16
-    if not any(
-        e["name"] == "transport-belt" and xy(e) == world_point(frame, 0, 3) and e.get("direction", 0) == direction
-        for e in core["entities"]
-    ):
+    direction = (rotation + (4 if entry == "west" else 12)) % 16
+    feed = {xy(e) for e in core["entities"] if e["name"] == "transport-belt" and e.get("direction", 0) == direction}
+    if world_point(frame, 0, 3) not in feed:
         return None
     poles = {xy(e) for e in core["entities"] if e["name"] == "small-electric-pole"}
     shared = all(world_point(frame, 2, y) in poles for y in (0, -4, -8))
     pitch = 4 if shared else 3
     x, y = world_point(frame, pitch, 0)
-    bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, "west")
+    bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, entry)
     if not bank.get("ok"):
         return None
-    bank["coal_entry"] = "west"
+    bank["coal_entry"] = entry
     skip = {"pipe", "transport-belt"}
     if shared:
         skip.add("small-electric-pole")
     bank["entities"] = [e for e in bank["entities"] if e["name"] not in skip]
     belts = [entity("transport-belt", *world_point(frame, i, 3), direction) for i in range(1, pitch + 1)]
-    bank["entities"].extend(belts)
+    if entry == "east":
+        # The inlet already runs past the new arm. Keep the original belt and
+        # its owner, and require a continuous feed back to the old boiler.
+        if any(xy(e) not in feed for e in belts):
+            return None
+        bank["coal_entry"] = "shared"
+    else:
+        bank["entities"].extend(belts)
     power = next(p for p in bank["ports"] if p["item"] == "electricity")
     if shared:
         px, py = world_point(frame, 2, 0)
         power = dict(power, position=dict(x=px, y=py))
         bank["entities"].append(entity("pipe", *world_point(frame, 2, 1)))
     fuel = next(p for p in bank["ports"] if p["item"] == "coal")
-    bank["ports"] = [power, dict(fuel, position=belts[0]["position"])]
+    pickup = belts[-1] if entry == "east" else belts[0]
+    bank["ports"] = [power, dict(fuel, position=pickup["position"])]
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     found = variant(bank, [], old, existing)
     if not found:

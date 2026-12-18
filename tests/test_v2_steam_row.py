@@ -9,6 +9,27 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_compact_pair_on_existing_east_inlet_needs_no_new_belt_or_poles(self):
+        from factorio_agent.steam_layout import tiles, world_point
+
+        for rotation in DIRECTIONS:
+            core = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="east")
+            core["layout"] = dict(coal_entry="east")
+            frame = plant_frame(core)
+            rows = core["entities"]
+            layout, found = steam_row.compact_bank(frame, core, rows)
+            self.assertEqual(found["entry"], "shared")
+            self.assertEqual(steam_row.xy(found["coal_port"]), world_point(frame, 4, 3))
+            fresh = found["entities"]
+            self.assertFalse(tiles(rows) & tiles(fresh))
+            self.assertFalse(any(e["name"] in ("transport-belt", "small-electric-pole") for e in fresh))
+            self.assertTrue(water_connected(rows + fresh, layout["old_boiler"], found["boiler"]))
+            belt = next(e for e in rows if steam_row.xy(e) == world_point(frame, 2, 3))
+            belt["direction"] = (rotation + 4) % 16
+            self.assertIsNone(steam_row.compact_bank(frame, core, rows))
+            rows.remove(belt)
+            self.assertIsNone(steam_row.compact_bank(frame, core, rows))
+
     def test_repeat_compact_water_and_coal_row_without_moving_any_paid_equipment(self):
         from factorio_agent.steam_layout import tiles, world_point
 
