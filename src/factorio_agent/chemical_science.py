@@ -326,6 +326,32 @@ def blue_lab_extension(labs):
     )
 
 
+def _cross_header_poles(extension, obs):
+    """Keep every lab pickup on a surface belt. Only bury the gaps between labs."""
+    from .transport import compile_crossings
+
+    rows = extension["entities"]
+    straight = [e for e in rows if e["name"] == "transport-belt" and e["direction"] in (4, 12)]
+    positions = {xy(e) for e in straight}
+    poles = [
+        e
+        for e in obs["entities"]
+        if e["name"] in ("small-electric-pole", "medium-electric-pole") and xy(e) in positions
+    ]
+    if not poles:
+        return
+    straight.sort(key=xy, reverse=straight[0]["direction"] == 12)
+    foreign = poles + [e for e in obs["entities"] if e["name"] == "underground-belt"]
+    route = compile_crossings(dict(ok=True, segments=straight, metrics={"length": len(straight)}), foreign)
+    if not route.get("ok"):
+        return
+    available = {xy(e)[0] for e in route["entities"] if e["name"] == "transport-belt"}
+    if any(xy(lab)[0] not in available for lab in extension["labs"]):
+        return
+    rest = [e for e in rows if xy(e) not in positions]
+    extension.update(_plan(route["entities"] + rest, extension["ports"], underground_pairs=route["underground_pairs"]))
+
+
 class _BeltRowSource:
     """A verified belt-output ``produce`` row seen as a blue ingredient producer (``state``, ``proof``)."""
 
@@ -490,6 +516,7 @@ class ChemicalScience:
             if not self._identity(obs, board) or board.get("blocks", {}).get("laboratories") != labs:
                 return {"ok": False, "reason": "blue_laboratory_authorities_disagree"}
             extension = blue_lab_extension(labs)
+            _cross_header_poles(extension, obs)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             return {"ok": False, "reason": "blue_laboratory_interface_incompatible", "detail": str(exc)}
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
@@ -685,7 +712,8 @@ end;return {ok=true}""")
                 es,
                 core["ports"],
                 reserved_area=core["reserved_area"],
-                underground_pairs=[p for r in groups for p in r["underground_pairs"]],
+                underground_pairs=lab["extension"].get("underground_pairs", [])
+                + [p for r in groups for p in r["underground_pairs"]],
                 clear_obstacles=whole["clear_obstacles"],
                 clearance_world_id=obs["world_id"],
             )

@@ -360,6 +360,22 @@ class BlueControllerTests(unittest.TestCase):
         self.assertFalse(self.c.path.exists())
         self.assertEqual(self.route.call_count, 0)
 
+    def test_existing_pole_between_labs_is_bridged_only_with_all_pickups_exposed(self):
+        pole = dict(entity("small-electric-pole", 19.5, -107.5), unit_number=999)
+        self.obs["entities"].append(pole)
+        plan = self.c.prepare(self.obs)
+        self.assertTrue(plan["ok"], plan)
+        interface = plan["lab_interface"]
+        (pair,) = interface["underground_pairs"]
+        self.assertIn(pair, plan["plan"]["underground_pairs"])
+        self.assertNotIn(xy(pole), {xy(e) for e in plan["plan"]["entities"]})
+        belts = {xy(e)[0] for e in interface["entities"] if e["name"] == "transport-belt"}
+        self.assertTrue(all(xy(lab)[0] in belts for lab in interface["labs"]))
+        pole["position"]["x"] -= 1
+        self.assertEqual(
+            self.c.prepare(self.obs)["reason"], "new_blue_lab_interface_occupied_by_unowned_existing_asset"
+        )
+
     def test_identical_copper_belt_on_blue_header_is_rejected_despite_can_place_success(self):
         self.obs["entities"].append(
             dict(entity("transport-belt", 17.5, -107.5, 4), unit_number=999, belt_inventory={"copper-plate": 8})
