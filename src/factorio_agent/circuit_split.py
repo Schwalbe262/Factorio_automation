@@ -45,7 +45,13 @@ def _target(state, obs, tap):
         if stock and e["name"] == "transport-belt" and xy(e) in tiles:
             red += stock.get(RED, 0)
             green += stock.get("electronic-circuit", 0)
-    spare = red - green // 10
+    # During the thousand-pack silo research, a long belt of greens should
+    # not reserve the entire red stream. Keep up to twelve processor crafts
+    # against greens, in addition to the refill threshold below.
+    committed = green // 10
+    if obs.get("research") == "rocket-silo":
+        committed = min(committed, 24)
+    spare = red - committed
     if spare >= 40:
         return "after"
     if spare <= 12:

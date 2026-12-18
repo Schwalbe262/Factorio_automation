@@ -393,6 +393,23 @@ class ProductionRowsTests(unittest.TestCase):
         enabled.update({"small-electric-pole": True, "iron-chest": True, "long-handed-inserter": True})
         return {"world_id": "w", "tick": 600, "enabled_recipes": enabled, "entities": list(entities), **extra}
 
+    def test_silo_research_caps_red_reserve_even_with_a_full_green_belt(self):
+        from factorio_agent.circuit_split import _target
+
+        belts = [dict(name="transport-belt", position=dict(x=i + 0.5, y=1.5)) for i in range(112)]
+        state = dict(plan=dict(entities=belts))
+        obs = dict(entities=[dict(b, belt_inventory={"electronic-circuit": 8}) for b in belts])
+        for e in obs["entities"][:8]:
+            e["belt_inventory"] = {"advanced-circuit": 8}
+        self.assertEqual(_target(state, obs, dict(serve="balanced")), "balanced")
+        obs["research"] = "rocket-silo"
+        self.assertEqual(_target(state, obs, dict(serve="balanced")), "after")
+        for e in obs["entities"][:3]:
+            e["belt_inventory"] = {}
+        self.assertEqual(_target(state, obs, dict(serve="after")), "after")
+        obs["entities"][3]["belt_inventory"] = {}
+        self.assertEqual(_target(state, obs, dict(serve="after")), "balanced")
+
     def test_verified_processing_shares_red_after_registration_and_resumes_cutover(self):
         from factorio_agent.bus_lane import record_route_tap
         from factorio_agent.circuit_split import share
