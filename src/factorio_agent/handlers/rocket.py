@@ -279,6 +279,29 @@ def collection_proof(ex, obs, result, parameters):
     return None
 
 
+def crushing_step(ex, obs, parameters):
+    current = ex.site.crushing_site()
+    if not current.get("ok"):
+        return dict(status="blocked", reason=current.get("reason", "crushing_survey_failed"))
+    if current["status"] == "ready":
+        return dict(type="orbital_crushing", **current["site"], reason="operate the paid platform crusher")
+    if current["status"] == "succeeded":
+        return dict(status="succeeded", reason="ice and carbon received by the platform hub", evidence=current)
+    return defense_upkeep_while_waiting(ex, obs, current)
+
+
+def crushing_proof(ex, obs, result, parameters):
+    current = ex.site.crushing_site()
+    if (
+        current.get("ok")
+        and current.get("status") == "succeeded"
+        and min(current.get("ice", 0), current.get("carbon", 0)) > 0
+    ):
+        return current
+    return None
+
+
+register("orbital_crushing", step=crushing_step, proof=crushing_proof, validate=_no_parameters)
 register("orbital_workshop", step=workshop_step, proof=workshop_proof, validate=_no_parameters)
 register("orbital_collection", step=collection_step, proof=collection_proof, validate=_no_parameters)
 register("orbital_crusher", step=crusher_step, proof=crusher_proof, validate=_no_parameters)

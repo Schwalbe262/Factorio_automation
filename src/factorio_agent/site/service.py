@@ -124,6 +124,11 @@ class SiteService:
 
         return self.game.query(OBSERVE)
 
+    def crushing_site(self):
+        from ..core.deterministic_crushing import OBSERVE
+
+        return self.game.query(OBSERVE)
+
     def collection_site(self):
         from ..core.deterministic_collection import OBSERVE
 

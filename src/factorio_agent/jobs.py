@@ -461,6 +461,12 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_crushing": {
+        "parameters": {},
+        "requires": ["orbital_workshop"],
+        "native_recipes": ["oxide-asteroid-crushing", "carbonic-asteroid-crushing"],
+        "effect": "connect a powered crusher to the hub and prove receipt of native ice and carbon",
+    },
     "orbital_workshop": {
         "parameters": {},
         "requires": ["orbital_collection"],
