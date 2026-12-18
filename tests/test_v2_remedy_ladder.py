@@ -435,6 +435,31 @@ class LadderFixture(Fixture):
 
 
 class SupervisorLadderTests(LadderFixture):
+    def test_new_stock_feed_wakes_only_matching_belt_tap(self):
+        self.s.max_seconds = None
+        self.cli.tick = 100
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": False, "reason": "no"})
+        params = dict(item="engine-unit", output="belt", rate_per_minute=3.3)
+        self.blocked("row", "produce", "no_production_row_site_with_complete_connections", parameters=params)
+        needs = plan_needs.make("tap", "production_row_route_tap_unavailable", block="produce", item="steel-plate")
+        self.cli.jobs["row"].update(needs=needs, blocked_at_tick=50)
+        path = self.root / "production-row-engine-unit.json"
+        row = dict(world_id="w", item="engine-unit", phase="verified", connections=[dict(item="steel-plate")])
+        for tick, change in [
+            (60, dict(world_id="other")),
+            (60, dict(phase="build")),
+            (60, dict(connections=[])),
+            (50, {}),
+            (1000, {}),
+            (60, {}),
+        ]:
+            path.write_text(json.dumps(dict(row, layout=dict(verified_tick=tick), **change)))
+            self.s._auto_retry(self.s._snapshot())
+            if change or tick != 60:
+                self.assertFalse(self.retries())
+        self.assertEqual(len(self.retries()), 1)
+        self.assertEqual(ladder.what_ifs, [])
+
     def test_busy_lane_defers_search_even_with_free_slots(self):
         ladder = LadderCLI(self.cli, lambda rung, options: {"fits": True, "reason": "plan"})
         self.blocked(

@@ -455,6 +455,36 @@ def _lane_now_carried(needs, observation) -> str | None:
     return item if isinstance(item, str) and isinstance(carried, list) and item in carried else None
 
 
+def _verified_peer_feed(root, job, needs, snapshot):
+    """A stock/belt peer built the missing input route since this row failed."""
+    if job.get("capability") != "produce" or needs.get("reason") != "production_row_route_tap_unavailable":
+        return None
+    from .production_rows import STATE_PREFIX, row_key
+
+    params = job.get("parameters") or {}
+    item = params.get("item")
+    if not isinstance(item, str) or not re.fullmatch(r"[\w-]+", item):
+        return None
+    peer = row_key(dict(item=item, output="stock_chest" if params.get("output") == "belt" else "belt"))
+    try:
+        row = json.loads((root / f"{STATE_PREFIX}{peer}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    tick = (row.get("layout") or {}).get("verified_tick")
+    if (
+        row.get("world_id") == snapshot.get("world_id")
+        and snapshot.get("world_id")
+        and row.get("phase") == "verified"
+        and row.get("item") == item
+        and isinstance(tick, int)
+        and isinstance(job.get("blocked_at_tick"), int)
+        and job["blocked_at_tick"] < tick <= snapshot["last_tick"]
+        and any(c.get("item") == needs.get("item") for c in row.get("connections", []))
+    ):
+        return peer, tick
+    return None
+
+
 def _node_identity(node):
     return _hash([node["capability"], node["parameters"]])
 
@@ -2487,9 +2517,9 @@ class Supervisor:
                     state["confirmed"] = None
                     retried = True
                 continue
-            lane = _lane_now_carried(needs, context[0])
+            lane = _lane_now_carried(needs, context[0]) or _verified_peer_feed(self.root, job, needs, context[1])
             if lane is not None and state.get("lane_fact") != lane:
-                # The change the needs named happened: the bus carries the item now. Re-plan at once
+                # The bus carries the item or a peer row built the missing feed. Re-plan at once
                 # (br-steel2-1114 seed 649402784: steel waited for the coal lane; a proven lane must
                 # not wait for the next ladder check, REMEDY_FACTS_SECONDS after a facts change).
                 if self._remedy_retry(job, {"rung": remedy.REPLAN.name, "kind": remedy.REPLAN.kind, "options": {}}):
