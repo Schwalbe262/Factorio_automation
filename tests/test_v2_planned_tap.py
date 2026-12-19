@@ -857,6 +857,16 @@ class BandTests(unittest.TestCase):
                     )
                 self.assertTrue(split[0].split_feeds)
                 self.assertEqual(split[0].side, fallback[0].side)
+                del sources["plastic-bar"]
+                same_side = SimpleNamespace(side=side)
+                with patch.object(production_site, "resolve", side_effect=lambda b, p, item, owner: sources[item]):
+                    foundations = production_site._structure_blocks(
+                        site, obs, board, "row", (14, 10), [same_side], product="space-platform-foundation"
+                    )
+                self.assertIs(foundations[-1], same_side)
+                self.assertEqual(foundations[0].side, side)
+                self.assertFalse(foundations[0].split_feeds)
+                self.assertLessEqual(abs(foundations[0].along0 - 60), 16)
 
     def test_routes_keep_out_of_the_bus_band(self):
         with TemporaryDirectory() as root:

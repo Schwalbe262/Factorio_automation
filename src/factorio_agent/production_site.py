@@ -688,15 +688,15 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     return blocks
 
 
-def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False):
-    """Keep both dedicated feeders on their side of the bus. Only copper needs a bus tap."""
+def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False, product="low-density-structure"):
+    """Site structures and platform foundations near their dedicated feeders."""
     import math
     from types import SimpleNamespace
 
     from .site.geometry import Rect
     from .site.worldmap import UnsurveyedError
 
-    product = "low-density-structure"
+    foundation = product == "space-platform-foundation"
     bus = planned_tap.published(board, obs["world_id"])
     if (
         not bus
@@ -706,7 +706,8 @@ def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False):
         return blocks
     view = planned_tap.BusView(bus)
     sources = []
-    for item in ("steel-plate", "plastic-bar"):
+    feeds = ("steel-plate",) if foundation else ("steel-plate", "plastic-bar")
+    for item in feeds:
         feed = resolve(board, product, item, owner=owner)
         if feed.get("kind") != ROUTE_TAP:
             return blocks
@@ -726,7 +727,7 @@ def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False):
         side, sign = "right", 1
     else:
         return blocks
-    if not split and any(b.side == side for b in blocks):
+    if not foundation and not split and any(b.side == side for b in blocks):
         return sorted(blocks, key=lambda b: b.side != side)
     # Probe beyond the occupied production strip, near the short steel branch.
     # Route, power, reservations and native placement still pass through _place_one.
@@ -777,7 +778,9 @@ def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False):
         )
         if len(nearby) >= 2:
             break
-    return nearby or blocks
+    # An existing district slot can be on the same side but beyond the
+    # reachable steel branch. Retain it after the short foundation routes.
+    return nearby + list(blocks) if foundation else nearby or blocks
 
 
 def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner: str, returns_to_bus: bool = False):
@@ -796,9 +799,16 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         )
     except Exception as exc:  # noqa: BLE001 - the allocator reports, never crashes the job
         return {"ok": False, "reason": "production_row_site_allocation_failed", "detail": str(exc)[:200]}
-    if product == "low-density-structure" and not returns_to_bus:
+    if product in ("low-density-structure", "space-platform-foundation") and not returns_to_bus:
         blocks = _structure_blocks(
-            site, obs, board, owner, size, blocks, assisted=getattr(game, "backend", None) == "assisted"
+            site,
+            obs,
+            board,
+            owner,
+            size,
+            blocks,
+            assisted=getattr(game, "backend", None) == "assisted",
+            product=product,
         )
     build = builder_for(catalog, design)
     failures = []
