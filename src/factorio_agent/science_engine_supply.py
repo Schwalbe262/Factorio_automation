@@ -37,14 +37,14 @@ def batch_iron(ex, obs, e, reason):
     )
 
 
-def commission_red_iron(ex, obs):
+def commission_red_iron(ex, obs, *, recheck=False):
     """Help a newly added red assembler finish its first cycle on the existing green line."""
     from .advanced_circuits import _key, OWNER
 
     s = ex.advanced_circuits.state
     if (
         ex.game.backend != "assisted"
-        or s.get("phase") != "build"
+        or s.get("phase") != ("verified" if recheck else "build")
         or s.get("world_id") != obs["world_id"]
         or s.get("catalog_fingerprint") != ex.catalog.fingerprint
         or len(s.get("core", {}).get("red_machines", [])) < 3

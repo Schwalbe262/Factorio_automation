@@ -585,6 +585,10 @@ class BlueControllerTests(unittest.TestCase):
         obs = dict(world_id="w", entities=[red, green], inventory={"iron-plate": 70})
         act = commission_red_iron(ex, obs)
         self.assertEqual((act["item"], act["count"], act["unit_number"]), ("iron-plate", 50, 20))
+        state["phase"] = "verified"
+        self.assertIsNone(commission_red_iron(ex, obs))
+        self.assertEqual(commission_red_iron(ex, obs, recheck=True), act)
+        state["phase"] = "build"
         red["products_finished"] = 0
         self.assertIsNone(commission_red_iron(ex, obs))
         red["products_finished"] = 1

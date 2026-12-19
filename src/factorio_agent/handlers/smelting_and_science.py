@@ -190,6 +190,22 @@ def chemical_science_step(ex, obs, parameters):
     evidence = result.get("evidence") or {}
     if (
         result.get("reason") == "waiting_for_real_blue_science_at_all_eight_labs"
+        and evidence.get("reason") == "blue_fresh_bound_producer_proof_changed"
+    ):
+        from ..parallel_green import grow
+        from ..science_engine_supply import commission_red_iron
+
+        # A producer check can fail before the lab inventory check runs.
+        proof = evidence.get("evidence") or {}
+        if (
+            proof.get("reason") == "fresh_native_blue_ingredient_proof_required"
+            and proof.get("item") == "advanced-circuit"
+        ):
+            action = grow(ex, obs, start=True) or commission_red_iron(ex, obs, recheck=True)
+            if action:
+                return action
+    if (
+        result.get("reason") == "waiting_for_real_blue_science_at_all_eight_labs"
         and evidence.get("reason") == "blue_red_green_stock_required_at_every_original_lab"
         and evidence.get("item") == "logistic-science-pack"
     ):

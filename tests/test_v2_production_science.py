@@ -200,6 +200,49 @@ class ProductionScienceTests(unittest.TestCase):
             self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(7, n - 5), (9, 5)])
         iron.assert_not_called()
 
+    def test_two_ready_assemblers_start_together_without_stranding_a_scarce_furnace(self):
+        self.ex.catalog.recipes = {
+            ps.PACK: dict(ingredients=[dict(name=ps.FURNACE, amount=1), dict(name=ps.RAIL, amount=30)])
+        }
+        bank = [dict(self.m, unit_number=n, inventory={ps.RAIL: 60}, output_inventory={}) for n in (7, 8)]
+        self.obs["inventory"][ps.FURNACE] = 2
+        action = ps._bank_round(self.ex, self.obs, bank, [])
+        self.assertEqual({m["unit_number"]: m["count"] for m in action["moves"]}, {7: 1, 8: 1})
+        bank[1]["inventory"].clear()
+        action = ps._bank_round(self.ex, self.obs, bank, [])
+        self.assertEqual((action["unit_number"], action["count"]), (7, 2))
+        self.obs["inventory"][ps.FURNACE] = 1
+        action = ps._bank_round(self.ex, self.obs, list(reversed(bank)), [])
+        self.assertEqual((action["unit_number"], action["count"]), (7, 1))
+
+    def test_bricks_unlock_both_packs_before_surplus_rail_pickup(self):
+        brick = "stone-brick"
+        self.obs.update(research="research-speed-6")
+        self.ex.catalog.recipes = {
+            ps.PACK: dict(ingredients=[dict(name=ps.RAIL, amount=30), dict(name=ps.FURNACE, amount=1)]),
+            ps.FURNACE: dict(ingredients=[dict(name=brick, amount=10), dict(name="steel-plate", amount=10)]),
+            ps.RAIL: dict(ingredients=[]),
+        }
+        self.ex.bootstrap = Mock()
+        take = self.ex.bootstrap.ensure_item
+        take.return_value = dict(type="take_many", item=brick, count=20)
+        pack = dict(self.m, inventory={ps.RAIL: 60}, output_inventory={})
+        furnace = dict(self.m, recipe=ps.FURNACE, unit_number=9, inventory={"steel-plate": 20}, output_inventory={})
+        rail = dict(self.m, recipe=ps.RAIL, unit_number=10, output_inventory={ps.RAIL: 20})
+        bank = [pack, dict(pack, unit_number=8), furnace, rail]
+        self.assertIs(ps._bank_round(self.ex, self.obs, bank, []), take.return_value)
+        take.assert_called_once_with(self.obs, brick, 20)
+        self.obs["inventory"][brick] = 20
+        action = ps._bank_round(self.ex, self.obs, bank, [])
+        self.assertIn((9, 20), [(m["unit_number"], m["count"]) for m in action["moves"]])
+        self.obs["inventory"].clear()
+        pack["output_inventory"][ps.PACK] = 6
+        self.assertIsNone(ps._finish_furnaces(self.ex, self.obs, bank))
+        pack["output_inventory"].clear()
+        furnace["inventory"].clear()
+        self.assertIsNone(ps._finish_furnaces(self.ex, self.obs, bank))
+        take.assert_called_once()
+
     def test_spare_plastic_requires_stocked_row_and_live_red_bindings(self):
         from factorio_agent.construction_supply import validate_take_many
 

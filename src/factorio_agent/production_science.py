@@ -221,8 +221,47 @@ def _processor_surplus(ex, obs, *, green=False):
     return _collect_surplus(obs, belts, item, reserve, "supply purple science from backed-up processor input")
 
 
+def _finish_furnaces(ex, obs, machines):
+    """Collect the last bulk input before surplus rail or circuit trips."""
+    if obs.get("research") != "research-speed-6":
+        return None
+    held = obs["inventory"]
+    if held.get(FURNACE) or held.get(PACK, 0) >= SCIENCE_COURIER_BATCH:
+        return None
+    if any(m.get("output_inventory", {}).get(m["recipe"]) for m in machines if m["recipe"] in (PACK, FURNACE)):
+        return None
+    furnaces = [m for m in machines if m["recipe"] == FURNACE]
+    packs = [m for m in machines if m["recipe"] == PACK and not m["inventory"].get(FURNACE)]
+    if len(furnaces) != 1 or not packs:
+        return None
+    inputs = ex.catalog.recipes[PACK]["ingredients"]
+    if not any(
+        all(i["name"] == FURNACE or m["inventory"].get(i["name"], 0) >= i["amount"] for i in inputs) for m in packs
+    ):
+        return None
+    staged = furnaces[0]["inventory"]
+    gaps = [
+        (i["name"], int(i["amount"]))
+        for i in ex.catalog.recipes[FURNACE]["ingredients"]
+        if staged.get(i["name"], 0) < i["amount"]
+    ]
+    if len(gaps) != 1 or gaps[0][0] not in ("stone-brick", "steel-plate"):
+        return None
+    item, amount = gaps[0]
+    have = staged.get(item, 0)
+    if held.get(item, 0) >= amount - have:
+        return None
+    action = ex.bootstrap.ensure_item(obs, item, BATCH[FURNACE] * amount - have)
+    if action and action.get("type") in ("take", "take_many") and action.get("item") == item:
+        return action
+    return None
+
+
 def _bank_round(ex, obs, machines, labs, missing=None):
     """Plan one courier round against the same bound bank, debiting each stack once."""
+    supply = _finish_furnaces(ex, obs, machines)
+    if supply:
+        return supply
     held = dict(obs["inventory"])
     moves = []
 
@@ -274,11 +313,25 @@ def _bank_round(ex, obs, machines, labs, missing=None):
         product = m["recipe"]
         if held.get(product, 0) >= (100 if product in (RAIL, STICK) else 10):
             continue
+        reserve = {}
+        if product == PACK:
+            # Start both assemblers now if a complete craft fits in each.
+            for peer in ordered[index + 1 :]:
+                if peer["recipe"] != PACK:
+                    continue
+                for ingredient in ex.catalog.recipes[PACK]["ingredients"]:
+                    key, per = ingredient["name"], int(ingredient["amount"])
+                    need = max(0, per - m["inventory"].get(key, 0))
+                    reserve[key] = max(0, per - peer["inventory"].get(key, 0))
+                    if need + reserve[key] > held.get(key, 0):
+                        reserve.clear()
+                        break
+                break
         for i in ex.catalog.recipes[product]["ingredients"]:
             item, amount = i["name"], int(i["amount"])
             staged = m["inventory"].get(item, 0)
             if staged < amount and held.get(item, 0) >= amount - staged:
-                available = held[item]
+                available = held[item] - reserve.get(item, 0)
                 if item == "advanced-circuit" and product in (FURNACE, MODULE):
                     # Both products use five reds. Leave a craft for the other
                     # product before loading the second or third craft here.
