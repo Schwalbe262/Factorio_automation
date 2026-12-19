@@ -307,8 +307,10 @@ def _feed_connection(game, builder, obs, source, port, entities, **extra):
                 # Clear the west-side smelting district before crossing north of the bus.
                 via.insert(0, (band[0] - 45.5, band[1] - 5.5, 4))
             with remedy.applied({"route_relax": 2}):
+                # Each leg already has its own waypoint escape. Skip combinatorial
+                # jog enumeration and keep the checked fewest-turn fallback.
                 return waypoint_connection(
-                    game, builder, obs, source, port, entities, via=via, max_detour_ratio=3, **extra
+                    game, builder, obs, source, port, entities, via=via, max_detour_ratio=3, skeleton_turns=3, **extra
                 )
     return plan_connection(game, builder, obs, source, port, entities, **extra)
 

@@ -119,6 +119,19 @@ def catalog():
 
 
 class ChemicalGeometryTests(unittest.TestCase):
+    def test_acid_survey_can_round_either_bus_end_within_tile_budget(self):
+        from factorio_agent.chemical_production import _acid_bus_bounds
+
+        band = (20, 0, 48, 320)
+        bounds = dict(min_x=0, max_x=199, min_y=200, max_y=319)
+        a, b = dict(x=10.5, y=307.5), dict(x=140.5, y=212.5)
+        self.assertEqual(_acid_bus_bounds(bounds, a, b, band)["max_y"], 355)
+        tight = dict(bounds, min_y=122)
+        self.assertEqual(_acid_bus_bounds(tight, b, a, band)["max_y"], 321)
+        north = dict(bounds, min_y=1, max_y=120)
+        self.assertEqual(_acid_bus_bounds(north, dict(a, y=13.5), dict(b, y=108.5), band)["min_y"], -35)
+        self.assertEqual(_acid_bus_bounds(bounds, a, dict(b, x=16.5), band), bounds)
+
     def test_fluid_site_search_skips_reserved_and_resource_footprints(self):
         from factorio_agent.block_sites import fluid_sites
 

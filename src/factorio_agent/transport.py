@@ -863,6 +863,7 @@ def _plan_connection(
     keep_clear=(),
     released_block=None,
     short_legs=False,
+    skeleton_turns=6,
 ):
     """Route one belt from ``source`` to ``destination`` port.
 
@@ -1180,6 +1181,7 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
             start_direction=source["facing"],
             end_direction=destination["facing"],
             max_nodes=node_budget,
+            max_turns=skeleton_turns,
             candidate_validator=accepts_layers,
             crossing=(surface, survey["max_span"]),
             long_route_turns=long_turns,

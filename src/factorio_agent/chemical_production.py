@@ -713,6 +713,23 @@ def _turn_across_pipe(a, b, facing, apron, hard, soft, bounds, maximum, accepts,
     return None
 
 
+def _acid_bus_bounds(bounds, a, b, band):
+    """Survey room for a parallel pipe beyond the nearer end of a separating bus."""
+    if not band or not (min(a["x"], b["x"]) < band[0] and max(a["x"], b["x"]) >= band[2]):
+        return bounds
+    low, high = sorted((a["y"], b["y"]))
+    if high < band[1] or low >= band[3]:
+        return bounds
+    width = bounds["max_x"] - bounds["min_x"] + 1
+    spare = int(40000 // width) - int(bounds["max_y"] - bounds["min_y"] + 1)
+    extra = min(36, spare)
+    if extra <= 0:
+        return bounds
+    if low - band[1] < band[3] - high:
+        return dict(bounds, min_y=bounds["min_y"] - extra)
+    return dict(bounds, max_y=bounds["max_y"] + extra)
+
+
 def plan_typed_fluid_connection(
     game,
     builder,
@@ -762,6 +779,10 @@ def plan_typed_fluid_connection(
         "min_y": min(a["y"], b["y"]) - margin,
         "max_y": max(a["y"], b["y"]) + margin,
     }
+    if acid_feed:
+        from .transport import bus_band
+
+        bounds = _acid_bus_bounds(bounds, a, b, bus_band(game.cfg.runtime_dir, obs["world_id"]))
     if (bounds["max_x"] - bounds["min_x"] + 1) * (bounds["max_y"] - bounds["min_y"] + 1) > 40000:
         return {"ok": False, "reason": "chemical_pipe_survey_budget_exceeded"}
     span = game.query("""local spans={};for _,b in pairs(prototypes.entity["pipe-to-ground"].fluidbox_prototypes)do

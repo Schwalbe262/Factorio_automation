@@ -129,6 +129,7 @@ class FluidRowTests(unittest.TestCase):
         ):
             _feed_connection(None, None, {"world_id": "w"}, source, port, [])
             self.assertEqual(via.call_args.kwargs["via"], [(4.5, 22.5, 4)])
+            self.assertEqual(via.call_args.kwargs["skeleton_turns"], 3)
 
     def test_remote_acid_uses_header_and_bus_relative_origin(self):
         from factorio_agent.production_site import _processing_origin
