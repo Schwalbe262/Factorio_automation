@@ -190,6 +190,7 @@ def _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, boar
 
 
 def _routes(game, builder, obs, board, line, owner, product, block=None, catalog=None):
+    approach = getattr(block, "processor_approach", None) if product == "processing-unit" else None
     belt_ports = [port for port in line["inputs"] if port.get("kind") != "fluid"]
     found_by_port = [(port, resolve(board, product, port["item"], owner=owner)) for port in belt_ports]
     # Reserve the shared red circuit branch before routing the long independent belt.
@@ -234,7 +235,9 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
             if bypass:
                 tapped = _concrete_tap(game, builder, obs, owner, port, entities, catalog, line, board)
             else:
-                tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board)
+                tapped = _route_tap(
+                    game, builder, obs, owner, found, port, entities, catalog, line, board, approach=approach
+                )
             if not tapped["ok"]:
                 if (
                     (
@@ -266,6 +269,10 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
                 route = plan_connection(
                     game, builder, obs, found["source"], port, entities, keep_clear=[(x + i, y) for i in range(1, 6)]
                 )
+        elif approach and port["item"] == "electronic-circuit":
+            y = xy(found["source"])[1]
+            via = [(approach.south_x - i, y + 40 + i, 4) for i in (0, 8)]
+            route = _processor_leg(game, builder, obs, found["source"], port, entities, via, **extra)
         else:
             route = _feed_connection(game, builder, obs, found["source"], port, entities, **extra)
         if not route.get("ok"):
@@ -385,7 +392,16 @@ def _tap_guide(source, destination):
     return (min(x, u) - mx - 0.5, min(y, v) - my - 0.5, max(x, u) + mx + 0.5, max(y, v) + my + 0.5)
 
 
-def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board=None) -> dict:
+def _processor_leg(game, builder, obs, source, port, entities, via, **extra):
+    from .transport import waypoint_connection
+
+    with remedy.applied({"route_relax": 2}):
+        return waypoint_connection(
+            game, builder, obs, source, port, entities, via=via, max_detour_ratio=3, skeleton_turns=3, **extra
+        )
+
+
+def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board=None, *, approach=None) -> dict:
     """A splitter tap on the taken port's route and the belt from its branch to ``port``.
 
     ``{"ok", "tap", "route", "connection"}`` or a failure naming the sites tried. Sites come from
@@ -394,7 +410,11 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
     """
     item = port["item"]
     if board and item in FEEDERS and found["tapped_connection"]["owner"] == FEEDERS[item][1]:
-        sites = _circuit_sites(obs, board, found["source"], port, f"{owner}:{item}")
+        target = port
+        if approach and item == "advanced-circuit":
+            # Rank by the northbound escape, not the distant receiver south of the bus.
+            target = dict(port, position=approach.escape, facing=4)
+        sites = _circuit_sites(obs, board, found["source"], target, f"{owner}:{item}")
     else:
         sites = route_tap_sites(obs, found["source"], item=item, name=f"{owner}:{item}")
     occupied = {xy(e) for e in entities}
@@ -404,18 +424,30 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
             failures.append("route_tap_site_meets_the_row")
             continue
         remote = item == "advanced-circuit" and xy(port)[1] < xy(tap["port"])[1] - 96
-        with remedy.applied({"route_relax": 2}) if remote else nullcontext():
-            route = plan_connection(
+        if approach and item == "advanced-circuit":
+            route = _processor_leg(
                 game,
                 builder,
                 obs,
                 tap["port"],
                 port,
                 list(entities) + tap["entities"],
+                [approach.north],
                 ignored_units=tap["remove_units"],
-                **({"max_detour_ratio": 2.8} if remote else {}),
-                guide=_tap_guide(tap["port"], port),
             )
+        else:
+            with remedy.applied({"route_relax": 2}) if remote else nullcontext():
+                route = plan_connection(
+                    game,
+                    builder,
+                    obs,
+                    tap["port"],
+                    port,
+                    list(entities) + tap["entities"],
+                    ignored_units=tap["remove_units"],
+                    **({"max_detour_ratio": 2.8} if remote else {}),
+                    guide=_tap_guide(tap["port"], port),
+                )
         if not route.get("ok"):
             failures.append(route.get("reason", "route_failed"))
             continue
@@ -541,6 +573,21 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     return dict(result, layout_failures=tried[-6:])
 
 
+def _processor_approach(blue, header, band, limit):
+    """Route around the east end when the normal site is beyond acid reach."""
+    from types import SimpleNamespace
+
+    x, y = header
+    if not band or not (blue[1][1] < band[1] and y > band[3] and x > band[2] + 60 and x - (blue[0][0] - 1.5) > limit):
+        return None
+    return SimpleNamespace(
+        origin=(x - 30, y + 32),
+        escape=dict(x=x, y=blue[1][1] + 18.5),
+        north=(x - 20, blue[1][1] - 5.5, 4),
+        south_x=x - 60,
+    )
+
+
 def _processing_origin(blue, header, band, limit):
     """Keep the consumer on the acid side when the blue row is beyond pipe reach."""
     near_blue = (blue[0][0] - 1.5, blue[1][1] + 2.5)
@@ -596,6 +643,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
 
     assisted = False
+    approach = None
     south_concrete = False
     if (
         product == "concrete"
@@ -668,7 +716,8 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         limit = game.query("return {ok=true,limit=prototypes.utility_constants.default_pipeline_extent}")
         if not limit.get("ok"):
             return []
-        preferred = _processing_origin(blue, anchor, band, limit["limit"])
+        approach = _processor_approach(blue, anchor, band, limit["limit"])
+        preferred = approach.origin if approach else _processing_origin(blue, anchor, band, limit["limit"])
     blocks = []
     reserved = [
         block["reserved_area"]
@@ -686,6 +735,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
                 output_side="",
                 output_point=(x + 2 * w, y),
                 assisted_inputs=assisted,
+                processor_approach=approach,
                 south_concrete=south_concrete,
             )
         )

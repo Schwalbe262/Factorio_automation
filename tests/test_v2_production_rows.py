@@ -131,6 +131,28 @@ class FluidRowTests(unittest.TestCase):
             self.assertEqual(via.call_args.kwargs["via"], [(4.5, 22.5, 4)])
             self.assertEqual(via.call_args.kwargs["skeleton_turns"], 3)
 
+    def test_remote_east_acid_uses_separate_circuit_approaches(self):
+        from factorio_agent.production_site import _processor_approach, _processor_leg
+
+        for shift in (-500, 800):
+            blue = [[shift - 300, shift - 90], [shift - 260, shift - 70]]
+            band = (shift - 350, shift - 24, shift - 40, shift + 8)
+            header = (shift + 110.5, shift + 60.5)
+            p = _processor_approach(blue, header, band, 320)
+            self.assertGreater(p.origin[0], band[2])
+            self.assertGreater(p.origin[1], header[1])
+            self.assertLess(p.north[1], blue[1][1])
+            self.assertGreater(p.south_x, band[2])
+            self.assertLess(p.escape["y"], band[1])
+            self.assertIsNone(_processor_approach(blue, header, band, 500))
+            self.assertIsNone(_processor_approach(blue, header, None, 320))
+            self.assertIsNone(_processor_approach(blue, (header[0], shift - 30.5), band, 320))
+            with patch("factorio_agent.transport.waypoint_connection") as route:
+                _processor_leg(None, None, {}, {}, {}, [], [p.north], ignored_units=[91])
+                self.assertEqual(route.call_args.kwargs["via"], [p.north])
+                self.assertEqual(route.call_args.kwargs["ignored_units"], [91])
+                self.assertNotIn("bus_route", route.call_args.kwargs)
+
     def test_remote_acid_uses_header_and_bus_relative_origin(self):
         from factorio_agent.production_site import _processing_origin
 
