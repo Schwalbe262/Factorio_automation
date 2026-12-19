@@ -615,7 +615,12 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
             return []
         preferred = _processing_origin(blue, anchor, band, limit["limit"])
     blocks = []
-    for i, j in fluid_sites(site, obs, probe, preferred):
+    reserved = [
+        block["reserved_area"]
+        for block in (board or {}).get("blocks", {}).values()
+        if isinstance(block, dict) and block.get("reserved_area")
+    ]
+    for i, j in fluid_sites(site, obs, probe, preferred, reserved=reserved):
         left, top = int(i - 0.5), int(j - 0.5)
         blocks.append(
             SimpleNamespace(

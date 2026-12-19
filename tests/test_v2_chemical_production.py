@@ -132,6 +132,22 @@ class ChemicalGeometryTests(unittest.TestCase):
         self.assertEqual(_acid_bus_bounds(north, dict(a, y=13.5), dict(b, y=108.5), band)["min_y"], -35)
         self.assertEqual(_acid_bus_bounds(bounds, a, dict(b, x=16.5), band), bounds)
 
+    def test_reserved_land_does_not_exhaust_fluid_site_budget(self):
+        from factorio_agent.block_sites import CANDIDATES_MAX, fluid_sites
+        from factorio_agent.planning import overlap
+
+        site = Mock()
+        site.world.return_value.free_rect.return_value = SimpleNamespace(free=True, resources=False)
+
+        def build(x, y):
+            return dict(reserved_area=[[x - 0.5, y - 0.5], [x + 7.5, y + 7.5]])
+
+        for shift in (0, -196):
+            reserved = [[shift - 10, -10], [shift + 18, 18]]
+            anchors = fluid_sites(site, {"world_id": "w"}, build, (shift + 0.5, 0.5), reserved=[reserved])
+            self.assertEqual(len(anchors), CANDIDATES_MAX)
+            self.assertFalse(any(overlap(build(*p)["reserved_area"], reserved) for p in anchors))
+
     def test_fluid_site_search_skips_reserved_and_resource_footprints(self):
         from factorio_agent.block_sites import fluid_sites
 

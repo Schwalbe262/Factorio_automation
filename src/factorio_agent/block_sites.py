@@ -35,8 +35,9 @@ def footprint(build) -> tuple[int, int, float, float]:
     return int(math.ceil(x1 - x0)), int(math.ceil(y1 - y0)), 0.5 - x0, 0.5 - y0
 
 
-def fluid_sites(site, obs, build, preferred):
+def fluid_sites(site, obs, build, preferred, *, reserved=()):
     """Survey unreserved land near a verified fluid header for a pipe-only consumer."""
+    from .planning import overlap
     from .site.worldmap import UnsurveyedError
 
     width, height, dx, dy = footprint(build)
@@ -49,6 +50,11 @@ def fluid_sites(site, obs, build, preferred):
             for offset in (-j, j) if j else (0,):
                 x, y = preferred[0] + i, preferred[1] + offset
                 left, top = math.floor(x - dx), math.floor(y - dy)
+                # Open extension space has no entity for the terrain survey to see.
+                # Discard it before counting toward the finite candidate list.
+                area = [[left, top], [left + width, top + height]]
+                if any(overlap(area, other) for other in reserved):
+                    continue
                 try:
                     report = world.free_rect(left, top, left + width, top + height)
                 except UnsurveyedError:
