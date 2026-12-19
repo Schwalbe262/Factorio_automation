@@ -1452,6 +1452,12 @@ class StarterExecutors:
             if repair:
                 return repair
         try:
+            if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
+                from .orbital_cycle import upkeep
+
+                turn = upkeep(self, obs)
+                if turn:
+                    return turn
             result = handler_for(capability).step(self, obs, parameters)
             if not is_research and obs.get("research") and obs.get("launch"):
                 from .science_engine_supply import native_science_turn

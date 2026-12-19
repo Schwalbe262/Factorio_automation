@@ -1071,6 +1071,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD_SOLAR
 
             body += BUILD_SOLAR
+        elif kind in ("orbital_cycle", "orbital_freight"):
+            from ..orbital_cycle import ADJUST, SEND
+
+            body += ADJUST if kind == "orbital_cycle" else SEND
         elif kind == "orbital_resupply":
             from ..orbital_resupply import SEND
 
