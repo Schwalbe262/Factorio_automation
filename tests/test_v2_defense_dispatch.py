@@ -60,6 +60,14 @@ class EmergencyDispatchTests(unittest.TestCase):
         path.write_text(json.dumps(ledger), encoding="utf-8")
         return ex, obs, ledger, path
 
+    def test_background_factory_batch_wait_releases_production(self):
+        from factorio_agent.defense_perimeter import AMMO_BATCH_WAIT
+
+        ex, obs, _, _ = self.approved_initial()
+        ex.perimeter.step.return_value = dict(status="waiting", reason=AMMO_BATCH_WAIT)
+        self.assertIsNone(ex._approved_initial_defense(obs))
+        ex.perimeter.step.assert_called_once()
+
     def test_live_sweep_preserves_ten_guns_but_refills_existing_posts(self):
         ex, obs, ledger, path = self.approved_initial()
         job = dict(world_id="w", status="waiting", capability="nest_sweep")

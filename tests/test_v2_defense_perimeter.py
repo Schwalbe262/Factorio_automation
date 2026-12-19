@@ -220,6 +220,27 @@ class DefensePerimeterTests(unittest.TestCase):
         self.assertEqual(action["expected_entity_world_id"], "w")
         self.assertEqual((action["item"], action["inventory"]), ("firearm-magazine", "turret_ammo"))
 
+    def test_factory_batches_only_for_armed_quiet_posts(self):
+        from factorio_agent.defense_perimeter import AMMO_BATCH_WAIT
+
+        c, obs, report = self.perimeter(ammo=4, held=0)
+        obs["technologies"] = {"rocket-silo": True}
+        c._ensure_magazines = Mock(return_value=dict(type="take_full_magazines", count=1))
+        self.assertEqual(c._refill(obs, report)["reason"], AMMO_BATCH_WAIT)
+        obs["tick"] += 600
+        self.assertEqual(c._refill(obs, report)["count"], 1)
+        c._ensure_magazines.return_value["count"] = 5
+        self.assertEqual(c._refill(obs, report)["count"], 5)
+        c._ensure_magazines.return_value["count"] = 1
+        self.assertEqual(c._refill(obs, report, priority=["west_smelter"])["count"], 1)
+        report["posts"][0]["nearby_enemies"] = 1
+        self.assertEqual(c._refill(obs, report)["count"], 1)
+        report["posts"][0]["nearby_enemies"] = 0
+        c.state["posts"].append(dict(c.state["posts"][0], name="empty"))
+        report["posts"].append(dict(report["posts"][0], full_magazines=0))
+        self.assertEqual(c._refill(obs, report)["count"], 1)
+        c._ensure_magazines.assert_called_with(obs, report, 10)
+
     def test_low_red_stack_never_receives_yellow_but_empty_post_can_fall_back(self):
         c, obs, report = self.perimeter(ammo=4)
         for post in report["posts"]:

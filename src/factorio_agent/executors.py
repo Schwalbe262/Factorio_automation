@@ -1303,6 +1303,10 @@ class StarterExecutors:
         ):
             self.defense_policy_diagnostic = result
             result = perimeter.upkeep(obs)
+        from .defense_perimeter import AMMO_BATCH_WAIT
+
+        if result and result.get("status") == "waiting" and result.get("reason") == AMMO_BATCH_WAIT:
+            return None
         result = self._defense_with_fuel(obs, result)
         # Commissioning defense cannot complete the unrelated mining/build job.
         if result and (result.get("type") or result.get("status") != "succeeded"):

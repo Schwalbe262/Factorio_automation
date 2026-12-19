@@ -19,6 +19,7 @@ from .defense_policy import outside_plan, plan_exclusions
 
 AMMO_TARGET = 10
 REFILL_BELOW = 5
+AMMO_BATCH_WAIT = "armed_posts_waiting_for_factory_batch"
 # Risk level (``defense_policy.assess_risk``) at which other jobs' background
 # step adds posts at once; below it new posts wait for a ``defense_growth`` node.
 URGENT_RISK_LEVEL = 2
@@ -465,8 +466,14 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         policy = self.state.get("adaptive_policy", {})
         active = set(policy.get("active_posts", []))
         rows = list(zip(self.state["posts"], report["posts"]))
-        if priority:
-            rows.sort(key=lambda row: row[0]["name"] not in priority)
+        # An armed post waiting for a batch must not hide an empty gun or a raid.
+        rows.sort(
+            key=lambda row: (
+                row[0]["name"] not in priority,
+                not bool(row[1].get("nearby_enemies")),
+                row[1].get("full_magazines") if type(row[1].get("full_magazines")) is int else -1,
+            )
+        )
         for spec, live in rows:
             if live.get("missing") or live.get("identity_changed"):
                 continue
@@ -486,7 +493,35 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             needed = goal - full
             held = report["actor_full_magazines"]
             if not held:
-                return self._ensure_magazines(obs, report, needed)
+                supply = self._ensure_magazines(obs, report, needed)
+                if (
+                    full >= 3
+                    and live.get("nearby_enemies") == 0
+                    and live.get("health")
+                    and live["health"] == live.get("max_health")
+                    and spec["name"] not in priority
+                    and obs.get("technologies", {}).get("rocket-silo")
+                    and supply
+                    and (
+                        (supply.get("type") == "take_full_magazines" and supply["count"] < min(5, needed))
+                        or (
+                            supply.get("status") == "waiting"
+                            and supply.get("reason") == "waiting for normally assembled factory magazines"
+                        )
+                    )
+                ):
+                    # Do not strand a partial batch if the assembler runs dry.
+                    tick = obs["tick"]
+                    if supply.get("type") != "take_full_magazines":
+                        self.batch_since = None
+                        return _result("waiting", AMMO_BATCH_WAIT)
+                    since = getattr(self, "batch_since", None)
+                    if since is None or tick < since:
+                        self.batch_since = since = tick
+                    if tick - since < 600:
+                        return _result("waiting", AMMO_BATCH_WAIT)
+                self.batch_since = None
+                return supply
             return {
                 "type": "insert",
                 "name": "gun-turret",
