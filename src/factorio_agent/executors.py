@@ -1393,9 +1393,10 @@ class StarterExecutors:
         cleanup = pending_repair(obs)
         if cleanup:
             return cleanup
+        from .iron_recovery import post_launch_coal
         from .steam_restore import restart
 
-        power = restart(self, obs)
+        power = restart(self, obs) or post_launch_coal(self, obs, capability)
         if power:
             return power
         is_research = capability == "research"

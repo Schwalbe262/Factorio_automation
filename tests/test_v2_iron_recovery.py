@@ -314,6 +314,36 @@ class MineRecovery(unittest.TestCase):
         self.assertIsNone(self.step())
         self.coverage.assert_called_once()
 
+    def test_coal_route_requires_exact_receiver_and_continuous_typed_tunnel(self):
+        coal = "coal"
+        port = dict(self.plan["ports"][0], item=coal)
+        first = dict(entity("underground-belt", 2.5, 0.5, 4), belt_to_ground_type="input")
+        last = dict(entity("underground-belt", 4.5, 0.5, 4), belt_to_ground_type="output")
+        entry = entity(recovery.BELT, 5.5, 0.5, 0)
+        target = dict(entity(recovery.BELT, 5.5, -0.5, 4), unit_number=41)
+        self.plan["entities"].extend([first, last, entry])
+        self.plan["underground_pairs"] = [dict(input=[2.5, 0.5], output=[4.5, 0.5], direction=4, span=2)]
+        self.bank["consumer_connection"] = dict(
+            kind="same-item perpendicular side-load",
+            item=coal,
+            target=target,
+            entry_port=dict(item=coal, direction="input", position=entry["position"], facing=0),
+        )
+        self.board["blocks"]["smelting_district"] = dict(entities=[target])
+
+        def joined(**changes):
+            live = {(recovery.BELT, recovery.xy(target)): dict(target, **changes)}
+            return recovery._coal_join(self.bank, self.board, port, live)
+
+        self.assertTrue(joined())
+        self.assertFalse(joined(unit_number=77))
+        self.assertFalse(joined(belt_inventory={"stone": 2}))
+        last["belt_to_ground_type"] = "input"
+        self.assertFalse(joined())
+        last["belt_to_ground_type"] = "output"
+        entry["direction"] = 4
+        self.assertFalse(joined())
+
     def test_require_live_output_and_original_published_bank(self):
         self.obs["entities"][0]["direction"] = 8
         self.assertIsNone(self.step())

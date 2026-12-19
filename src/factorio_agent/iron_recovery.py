@@ -63,6 +63,71 @@ def _smelter_join(bank, board, port, live):
     return False
 
 
+def _coal_join(bank, board, port, live):
+    """Trace the original branch through its typed tunnels to the exact district belt."""
+    join = bank.get("consumer_connection") or {}
+    target = join.get("target") or {}
+    entry = join.get("entry_port") or {}
+    facing = entry.get("facing")
+    if (
+        join.get("kind") != "same-item perpendicular side-load"
+        or join.get("item") != "coal"
+        or entry.get("item") != "coal"
+        or entry.get("direction") != "input"
+        or facing not in VECTORS
+        or target.get("name") != BELT
+        or not target.get("unit_number")
+        or not target.get("position")
+        or not entry.get("position")
+        or target.get("direction") not in ((facing + 4) % 16, (facing - 4) % 16)
+    ):
+        return False
+    at = xy(target)
+    receiver = live.get((BELT, at), {})
+    if (
+        receiver.get("unit_number") != target["unit_number"]
+        or receiver.get("direction") != target["direction"]
+        or set(receiver.get("belt_inventory") or {}) - {"coal"}
+        or not any(
+            q["name"] == BELT and xy(q) == at and q.get("direction") == target["direction"]
+            for q in board["blocks"].get("smelting_district", {}).get("entities", [])
+        )
+    ):
+        return False
+    plan = bank["plan"]
+    path = {xy(q): q for q in plan["entities"] if q["name"] in (BELT, "underground-belt")}
+    tunnels = {tuple(p["input"]): p for p in plan.get("underground_pairs", [])}
+    pos = xy(port)
+    if path.get(pos, {}).get("direction") != port["facing"] or at in path:
+        return False
+    while pos in path:
+        q = path.pop(pos)
+        d = q["direction"]
+        if d not in VECTORS:
+            return False
+        dx, dy = VECTORS[d]
+        if q["name"] == "underground-belt":
+            pair = tunnels.get(pos)
+            if not pair or pair["direction"] != d or q.get("belt_to_ground_type") != "input":
+                return False
+            span = pair["span"]
+            pos = (pos[0] + span * dx, pos[1] + span * dy)
+            end = path.pop(pos, {})
+            if (
+                span <= 0
+                or tuple(pair["output"]) != pos
+                or end.get("name") != "underground-belt"
+                or end.get("direction") != d
+                or end.get("belt_to_ground_type") != "output"
+            ):
+                return False
+        following = (pos[0] + dx, pos[1] + dy)
+        if pos == xy(entry):
+            return following == at and d == facing
+        pos = following
+    return False
+
+
 def candidates(bank, board, obs, catalog):
     plan = bank.get("plan") or {}
     ore = plan.get("resource")
@@ -74,7 +139,7 @@ def candidates(bank, board, obs, catalog):
         or bank.get("world_id") != obs.get("world_id")
         or bank.get("catalog_fingerprint") != catalog.fingerprint
         or plan.get("layout_policy") != "pcb-paired-mining-v1"
-        or ore not in ("iron-ore", "copper-ore")
+        or ore not in ("iron-ore", "copper-ore", "coal")
         or not any(
             block.get("entities") == plan["entities"] and block.get("ports") == plan["ports"]
             for name, block in board["blocks"].items()
@@ -91,7 +156,14 @@ def candidates(bank, board, obs, catalog):
         return
     if outlet and set(outlet.get("belt_inventory") or {}) - {ore}:
         return
-    if not outlet and (ore != "iron-ore" or not _smelter_join(bank, board, port, live)):
+    if ore == "coal" and (not outlet or bank.get("consumer_connection")):
+        if not _coal_join(bank, board, port, live) or not any(
+            k.startswith("coal_mining")
+            and all(q.get(field) == plan.get(field) for field in ("entities", "ports", "underground_pairs"))
+            for k, q in board["blocks"].items()
+        ):
+            return
+    elif not outlet and (ore != "iron-ore" or not _smelter_join(bank, board, port, live)):
         return
     belts = [e for e in plan["entities"] if e["name"] == BELT]
     poles = [e for e in plan["entities"] if e["name"] == POLE]
@@ -422,7 +494,14 @@ def refuel(ex, obs):
     return action
 
 
-def restore(ex, obs):
+def post_launch_coal(ex, obs, capability):
+    """Recover the boiler feed before ammo waits can stall resupply."""
+    if capability == "orbital_resupply" and (obs.get("launch") or {}).get("rockets_launched"):
+        return restore(ex, obs, coal_only=True)
+    return None
+
+
+def restore(ex, obs, *, coal_only=False):
     outposts = getattr(ex, "outposts", None)
     state = getattr(outposts, "state", None)
     if (
@@ -438,6 +517,8 @@ def restore(ex, obs):
     if not board:
         return None
     for bank in state.get("banks", []):
+        if (bank.get("plan", {}).get("resource") == "coal") != coal_only:
+            continue
         for side, strip in candidates(bank, board, obs, ex.catalog):
             try:
                 active = effective_mining_plan(ex.game, obs, bank["plan"], catalog_fingerprint=ex.catalog.fingerprint)
@@ -490,6 +571,18 @@ def restore(ex, obs):
                         return pickup
                 return None
             else:
+                if coal_only and bank["plan"].get("underground_pairs"):
+                    from .transport import underground_proof
+
+                    plan = bank["plan"]
+                    if not underground_proof(obs, plan):
+                        live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+                        for gap in _paired_gaps(ex, obs, plan, plan, live):
+                            if all(q in active["entities"] for q in gap):
+                                action = _repair_gap(ex, obs, gap)
+                                if action and action.get("type"):
+                                    return action
+                        continue
                 # The emergency reserve funds one drill. A second drill in the
                 # same craft request would leave those plates free for other jobs.
                 live = {(e["name"], xy(e)) for e in obs["entities"] if e.get("unit_number")}

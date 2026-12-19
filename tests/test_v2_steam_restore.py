@@ -37,6 +37,23 @@ class SteamRestore(TestCase):
         ex.game.query.return_value = dict(ok=True, matched=True)
         ex.builder.ensure_plan.return_value = dict(self.spec, type="build", item="transport-belt")
 
+    def test_extended_coal_trunk_stays_on_original_lane(self):
+        from factorio_agent.steam_restore import _coal_trunk
+
+        trunk = dict(item="coal", lane=2, head=dict(x=1.5, y=0.5), tail=dict(x=3.5, y=0.5), length=3)
+        bus = dict(
+            trunks=[trunk],
+            entities=[
+                self.spec,
+                dict(self.spec, position=dict(x=2.5, y=1.5)),
+                dict(self.spec, position=dict(x=4.5, y=0.5)),
+            ],
+        )
+        lane = dict(trunk=dict(trunk, length=2, tail=dict(x=2.5, y=0.5)))
+        self.assertEqual(_coal_trunk(bus, lane), {(1.5, 0.5): 4})
+        trunk["lane"] = 3
+        self.assertFalse(_coal_trunk(bus, lane))
+
     def test_dry_mine_uses_only_verified_pure_backed_up_bus_coal(self):
         from factorio_agent.steam_restore import restart
         from factorio_agent.construction_supply import validate_take_many

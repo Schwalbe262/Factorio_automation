@@ -108,6 +108,18 @@ def _bus_coal(ex, obs, board):
     ):
         return None
     tiles = {xy(q): q.get("direction", 0) for q in plan["entities"] if q["name"] == "transport-belt"}
+    bus = board.get("shared_main_bus")
+    if bus:
+        from .planned_bus import publication
+
+        state = ex.planned_bus.state
+        if (
+            state.get("phase") == "verified"
+            and state.get("world_id") == obs["world_id"]
+            and state.get("catalog_fingerprint") == ex.catalog.fingerprint
+            and publication(state) == bus
+        ):
+            tiles.update(_coal_trunk(bus, lane))
     sources = {}
     for e in obs["entities"]:
         if (
@@ -129,6 +141,30 @@ def _bus_coal(ex, obs, board):
         sources=list(sources.values())[:MAX_SOURCES],
         reason="restart wet boilers from backed-up bus coal",
     )
+
+
+def _coal_trunk(bus, lane):
+    """Follow only the commissioned coal lane, never a neighbouring material."""
+    from .transport import VECTORS
+
+    original = lane.get("trunk") or {}
+    for trunk in bus["trunks"]:
+        if trunk.get("item") != "coal" or any(trunk.get(k) != original.get(k) for k in ("head", "lane", "item")):
+            continue
+        x, y = trunk["head"]["x"], trunk["head"]["y"]
+        length = trunk["length"]
+        if not 1 < length <= len(bus["entities"]):
+            continue
+        for direction, (dx, dy) in VECTORS.items():
+            if trunk["tail"] != dict(x=x + dx * (length - 1), y=y + dy * (length - 1)):
+                continue
+            path = {(x + i * dx, y + i * dy) for i in range(length)}
+            return {
+                xy(e): direction
+                for e in bus["entities"]
+                if e["name"] == "transport-belt" and xy(e) in path and e.get("direction", 0) == direction
+            }
+    return {}
 
 
 def restart(ex, obs):
