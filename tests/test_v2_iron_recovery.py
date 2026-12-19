@@ -114,6 +114,36 @@ class IronFuel(unittest.TestCase):
         self.ex.game.query.return_value = dict(ok=True, max_span=2)
         self.assertIsNone(step())
 
+    def test_last_full_batch_prefers_intact_arms_without_spending_boiler_reserve(self):
+        arms = [entity("inserter", 6.5, y, 0) for y in (-1.5, 1.5)]
+        self.ex.smelting.state["plan"] = dict(entities=arms)
+        self.obs["entities"].extend(
+            dict(q, unit_number=i, electric_network_connected=True) for i, q in enumerate(arms, 10)
+        )
+        self.obs["inventory"]["coal"] = 106
+        action = recovery.refuel(self.ex, self.obs)
+        self.assertEqual((action["count"], action["position"]), (8, self.obs["entities"][1]["position"]))
+
+    @patch.object(recovery, "preflight", return_value=dict(ok=True))
+    def test_broken_feed_can_reserve_only_idle_input_surplus(self, check):
+        self.ex.game, self.ex.builder = Mock(), Mock()
+        self.ex.builder.ensure_plan.return_value = dict(
+            status="waiting", reason="waiting for drill-fed iron-plate production", evidence=dict(need=10)
+        )
+        donor = dict(
+            entity("stone-furnace", 14, 0),
+            type="furnace",
+            unit_number=19,
+            recipe="steel-plate",
+            status_name="full_output",
+            inventory={"iron-plate": 6},
+        )
+        self.obs["entities"].append(donor)
+        gap = [entity("splitter", 1, 2, 4)]
+        self.assertEqual(recovery._repair_gap(self.ex, self.obs, gap)["count"], 3)
+        donor["inventory"]["iron-plate"] = 3
+        self.assertEqual(recovery._repair_gap(self.ex, self.obs, gap)["status"], "waiting")
+
     def test_restart_only_a_verified_starved_bank(self):
         self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, world_id="other")))
         self.ex.planned_bus.state["phase"] = "commission"

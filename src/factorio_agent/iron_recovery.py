@@ -425,7 +425,16 @@ def _repair_gap(ex, obs, missing):
     if check.get("clear_obstacles"):
         return None
     if check.get("ok"):
-        return ex.builder.ensure_plan(obs, _plan(missing, []))
+        action = ex.builder.ensure_plan(obs, _plan(missing, []))
+        if (
+            action
+            and not action.get("type")
+            and all(q["name"] in (BELT, "splitter", "underground-belt") for q in missing)
+        ):
+            reserve = _reserve_iron(obs, action)
+            if reserve:
+                return dict(reserve, reason="reserve spare input plates for the broken ore feed")
+        return action
     if check.get("entity") == "item-on-ground" and check.get("reason") == "block_protected_entity_obstruction":
         point = xy(check)
         # A loose stack can overlap the build box with its centre outside
@@ -472,9 +481,28 @@ def refuel(ex, obs):
     ]
     if len(cold) < 2:
         return None
-    batch = 2 * FUEL_BATCH
-    if obs.get("inventory", {}).get("coal", 0) >= allowance("coal", ex.catalog) + batch:
-        target = cold[0]
+    spare = obs.get("inventory", {}).get("coal", 0) - allowance("coal", ex.catalog)
+    if spare >= FUEL_BATCH:
+        batch = min(2, spare // FUEL_BATCH) * FUEL_BATCH
+        # An attack can leave ore in a furnace after removing its inserters.
+        # Prefer complete pairs so the first batch also delivers plates.
+        arms = {
+            xy(e): e.get("direction", 0)
+            for e in obs["entities"]
+            if e["name"] == "inserter" and e.get("unit_number") and e.get("electric_network_connected")
+        }
+
+        def connected(machine):
+            x, y = xy(machine)
+            return sum(
+                arms.get(xy(q)) == q.get("direction", 0)
+                for q in district.get("plan", {}).get("entities", ())
+                if q["name"] == "inserter"
+                and (abs(xy(q)[0] - x), abs(xy(q)[1] - y))
+                == ((0.5, 1.5) if q.get("direction", 0) in (0, 8) else (1.5, 0.5))
+            )
+
+        target = max(cold, key=connected)
         ex.next_iron_fuel = tick + 60
         return dict(
             type="insert",
