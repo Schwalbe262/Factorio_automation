@@ -61,6 +61,28 @@ class ScienceSteel(unittest.TestCase):
         self.assertIsNone(ss.restart_iron(self.ex, self.obs, dict(self.board, world_id="old")))
         self.assertEqual(len(ss.restart_iron(self.ex, self.obs, self.board)["moves"]), 2)
 
+    def test_brick_coal_protects_mixed_lanes_and_full_furnace_reserve(self):
+        oven = dict(
+            ss.entity("stone-furnace", 1, 5),
+            unit_number=111,
+            recipe="stone-brick",
+            status_name="full_output",
+            inventory={"stone-brick": 100, "coal": 5},
+        )
+        belts = [dict(e, belt_inventory={"coal": 8}) for e in self.belts[:10]]
+        belts[0]["belt_inventory"]["stone"] = 2
+        self.obs["entities"] = [oven, *belts]
+        self.board["blocks"]["brick_production"] = dict(clearance_world_id="w", entities=[oven, *belts])
+        action = ss._brick_coal(self.obs, self.board)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 48)
+        self.assertNotIn(1, [s["unit_number"] for s in action["sources"]])
+        self.obs["entities"] = [oven, *belts[:5]]
+        self.assertIsNone(ss._brick_coal(self.obs, self.board))
+        self.obs["entities"] = [oven, *belts]
+        oven["status_name"] = "working"
+        self.assertIsNone(ss._brick_coal(self.obs, self.board))
+
     def test_orientation_and_reservation(self):
         self.assertEqual(self.plan["required_items"][ss.FURNACE], 8)
         for i in range(0, 24, 3):

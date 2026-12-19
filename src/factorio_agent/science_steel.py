@@ -85,6 +85,56 @@ def prepare(game, builder, obs, board):
     return None
 
 
+def _brick_coal(obs, board):
+    """Collect only excess pure coal from a fully stocked brick line."""
+    from .construction_supply import FUEL_BATCH, MAX_ITEMS, MAX_SOURCES
+
+    brick = board["blocks"].get("brick_production", {})
+    if brick.get("clearance_world_id") != obs["world_id"]:
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    ovens = [live.get(_key(q), {}) for q in brick["entities"] if q["name"] == "stone-furnace"]
+    if not ovens or any(
+        e.get("recipe") != "stone-brick"
+        or e.get("status_name") != "full_output"
+        or not e.get("inventory", {}).get("coal")
+        or not e["inventory"].get("stone-brick")
+        for e in ovens
+    ):
+        return None
+    tiles = {}
+    for spec in brick["entities"]:
+        if spec["name"] != BELT:
+            continue
+        e = live.get(_key(spec), {})
+        stock = e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}
+        if set(stock) == {"coal"} and e.get("direction") == spec.get("direction") and 0 < stock["coal"] <= 8:
+            tiles[e["unit_number"]] = (stock["coal"], e)
+    # Keep the mixed ore lanes intact plus three fuel batches per furnace.
+    reserve = len(ovens) * 3 * FUEL_BATCH
+    remaining = sum(n for n, _ in tiles.values())
+    sources = []
+    available = 0
+    for n, e in sorted(tiles.values(), key=lambda t: -t[0]):
+        if remaining - n < reserve:
+            continue
+        sources.append(dict(kind="belt", name=BELT, position=e["position"], unit_number=e["unit_number"]))
+        available += n
+        remaining -= n
+        if len(sources) >= MAX_SOURCES or available >= MAX_ITEMS:
+            break
+    count = min(MAX_ITEMS, available) // FUEL_BATCH * FUEL_BATCH
+    if count >= 2 * FUEL_BATCH:
+        return dict(
+            type="take_many",
+            item="coal",
+            count=count,
+            sources=sources,
+            world_id=obs["world_id"],
+            reason="collect surplus coal above the brick furnace reserve",
+        )
+
+
 def restart_iron(ex, obs, board):
     """Bridge a district coal outage while leaving fuel for the power system."""
     from .construction_supply import FUEL_BATCH, MAX_ITEMS
@@ -114,7 +164,10 @@ def restart_iron(ex, obs, board):
     reserve = 2 * FUEL_BATCH
     width = min(MAX_ITEMS, obs["inventory"].get("coal", 0) - reserve) // FUEL_BATCH
     if width < 2:
-        return None
+        if obs["tick"] < getattr(ex, "next_brick_coal", 0):
+            return None
+        ex.next_brick_coal = obs["tick"] + 600
+        return _brick_coal(obs, board)
     ex.next_iron_restart = obs["tick"] + 300
     return dict(
         type="science_round",
