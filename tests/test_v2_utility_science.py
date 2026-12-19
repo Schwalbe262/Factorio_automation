@@ -96,6 +96,36 @@ class UtilityScienceTests(TestCase):
         self.assertEqual(us.feed(self.ex, self.obs, machines, [])["item"], item)
         self.assertEqual(supply.call_count, 4)
 
+    @patch.object(us, "_motor_supply")
+    def test_motor_preload_preserves_module_batch_and_yields_between_supply_turns(self, supply):
+        from factorio_agent.construction_supply import COLLECT_BATCH
+
+        motors = "electric-engine-unit"
+        circuits = "electronic-circuit"
+        machines = [dict(recipe=p, inventory={}) for p in us.BANK]
+        labs = [dict(inventory={us.PACK: 1})]
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap.ensure_item.return_value = dict(status="waiting")
+        supply.return_value = dict(type="take_many", item=circuits)
+
+        def run():
+            return us._parallel_supply(self.ex, self.obs, machines, labs)
+
+        self.assertIs(run(), supply.return_value)
+        self.assertIsNone(run())
+        self.obs["inventory"][circuits] = 3 * COLLECT_BATCH
+        supply.return_value = dict(type="insert", item=circuits, count=3 * COLLECT_BATCH)
+        self.assertEqual(run()["count"], 2 * COLLECT_BATCH)
+        self.assertEqual(self.obs["inventory"][circuits], 3 * COLLECT_BATCH)
+        self.obs["inventory"].clear()
+        self.obs["tick"] += 360
+        self.ex.bootstrap.ensure_item.return_value = dict(type="take", item=motors)
+        self.assertEqual(run()["item"], motors)
+        self.obs["tick"] += 360
+        labs[0]["inventory"][us.PACK] = 2 * us.purple.SCIENCE_COURIER_BATCH
+        self.assertIsNone(run())
+        self.assertEqual(supply.call_count, 2)
+
     def test_meter_plates_not_fluids_and_use_bound_lab(self):
         self.ex.catalog.recipes[us.CELL] = dict(
             ingredients=[dict(name=us.ACID, type="fluid", amount=20), dict(name="iron-plate", amount=1)]

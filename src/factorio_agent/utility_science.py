@@ -169,42 +169,85 @@ def feed(ex, obs, machines, labs):
         if result.get("type") in ("take", "take_many"):
             return result
         if item == "electric-engine-unit":
-            from .construction_supply import COLLECT_BATCH
-            from .electric_engine_supply import supply
-
-            action = supply(ex.production_rows, obs)
+            action = _motor_supply(ex, obs)
             if action:
                 return action
-            # The silo and orbital couriers retire before frame production starts.
-            # Refill circuits only for a verified, powered motor row short on greens.
-            rows = ex.production_rows
-            row = rows.state(item) or {}
-            if (
-                row.get("phase") == "verified"
-                and row.get("item") == item
-                and row.get("world_id") == obs["world_id"]
-                and row.get("catalog_fingerprint") == ex.catalog.fingerprint
-                and row.get("plan", {}).get("assisted_inputs")
-                and held.get("electronic-circuit", 0) < COLLECT_BATCH
-            ):
-                motors = {_key(q) for q in row["plan"]["entities"] if q.get("recipe") == item}
-                required = next(
-                    int(i["amount"])
-                    for i in ex.catalog.recipes[item]["ingredients"]
-                    if i["name"] == "electronic-circuit"
-                )
-                if any(
-                    q.get("recipe") == item
-                    and _key(q) in motors
-                    and q.get("electric_network_connected")
-                    and q.get("status_name") == "item_ingredient_shortage"
-                    and q["inventory"].get("electronic-circuit", 0) < required
-                    for q in obs["entities"]
-                ):
-                    action = purple._processor_surplus(ex, obs, green=True) or purple._green_supply(ex, obs)
-                    if action:
-                        return action
     return dict(status="waiting", reason="utility_science_batch", evidence=dict(missing=missing))
+
+
+def _motor_supply(ex, obs):
+    from .construction_supply import COLLECT_BATCH
+    from .electric_engine_supply import supply
+
+    item = "electric-engine-unit"
+    held = obs["inventory"]
+
+    action = supply(ex.production_rows, obs)
+    if action:
+        return action
+    # The silo and orbital couriers retire before frame production starts.
+    # Refill circuits only for a verified, powered motor row short on greens.
+    rows = ex.production_rows
+    row = rows.state(item) or {}
+    if (
+        row.get("phase") == "verified"
+        and row.get("item") == item
+        and row.get("world_id") == obs["world_id"]
+        and row.get("catalog_fingerprint") == ex.catalog.fingerprint
+        and row.get("plan", {}).get("assisted_inputs")
+        and held.get("electronic-circuit", 0) < COLLECT_BATCH
+    ):
+        motors = {_key(q) for q in row["plan"]["entities"] if q.get("recipe") == item}
+        required = next(
+            int(i["amount"]) for i in ex.catalog.recipes[item]["ingredients"] if i["name"] == "electronic-circuit"
+        )
+        if any(
+            q.get("recipe") == item
+            and _key(q) in motors
+            and q.get("electric_network_connected")
+            and q.get("status_name") == "item_ingredient_shortage"
+            and q["inventory"].get("electronic-circuit", 0) < required
+            for q in obs["entities"]
+        ):
+            action = purple._processor_surplus(ex, obs, green=True) or purple._green_supply(ex, obs)
+            if action:
+                return action
+    return None
+
+
+def _parallel_supply(ex, obs, machines, labs):
+    """Keep utility inputs moving while labs wait on production science."""
+    from .construction_supply import COLLECT_BATCH
+
+    if tuple(m["recipe"] for m in machines) != BANK or ex.game.backend != "assisted":
+        return None
+    item = "electric-engine-unit"
+    held = obs["inventory"]
+    dry = not held.get(item) and all(not m["inventory"].get(item) for m in machines if m["recipe"] == FRAME)
+    # Finish a paid circuit pickup before the next module round spends it.
+    if dry and held.get("electronic-circuit", 0) >= 2 * COLLECT_BATCH:
+        action = _motor_supply(ex, obs)
+        if action and action.get("type") == "insert" and action.get("item") == "electronic-circuit":
+            return dict(action, count=min(action["count"], held["electronic-circuit"] - COLLECT_BATCH))
+
+    if obs["tick"] < getattr(ex, "next_utility_supply", 0):
+        return None
+    ex.next_utility_supply = obs["tick"] + 360
+    # A yellow surplus should leave all turns to purple until it is consumed.
+    if sum(l["inventory"].get(PACK, 0) for l in labs) >= 2 * purple.SCIENCE_COURIER_BATCH:
+        return None
+    if dry:
+        action = ex.bootstrap.ensure_item(obs, item, 10)
+        if action.get("type") in ("take", "take_many"):
+            return action
+        action = _motor_supply(ex, obs)
+        if action:
+            return action
+    # Preserve the batch held for modules when staging incomplete frame inputs.
+    stock = dict(held)
+    stock["electronic-circuit"] = max(0, held.get("electronic-circuit", 0) - COLLECT_BATCH)
+    action = feed(ex, dict(obs, inventory=stock), machines, labs)
+    return action if action.get("type") else None
 
 
 def ammo_wait_delivery(ex, obs):
@@ -418,6 +461,9 @@ def operate(ex, obs, state, board, machines):
         if delivery:
             return delivery
         if waiting:
+            action = _parallel_supply(ex, obs, machines, labs)
+            if action:
+                return action
             action = purple_feed(ex, obs, board, waiting)
             if not action or not action.get("type") or action.get("type") == "take_many":
                 local = parallel_frames(ex, obs, machines)
