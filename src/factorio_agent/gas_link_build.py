@@ -21,6 +21,14 @@ def include_peer(root, obs, catalog, args):
     nodes = args["groups"].get(GAS)
     if not nodes:
         return
+    for owner, peer in bound_peers(root, obs, catalog, nodes):
+        nodes.append(peer)
+        args["edges"].append(dict(a=dict(owner, fluidbox_index=1), b=peer))
+        args["source_units"].append(peer["unit_number"])
+
+
+def bound_peers(root, obs, catalog, nodes):
+    """Only the recorded pipe identity can authorize a new native neighbour."""
     state = _read(root / FILE)
     if not pet._identity(obs, state, catalog):
         return
@@ -31,9 +39,7 @@ def include_peer(root, obs, catalog, args):
         peer = dict(name="pipe", position=tap["position"], fluidbox_index=1)
         unit = state["bindings"].get(pet._key(peer))
         if unit:
-            nodes.append(dict(peer, unit_number=unit))
-            args["edges"].append(dict(a=dict(owner, fluidbox_index=1), b=peer))
-            args["source_units"].append(unit)
+            yield owner, dict(peer, unit_number=unit)
 
 
 def _publish(root, obs, catalog, state, name=NAME):

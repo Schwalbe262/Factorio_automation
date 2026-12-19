@@ -15,6 +15,59 @@ def tap(x, side, segment, unit):
 
 
 class GasLinkTests(unittest.TestCase):
+    def test_distant_networks_crop_to_facing_edges_within_survey_budget(self):
+        def box(x, y, w, h):
+            return dict(left_top=dict(x=x, y=y), right_bottom=dict(x=x + w, y=y + h))
+
+        boxes = [box(-281, 141, 37, 10), box(-40, -304, 67, 26)]
+        bounds = link._bounds(boxes)
+        self.assertLessEqual(bounds["min_x"], -249.5)
+        self.assertGreaterEqual(bounds["max_x"], -39.5)
+        self.assertEqual(bounds["min_y"], -371.5)
+        self.assertEqual(bounds["max_y"], 218.5)
+        self.assertLessEqual((bounds["max_x"] - bounds["min_x"] + 1) * 590, 160000)
+        self.assertIsNone(link._bounds([boxes[0], box(900, 900, 10, 10)]))
+
+    def test_only_verified_published_header_interiors_can_feed_a_link(self):
+        pipes = [entity("pipe", i + 0.5, 0.5) for i in range(3)]
+        path = self.root / "fluid-distribution-test.json"
+        plan = dict(entities=pipes)
+        header = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            plan=plan,
+            original_source=dict(pipes[0], item=build.GAS),
+            core=dict(ports=pipes[2:]),
+            nodes=pipes,
+            bindings={_key(p): i + 1 for i, p in enumerate(pipes)},
+        )
+        board = dict(blocks={"fluid_distribution_test": plan})
+
+        def units(**changes):
+            path.write_text(json.dumps(dict(header, **changes)))
+            return link._header_units(self.root, self.obs, self.ex.catalog, board)
+
+        self.assertEqual(units(), {2})
+        self.assertFalse(units(phase="build"))
+        self.assertFalse(units(world_id="other"))
+        self.assertFalse(units(plan=dict(entities=[])))
+
+    def test_header_requires_bound_link_neighbour_on_same_pipe(self):
+        self.step()
+        path = self.root / build.FILE
+        state = json.loads(path.read_text())
+
+        def peers():
+            return list(build.bound_peers(self.root, self.obs, self.ex.catalog, self.obs["entities"][:2]))
+
+        self.assertFalse(peers())
+        state["bindings"][_key(self.ends[-1])] = 83
+        path.write_text(json.dumps(state))
+        self.assertEqual([(a["unit_number"], b["unit_number"]) for a, b in peers()], [(1, 83)])
+        self.obs["entities"][0]["unit_number"] = 97
+        self.assertFalse(peers())
+
     def test_crossing_needs_clear_straight_mouths_and_room_from_live_peers(self):
         p = (0.5, 0.5)
         obstacle = {(2.5, 0.5), (3.5, 0.5)}

@@ -505,6 +505,13 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             downstream=downstream,
             world_id=obs["world_id"],
         )
+        if fluid == "petroleum-gas":
+            from .gas_link_build import bound_peers
+
+            downstream.extend(
+                dict(source=node, first_neighbor=peer)
+                for node, peer in bound_peers(self.path.parent, obs, self.catalog, args["nodes"])
+            )
         native = self.game.query(FLUID_PROOF_LUA.replace("PAYLOAD", _payload(args)))
         if not native.get("ok"):
             self.last_proof_failure = native

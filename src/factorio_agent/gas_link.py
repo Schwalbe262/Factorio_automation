@@ -28,13 +28,31 @@ def _fail(reason):
     return dict(ok=False, reason="gas_link_" + reason)
 
 
-def _survey(game, obs, board, network):
-    boxes = network["boxes"]
+def _bounds(boxes):
     bounds = {}
     for axis in ("x", "y"):
         bounds["min_" + axis] = math.floor(min(b["left_top"][axis] for b in boxes)) - 68 + 0.5
         bounds["max_" + axis] = math.ceil(max(b["right_bottom"][axis] for b in boxes)) + 68 - 0.5
-    if math.prod(bounds["max_" + k] - bounds["min_" + k] + 1 for k in ("x", "y")) > pet.PIPE_SURVEY_MAX_CELLS:
+    sizes = {k: int(bounds["max_" + k] - bounds["min_" + k] + 1) for k in ("x", "y")}
+    if sizes["x"] * sizes["y"] <= pet.PIPE_SURVEY_MAX_CELLS:
+        return bounds
+    # Keep room to go around the ends of the district. Crop the shorter
+    # dimension to the facing sides of the two networks plus equal margins.
+    short, long = sorted(sizes, key=sizes.get)
+    lo = math.floor(min(b["right_bottom"][short] for b in boxes))
+    hi = math.ceil(max(b["left_top"][short] for b in boxes))
+    width = pet.PIPE_SURVEY_MAX_CELLS // sizes[long]
+    if width < max(0, hi - lo) + 6:
+        return None
+    left = (lo + hi - width) // 2
+    bounds["min_" + short] = left + 0.5
+    bounds["max_" + short] = left + width - 0.5
+    return bounds
+
+
+def _survey(game, obs, board, network):
+    bounds = _bounds(network["boxes"])
+    if bounds is None:
         return _fail("survey_budget")
     areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
     areas.extend(r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area"))
@@ -135,6 +153,26 @@ def _route(rows, network, entities):
     return dict(route, taps=[starts[p], target])
 
 
+def _header_units(root, obs, catalog, board):
+    units = set()
+    for path in root.glob("fluid-distribution-*.json"):
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            not pet._identity(obs, state, catalog)
+            or state.get("phase") != "verified"
+            or state["original_source"]["item"] != "petroleum-gas"
+            or board["blocks"].get("fluid_distribution_" + path.stem.split("-")[-1]) != state["plan"]
+        ):
+            continue
+        protected = {xy(e) for e in [state["original_source"], *state["core"]["ports"]]}
+        for node in state["nodes"]:
+            if node["name"] == "pipe" and xy(node) not in protected:
+                unit = state["bindings"].get(pet._key(node))
+                if unit:
+                    units.add(unit)
+    return units
+
+
 def prepare(game, builder, obs, catalog, root):
     def read(name):
         path = root / (name + ".json")
@@ -150,21 +188,24 @@ def prepare(game, builder, obs, catalog, root):
     network = game.query(NETWORKS.replace("PAYLOAD", pet._payload(refs)))
     if not network.get("ok") or not network.get("span"):
         return _fail(network.get("reason", "span_missing"))
-    rows = _survey(game, obs, board, network)
-    if not rows.get("ok"):
-        return rows
     owners = [read("fluid-products"), read("chemical-production")]
     allowed = {}
     for owner, segment in zip(owners, network["networks"]):
-        if not pet._identity(obs, owner, catalog):
+        if owner and not pet._identity(obs, owner, catalog):
             return _fail("owner_changed")
         allowed[segment] = {
             u
-            for entry in owner["products"].values()
+            for entry in owner.get("products", {}).values()
             if entry.get("phase") == "verified"
             for k, u in entry["bindings"].items()
             if k.startswith("pipe:")
         }
+    allowed[network["networks"][0]].update(_header_units(root, obs, catalog, board))
+    if not all(allowed.values()):
+        return _fail("no_verified_pipe_owner")
+    rows = _survey(game, obs, board, network)
+    if not rows.get("ok"):
+        return rows
     rows["taps"] = [t for t in rows["taps"] if t["unit"] in allowed[t["id"]]]
     route = _route(rows, network, obs["entities"])
     if not route.get("ok"):
