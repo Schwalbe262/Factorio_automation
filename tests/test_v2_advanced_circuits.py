@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from factorio_agent.core.deterministic_builder import FactoryBuilder, _plan
 from factorio_agent.advanced_circuits import (
+    _plate_approach,
     AdvancedCircuitProduction,
     ADVANCED_CIRCUIT_PROOF_LUA,
     _key,
@@ -48,6 +49,15 @@ def catalog():
 
 
 class AdvancedCoreTests(unittest.TestCase):
+    def test_plastic_leaves_three_rows_for_plate_tap_on_port_side(self):
+        def approach(x, y):
+            return _plate_approach((0, 0, 20, 20), {"copper-plate": {"position": {"x": x, "y": y}}})
+
+        self.assertEqual({y for _, y in approach(10.5, -10.5)}, {-0.5, -1.5, -2.5})
+        self.assertEqual({x for x, _ in approach(30.5, 10.5)}, {20.5, 21.5, 22.5})
+        self.assertFalse(approach(10.5, 10.5))
+        self.assertFalse(approach(-10.5, 30.5))
+
     def test_recursive_catalog_bom_and_growth_with_two_wire_machines(self):
         r = advanced_circuit_rates(catalog())
         self.assertEqual(

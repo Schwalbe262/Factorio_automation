@@ -449,6 +449,7 @@ def _production_keepouts(
             )
 
         actual = {xy(e): e for e in obs.get("entities", []) if e["name"] == "transport-belt"}
+        pipes = {xy(e) for e in obs.get("entities", []) if e["name"] == "pipe" and e.get("unit_number")}
         crossing_port = None
         aprons = []
         source_prefix = []
@@ -516,6 +517,16 @@ def _production_keepouts(
                     }
                 if any(i != index and inside(p, b["reserved_area"]) for i, b in enumerate(blocks)):
                     return {"ok": False, "reason": "production_port_apron_hits_other_reservation"}
+                if (
+                    role == "output"
+                    and step >= 3
+                    and not inside(p, owner["reserved_area"])
+                    and (p["x"], p["y"]) in pipes
+                ):
+                    # Leave the external pipe to the native crossing survey and
+                    # compile_crossings. The last internal tile can host the mouth.
+                    crossing_port = matches[0]
+                    break
                 if role == "output" and (p["x"], p["y"]) in actual:
                     # The last empty cell inside can host an underground input.
                     # Leave the external belt foreign for compile_crossings.

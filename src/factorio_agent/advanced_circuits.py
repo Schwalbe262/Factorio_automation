@@ -461,6 +461,21 @@ def advanced_circuit_anchors(bus, board):
     return [(x + dx, y + dy) for dx, dy in ((0, 0), (32, 0), (0, -24), (32, -24), (0, 24), (32, 24))]
 
 
+def _plate_approach(band, ports):
+    """Leave three rows at the bus edge for plate taps to exit and turn."""
+    if not band:
+        return ()
+    x0, y0, x1, y1 = band
+    x, y = xy(ports["copper-plate"])
+    if x0 <= x < x1 and (y < y0 or y >= y1):
+        edge = y0 - 0.5 if y < y0 else y1 + 0.5
+        return [(x + i, edge + j * (-1 if y < y0 else 1)) for i in range(-7, 7) for j in range(3)]
+    if y0 <= y < y1 and (x < x0 or x >= x1):
+        edge = x0 - 0.5 if x < x0 else x1 + 0.5
+        return [(edge + j * (-1 if x < x0 else 1), y + i) for i in range(-7, 7) for j in range(3)]
+    return ()
+
+
 def _core_keepout(core):
     a, b = core["reserved_area"]
     approaches = set()
@@ -939,9 +954,13 @@ class AdvancedCircuitProduction:
             reserved = (
                 merge_entities(core["entities"], future["entities"]) + _core_keepout(core) + list(core["output_access"])
             )
-            plastic_route = plan_connection(
-                budget.game, adapter, obs, plastic["source"], ports["plastic-bar"], reserved
-            )
+            from .transport import bus_band
+
+            approach = _plate_approach(bus_band(self.path.parent, obs["world_id"]), ports)
+            args = (budget.game, adapter, obs, plastic["source"], ports["plastic-bar"], reserved)
+            plastic_route = plan_connection(*args, keep_clear=approach) if approach else plan_connection(*args)
+            if approach and not plastic_route.get("ok") and not budget.expired():
+                plastic_route = plan_connection(*args)
             if not plastic_route.get("ok"):
                 failures.append(
                     dict(
