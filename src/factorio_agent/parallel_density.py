@@ -232,6 +232,26 @@ def supply_steel(ex, obs):
     return None
 
 
+def _first_launch_stocked(catalog, row, live):
+    """Start a parallel cell only with one launch in stock and a buffered original craft."""
+    if row["plan"].get("assisted_inputs"):
+        return False
+    chest = row["line"]["tail"]["chest"]
+    stock = live.get(_key(chest), {}).get("inventory", {}).get(ITEM, 0)
+    parts = catalog.entities["rocket-silo"]["rocket_parts_required"]
+    per_part = sum(q["amount"] for q in catalog.recipes["rocket-part"]["ingredients"] if q["name"] == ITEM)
+    if not parts or not per_part or stock < parts * per_part:
+        return False
+    machines = [live.get(_key(q), {}) for q in row["line"]["main"]["entities"] if q.get("recipe") == ITEM]
+    return bool(machines) and all(
+        e.get("recipe") == ITEM
+        and e.get("electric_network_connected")
+        and e.get("products_finished", 0) > 0
+        and all(e["inventory"].get(q["name"], 0) >= q["amount"] for q in catalog.recipes[ITEM]["ingredients"])
+        for e in machines
+    )
+
+
 def grow(ex, obs):
     if not obs.get("enabled_recipes", {}).get(MACHINE) or obs["tick"] < getattr(ex, "next_density", 0):
         return None
@@ -249,6 +269,13 @@ def grow(ex, obs):
     if not board or board["blocks"].get(OWNER) != row["plan"]:
         return None
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    plan = board["blocks"].get(BLOCK)
+    if (
+        not plan
+        and not obs.get("launch", {}).get("rockets_launched")
+        and not _first_launch_stocked(ex.catalog, row, live)
+    ):
+        return None
     original = rows._construction_plan(obs, row["plan"])
     actual = {(e["name"], xy(e)) for e in live.values()}
     if any((q["name"], xy(q)) not in actual for q in original["entities"]):
@@ -257,7 +284,6 @@ def grow(ex, obs):
             return result if result.get("type") else None
     if action := rows._bar(obs, row):
         return action if action.get("type") else None
-    plan = board["blocks"].get(BLOCK)
     if not plan:
         plan = ex.site.parallel_density(ex.builder, obs, board, row)
         if not plan:

@@ -1530,7 +1530,9 @@ class StarterExecutors:
                     wire = grow_cable(self, obs)
                     if wire:
                         return wire
-                if obs["launch"].get("rockets_launched", 0) > 0:
+                if obs["launch"].get("rockets_launched", 0) > 0 or obs.get("enabled_recipes", {}).get(
+                    "processing-unit"
+                ):
                     from .parallel_density import grow
 
                     expansion = grow(self, obs)

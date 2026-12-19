@@ -96,6 +96,53 @@ class DensityTests(unittest.TestCase):
         self.obs["entities"][1]["direction"] = 12
         self.assertIsNone(prepare())
 
+    def test_before_launch_require_full_rocket_and_next_craft_only_at_admission(self):
+        chest = entity("steel-chest", 5.5, 0.5)
+        self.line["tail"] = dict(chest=chest)
+        stock = {pd.ITEM: 59}
+        self.obs["entities"].append(dict(chest, unit_number=12, inventory=stock))
+        machine = self.obs["entities"][0]
+        machine.update(electric_network_connected=True, products_finished=60, inventory={"copper-plate": 19})
+        catalog = SimpleNamespace(
+            fingerprint="c",
+            entities={"rocket-silo": dict(rocket_parts_required=30)},
+            recipes={
+                "rocket-part": dict(ingredients=[dict(name=pd.ITEM, amount=2)]),
+                pd.ITEM: dict(ingredients=[dict(name="copper-plate", amount=20)]),
+            },
+        )
+        rows = Mock()
+        rows.state.return_value = self.row
+        rows._board.return_value = self.board
+        rows._construction_plan.return_value = self.block
+        rows._bar.return_value = None
+        ex = SimpleNamespace(production_rows=rows, catalog=catalog, builder=Mock(), site=Mock())
+        ex.site.parallel_density.return_value = None
+        self.obs["launch"] = dict(rockets_launched=0)
+
+        def turn():
+            self.obs["tick"] += 4000
+            pd.grow(ex, self.obs)
+
+        turn()
+        stock[pd.ITEM] = 60
+        turn()
+        machine["inventory"]["copper-plate"] = 20
+        stock[pd.ITEM] = 59
+        turn()
+        stock[pd.ITEM] = 60
+        self.block["assisted_inputs"] = {"steel-plate": {"kind": "crafter_input"}}
+        turn()
+        ex.site.parallel_density.assert_not_called()
+        del self.block["assisted_inputs"]
+        turn()
+        ex.site.parallel_density.assert_called_once()
+        self.board["blocks"][pd.BLOCK] = dict(layout_policy=pd.BLOCK)
+        stock.clear()
+        rows._construction_plan.reset_mock()
+        turn()
+        rows._construction_plan.assert_called_once()
+
     def test_restore_original_before_adding_new_row(self):
         rows = Mock()
         rows.state.return_value = self.row
@@ -105,6 +152,7 @@ class DensityTests(unittest.TestCase):
             production_rows=rows, catalog=SimpleNamespace(fingerprint="c"), builder=Mock(), site=Mock()
         )
         self.obs["entities"].pop(0)
+        self.obs["launch"] = dict(rockets_launched=1)
         ex.builder.ensure_plan.return_value = dict(type="build")
         self.assertEqual(pd.grow(ex, self.obs), dict(type="build"))
         ex.site.parallel_density.assert_not_called()
