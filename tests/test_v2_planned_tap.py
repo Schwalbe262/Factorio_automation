@@ -543,6 +543,26 @@ class ConsumerTests(unittest.TestCase):
             route=self.route,
         )
 
+    def test_two_distant_taps_at_bus_end_never_mine_a_planned_extension(self):
+        for direction in ("N", "E", "S", "W"):
+            with self.subTest(direction=direction), TemporaryDirectory() as root:
+                h = Harness(root, direction)
+                end = pt.BusView(h.board()["shared_main_bus"]).bus.length
+                result = self.connect(
+                    h,
+                    side="right",
+                    ports=(("copper-plate", end - 7), ("iron-plate", end - 10)),
+                    bounds=(end - 12, end - 6),
+                )
+                self.assertTrue(result["ok"], result.get("reason"))
+                first, second = result["taps"]
+                self.assertTrue(first["extension"])
+                self.assertGreaterEqual(second["along"], first["along"] + pt.WINDOW_ROWS + pt.WINDOW_GAP)
+                actual = {e["unit_number"] for e in h.entities}
+                for tap in result["taps"]:
+                    self.assertTrue(set(tap["remove_units"]) <= actual)
+                self.assertIsNone(pt.publish(h.root, "w", result["taps"]))
+
     def test_tail_rebuild_publishes_one_entrance_and_requires_its_original_belt(self):
         with TemporaryDirectory() as root:
             h = Harness(root)

@@ -679,11 +679,7 @@ def connect_inputs(
     tried = []
     while True:
         tried.append([inputs[i]["item"] for i in order])
-        found = _connect_in_order(
-            game,
-            builder,
-            obs,
-            bus,
+        options = dict(
             owner=owner,
             allocation=allocation,
             inputs=[inputs[i] for i in order],
@@ -692,6 +688,19 @@ def connect_inputs(
             span=span,
             route=route,
         )
+        found = _connect_in_order(game, builder, obs, bus, **options)
+        # A first tap near the bus end can extend several lanes past all
+        # remaining windows. The next tap must never mine those virtual belts.
+        # Leave room upstream, then run the same live-unit checks on both.
+        if (
+            len(inputs) == 2
+            and found.get("reason") == "planned_bus_tap_unavailable"
+            and found.get("rows_rejected", {}).get("tap_trunk_belt_not_observed")
+            and found.get("rows_rejected", {}).get("tap_beyond_bus_length")
+        ):
+            spaced = _connect_in_order(game, builder, obs, bus, **options, space_first=True)
+            if spaced.get("ok"):
+                found = spaced
         if found.get("ok"):
             return dict(found, route_order=tried[-1]) if len(tried) > 1 else found
         failed = next((i for i in order if inputs[i]["item"] == found.get("item")), None)
@@ -702,7 +711,9 @@ def connect_inputs(
             return dict(found, orders_tried=tried)
 
 
-def _connect_in_order(game, builder, obs, bus: dict, *, owner, allocation, inputs, entities, demand, span, route):
+def _connect_in_order(
+    game, builder, obs, bus: dict, *, owner, allocation, inputs, entities, demand, span, route, space_first=False
+):
     """``connect_inputs`` for one fixed input order."""
     view = BusView(bus)
     # Trunk extensions cross other blocks' planned belts too and may not meet their hardware.
@@ -730,6 +741,8 @@ def _connect_in_order(game, builder, obs, bus: dict, *, owner, allocation, input
             attempts = [(done["port"], [], [], None)]
         else:
             prefer = view.along_of(port["position"])
+            if space_first and not routes:
+                prefer = min(prefer, view.along_of(inputs[1]["position"])) - (WINDOW_ROWS + EXTEND_MARGIN + WINDOW_GAP)
             lo, hi = allocation.along0 - SEARCH_MARGIN, allocation.along1 + SEARCH_MARGIN
             verified_head = False
             if getattr(allocation, "upstream", False) and item in view.items:
