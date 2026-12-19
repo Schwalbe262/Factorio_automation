@@ -278,14 +278,15 @@ def bus_fed_plates(bus, phase) -> set[str]:
     return {t.get("item") for t in bus.get("trunks") or () if isinstance(t, dict) and isinstance(t.get("item"), str)}
 
 
-def _backed_up_iron(entities, inputs, outputs):
+def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
     """Expose at most one batch from one stocked row, keeping 96 plates on untouched belts."""
-    if not outputs:
+    if not outputs and not remote_iron:
         return set()
     item = "iron-plate"
     stocked = set()
     by_row = {}
     mixed = set()
+    green_packs = 0
     for e in entities:
         pos = e.get("position")
         if not _position(pos):
@@ -298,6 +299,12 @@ def _backed_up_iron(entities, inputs, outputs):
         if key not in inputs:
             continue
         stock = e.get("belt_inventory") or {}
+        if inputs[key] == "logistic_science":
+            if not remote_iron:
+                continue
+            green_packs += stock.get("logistic-science-pack", 0)
+            if green_packs >= 2 * PLATE_BATCH:
+                stocked.add("logistic_science")
         amount = stock.get(item)
         if type(amount) is int and 0 < amount <= 8:
             if set(stock) != {item}:
@@ -409,7 +416,7 @@ class V2Bootstrap(DeterministicBootstrap):
             row_outputs = {}
             for name, block in groups:
                 ports = block.get("ports", [])
-                if not name.startswith("production_row_") or not any(
+                if not (name.startswith("production_row_") or name == "logistic_science") or not any(
                     p.get("direction") == "input" and p.get("item") == "iron-plate" for p in ports
                 ):
                     continue
@@ -422,7 +429,7 @@ class V2Bootstrap(DeterministicBootstrap):
                         continue
                     pos = port["position"]
                     key = (port["name"], pos["x"], pos["y"])
-                    if owners.get(key) == {name}:
+                    if name != "logistic_science" and owners.get(key) == {name}:
                         row_outputs[key] = (name, port["item"])
                 for e in block.get("entities", []):
                     key = (e["name"], e["position"]["x"], e["position"]["y"])
@@ -490,7 +497,11 @@ class V2Bootstrap(DeterministicBootstrap):
                 borrow.update(sorted(fullest)[:2])
 
         if item == "iron-plate" and not borrow:
-            borrow = _backed_up_iron(observation.get("entities", []), *self._stock_ownership_cache[5:])
+            borrow = _backed_up_iron(
+                observation.get("entities", []),
+                *self._stock_ownership_cache[5:],
+                remote_iron=bool(observation.get("connecting_remote_iron")),
+            )
 
         def available(entity):
             p = entity.get("position")

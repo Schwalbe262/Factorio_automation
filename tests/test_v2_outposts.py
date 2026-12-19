@@ -6,6 +6,23 @@ from factorio_agent.outposts import MiningOutposts, mining_bank, validate_parame
 
 
 class AlignedMiningBankTests(unittest.TestCase):
+    @patch("factorio_agent.outposts._atomic_json")
+    def test_construction_defense_shares_remote_iron_only_while_building(self, save):
+        mine = MiningOutposts.__new__(MiningOutposts)
+        mine.path = mine.state = mine.perimeter = Mock()
+        bank = dict(
+            plan=dict(resource="iron-ore", ports=[], other_patch=True),
+            reserved_area=[[0, 0], [8, 8]],
+            consumer_connection={"item": "iron-ore"},
+        )
+        obs = {"world_id": "w"}
+        mine._construction_coverage(obs, bank)
+        self.assertTrue(mine.perimeter.ensure_coverage.call_args.args[0]["connecting_remote_iron"])
+        self.assertNotIn("connecting_remote_iron", obs)
+        bank["ready"] = True
+        mine._construction_coverage(obs, bank)
+        self.assertNotIn("connecting_remote_iron", mine.perimeter.ensure_coverage.call_args.args[0])
+
     def test_diagonal_trunk_survey_splits_only_after_survey_budget_failure(self):
         from factorio_agent.outposts import _elbows
 

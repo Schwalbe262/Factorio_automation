@@ -165,6 +165,18 @@ class ConstructionSupplyTests(unittest.TestCase):
             path.write_text(json.dumps(board))
             self.assertFalse(self.bootstrap._unreserved_stock_observation(obs, "iron-plate")["entities"])
 
+    def test_remote_mine_borrows_from_green_only_above_pack_and_plate_reserves(self):
+        from factorio_agent.construction_supply import _backed_up_iron
+
+        plates = [entity(i, 8) for i in range(1, 20)]
+        packs = [dict(entity(i, 8), belt_inventory={"logistic-science-pack": 8}) for i in range(20, 33)]
+        rows = plates + packs
+        inputs = {(e["name"], e["position"]["x"], e["position"]["y"]): "logistic_science" for e in rows}
+        self.assertFalse(_backed_up_iron(rows, inputs, {}))
+        self.assertFalse(_backed_up_iron(rows[1:], inputs, {}, remote_iron=True))
+        self.assertFalse(_backed_up_iron(rows[:-1], inputs, {}, remote_iron=True))
+        self.assertEqual(len(_backed_up_iron(rows, inputs, {}, remote_iron=True)), 7)
+
     def test_remote_iron_can_use_single_lane_acid_surplus_only_above_reserve(self):
         from pathlib import Path
         import json

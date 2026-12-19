@@ -664,6 +664,13 @@ class MiningOutposts:
         if not bank.get("defense_scope_id"):
             bank.update(defense_scope_id=scope, defense_areas=areas)
             _atomic_json(self.path, self.state)
+        if (
+            not bank.get("ready")
+            and bank["plan"]["resource"] == "iron-ore"
+            and bank.get("consumer_connection")
+            and bank["plan"].get("other_patch")
+        ):
+            obs = dict(obs, connecting_remote_iron=True)
         return perimeter.ensure_coverage(obs, scope, areas)
 
     def plan_growth(self, obs, resource, target, rate, active) -> dict:
