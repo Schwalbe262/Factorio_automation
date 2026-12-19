@@ -82,23 +82,28 @@ def _pins(plan, live):
         e = live.get(_key(q))
         if not e or (q["name"] == BELT and e.get("direction") != q["direction"]):
             return None
-        if q.get("recipe") and e.get("recipe") != ITEM:
+        if q.get("recipe") and e.get("recipe") != q["recipe"]:
             return None
         units[_key(q)] = e["unit_number"]
     return units
 
 
 def prepare(game, builder, obs, board, row):
+    plans = (layout(row["line"], n, bridge=b) for n in (3, 2, 1) for b in (False, True))
+    return fit_extension(game, builder, obs, board, OWNER, plans)
+
+
+def fit_extension(game, builder, obs, board, owner, plans):
+    """Share an existing feed without encroaching on another block or bus reservation."""
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
-    areas = [b["reserved_area"] for name, b in board["blocks"].items() if name != OWNER and b.get("reserved_area")]
+    areas = [b["reserved_area"] for name, b in board["blocks"].items() if name != owner and b.get("reserved_area")]
     areas.extend(q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area"))
-    for count, bridge in ((n, b) for n in (3, 2, 1) for b in (False, True)):
-        plan = layout(row["line"], count, bridge=bridge)
+    for plan in plans:
         if not plan:
-            return None
+            continue
         pins = _pins(plan, live)
         if not pins:
-            return None
+            continue
         cells = builder._occupied_by_plan(plan["entities"])
         if any(xy(e) in cells for e in obs["entities"]) or any(
             l <= x < r and t <= y < b for (l, t), (r, b) in areas for x, y in cells

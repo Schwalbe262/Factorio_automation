@@ -1464,6 +1464,12 @@ class StarterExecutors:
                 turn = upkeep(self, obs)
                 if turn:
                     return turn
+                if obs.get("enabled_recipes", {}).get("processing-unit"):
+                    from .parallel_cable import grow as grow_cable
+
+                    wire = grow_cable(self, obs)
+                    if wire:
+                        return wire
                 if obs["launch"].get("rockets_launched", 0) > 0:
                     from .parallel_density import grow
 
