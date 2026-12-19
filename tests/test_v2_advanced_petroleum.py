@@ -346,6 +346,18 @@ class AdvancedControllerTests(unittest.TestCase):
             _, _, prepared = self._whole_prepare(inverted=True, remote=True)
         self.assertTrue(prepared["ok"], prepared)
 
+    def test_reserved_district_anchor_does_not_suppress_midpoint_search(self):
+        self.controller.site = Mock(world="w")
+        with (
+            patch("factorio_agent.block_sites.anchors", return_value=[((8.5, 8.5), "blocked")]),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(80.5, -39.5)]) as sites,
+        ):
+            _, _, prepared = self._whole_prepare(inverted=True, remote=True)
+        self.assertEqual(sites.call_args_list[0].args[-1], (32.5, 86.5))
+        self.assertIn([[0, 0], [32, 16]], sites.call_args_list[0].kwargs["reserved"])
+        self.assertTrue(prepared["ok"], prepared)
+        self.assertIsNone(prepared["site_allocation"])
+
     def test_full_district_splits_widely_separated_sources(self):
         self.controller.site = Mock(world="w")
         with (

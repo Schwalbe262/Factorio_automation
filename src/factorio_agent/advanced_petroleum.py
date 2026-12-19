@@ -555,6 +555,27 @@ class AdvancedPetroleum:
         bx = math.ceil(reference[1][0] / 16) * 16 + 24.5
         by = math.floor(reference[0][1] / 16) * 16 + 0.5
         future_hard = unbuilt_external_keepouts(self.builder, obs, board["blocks"])
+
+        def clear(core):
+            if any(overlap(core["reserved_area"], a) for a in areas):
+                return False
+            keepout = self.builder._occupied_by_plan(
+                core["entities"] + core["output_access"] + core["expansion_keepouts"]
+            )
+            if keepout & future_hard:
+                return False
+            return not any(
+                overlap(
+                    [
+                        [p["position"]["x"] - 0.49, p["position"]["y"] - 0.49],
+                        [p["position"]["x"] + 0.49, p["position"]["y"] + 0.49],
+                    ],
+                    a,
+                )
+                for p in core["output_access"]
+                for a in areas
+            )
+
         candidates = []
         from . import block_sites
 
@@ -568,8 +589,14 @@ class AdvancedPetroleum:
             water = sources["sources"]["water"]["position"]
             distance = max(abs(crude[k] - water[k]) for k in ("x", "y"))
             remote_supply = distance > 128
-            midpoint = not points and 192 < distance <= 320
-            if not remote_supply or (not points and distance <= 192) or midpoint:
+            # A district allocation may still conflict with a published route
+            # or expansion area. Only a usable slot supersedes the midpoint.
+            midpoint = (
+                remote_supply
+                and distance <= 320
+                and not any(clear(advanced_refinery_core(self.catalog, *point)) for point in points)
+            )
+            if not remote_supply or midpoint:
 
                 def build(x, y):
                     return advanced_refinery_core(self.catalog, x, y)
@@ -587,8 +614,8 @@ class AdvancedPetroleum:
                 if midpoint:
                     # Split long approaches before surveying native land and checking both pipeline extents.
                     near = tuple(math.floor((crude[k] + water[k]) / 2) + 0.5 for k in ("x", "y"))
-                local = sorted(block_sites.fluid_sites(self.site, obs, build, near), key=cost)
-                local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"])))
+                local = sorted(block_sites.fluid_sites(self.site, obs, build, near, reserved=areas), key=cost)
+                local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"]), reserved=areas))
                 points = list(dict.fromkeys(local + points))
         if not points:
             return {"ok": False, "reason": "advanced_no_site_allocation", "candidate_failures": []}
@@ -598,26 +625,8 @@ class AdvancedPetroleum:
                 audit = audit_advanced_core(core, self.catalog, self.builder)
                 if not audit["ok"]:
                     return {"ok": False, "reason": "advanced_core_audit_failed", "audit": audit}
-                if any(overlap(core["reserved_area"], a) for a in areas):
-                    continue
-                keepout = self.builder._occupied_by_plan(
-                    core["entities"] + core["output_access"] + core["expansion_keepouts"]
-                )
-                if keepout & future_hard:
-                    continue
-                if any(
-                    overlap(
-                        [
-                            [p["position"]["x"] - 0.49, p["position"]["y"] - 0.49],
-                            [p["position"]["x"] + 0.49, p["position"]["y"] + 0.49],
-                        ],
-                        a,
-                    )
-                    for p in core["output_access"]
-                    for a in areas
-                ):
-                    continue
-                candidates.append(core)
+                if clear(core):
+                    candidates.append(core)
         except (KeyError, ValueError, TypeError, StopIteration) as exc:
             return {"ok": False, "reason": "advanced_catalog_geometry_unsupported", "detail": str(exc)}
         if not candidates:
