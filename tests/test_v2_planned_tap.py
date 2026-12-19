@@ -615,9 +615,15 @@ class ConsumerTests(unittest.TestCase):
                 self.assertIsNone(pt.cutover(h.root, h.builder, h.obs(live), [t]))
 
     def test_research_repairs_already_built_bus_without_a_new_cutover(self):
+        self._restore_branch("logistic_science")
+
+    def test_steel_shares_iron_only_with_a_live_downstream_circuit_tap(self):
+        self._restore_branch("steel_production")
+
+    def _restore_branch(self, owner):
         with TemporaryDirectory() as root:
             h = Harness(root, direction="W")
-            green = self.connect(h, owner="logistic_science", ports=(("iron-plate", 15),))["taps"][0]
+            green = self.connect(h, owner=owner, ports=(("iron-plate", 15),))["taps"][0]
             green["built"] = True
             pt.publish(h.root, "w", [green])
             circuit = self.connect(h, owner="advanced_circuit_production", ports=(("iron-plate", 35),))["taps"][0]

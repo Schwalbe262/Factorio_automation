@@ -287,6 +287,16 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False, silo=False):
         state = rows.state(PRODUCT)
         if state.get("phase") != "verified":
             return None
+    elif (
+        state.get("phase") == "build"
+        and state.get("bar_set")
+        and obs.get("technologies", {}).get("rocket-silo")
+        and not (obs.get("launch") or {}).get("rockets_launched")
+        and not orbital
+    ):
+        # The row builder has already verified placement and the chest bar.
+        # Without a first motor it cannot reach the normal silo supply turn.
+        silo = True
     feeds = state.get("plan", {}).get("assisted_inputs")
     if not feeds or rows.game.backend != "assisted" or state.get("item") != PRODUCT:
         return None

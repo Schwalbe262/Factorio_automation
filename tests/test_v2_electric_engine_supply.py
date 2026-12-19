@@ -249,7 +249,15 @@ class ElectricSupply(unittest.TestCase):
             self.assertEqual((delivery["type"], delivery["inventory"], delivery["count"]), ("insert", "chest", 14))
             del self.obs["inventory"][CIRCUIT]
         self.assertIsNone(supply(self.rows, self.obs))
+        commissioning = dict(self.states[PRODUCT], phase="build", bar_set=True)
+        self.assertIsNone(supply(self.rows, self.obs, dict(commissioning, bar_set=False)))
+        self.assertIsNone(supply(self.rows, dict(self.obs, technologies={}), commissioning))
+        self.assertIsNone(supply(self.rows, dict(self.obs, launch=dict(rockets_launched=1)), commissioning))
+        first = supply(self.rows, self.obs, commissioning)
+        validate_take_many(first)
+        self.assertEqual(first["count"], 20)
         self.obs["inventory"][PRODUCT] = 58
+        self.assertIsNone(supply(self.rows, self.obs, commissioning))
         self.assertIsNone(supply(self.rows, self.obs, silo=True))
         self.obs["inventory"]["processing-unit"] = 200
         wait["evidence"]["item"] = PRODUCT

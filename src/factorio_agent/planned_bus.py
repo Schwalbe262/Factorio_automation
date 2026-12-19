@@ -122,11 +122,16 @@ def feed_priorities(feed: dict) -> dict:
     return branch_priorities(feed["splitter"], feed["source"]["position"])
 
 
-SCIENCE_IRON_BRANCHES = {"logistic_science", "production_row_engine-unit", "production_row_engine-unit__belt"}
+SCIENCE_IRON_BRANCHES = {
+    "logistic_science",
+    "production_row_engine-unit",
+    "production_row_engine-unit__belt",
+    "steel_production",
+}
 
 
 def shares_science_iron(tap, peers):
-    """Green packs and engines can drain the lane before the red circuits needed for blue packs."""
+    """Share iron with downstream red circuits once both consumers are built on the same lane."""
     return (
         tap.get("owner") in SCIENCE_IRON_BRANCHES
         and tap.get("item") == "iron-plate"
@@ -936,6 +941,21 @@ class PlannedBus:
             else:
                 return None
         if not missing:
+            # Do not wait for a spare science expansion turn when the trunk
+            # itself is starving the assemblers needed to finish research.
+            taps = state.get("taps", [])
+            if any(
+                shares_science_iron(t, taps)
+                and live[("splitter", xy(t["splitter"]))].get("splitter_output_priority") != "none"
+                for t in taps
+                if ("splitter", xy(t["splitter"])) in live
+            ):
+                from .planned_tap import restore_science_iron
+
+                action = restore_science_iron(self.root, self.builder, obs, self.catalog.fingerprint)
+                if action:
+                    self.state = json.loads(self.path.read_text(encoding="utf-8"))
+                    return action
             return None
         action = self.builder.ensure_plan(obs, plan)
         if action.get("type"):
