@@ -96,7 +96,9 @@ def water_core(catalog, position, direction=0):
 
 
 def _remote_acid_water(ports, world_id, limit):
-    """Keep a detour allowance when the original intake barely reaches the gas district."""
+    """Consider both native pipeline extent and the narrow pipe survey around the gas district."""
+    from .petroleum import PIPE_SURVEY_CELLS
+
     gas = ports.get("acid-gas") or {}
     if gas.get("world_id") != world_id or gas.get("item") != "petroleum-gas" or not gas.get("position"):
         return False
@@ -105,10 +107,14 @@ def _remote_acid_water(ports, world_id, limit):
         source = ports.get(key) or {}
         if source.get("world_id") != world_id or source.get("item") != "water" or not source.get("position"):
             return None
-        return max(abs(a - b) for a, b in zip(xy(gas), xy(source), strict=True))
+        dx, dy = (abs(a - b) for a, b in zip(xy(gas), xy(source), strict=True))
+        # A narrow remote approach surveys twelve tiles beyond both ends.
+        return max(dx, dy), (dx + 25) * (dy + 25)
 
     old, local = distance("acid-water"), distance("refinery-water")
-    return old is not None and local is not None and local <= limit * 0.85 < old
+    if not old or not local or local[0] > limit * 0.85:
+        return False
+    return old[0] > limit * 0.85 or (local[0] < old[0] and local[1] <= PIPE_SURVEY_CELLS < old[1])
 
 
 class WaterGathering:

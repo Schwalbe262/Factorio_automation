@@ -182,6 +182,11 @@ class WaterGatheringTests(unittest.TestCase):
         self.assertFalse(_remote_acid_water(ports, "w", 200))
         ports["acid-water"] = port("water", 10, 292)
         self.assertFalse(_remote_acid_water(ports, "w", 320))
+        # Both deltas fit a native segment, but the diagonal survey exceeds 40k cells.
+        ports["acid-water"] = port("water", 250, -229)
+        self.assertTrue(_remote_acid_water(ports, "w", 320))
+        ports["refinery-water"] = port("water", 220, 220)
+        self.assertFalse(_remote_acid_water(ports, "w", 320))
         del ports["acid-water"]
         self.assertFalse(_remote_acid_water(ports, "w", 320))
 
