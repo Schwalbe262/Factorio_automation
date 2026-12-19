@@ -90,6 +90,23 @@ class OrbitalResearchTests(unittest.TestCase):
             ],
         )
 
+    def test_thruster_requires_its_own_funded_checkpoint_and_native_completion(self):
+        from factorio_agent.handlers.utility import thruster_step, thruster_proof, THRUSTER
+
+        self.assertIn("orbital_thruster", RESEARCH_CAPABILITIES)
+        self.now.update(stock=250, needed=500, requested=250)
+        request = thruster_step(self.ex, self.obs, {})
+        self.assertEqual((request["type"], request["technology"], request["target"]), ("orbital_return", THRUSTER, 500))
+        self.now.update(requested=500, stock=500)
+        self.assertEqual(thruster_step(self.ex, self.obs, {})["technologies"], [THRUSTER])
+        self.now.update(tick=20, done=True)
+        self.assertIsNone(thruster_proof(self.ex, self.obs, {}, {}))
+        self.now.update(consumed=503)
+        self.assertEqual(thruster_proof(self.ex, self.obs, {}, {})["consumed"], 500)
+        self.assertIsNone(science.proof(self.ex, self.obs))
+        self.now.update(unit=8)
+        self.assertIsNone(thruster_proof(self.ex, self.obs, {}, {}))
+
     def test_raise_undersized_landing_request_without_starting_unfunded_research(self):
         self.now.update(stock=170, requested=170)
         action = science.step(self.ex, self.obs)

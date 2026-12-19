@@ -171,7 +171,7 @@ def step(ex, obs, *, tech=TECH, file=STATE):
     labs = _labs(ex, obs)
     if not labs:
         return dict(status="waiting", reason="orbital_research_waiting_for_powered_labs")
-    queue = queue_action(obs, [tech], reason="research modules with returned space science")
+    queue = queue_action(obs, [tech], reason="research " + tech + " with returned space science")
     if queue:
         return queue
 

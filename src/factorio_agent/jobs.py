@@ -461,6 +461,11 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "orbital_thruster": {
+        "parameters": {},
+        "requires": ["utility_science"],
+        "effect": "return space science and research the space platform thruster in commissioned labs",
+    },
     "utility_science": {
         "parameters": {},
         "requires": ["production_science"],
@@ -735,6 +740,7 @@ RESEARCH_CAPABILITIES = frozenset(
         "orbital_resupply",
         "production_science",
         "utility_science",
+        "orbital_thruster",
     }
 )
 

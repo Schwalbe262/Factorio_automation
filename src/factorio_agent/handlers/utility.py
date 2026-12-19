@@ -1,4 +1,4 @@
-"""Post-launch utility science."""
+"""Utility science and subsequent orbital research."""
 
 from .. import utility_science
 from ..capability_registry import register
@@ -15,9 +15,37 @@ def proof(ex, obs, result, parameters):
 
 
 def passive_defense_turn(ex, obs, capability):
-    if capability == "utility_science":
+    if capability == "utility_science" and obs.get("research") == "research-speed-6":
         return utility_science.ammo_wait_delivery(ex, obs)
+    if capability == "orbital_thruster" and obs.get("research") == THRUSTER:
+        from .. import orbital_research
+
+        action = orbital_research.step(ex, obs, tech=THRUSTER, file=THRUSTER_FILE)
+        if action.get("type") == "balance_space_packs" or (
+            action.get("type") in ("take", "insert") and action.get("item") == orbital_research.PACK
+        ):
+            return action
     return None
 
 
 register("utility_science", step=step, proof=proof, validate=_no_parameters)
+
+
+THRUSTER = "space-platform-thruster"
+THRUSTER_FILE = "orbital-thruster-research.json"
+
+
+def thruster_step(ex, obs, parameters):
+    from ..orbital_research import step
+
+    result = step(ex, obs, tech=THRUSTER, file=THRUSTER_FILE)
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def thruster_proof(ex, obs, result, parameters):
+    from ..orbital_research import proof
+
+    return proof(ex, obs, tech=THRUSTER, file=THRUSTER_FILE)
+
+
+register("orbital_thruster", step=thruster_step, proof=thruster_proof, validate=_no_parameters)

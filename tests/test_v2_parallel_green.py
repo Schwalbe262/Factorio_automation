@@ -140,6 +140,54 @@ class GreenExtension(TestCase):
         machines[1]["recipe"] = "inserter"
         self.assertIsNone(step())
 
+    def test_orbital_supply_uses_only_verified_extension_and_keeps_original_plan(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from factorio_agent.parallel_green import _key, refill_existing, _atomic_json
+
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        ident = dict(world_id="w", catalog_fingerprint="c")
+        green = dict(**ident, phase="verified", plan=self.board["blocks"][OWNER], commissioned_lab_units=[7])
+        specs = [entity(MACHINE, 8.5 + 4 * i, 1.5, recipe=PACK) for i in range(2)]
+        self.board["blocks"][NAME] = dict(
+            layout_policy=NAME, interfaces={}, entities=specs, required_items={MACHINE: 2}
+        )
+        machines = [
+            dict(
+                q,
+                unit_number=i + 10,
+                status_name="item_ingredient_shortage",
+                inventory={item: 15},
+                electric_network_connected=True,
+                products_finished=7,
+            )
+            for i, (q, item) in enumerate(zip(specs, ("inserter", "transport-belt")))
+        ]
+        self.obs["entities"].extend([*machines, dict(entity("lab", 1.5, 7.5), unit_number=7, inventory={})])
+        self.obs.update(tick=100, research="orbital", enabled_recipes={MACHINE: True}, inventory={"transport-belt": 20})
+        ex = SimpleNamespace(
+            green=SimpleNamespace(state=green),
+            game=SimpleNamespace(backend="assisted"),
+            catalog=SimpleNamespace(fingerprint="c", technologies={"orbital": dict(ingredients=[dict(name=PACK)])}),
+            production_rows=SimpleNamespace(root=root, _board=lambda obs: self.board),
+        )
+        state = dict(**ident, bindings={_key(m): m["unit_number"] for m in machines})
+
+        def step():
+            self.obs["tick"] += 1000
+            _atomic_json(root / "parallel-green.json", state)
+            return refill_existing(ex, self.obs)
+
+        self.assertIsNone(step())
+        state["verified_tick"] = 1
+        move = step()
+        self.assertEqual((move["type"], move["expected_recipe"], move["production_science"]), ("insert", PACK, True))
+        self.assertEqual((move["item"], move["count"], move["unit_number"]), ("transport-belt", 10, 10))
+        machines[1]["unit_number"] = 99
+        self.assertIsNone(step())
+
     def test_feed_only_machine_stocks_and_keep_batches(self):
         ex = SimpleNamespace(bootstrap=Mock())
         action = dict(type="take_many", count=30, sources=[dict(kind="belt")])

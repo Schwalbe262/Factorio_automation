@@ -1463,7 +1463,7 @@ class StarterExecutors:
                         from .orbital_resupply import lab_delivery
 
                         return lab_delivery(self, obs, capability) or initial_defense
-                    if obs.get("research") == "research-speed-6":
+                    if obs.get("research") in ("research-speed-6", "space-platform-thruster"):
                         from .handlers.utility import passive_defense_turn
 
                         return passive_defense_turn(self, obs, capability) or initial_defense
@@ -1504,6 +1504,12 @@ class StarterExecutors:
                     if refill:
                         return refill
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
+                if capability.startswith("orbital_"):
+                    from .parallel_green import refill_existing
+
+                    refill = refill_existing(self, obs)
+                    if refill:
+                        return refill
                 from .orbital_cycle import freight
                 from .parallel_density import supply_steel
                 from .pumped_well import grow as grow_well

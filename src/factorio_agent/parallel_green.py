@@ -129,7 +129,7 @@ def feed(ex, obs, machines):
     return None
 
 
-def _refill_row(ex, obs, green, specs):
+def _refill_row(ex, obs, green, specs, *, minimum=2):
     """Share chest stock between stalled parallel assemblers before adding more."""
     from .production_science import _transfer
 
@@ -152,7 +152,7 @@ def _refill_row(ex, obs, green, specs):
             idle.append(m)
     for item, other in (("transport-belt", "inserter"), ("inserter", "transport-belt")):
         targets = [m for m in idle if m["inventory"].get(other) and not m["inventory"].get(item)]
-        if len(targets) < 2:
+        if len(targets) < minimum:
             continue
         held = obs["inventory"].get(item, 0)
         if held < 10:
@@ -167,6 +167,13 @@ def _refill_row(ex, obs, green, specs):
                 return action
             continue
         targets.sort(key=lambda m: m["products_finished"])
+        if minimum == 1:
+            # The extension uses assembler 2. Its guarded single transfer is
+            # separate from the original multi-machine assembler 1 round.
+            return dict(
+                _transfer(obs, targets[0], item, 10, "crafter_input"),
+                reason="refill a verified green science extension",
+            )
         targets = targets[: min(held // 5, 32)]
         count = min(10, held // len(targets))
         return dict(
@@ -187,7 +194,7 @@ def refill_existing(ex, obs):
         return None
     ex.next_green_delivery = tick + 180
     action = grow(ex, obs, refill_only=True)
-    if action and action["type"] == "science_round":
+    if action and action["type"] in ("science_round", "insert"):
         ex.next_green_delivery = tick + 900
     elif action and not getattr(ex, "green_pickup_pending", False):
         ex.green_pickup_pending = True
@@ -223,7 +230,7 @@ def grow(ex, obs, *, start=False, refill_only=False):
         ]
         if len(specs) >= 2:
             return _refill_row(ex, obs, green, specs)
-        if refill_only:
+        if refill_only and not path.exists():
             return None
     plan = board["blocks"].get(NAME)
     if not plan:
@@ -247,6 +254,16 @@ def grow(ex, obs, *, start=False, refill_only=False):
     )
     if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != ex.catalog.fingerprint:
         return None
+    if refill_only:
+        if not 0 < state.get("verified_tick", 0) <= obs["tick"] or any(
+            not state["bindings"].get(_key(q)) or state["bindings"][_key(q)] != live.get(_key(q), {}).get("unit_number")
+            for q in plan["entities"]
+        ):
+            return None
+        extra = [q for q in plan["entities"] if q["name"] == MACHINE and q.get("recipe") == PACK]
+        if len(extra) != plan["required_items"][MACHINE]:
+            return None
+        return _refill_row(ex, obs, green, extra, minimum=1)
     if not path.exists():
         _atomic_json(path, state)
     count = plan["required_items"][MACHINE]

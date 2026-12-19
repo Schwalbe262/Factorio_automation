@@ -330,6 +330,21 @@ class IdleActionTests(unittest.TestCase):
                 self.assertEqual(ex.step("utility_science", obs, {}), result)
             self.assertEqual(delivery.call_count, 2)
 
+    @patch("factorio_agent.orbital_research.step")
+    def test_thruster_delivery_during_passive_wait_cannot_change_research_or_preempt_defense(self, delivery):
+        ex = self.executors
+        obs = self.obs(research="space-platform-thruster")
+        wait = dict(status="waiting", reason="engine crafting queue is busy")
+        delivery.return_value = dict(type="insert", item="space-science-pack")
+        with patch.object(ex, "_approved_initial_defense", return_value=wait) as defense:
+            self.assertEqual(ex.step("orbital_thruster", obs, {}), delivery.return_value)
+            self.assertEqual(ex.step("produce", obs, {}), wait)
+            delivery.return_value = dict(type="research_queue")
+            self.assertEqual(ex.step("orbital_thruster", obs, {}), wait)
+            defense.return_value = dict(type="repair")
+            self.assertEqual(ex.step("orbital_thruster", obs, {}), defense.return_value)
+            self.assertEqual(delivery.call_count, 2)
+
     def test_late_lab_and_mine_share_turns_across_slices_without_preempting_defense(self):
         ex = self.executors
         obs = self.obs(research="research-speed-6")
