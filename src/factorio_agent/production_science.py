@@ -492,6 +492,11 @@ def _plastic_surplus(ex, obs):
     outlet = _plastic_outlet(ex, obs, blocks, state)
     if outlet:
         return outlet
+    from .parallel_density import spare_plastic
+
+    extra = spare_plastic(ex, obs, blocks)
+    if extra:
+        return extra
     product = "low-density-structure"
     row = rows.state(product) or {}
     plan = blocks.get("production_row_" + product)
@@ -570,6 +575,18 @@ def feed(ex, obs, machines, labs):
     active = obs.get("research") in (TECH, "research-speed-6")
     missing = {}
     paired = obs.get("research") == "research-speed-6"
+    # A shortage of stone in the rail cell does not describe blue science demand.
+    blue = getattr(getattr(ex, "blue", None), "state", None) or {}
+    if (
+        not active
+        and blue.get("phase") == "verified"
+        and blue.get("world_id") == obs["world_id"]
+        and blue.get("catalog_fingerprint") == ex.catalog.fingerprint
+        and _reserve_blue_lane(ex, obs, blue)
+    ):
+        action = _plastic_surplus(ex, obs)
+        if action:
+            return action
     if paired:
         # A yellow-loaded lab is waiting for purple. Finish a possible craft
         # before sending its courier back upstream for more iron.

@@ -88,6 +88,47 @@ def _pins(plan, live):
     return units
 
 
+def spare_plastic(ex, obs, blocks):
+    """Share the plastic lane only after every extension chest has a full stack."""
+    from .electric_engine_supply import _collect_surplus
+    from .gas_link_build import _read
+
+    plan = blocks.get(BLOCK) or {}
+    if plan.get("layout_policy") != BLOCK or plan.get("clearance_world_id") != obs["world_id"]:
+        return None
+    state = _read(ex.production_rows.root / "parallel-density.json")
+    if (
+        not state.get("verified_tick")
+        or state["verified_tick"] > obs["tick"]
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    if not plan.get("interface_units") or _pins(plan, live) != plan["interface_units"]:
+        return None
+    belts = []
+    stocked = 0
+    plastic = "plastic-bar"
+    for spec in plan["entities"]:
+        e = live.get(_key(spec))
+        if not e or state["bindings"].get(_key(spec)) != e["unit_number"]:
+            return None
+        if spec.get("recipe") and e.get("recipe") != spec["recipe"]:
+            return None
+        if spec["name"] == CHEST and e["inventory"].get(ITEM, 0) >= 50:
+            stocked += 1
+        if spec["name"] == BELT and e.get("direction") == spec["direction"]:
+            items = e.get("belt_inventory") or {}
+            if items.get(plastic) and set(items) <= {plastic, "steel-plate"}:
+                belts.append(e)
+    if not stocked or stocked != plan["count"]:
+        return None
+    return _collect_surplus(
+        obs, belts, plastic, 5 * stocked, "share spare plastic from stocked parallel structure cells"
+    )
+
+
 def prepare(game, builder, obs, board, row):
     plans = (layout(row["line"], n, bridge=b) for n in (3, 2, 1) for b in (False, True))
     return fit_extension(game, builder, obs, board, OWNER, plans)

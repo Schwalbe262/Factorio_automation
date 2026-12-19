@@ -486,6 +486,69 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.ex.advanced_circuits.state["world_id"] = "old"
         self.assertIsNone(step())
 
+    @patch.object(ps, "_plastic_surplus", return_value=dict(type="take_many", item="plastic-bar"))
+    @patch.object(ps, "_reserve_blue_lane", return_value=True)
+    @patch.object(ps, "_bank_round", return_value=dict(type="take_many", item="stone"))
+    def test_blue_plastic_shortage_has_its_own_turn_before_rail_stock(self, bank, reserve, plastic):
+        self.ex.blue = NS(state=dict(phase="verified", world_id="w", catalog_fingerprint="fp"))
+        self.obs["research"] = "research-speed-4"
+        self.assertEqual(ps.feed(self.ex, self.obs, [], []), plastic.return_value)
+        bank.assert_not_called()
+        reserve.return_value = False
+        self.assertEqual(ps.feed(self.ex, self.obs, [], []), bank.return_value)
+        reserve.return_value = True
+        self.ex.blue.state["world_id"] = "other"
+        self.assertEqual(ps.feed(self.ex, self.obs, [], []), bank.return_value)
+        plastic.assert_called_once()
+
+    def test_parallel_structure_surplus_uses_only_plastic_and_retains_a_craft_per_chest(self):
+        from factorio_agent import parallel_density as pd
+        from factorio_agent.construction_supply import validate_take_many
+
+        port = dict(ps.entity(pd.BELT, 0.5, 0.5, 4), unit_number=77)
+        chest = dict(ps.entity(pd.CHEST, 1.5, 1.5), inventory={pd.ITEM: 50}, unit_number=78)
+        belts = [
+            dict(
+                ps.entity(pd.BELT, i + 1.5, 0.5, 4),
+                unit_number=i + 10,
+                belt_inventory={"plastic-bar": 4, "steel-plate": 4},
+            )
+            for i in range(4)
+        ]
+        self.obs["entities"] = [port, chest, *belts]
+        plan = dict(
+            layout_policy=pd.BLOCK,
+            clearance_world_id="w",
+            count=1,
+            interfaces=[port],
+            interface_units={ps._key(port): 77},
+            entities=[chest, *belts],
+        )
+        _atomic_json(
+            self.ex.production_rows.root / "parallel-density.json",
+            dict(
+                world_id="w",
+                catalog_fingerprint="fp",
+                verified_tick=10,
+                bindings={ps._key(e): e["unit_number"] for e in plan["entities"]},
+            ),
+        )
+
+        def fetch():
+            return pd.spare_plastic(self.ex, self.obs, {pd.BLOCK: plan})
+
+        action = fetch()
+        validate_take_many(action)
+        self.assertEqual((action["item"], action["count"]), ("plastic-bar", 11))
+        chest["inventory"][pd.ITEM] = 49
+        self.assertIsNone(fetch())
+        chest["inventory"][pd.ITEM] = 50
+        belts[0]["belt_inventory"]["coal"] = 1
+        self.assertIsNone(fetch())
+        del belts[0]["belt_inventory"]["coal"]
+        belts[0]["unit_number"] = 99
+        self.assertIsNone(fetch())
+
     def test_finish_partial_furnace_before_funding_surplus_modules(self):
         red = "advanced-circuit"
         self.ex.catalog.recipes = {n: dict(ingredients=[dict(name=red, amount=5)]) for n in (ps.FURNACE, ps.MODULE)}
