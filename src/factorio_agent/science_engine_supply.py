@@ -166,6 +166,21 @@ def wire_copper(ex, obs, machines, *, red_waiting=0):
     green_waiting = sum(
         e["inventory"].get("iron-plate", 0) > 0 and e.get("status_name") == "item_ingredient_shortage" for e in short
     )
+    # A single green assembler may supply an entire red row. Keep both
+    # direct wire feeders running when two downstream machines lack greens.
+    consumers = sum(
+        e["recipe"] == "advanced-circuit"
+        and e.get("status_name") == "item_ingredient_shortage"
+        and e["inventory"].get("plastic-bar", 0) >= 2
+        and e["inventory"].get("copper-cable", 0) >= 4
+        and e["inventory"].get("electronic-circuit", 0) < 2
+        for e in machines
+    )
+    if consumers >= 2 and any(
+        e.get("status_name") in ("working", "item_ingredient_shortage") and e["inventory"].get("iron-plate", 0) > 0
+        for e in short
+    ):
+        green_waiting = max(green_waiting, consumers)
     demand = red_waiting + green_waiting
     parallel = (
         demand >= 2

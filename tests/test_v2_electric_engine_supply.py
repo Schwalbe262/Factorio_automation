@@ -421,6 +421,16 @@ class ElectricSupply(unittest.TestCase):
         self.assertIsNone(wire_copper(None, self.obs, machines))
         self.assertEqual(wire_copper(None, self.obs, machines, red_waiting=1)["unit_number"], 55)
         self.assertIsNone(wire_copper(None, self.obs, [wire, spare], red_waiting=1))
+        red = dict(
+            recipe="advanced-circuit",
+            status_name="item_ingredient_shortage",
+            inventory={"plastic-bar": 4, "copper-cable": 8, "electronic-circuit": 1},
+        )
+        active = dict(green, status_name="working")
+        row = [wire, spare, active, red, dict(red)]
+        self.assertEqual(wire_copper(None, self.obs, row)["unit_number"], 55)
+        self.assertIsNone(wire_copper(None, self.obs, row[:-1]))
+        self.assertIsNone(wire_copper(None, self.obs, [wire, spare, dict(active, inventory={}), red, dict(red)]))
         self.assertEqual(wire_copper(None, self.obs, [wire, spare], red_waiting=2)["unit_number"], 55)
         machines.append(dict(green, inventory={"iron-plate": 2, "copper-cable": 1}))
         action = wire_copper(None, self.obs, machines)
