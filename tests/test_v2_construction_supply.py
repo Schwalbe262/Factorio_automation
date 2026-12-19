@@ -128,6 +128,42 @@ class ConstructionSupplyTests(unittest.TestCase):
         ex.production_rows._board.return_value["blocks"].clear()
         self.assertIsNone(recover())
 
+    def test_foundation_borrows_only_above_engine_reserve_on_published_belts(self):
+        from factorio_agent.silo_steel_supply import _engine_surplus
+
+        engine, steel = "engine-unit", "steel-plate"
+        chest = dict(entity(1, 0, "steel-chest"), inventory={engine: 100})
+        belts = [dict(entity(i, 0), belt_inventory={steel: 4}, direction=4) for i in range(2, 18)]
+        plan = dict(entities=[chest, *belts], clearance_world_id="w")
+        row = dict(
+            phase="verified",
+            key=engine,
+            item=engine,
+            world_id="w",
+            catalog_fingerprint="c",
+            bar_set=True,
+            plan=plan,
+            line=dict(tail=dict(chest=chest)),
+        )
+        ex = Mock()
+        ex.catalog.fingerprint = "c"
+        ex.production_rows.state.return_value = row
+        published = deepcopy(plan)
+        ex.production_rows._board.return_value = dict(blocks={"production_row_" + engine: published})
+        obs = dict(world_id="w", entities=deepcopy(plan["entities"]))
+        batch = _engine_surplus(ex, obs)
+        validate_take_many(batch)
+        self.assertEqual(batch["count"], 14)
+        obs["entities"][0]["inventory"][engine] = 99
+        self.assertIsNone(_engine_surplus(ex, obs))
+        obs["entities"][0]["inventory"][engine] = 100
+        obs["entities"][1]["direction"] = 8
+        obs["entities"][2]["belt_inventory"]["coal"] = 1
+        self.assertIsNone(_engine_surplus(ex, obs))
+        obs["entities"] = deepcopy(plan["entities"])
+        published["entities"].pop()
+        self.assertIsNone(_engine_surplus(ex, obs))
+
     def test_silo_precollection_needs_backlog_space_and_cooldown(self):
         import json
         import tempfile

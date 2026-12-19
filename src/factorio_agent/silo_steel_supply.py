@@ -34,6 +34,9 @@ def supply(ex, obs, *, foundation=False):
         recovery = _recover(ex, obs, state, furnaces)
         if recovery:
             return recovery
+        surplus = _engine_surplus(ex, obs)
+        if surplus:
+            return surplus
     if sum(e.get("status_name") == "working" or e["inventory"].get("iron-plate", 0) >= need for e in furnaces) >= 5:
         return None
     for e in furnaces:
@@ -62,6 +65,53 @@ def supply(ex, obs, *, foundation=False):
             reason="feed the commissioned steel furnaces for the first launch",
         )
     return None
+
+
+def _engine_surplus(ex, obs):
+    """Keep 50 steel plates on the engine feed while the chest holds at least 100 engines."""
+    from .electric_engine_supply import _collect_surplus
+    from .transport import xy
+
+    engine, steel = "engine-unit", "steel-plate"
+    row = ex.production_rows.state(engine) or {}
+    if (
+        row.get("phase") != "verified"
+        or row.get("key") != engine
+        or row.get("item") != engine
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not row.get("bar_set")
+    ):
+        return None
+    board = ex.production_rows._board(obs) or {}
+    published = board.get("blocks", {}).get("production_row_" + engine) or {}
+    plan = row["plan"]
+    chest = row["line"]["tail"]["chest"]
+    # Route taps may update release metadata. Require identical published hardware.
+    if (
+        plan.get("clearance_world_id") != obs["world_id"]
+        or published.get("entities") != plan["entities"]
+        or not any(q["name"] == chest["name"] and xy(q) == xy(chest) for q in plan["entities"])
+        or not any(
+            e.get("unit_number")
+            and e["name"] == chest["name"]
+            and xy(e) == xy(chest)
+            and e.get("inventory", {}).get(engine, 0) >= 100
+            for e in obs["entities"]
+        )
+    ):
+        return None
+    lane = {xy(q): q.get("direction", 0) for q in plan["entities"] if q["name"] == "transport-belt"}
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and xy(e) in lane
+        and lane[xy(e)] == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {steel}
+    ]
+    return _collect_surplus(obs, belts, steel, 50, "feed platform construction from surplus engine steel")
 
 
 def _recover(ex, obs, state, furnaces):
