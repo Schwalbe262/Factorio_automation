@@ -613,6 +613,10 @@ def science_circuits(ex, obs):
         return None
     red = getattr(getattr(ex, "advanced_circuits", None), "state", {}) or {}
     pu = rows.state("processing-unit") or {}
+    if pu.get("phase") == "build" and not pu.get("bar_set"):
+        from .parallel_circuits import feed_green
+
+        return feed_green(ex, obs, building=pu)
     motor = rows.state(PRODUCT) or {}
     for state in (red, pu, motor):
         if (

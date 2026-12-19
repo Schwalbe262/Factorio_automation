@@ -198,6 +198,72 @@ class ParallelCircuits(unittest.TestCase):
         self.assertIsNone(pc.feed_green(self.ex, self.obs))
         self.assertIsNone(pc.feed_green(self.ex, self.obs, replenish=refill))
 
+    def test_processor_construction_shares_only_backed_up_green_above_first_craft(self):
+        from factorio_agent.electric_engine_supply import science_circuits
+        from factorio_agent.construction_supply import validate_take_many
+
+        green, pu = "electronic-circuit", "processing-unit"
+        key = green + "__belt"
+        source = "production_row_" + key
+        machine = next(e for e in self.plan["entities"] if e.get("recipe") == pc.RED)
+        target = dict(
+            machine, unit_number=90, electric_network_connected=True, inventory={"copper-cable": 4, "plastic-bar": 2}
+        )
+        (self.root / "parallel-circuits.json").write_text(json.dumps(dict(self.red, bindings={_key(target): 90})))
+        belts = [
+            dict(pc.entity("transport-belt", 40.5 + i, 1.5, 4), unit_number=100 + i, belt_inventory={green: 8})
+            for i in range(6)
+        ]
+        supplier = dict(
+            pc.entity("assembling-machine-1", 40.5, 5.5),
+            recipe=green,
+            unit_number=99,
+            electric_network_connected=True,
+            status_name="full_output",
+        )
+        output = dict(position=belts[-1]["position"], item=green)
+        line = dict(entities=[supplier, *belts], output=output)
+        row = dict(self.red, key=key, plan=dict(entities=line["entities"], ports=[output]), line=line)
+        processor = dict(
+            self.red,
+            key=pu,
+            phase="build",
+            plan=dict(entities=[]),
+            sources=[dict(item=green, block=source, kind="board_port")],
+        )
+        rows = self.ex.production_rows
+        rows.state.side_effect = {key: row, pu: processor}.get
+        rows.catalog = SimpleNamespace(fingerprint="f", recipes={pu: dict(ingredients=[dict(name=green, amount=20)])})
+        rows.game.backend = "assisted"
+        self.board["blocks"].update(
+            {
+                source: row["plan"],
+                "production_row_" + pu: processor["plan"],
+                pc.NAME: dict(self.plan, clearance_world_id="w"),
+            }
+        )
+        self.obs.update(research="rocket-silo", inventory={}, entities=[supplier, target, *belts])
+
+        def step():
+            return science_circuits(self.ex, self.obs)
+
+        action = step()
+        validate_take_many(action)
+        self.assertEqual(action["count"], 28)
+        supplier["status_name"] = "working"
+        self.assertIsNone(step())
+        supplier["status_name"] = "full_output"
+        self.obs["inventory"][green] = 28
+        self.assertEqual(step()["unit_number"], 90)
+        self.obs["entities"] = [supplier, target, *belts[:2]]
+        self.assertIsNone(step())
+        self.obs["entities"].extend(belts[2:])
+        processor["world_id"] = "other"
+        self.assertIsNone(step())
+        processor["world_id"] = "w"
+        self.board["blocks"].pop(source)
+        self.assertIsNone(step())
+
     def test_restart_and_proof_require_both_outputs_and_live_pair(self):
         self.ex.builder.ensure_plan.return_value = dict(type="build")
         self.assertEqual(pc.grow(self.ex, self.obs)["type"], "build")

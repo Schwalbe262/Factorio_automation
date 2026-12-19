@@ -151,7 +151,51 @@ def grow(ex, obs, *, wire=False, tail=False):
     return commission(ex, obs, plan, path, state, RED, 2, cooldown, on_verified=lambda: grow(ex, obs, wire=True))
 
 
-def feed_green(ex, obs, *, replenish=None):
+def _backed_up_feed(rows, obs, blocks, processor):
+    """Share only the producer's own output while the processor belt is under construction."""
+    from .advanced_circuits import _key
+    from .production_rows import BLOCK_PREFIX
+
+    green = "electronic-circuit"
+    key = green + "__belt"
+    row = rows.state(key) or {}
+    if (
+        obs.get("research") != "rocket-silo"
+        or processor.get("phase") != "build"
+        or processor.get("bar_set")
+        or row.get("phase") != "verified"
+        or dict(item=green, block=BLOCK_PREFIX + key, kind="board_port") not in processor.get("sources", [])
+    ):
+        return None
+    for state, name in ((row, key), (processor, "processing-unit")):
+        if (
+            state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+            or state.get("key") != name
+            or state.get("refit")
+            or not state.get("plan")
+            or blocks.get(BLOCK_PREFIX + name) != state["plan"]
+        ):
+            return None
+    line = row["line"]
+    if line["output"] not in row["plan"]["ports"] or line["output"].get("item") != green:
+        return None
+    if any(q not in row["plan"]["entities"] for q in line["entities"]):
+        return None
+    machines = {_key(q) for q in line["entities"] if q.get("recipe") == green}
+    if not any(
+        e.get("recipe") == green
+        and e.get("unit_number")
+        and _key(e) in machines
+        and e.get("electric_network_connected")
+        and e.get("status_name") == "full_output"
+        for e in obs["entities"]
+    ):
+        return None
+    return line
+
+
+def feed_green(ex, obs, *, replenish=None, building=None):
     """Use buffered processor inputs to exceed the dedicated green assembler's rate."""
     from .circuit_split import UNIT, _commissioned_feed, processor_crafts_to_reserve
     from .construction_supply import COLLECT_BATCH, MAX_SOURCES
@@ -160,17 +204,23 @@ def feed_green(ex, obs, *, replenish=None):
     from .rocket_feed import launch_verified
     from .advanced_circuits import _key
 
-    if not obs.get("research") or not launch_verified(obs):
+    if not obs.get("research") or (building is None and not launch_verified(obs)):
         return None
     green = "electronic-circuit"
     rows = ex.production_rows
-    feed = _commissioned_feed(rows, obs)
-    if not feed:
-        return None
+    if building is None:
+        feed = _commissioned_feed(rows, obs)
+        if not feed:
+            return None
     blocks = (rows._board(obs) or {}).get("blocks", {})
-    plan = feed[0]["plan"]
-    if blocks.get(BLOCK_PREFIX + UNIT) != plan:
-        return None
+    if building is not None:
+        plan = _backed_up_feed(rows, obs, blocks, building)
+        if not plan:
+            return None
+    else:
+        plan = feed[0]["plan"]
+        if blocks.get(BLOCK_PREFIX + UNIT) != plan:
+            return None
     targets = []
     for name, file in ((NAME, "parallel-circuits.json"), (TAIL, "parallel-circuit-tail.json")):
         block = blocks.get(name) or {}
@@ -196,19 +246,6 @@ def feed_green(ex, obs, *, replenish=None):
     if not targets:
         return None
     held = obs["inventory"].get(green, 0)
-    if held >= COLLECT_BATCH:
-        target = min(targets, key=lambda e: (e["inventory"].get(green, 0), e["unit_number"]))
-        return dict(
-            type="insert",
-            name=target["name"],
-            position=target["position"],
-            unit_number=target["unit_number"],
-            world_id=obs["world_id"],
-            inventory="crafter_input",
-            item=green,
-            count=min(held, 2 * COLLECT_BATCH) if replenish else COLLECT_BATCH,
-            reason="feed parallel red assemblers past the dedicated green capacity",
-        )
     tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
     belts = [
         e
@@ -218,6 +255,30 @@ def feed_green(ex, obs, *, replenish=None):
         and tiles.get(xy(e)) == e.get("direction", 0)
         and set(e.get("belt_inventory") or {}) == {green}
     ]
+    if building is not None:
+        from .electric_engine_supply import _collect_surplus
+
+        reserve = sum(i["amount"] for i in rows.catalog.recipes[UNIT]["ingredients"] if i["name"] == green)
+        if reserve <= 0 or sum(e["belt_inventory"][green] for e in belts) < reserve:
+            return None
+        if held < COLLECT_BATCH:
+            return _collect_surplus(
+                obs, belts, green, reserve, "share backed-up circuits during processor construction"
+            )
+    if held >= COLLECT_BATCH:
+        target = min(targets, key=lambda e: (e["inventory"].get(green, 0), e["unit_number"]))
+        batches = 3 if building is not None else 2 if replenish else 1
+        return dict(
+            type="insert",
+            name=target["name"],
+            position=target["position"],
+            unit_number=target["unit_number"],
+            world_id=obs["world_id"],
+            inventory="crafter_input",
+            item=green,
+            count=min(held, batches * COLLECT_BATCH),
+            reason="feed parallel red assemblers past the dedicated green capacity",
+        )
     count = 3 * COLLECT_BATCH - held
     belts.sort(key=lambda e: -e["belt_inventory"][green])
     reserve = 20 * processor_crafts_to_reserve(feed[0], obs)
