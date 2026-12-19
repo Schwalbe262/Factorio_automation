@@ -499,6 +499,24 @@ class RadarCoverage:
             cells.update((xy(p)[0] + i * dx, xy(p)[1] + i * dy) for i in range(5))
         return cells, areas
 
+    @staticmethod
+    def _crosses_area(occupied, area):
+        return any(
+            x + 0.49 > area[0][0] and x - 0.49 < area[1][0] and y + 0.49 > area[0][1] and y - 0.49 < area[1][1]
+            for x, y in occupied
+        )
+
+    def _sibling_conflict(self, core, entities, chosen):
+        """Check both directions before these sites appear on the shared board."""
+        if not chosen:
+            return False
+        occupied = self.builder._occupied_by_plan(entities)
+        return any(
+            self._crosses_area(occupied, row["core"]["reserved_area"])
+            or self._crosses_area(self.builder._occupied_by_plan(row["plan"]["entities"]), core["reserved_area"])
+            for row in chosen
+        )
+
     def _geometry(self, obs, board, sources, core, entities=(), *, ignore=None):
         cells, areas = self._keepouts(obs, board, sources, ignore=ignore)
         area = core["reserved_area"]
@@ -520,13 +538,7 @@ class RadarCoverage:
             occupied = self.builder._occupied_by_plan([e])
             if occupied & cells:
                 return {"ok": False, "reason": "radar_coverage_power_crosses_future_transport_or_exit"}
-            if any(
-                any(
-                    x + 0.49 > a[0][0] and x - 0.49 < a[1][0] and y + 0.49 > a[0][1] and y - 0.49 < a[1][1]
-                    for x, y in occupied
-                )
-                for a in areas
-            ):
+            if any(self._crosses_area(occupied, a) for a in areas):
                 return {"ok": False, "reason": "radar_coverage_power_crosses_producer_reservation"}
         return {"ok": True}
 
@@ -872,6 +884,11 @@ class RadarCoverage:
                     failures.append(dict(stage="power_network", position=c["position"]))
                     continue
                 es = merge_entities(core["entities"], poles)
+                if self._sibling_conflict(core, es, chosen):
+                    failures.append(
+                        dict(stage="geometry", position=c["position"], reason="radar_coverage_sibling_conflict")
+                    )
+                    continue
                 geometry = self._geometry(obs, board, sources, core, poles)
                 if not geometry.get("ok"):
                     failures.append(dict(stage="geometry", position=c["position"], reason=geometry["reason"]))
@@ -979,10 +996,16 @@ class RadarCoverage:
 
     def _reserve(self, obs, board, sources):
         foreign = _hash(dict(board, blocks={k: v for k, v in board["blocks"].items() if not k.startswith(PREFIX)}))
-        if self.state.get("foreign_board_revision") and foreign != self.state["foreign_board_revision"]:
+        rows = self.state["radars"]
+        conflict = any(
+            row["block"] not in board["blocks"]
+            and self._sibling_conflict(row["core"], row["plan"]["entities"], rows[:i])
+            for i, row in enumerate(rows)
+            if i
+        )
+        if conflict or (self.state.get("foreign_board_revision") and foreign != self.state["foreign_board_revision"]):
             # Replan only an unpublished suffix. Never discard a reservation,
             # paid binding, or pending perimeter transaction after factory growth.
-            rows = self.state["radars"]
             start = next((i for i, r in enumerate(rows) if r["block"] not in board["blocks"]), len(rows))
             if start < len(rows):
                 if any(

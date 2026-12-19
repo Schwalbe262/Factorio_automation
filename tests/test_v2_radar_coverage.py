@@ -212,6 +212,25 @@ class ControllerTests(unittest.TestCase):
         )
         self.game.query.return_value = native_report([(0, 0)])
 
+    def test_unpublished_power_routes_must_clear_each_others_sites_in_either_order(self):
+        def site(n, x):
+            core = radar_core(self.cat, x, 10.5)
+            return dict(block=f"radar_coverage_{n}", core=core, bindings={}, plan=dict(entities=list(core["entities"])))
+
+        first, second = site(1, 10.5), site(2, 35.5)
+        self.assertFalse(self.p._sibling_conflict(second["core"], second["plan"]["entities"], [first]))
+        second["plan"]["entities"].append(entity("small-electric-pole", 8.5, 10.5))
+        for a, b in ((first, second), (second, first)):
+            self.assertTrue(self.p._sibling_conflict(b["core"], b["plan"]["entities"], [a]))
+        self.p.state = dict(phase="build", radars=[first, second])
+        second["bindings"]["pole"] = 77
+        self.assertEqual(self.p._reserve(self.obs, self.board, [])["status"], "blocked")
+        self.assertEqual(len(self.p.state["radars"]), 2)
+        second["bindings"].clear()
+        self.assertEqual(self.p._reserve(self.obs, self.board, [])["reason"], "radar_coverage_replan_unpublished_sites")
+        self.assertEqual(self.p.state["radars"], [])
+        self.assertEqual(set(self.board["blocks"]), {"factory"})
+
     def test_charted_only_never_completes_global_proof_and_target_is_recomputed_after_growth(self):
         report = self.p.coverage_report(self.obs)
         self.assertTrue(report["ok"])
