@@ -910,13 +910,33 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         if not self.state:
             return {"ok": False, "reason": "initial_defense_perimeter_required"}
         prior = self.state.get("coverage_scopes", {}).get(scope_id)
+        lost = set()
         if prior:
             if prior["areas"] != areas:
                 return {"ok": False, "reason": "defense_coverage_scope_geometry_changed"}
-            return {"ok": True, "scope": deepcopy(prior), "new_posts": [], "existing": True}
+            policy = self.state.get("adaptive_policy")
+            if policy and scope_id.startswith("mine-repair-") and prior.get("commissioned"):
+                # A deferred guard may have been borrowed for this strip and
+                # later destroyed. Keep its lineage, survey a fresh cover.
+                lost = {
+                    p["name"]
+                    for p in self.state["posts"]
+                    if p["name"] in prior["covering_posts"]
+                    and p.get("deferred_by_policy")
+                    and p.get("lost_unit_number")
+                    and not p.get("unit_number")
+                    and not p.get("commissioned")
+                    and p["name"] not in policy["active_posts"]
+                }
+            if not lost:
+                return {"ok": True, "scope": deepcopy(prior), "new_posts": [], "existing": True}
         if not all(obs.get("enabled_recipes", {}).get(item) for item in ("gun-turret", "firearm-magazine")):
             return {"ok": False, "reason": "native_gun_turret_and_normal_magazine_recipes_required"}
         report = self.inspect(obs)
+        if lost and (
+            report.get("changed") or not lost.issubset({p["name"] for p in report.get("posts", []) if p.get("missing")})
+        ):
+            return {"ok": False, "reason": "mine_guard_loss_not_confirmed"}
         if not self._proof(report):
             return {"ok": False, "reason": "existing_defense_perimeter_not_healthy", "native": report}
         try:
@@ -1038,6 +1058,8 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 }
             )
         deployments = new_posts + activated
+        if lost and {p["name"] for p in new_posts}.intersection(p["name"] for p in self.state["posts"]):
+            return {"ok": False, "reason": "mine_guard_replacement_name_conflict"}
         guards = existing + deployments
         cover = select_cover(cells, [], guards, radius, maximum_new_posts=len(guards))
         if cover is None:

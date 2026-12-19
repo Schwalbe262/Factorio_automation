@@ -94,6 +94,32 @@ class DefenseCoverageTests(unittest.TestCase):
         }
         return c, obs
 
+    def test_mine_repair_resurveys_only_confirmed_lost_deferred_cover(self):
+        c, obs = self.controller()
+        c.state["adaptive_policy"] = {"active_posts": ["old"]}
+        c._policy_proof = Mock(return_value={"tick": 50})
+        guard = dict(
+            name="adaptive_borrowed",
+            position=dict(x=14, y=2),
+            deferred_by_policy=True,
+            lost_unit_number=220,
+            commissioned=False,
+        )
+        c.state["posts"].append(guard)
+        name = "mine-repair-strip"
+        prior = dict(areas=self.AREAS, commissioned=True, covering_posts=[guard["name"]], new_posts=[guard["name"]])
+        c.state["coverage_scopes"] = {name: prior}
+        before = deepcopy(c.state)
+        result = c.prepare_coverage(obs, name, self.AREAS)
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(result["scope"]["commissioned"])
+        self.assertNotIn(guard["name"], result["scope"]["covering_posts"])
+        self.assertEqual(c.state, before)
+        c.live[guard["name"]] = dict(unit_number=221, full_magazines=10, ammo_rounds=100)
+        self.assertFalse(c.prepare_coverage(obs, name, self.AREAS)["ok"])
+        c.state["adaptive_policy"]["active_posts"].append(guard["name"])
+        self.assertTrue(c.prepare_coverage(obs, name, self.AREAS)["existing"])
+
     def test_adaptive_coverage_accepts_positive_native_identity_without_missing_field(self):
         c, obs = self.controller()
         c.state["adaptive_policy"] = {"active_posts": ["old"]}
