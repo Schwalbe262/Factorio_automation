@@ -1459,6 +1459,14 @@ class StarterExecutors:
             repair = restore_starter_steam(self, obs) or restore_expansion(self, obs)
             if repair:
                 return repair
+            # A broken trunk can starve the science needed to unlock processing units.
+            from .planned_bus import PlannedBus
+
+            bus = getattr(self, "planned_bus", None)
+            if isinstance(bus, PlannedBus):
+                repair = bus.restore_feed(obs)
+                if repair:
+                    return repair
         try:
             if capability in ("research", "produce") and obs.get("research"):
                 from .iron_recovery import refuel, repair_feed, restore
@@ -1476,12 +1484,7 @@ class StarterExecutors:
                     return turn
                 if obs.get("enabled_recipes", {}).get("processing-unit"):
                     from .parallel_cable import grow as grow_cable
-                    from .planned_bus import PlannedBus
 
-                    if isinstance(self.planned_bus, PlannedBus):
-                        repair = self.planned_bus.restore_feed(obs)
-                        if repair:
-                            return repair
                     wire = grow_cable(self, obs)
                     if wire:
                         return wire

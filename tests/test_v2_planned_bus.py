@@ -184,6 +184,24 @@ class Harness:
 
 
 class ControllerTests(unittest.TestCase):
+    def test_dispatch_repairs_verified_trunk_before_processor_unlock(self):
+        from factorio_agent.executors import StarterExecutors
+
+        with TemporaryDirectory() as root:
+            h = Harness(root, PLANS[2])
+            state = h.bus.prepare(h.obs())
+            state["phase"] = "verified"
+            h.bus.state = state
+            entities = [dict(e, unit_number=i) for i, e in enumerate(state["plan"]["entities"], 1)]
+            entities.remove(next(e for e in entities if e["name"] == "transport-belt"))
+            obs = dict(h.obs(), entities=entities, enabled_recipes={})
+            h.bus._publish(obs)
+            h.builder.ensure_plan.return_value = dict(type="build")
+            ex = StarterExecutors.__new__(StarterExecutors)
+            ex.planned_bus = h.bus
+            ex._approved_initial_defense = Mock(return_value=None)
+            self.assertEqual(ex.step("produce", obs)["type"], "build")
+
     def test_repair_only_registered_built_neutral_tap(self):
         with TemporaryDirectory() as root:
             h = Harness(root, PLANS[2])
