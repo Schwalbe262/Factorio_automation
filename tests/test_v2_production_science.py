@@ -43,6 +43,13 @@ class ProductionScienceTests(unittest.TestCase):
         self.assertEqual(ps.proof(self.ex, self.obs)["consumed"], 500)
         self.assertIsNone(ps.proof(self.ex, dict(self.obs, world_id="other")))
 
+    @patch("factorio_agent.science_engine_supply.circuit_iron")
+    def test_preload_green_iron_while_pack_output_is_available(self, iron):
+        self.obs["research"] = ps.TECH
+        iron.return_value = dict(type="insert", item="iron-plate")
+        self.assertEqual(ps.feed(self.ex, self.obs, [self.m], []), iron.return_value)
+        iron.assert_called_once_with(self.ex, self.obs, requested=ps.TECH)
+
     def test_output_and_five_pack_lab_transfer(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
         action = ps.feed(self.ex, self.obs, [self.m], [])

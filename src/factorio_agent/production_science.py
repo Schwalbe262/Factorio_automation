@@ -258,6 +258,12 @@ def feed(ex, obs, machines, labs):
     from .science_engine_supply import circuit_iron
 
     held = obs["inventory"]
+    # The dedicated green line needs iron even while the pack machines are
+    # busy with a previous batch. Cover the trip before the next red shortage.
+    if obs.get("research") == TECH:
+        action = circuit_iron(ex, obs, requested=TECH)
+        if action:
+            return action
     missing = {}
     action = _bank_round(ex, obs, machines, labs, missing)
     if action:
@@ -266,7 +272,7 @@ def feed(ex, obs, machines, labs):
         action = _rail_stone(ex, obs, missing["stone"])
         if action:
             return action
-    if "advanced-circuit" in missing:
+    if "advanced-circuit" in missing and obs.get("research") != TECH:
         action = circuit_iron(ex, obs, requested=TECH)
         if action:
             return action

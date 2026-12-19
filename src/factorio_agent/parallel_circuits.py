@@ -188,7 +188,7 @@ def feed_green(ex, obs, *, replenish=None):
                 and e.get("electric_network_connected")
                 and _key(e) in machines
                 and state["bindings"].get(_key(e)) == e["unit_number"]
-                and inv.get(green, 0) < 2
+                and inv.get(green, 0) < (6 if replenish else 2)
                 and inv.get("plastic-bar", 0) >= 2
                 and inv.get("copper-cable", 0) >= 4
             ):

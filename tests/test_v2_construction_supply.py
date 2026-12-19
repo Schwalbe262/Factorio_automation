@@ -215,6 +215,21 @@ class ConstructionSupplyTests(unittest.TestCase):
         self.assertIsNone(_circuit_iron(ex, dict(queued, technologies={"fuel": True}), requested="fuel"))
         delivery = _circuit_iron(ex, obs)
         self.assertEqual(delivery["count"], 50)
+        wire = dict(
+            green,
+            recipe="copper-cable",
+            unit_number=7,
+            position={"x": 6.5, "y": 0.5},
+            inventory={},
+            status_name="item_ingredient_shortage",
+        )
+        starving = dict(queued, entities=[dict(green, inventory={}), red, wire], inventory={"copper-plate": 50})
+        self.assertIsNone(_circuit_iron(ex, starving, requested="fuel"))
+        state["bindings"]["assembling-machine-1:6.5:0.5"] = 7
+        action = _circuit_iron(ex, starving, requested="fuel")
+        self.assertEqual((action["item"], action["count"], action["unit_number"]), ("copper-plate", 50, 7))
+        wire["inventory"] = {"copper-plate": 1}
+        self.assertIsNone(_circuit_iron(ex, starving, requested="fuel"))
         self.assertTrue({"expected_entity_unit", "expected_entity_world_id"}.isdisjoint(delivery))
         red["inventory"]["electronic-circuit"] = 4
         self.assertIsNone(_circuit_iron(ex, obs))
@@ -226,9 +241,19 @@ class ConstructionSupplyTests(unittest.TestCase):
         red["inventory"]["electronic-circuit"] = 1
         self.assertEqual(_circuit_iron(ex, busy)["count"], 50)
         self.assertIsNone(_circuit_iron(ex, dict(busy, research="fuel")))
+        ex.catalog.technologies["purple"] = dict(
+            ingredients=[dict(name="chemical-science-pack"), dict(name="production-science-pack")]
+        )
+        purple = dict(busy, research="purple")
+        self.assertEqual(_circuit_iron(ex, purple)["count"], 50)
         green["inventory"]["iron-plate"] = 21
+        self.assertIsNone(_circuit_iron(ex, purple))
         self.assertIsNone(_circuit_iron(ex, busy))
         del green["inventory"]["iron-plate"]
+        red["inventory"]["electronic-circuit"] = 2
+        self.assertEqual(_circuit_iron(ex, purple)["count"], 50)
+        other["inventory"]["electronic-circuit"] = 2
+        self.assertIsNone(_circuit_iron(ex, purple))
         red["inventory"].clear()
         green["unit_number"] = 3
         self.assertIsNone(_circuit_iron(ex, obs))

@@ -150,6 +150,12 @@ class ParallelCircuits(unittest.TestCase):
         self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["item"], "iron-plate")
         self.obs["inventory"][green] = 30
         self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)
+        live["inventory"][green] = 4
+        self.assertIsNone(pc.feed_green(self.ex, self.obs))
+        self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)
+        live["inventory"][green] = 6
+        self.assertIsNone(pc.feed_green(self.ex, self.obs, replenish=refill))
+        live["inventory"][green] = 1
         self.obs["inventory"][green] = 10
         self.assertEqual(pc.feed_green(self.ex, self.obs)["unit_number"], 90)
         live["unit_number"] = 91

@@ -38,7 +38,7 @@ def batch_iron(ex, obs, e, reason):
 
 
 def circuit_iron(ex, obs, *, launch=False, requested=None):
-    """Refill before the green assembler runs out during sustained silo research."""
+    """Refill before the green assembler runs out during sustained silo or production research."""
     if not uses_pack(ex, obs, requested=requested) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
         return None
     from .advanced_circuits import _key
@@ -53,7 +53,7 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
     machines = [
         e
         for e in obs["entities"]
-        if e.get("recipe") in ("electronic-circuit", "advanced-circuit")
+        if e.get("recipe") in ("electronic-circuit", "advanced-circuit", "copper-cable")
         and e.get("unit_number")
         and e.get("electric_network_connected")
         and state.get("bindings", {}).get(_key(e)) == e["unit_number"]
@@ -62,9 +62,36 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
     # empty loses a full collection trip. Cover 20 seconds of travel while
     # two or more consumers are below the two circuits needed per craft.
     levels = [e["inventory"].get("electronic-circuit", 0) for e in machines if e["recipe"] == "advanced-circuit"]
-    preload = obs.get("research") == "rocket-silo" and sum(n < 2 for n in levels) >= 2
-    if not preload and 0 not in levels:
+    production = uses_pack(ex, obs, "production-science-pack", requested=requested)
+    preload = (obs.get("research") == "rocket-silo" or production) and sum(n < 2 for n in levels) >= 2
+    if not any(n < 2 for n in levels):
         return None
+    # All bound wire machines can run dry together even on a factory
+    # with copper stock elsewhere. Restart one before spending more iron.
+    wire = [e for e in machines if e["recipe"] == "copper-cable"]
+    if (
+        wire
+        and all(e.get("status_name") == "item_ingredient_shortage" and not e["inventory"] for e in wire)
+        and any(e["recipe"] == "electronic-circuit" and e["inventory"].get("copper-cable", 0) < 3 for e in machines)
+    ):
+        held = obs["inventory"].get("copper-plate", 0)
+        if held < 20:
+            action = ex.bootstrap.ensure_item(obs, "copper-plate", 50)
+            if action.get("type") in ("take", "take_many"):
+                return action
+        else:
+            target = min(wire, key=lambda e: e.get("products_finished", 0))
+            return dict(
+                type="insert",
+                name=target["name"],
+                position=target["position"],
+                unit_number=target["unit_number"],
+                world_id=obs["world_id"],
+                item="copper-plate",
+                count=min(held, 50),
+                inventory="crafter_input",
+                reason="restart wire supply for bound circuit assemblers",
+            )
     for e in machines:
         inv = e["inventory"]
         if (
