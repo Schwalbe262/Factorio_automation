@@ -189,6 +189,43 @@ class UtilityScienceTests(TestCase):
         purple.return_value = dict(type="insert", inventory="lab_input")
         self.assertEqual(step(), purple.return_value)
 
+    @patch("factorio_agent.science_restore.preflight", return_value={"ok": True})
+    def test_utility_rebuilds_lost_purple_machine_only_with_ghost_and_receipt(self, check):
+        specs = [
+            us.entity(us.purple.MACHINE, 10.5 + i * 4, 5.5, recipe=recipe) for i, recipe in enumerate(us.purple.BANK)
+        ]
+        plan = dict(entities=specs, interface_units={})
+        self.board["blocks"][us.purple.OWNER] = plan
+        path = self.root / "production-science.json"
+        bindings = {us._key(q): i + 10 for i, q in enumerate(specs)}
+        _atomic_json(path, dict(plan=plan, world_id="w", catalog_fingerprint="fp", verified_tick=10, bindings=bindings))
+        self.obs["research"] = us.TECH
+        self.obs["enabled_recipes"].update(dict.fromkeys(us.purple.BANK, True))
+        live = [dict(q, unit_number=i + 10, electric_network_connected=True) for i, q in enumerate(specs)]
+        self.obs["entities"] = live
+        i = us.purple.BANK.index(us.purple.FURNACE)
+        lost = live[i]
+        live[i] = dict(name="entity-ghost", position=lost["position"], unit_number=99)
+        self.ex.game.query.return_value = {"ok": True, "matched": True}
+        self.ex.builder.ensure_plan.return_value = dict(type="build", name=lost["name"], position=lost["position"])
+
+        def feed(**kw):
+            return us.purple_feed(self.ex, self.obs, self.board, [], **kw)
+
+        self.assertIsNone(feed(delivery_only=True))
+        self.ex.builder.ensure_plan.assert_not_called()
+        build = feed()
+        self.assertEqual((build["science_ghost"], build["previous_unit"]), (99, i + 10))
+        live[i] = dict(lost, unit_number=105, recipe=None)
+        self.ex.game.query.return_value = dict(ok=True, unit=104, tick=90)
+        self.assertIsNone(feed())
+        self.assertEqual(us._read(path)["bindings"], bindings)
+        self.ex.game.query.return_value = dict(ok=True, unit=105, tick=90)
+        self.assertIsNone(feed())
+        self.assertEqual(us._read(path)["bindings"][us._key(lost)], 105)
+        self.ex.builder.ensure_plan.return_value = dict(type="set_recipe", recipe=us.purple.FURNACE)
+        self.assertEqual(feed()["recipe"], us.purple.FURNACE)
+
     @patch.object(us, "_labs")
     def test_passive_ammo_wait_leaves_iron_and_services_bound_purple_output(self, labs):
         labs.return_value = [dict(us.entity("lab", 1.5, 2.5), unit_number=10, inventory={us.PACK: 5})]

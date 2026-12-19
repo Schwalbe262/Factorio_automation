@@ -297,7 +297,8 @@ def ammo_wait_delivery(ex, obs):
 
 
 def purple_feed(ex, obs, board, labs, *, delivery_only=False):
-    state = _read(ex.production_rows.root / "production-science.json")
+    path = ex.production_rows.root / "production-science.json"
+    state = _read(path)
     if (
         not state.get("verified_tick")
         or state["world_id"] != obs["world_id"]
@@ -315,6 +316,22 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
         or state["bindings"].get(_key(m)) != m["unit_number"]
         for m, recipe in zip(machines, purple.BANK, strict=True)
     ):
+        # A completed speed-5 job no longer receives turns to repair lost assemblers.
+        # Keep passive ammunition waits delivery-only and require every original binding.
+        plan = state["plan"]
+        if (
+            not delivery_only
+            and ex.game.backend == "assisted"
+            and obs.get("research") == TECH
+            and state.get("tick", 0) <= obs["tick"]
+            and "interface_units" in plan
+            and tuple(q.get("recipe") for q in plan["entities"]) == purple.BANK
+            and all(state["bindings"].get(_key(q)) for q in plan["entities"])
+            and all(obs["enabled_recipes"].get(name) for name in (*purple.BANK, purple.MACHINE))
+        ):
+            repair = purple.service_bank(ex, obs, path, state, board, purple.BANK)
+            if repair and repair.get("type"):
+                return repair
         return None
     if delivery_only:
         missing = {}

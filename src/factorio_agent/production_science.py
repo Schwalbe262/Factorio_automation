@@ -738,6 +738,12 @@ def run_bank(ex, obs, owner, bank, survey, site, run):
     if owner not in board["blocks"]:
         board["blocks"][owner] = plan
         _atomic_json(root / "pcb-board.json", board)
+    return service_bank(ex, obs, path, state, board, bank, run)
+
+
+def service_bank(ex, obs, path, state, board, bank, run=None):
+    """Maintain an already validated plan even after its original research job finishes."""
+    plan = state["plan"]
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
     expected = {**plan["interface_units"], **state.get("replaced_poles", {}), **state["bindings"]}
     changed = {k: v for k, v in expected.items() if live.get(k, {}).get("unit_number") != v}
@@ -763,7 +769,7 @@ def run_bank(ex, obs, owner, bank, survey, site, run):
     if not state.get("verified_tick") and all(e.get("products_finished", 0) > 0 for e in machines):
         state["verified_tick"] = obs["tick"]
         _atomic_json(path, state)
-    return run(ex, obs, state, board, machines)
+    return run(ex, obs, state, board, machines) if run else None
 
 
 def operate(ex, obs, state, board, machines):
