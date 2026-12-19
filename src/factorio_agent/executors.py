@@ -1385,6 +1385,11 @@ class StarterExecutors:
         cleanup = pending_repair(obs)
         if cleanup:
             return cleanup
+        from .steam_restore import restart
+
+        power = restart(self, obs)
+        if power:
+            return power
         is_research = capability == "research"
         if is_research and getattr(self, "queue_turn", None) == (
             obs.get("tick"),

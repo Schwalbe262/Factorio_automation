@@ -41,8 +41,7 @@ def _engine_sites(specs, obs, ghosts):
     return anchors
 
 
-def candidates(steam, obs, fingerprint, blocks, ghosts):
-    engines = {e.get("unit_number") for e in obs["entities"] if e["name"] == "steam-engine"}
+def _commissioned(steam, obs, fingerprint, blocks):
     published = [
         block.get("entities")
         for name, block in blocks.items()
@@ -67,6 +66,12 @@ def candidates(steam, obs, fingerprint, blocks, ghosts):
         pair = {e["unit_number"] for e in samples[-1]["engines"]}
         if len(pair) != 2:
             continue
+        yield specs, pair
+
+
+def candidates(steam, obs, fingerprint, blocks, ghosts):
+    engines = {e.get("unit_number") for e in obs["entities"] if e["name"] == "steam-engine"}
+    for specs, pair in _commissioned(steam, obs, fingerprint, blocks):
         anchors = []
         if not pair <= engines:
             anchors = _engine_sites(specs, obs, ghosts)
@@ -81,6 +86,56 @@ def candidates(steam, obs, fingerprint, blocks, ghosts):
                 continue
             if ghost and spec["name"] in ORDER and _aligned(spec, ghost):
                 yield spec, ghost["unit_number"], anchors
+
+
+def restart(ex, obs):
+    """Restart a dry expansion before waiting on an electrically powered defense line."""
+    steam = getattr(ex, "steam_expansion", None)
+    if not isinstance(getattr(steam, "path", None), Path) or ex.game.backend != "assisted":
+        return None
+    dry = {
+        xy(e): e
+        for e in obs.get("entities", ())
+        if e["name"] == "boiler"
+        and e.get("unit_number")
+        and e.get("status_name") == "no_fuel"
+        and not e.get("inventory")
+        and (e.get("fluids") or {}).get("water", 0) > 0
+    }
+    if not dry:
+        return None
+    board = ex.production_rows._board(obs) or {}
+    if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != ex.catalog.fingerprint:
+        return None
+    engines = {e["unit_number"] for e in obs["entities"] if e["name"] == "steam-engine" and e.get("unit_number")}
+    for specs, pair in _commissioned(steam, obs, ex.catalog.fingerprint, board["blocks"]):
+        if not pair <= engines:
+            continue
+        for spec in specs:
+            if spec["name"] != "boiler":
+                continue
+            boiler = dry.get(xy(spec))
+            if not boiler or not _aligned(spec, boiler):
+                continue
+            held = obs["inventory"].get("coal", 0)
+            if held < 8:
+                take = ex.bootstrap.ensure_item(obs, "coal", 50)
+                if take and take.get("type") in ("take", "take_many"):
+                    return take
+                if not held:
+                    return None
+            return dict(
+                type="insert",
+                name="boiler",
+                position=boiler["position"],
+                unit_number=boiler["unit_number"],
+                world_id=obs["world_id"],
+                inventory="fuel",
+                item="coal",
+                count=min(50, held),
+                reason="restart water-filled steam expansion before defense production",
+            )
+    return None
 
 
 def restore(ex, obs):

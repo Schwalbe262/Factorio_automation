@@ -205,6 +205,24 @@ class UtilityScienceTests(TestCase):
         machines[-1]["unit_number"] = 900
         self.assertIsNone(us.ammo_wait_delivery(self.ex, self.obs))
 
+    @patch.object(us, "_labs", return_value=[dict(inventory={})])
+    @patch.object(us, "step", return_value=dict(type="build", science_ghost=123))
+    def test_empty_labs_resume_verified_utility_bank_during_passive_ammo_wait(self, step, labs):
+        self.board.update(world_id="w", catalog_fingerprint="fp")
+        self.obs.update(research=us.TECH, inventory={"iron-plate": 65})
+        plan = dict(entities=[])
+        self.board["blocks"][us.OWNER] = plan
+        _atomic_json(self.root / "utility-science.json", dict(verified_tick=20, plan=plan))
+        self.assertEqual(us.ammo_wait_delivery(self.ex, self.obs)["science_ghost"], 123)
+        self.assertEqual(step.call_args.args[1]["inventory"]["iron-plate"], 15)
+        self.assertEqual(self.obs["inventory"]["iron-plate"], 65)
+        self.ex.reserve_mine_iron = True
+        step.return_value = dict(type="take_many", item="iron-plate")
+        self.assertIsNone(us.ammo_wait_delivery(self.ex, self.obs))
+        self.obs["tick"] = 19
+        self.assertIsNone(us.ammo_wait_delivery(self.ex, self.obs))
+        self.assertEqual(step.call_count, 2)
+
     def test_parallel_bank_shares_new_outputs_and_stages_both_frames_once(self):
         green = "electronic-circuit"
         self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=green, amount=3), dict(name=us.CELL, amount=2)])

@@ -211,13 +211,38 @@ def ammo_wait_delivery(ex, obs):
         return None
     labs = _labs(ex, obs)
     waiting = [e for e in labs if e["inventory"].get(PACK, 0) > e["inventory"].get(purple.PACK, 0)]
-    if not waiting:
-        return yellow_delivery(obs, labs)
+    if not labs:
+        return None
     held = dict(obs["inventory"])
     held["iron-plate"] = max(0, held.get("iron-plate", 0) - 50)
     if getattr(ex, "reserve_mine_iron", False) is True:
         held["iron-plate"] = 0
-    return purple_feed(ex, dict(obs, inventory=held), board, waiting, delivery_only=True)
+    obs = dict(obs, inventory=held)
+    if waiting:
+        action = purple_feed(ex, obs, board, waiting, delivery_only=True)
+        if action:
+            return action
+    delivery = yellow_delivery(obs, labs)
+    if delivery:
+        return delivery
+    # An empty lab cannot ask for purple until the next yellow batch is made.
+    state = _read(ex.production_rows.root / "utility-science.json")
+    if (
+        obs.get("research") != TECH
+        or not state.get("verified_tick")
+        or state["verified_tick"] > obs["tick"]
+        or state["plan"] != board["blocks"].get(OWNER)
+    ):
+        return None
+    # Reuse normal bank verification, paid repairs and parallel batch allocation.
+    action = step(ex, obs)
+    if action.get("type"):
+        if getattr(ex, "reserve_mine_iron", False) is True and action.get("item") == "iron-plate":
+            return None
+        return action
+    if not waiting:
+        return purple_feed(ex, obs, board, labs, delivery_only=True)
+    return None
 
 
 def purple_feed(ex, obs, board, labs, *, delivery_only=False):
@@ -250,7 +275,14 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
             if action:
                 return action
         if "electronic-circuit" in missing:
-            return purple._green_supply(ex, dict(obs, production_science_iron=True))
+            action = purple._green_supply(ex, dict(obs, production_science_iron=True))
+            if action:
+                return action
+        for item in ("stone-brick", "stone", "steel-plate"):
+            if item in missing:
+                action = ex.bootstrap.ensure_item(obs, item, missing[item])
+                if action and action.get("type") in ("take", "take_many"):
+                    return action
         return None
     return purple.feed(ex, obs, machines, labs)
 

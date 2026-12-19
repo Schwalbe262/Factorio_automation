@@ -37,6 +37,27 @@ class SteamRestore(TestCase):
         ex.game.query.return_value = dict(ok=True, matched=True)
         ex.builder.ensure_plan.return_value = dict(self.spec, type="build", item="transport-belt")
 
+    def test_restart_precedes_powered_ammo_wait_only_for_proven_wet_stage(self):
+        from factorio_agent.steam_restore import restart
+
+        self.spec.update(name="boiler")
+        boiler = dict(self.spec, unit_number=7, status_name="no_fuel", inventory={}, fluids={"water": 200})
+        self.obs.update(inventory={"coal": 4})
+        self.obs["entities"].append(boiler)
+        self.ex.production_rows._board.return_value = dict(
+            world_id="w", catalog_fingerprint="c", blocks={"steam_expansion_4": self.state["plan"]}
+        )
+        self.ex.bootstrap.ensure_item.return_value = dict(type="take", item="coal", count=46)
+        self.assertEqual(restart(self.ex, self.obs)["count"], 46)
+        self.obs["inventory"]["coal"] = 50
+        action = restart(self.ex, self.obs)
+        self.assertEqual((action["unit_number"], action["count"], action["inventory"]), (7, 50, "fuel"))
+        boiler["fluids"].clear()
+        self.assertIsNone(restart(self.ex, self.obs))
+        boiler["fluids"]["water"] = 100
+        self.obs["entities"].pop(0)
+        self.assertIsNone(restart(self.ex, self.obs))
+
     @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=True))
     def test_paid_replacement_of_matching_ghost(self, check):
         action = restore(self.ex, self.obs)
