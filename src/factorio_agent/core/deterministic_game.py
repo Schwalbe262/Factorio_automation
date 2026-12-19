@@ -794,7 +794,8 @@ return success{status="succeeded"}
             body += """
 if x.science_ghost and (not x.previous_unit or
  (x.name~="small-electric-pole" and x.name~="assembling-machine-2")) then return failure("invalid_science_rebuild") end
-local loss_ghost=x.steam_ghost or x.science_ghost
+if x.grid_ghost and x.name~="small-electric-pole" then return failure("invalid_grid_rebuild") end
+local loss_ghost=x.steam_ghost or x.science_ghost or x.grid_ghost
 if loss_ghost then
  local matched=false
  for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
@@ -804,7 +805,7 @@ if loss_ghost then
    and (x.name~="underground-belt" or g.belt_to_ground_type==x.belt_to_ground_type)
    and d and d.world_id==x.world_id then matched=true end
  end
- if not matched then return success{status="waiting",reason=x.science_ghost and "science_ghost_changed" or "steam_ghost_changed"} end
+ if not matched then return success{status="waiting",reason=(x.science_ghost or x.grid_ghost) and "science_ghost_changed" or "steam_ghost_changed"} end
 end
 local existing=target(x.position,x.name)
 if existing then

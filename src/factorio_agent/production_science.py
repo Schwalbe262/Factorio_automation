@@ -431,6 +431,10 @@ def run_bank(ex, obs, owner, bank, survey, site, run):
             return dict(status="waiting", reason="production_science_refresh")
         return result
     if not all(e.get("electric_network_connected") for e in machines):
+        if state.get("verified_tick") and state.get("replaced_poles"):
+            repair = ex.site.science_power_gap(ex.builder, obs, machines)
+            if repair:
+                return repair
         return dict(status="waiting", reason="production_science_power")
     if not state.get("verified_tick") and all(e.get("products_finished", 0) > 0 for e in machines):
         state["verified_tick"] = obs["tick"]

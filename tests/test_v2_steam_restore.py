@@ -89,6 +89,15 @@ class SteamRestore(TestCase):
         self.ex.builder.ensure_plan.return_value = dict(self.spec, type="build")
         self.assertEqual(restore(self.ex, self.obs)["belt_to_ground_type"], "output")
 
+    @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=True))
+    def test_rotated_plan_can_rebuild_directionless_pole(self, check):
+        self.spec.update(name="small-electric-pole", direction=8)
+        self.publish()
+        self.obs["entities"][-1]["direction"] = 0
+        self.ex.builder.ensure_plan.return_value = dict(self.spec, type="build", direction=0)
+        self.assertEqual(restore(self.ex, self.obs)["steam_ghost"], 3)
+        self.assertEqual(self.spec["direction"], 8)
+
     def test_refuse_rollback_changed_plan_or_lost_pair(self):
         self.obs["tick"] = 1800
         self.assertIsNone(restore(self.ex, self.obs))

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from factorio_agent.science_restore import restore, _key
+from factorio_agent.science_restore import restore, _key, power_gap
 
 
 class ScienceRestore(TestCase):
@@ -26,6 +26,29 @@ class ScienceRestore(TestCase):
             entities=[dict(q, name="entity-ghost", unit_number=n) for n, q in enumerate([self.pole, self.frame], 30)],
         )
         self.ex.game.query.return_value = dict(ok=True, matched=True, tick=20)
+
+    @patch("factorio_agent.science_restore.preflight", return_value=dict(ok=True))
+    def test_bridge_requires_a_witness_in_reach_of_both_networks(self, check):
+        machines = [dict(electric_network_id=n, electric_network_connected=n == 1) for n in (1, 2)]
+        ghost = self.obs["entities"][0]
+        left, right = [
+            dict(self.pole, position=dict(x=x, y=5.5), unit_number=n, electric_network_id=n)
+            for n, x in enumerate((-4.5, 9.5), 1)
+        ]
+        self.obs["entities"] = [left, right, ghost]
+        self.ex.builder.ensure_plan.return_value = dict(self.pole, type="build")
+
+        def step():
+            return power_gap(self.ex.game, self.ex.builder, self.obs, machines)
+
+        self.assertEqual(step()["grid_ghost"], 30)
+        self.ex.game.query.return_value = dict(matched=False)
+        self.assertIsNone(step())
+        self.ex.game.query.reset_mock()
+        right["position"]["x"] += 1
+        self.assertIsNone(step())
+        self.ex.game.query.assert_not_called()
+        self.ex.builder.ensure_plan.assert_called_once()
 
     def step(self, live=None):
         changed = {**self.state["bindings"], **self.state["plan"]["interface_units"]}

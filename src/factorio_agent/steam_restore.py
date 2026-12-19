@@ -74,6 +74,9 @@ def candidates(steam, obs, fingerprint, blocks, ghosts):
                 continue
         for spec in specs:
             ghost = ghosts.get(xy(spec))
+            if ghost and spec["name"] == "small-electric-pole":
+                # Rotated blocks retain a transform direction, poles have no facing.
+                spec = dict(spec, direction=ghost.get("direction", 0))
             if spec["name"] == "underground-belt" and spec.get("belt_to_ground_type") not in ("input", "output"):
                 continue
             if ghost and spec["name"] in ORDER and _aligned(spec, ghost):

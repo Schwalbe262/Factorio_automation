@@ -81,6 +81,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board)
 
+    def science_power_gap(self, builder, obs, machines):
+        from ..science_restore import power_gap
+
+        return power_gap(self.game, builder, obs, machines)
+
     def production_science(self, builder, obs, board):
         from ..production_science import prepare
 
