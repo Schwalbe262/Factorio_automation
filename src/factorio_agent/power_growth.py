@@ -95,14 +95,21 @@ def _silo_shortfall_kw(jobs, tick):
         default=0,
     )
     for job in jobs:
-        if (
-            job.get("capability") != "rocket_silo"
-            or job.get("status") != "waiting"
-            or job.get("reason") != "rocket_silo_power_headroom_short"
-        ):
+        if job.get("capability") != "rocket_silo" or job.get("status") not in ("waiting", "running"):
             continue
         evidence = job.get("evidence") or {}
         sampled, watts = evidence.get("tick"), evidence.get("short_watts")
+        # Repairs and slice yields replace the reason but retain the native
+        # measurement. Require the full failed power reading in that case.
+        if job.get("reason") != "rocket_silo_power_headroom_short":
+            need, headroom = evidence.get("needed_watts"), evidence.get("headroom_watts")
+            if (
+                evidence.get("ok") is not False
+                or not all(type(v) is int for v in (need, headroom, watts))
+                or need <= headroom
+                or abs(need - headroom - watts) > 1
+            ):
+                continue
         if (
             type(sampled) is int
             and sampled >= latest

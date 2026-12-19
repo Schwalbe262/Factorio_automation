@@ -320,15 +320,21 @@ def _steam_overflow(stages, obs):
         if not sites or not all(live.get(xy(q), {}).get("status_name") == "working" for q in sites):
             continue
         sources = {}
+        stock = {}
         for spec in specs:
             if spec["name"] != "transport-belt":
                 continue
             e = live.get(xy(spec), {})
-            if e.get("name") == "transport-belt" and _aligned(spec, e) and e.get("belt_inventory") == {"coal": 4}:
+            if (
+                e.get("name") == "transport-belt"
+                and _aligned(spec, e)
+                and e.get("belt_inventory") in ({"coal": 4}, {"coal": 8})
+            ):
+                stock[e["unit_number"]] = e["belt_inventory"]["coal"]
                 sources[e["unit_number"]] = dict(
                     kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
                 )
-        if len(sources) * 4 >= 5 * MAX_ITEMS:
+        if sum(stock.values()) >= 5 * MAX_ITEMS:
             return dict(
                 type="take_many",
                 world_id=obs["world_id"],
@@ -442,16 +448,13 @@ def restart(ex, obs):
                 continue
             held = obs["inventory"].get("coal", 0)
             if held < 8:
+                if not held and (batch := _steam_overflow(stages, obs)):
+                    return batch
                 take = ex.bootstrap.ensure_item(obs, "coal", 50)
                 if take and take.get("type") in ("take", "take_many"):
                     return take
                 if not held:
-                    return (
-                        _bus_coal(ex, obs, board)
-                        or _half_lane_coal(ex, obs, board)
-                        or _steam_overflow(stages, obs)
-                        or tapped_surplus(ex, obs)
-                    )
+                    return _bus_coal(ex, obs, board) or _half_lane_coal(ex, obs, board) or tapped_surplus(ex, obs)
             return dict(
                 type="insert",
                 name="boiler",

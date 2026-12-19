@@ -208,6 +208,13 @@ class SteamRestore(TestCase):
         self.assertEqual(batch["count"], 50)
         belts[-1]["belt_inventory"] = {"coal": 4, "iron-ore": 4}
         self.assertIsNone(step())
+        self.ex.bootstrap.ensure_item.return_value = dict(type="take_many", item="coal", count=12)
+        self.assertEqual(step()["count"], 12)
+        belts[-2]["belt_inventory"] = {"coal": 8}
+        batch = step()
+        validate_take_many(batch)
+        self.assertEqual(batch["count"], 50)
+        self.ex.bootstrap.ensure_item.return_value = dict(type="mine")
         belts[-1]["belt_inventory"] = {"coal": 4}
         source[1]["status_name"] = "no_input_fluid"
         self.assertIsNone(step())
