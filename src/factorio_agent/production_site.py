@@ -584,10 +584,19 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
 
 
 def _processor_approach(blue, header, band, limit):
-    """Route around the east end when the normal site is beyond acid reach."""
+    """Keep acid in reach and take the circuit feed around the end of a separating bus."""
     from types import SimpleNamespace
 
     x, y = header
+    if band and x < band[0] and y > band[3] and blue[0][0] >= band[2] and y - (blue[1][1] + 2.5) > limit:
+        # Leave room for the manifold, site survey offsets and the assembler header.
+        # Red circuits clear the north end before turning south on the acid side.
+        return SimpleNamespace(
+            origin=(x - 20, y - limit + 42),
+            escape=dict(x=x, y=band[1] - 12.5),
+            north=(band[0] - 20.5, band[1] - 16.5, 12),
+            south_x=x,
+        )
     if not band or not (blue[1][1] < band[1] and y > band[3] and x > band[2] + 60 and x - (blue[0][0] - 1.5) > limit):
         return None
     return SimpleNamespace(

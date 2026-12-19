@@ -131,6 +131,27 @@ class FluidRowTests(unittest.TestCase):
             self.assertEqual(via.call_args.kwargs["via"], [(4.5, 22.5, 4)])
             self.assertEqual(via.call_args.kwargs["skeleton_turns"], 3)
 
+    def test_southwest_acid_stays_within_reach_and_routes_red_around_north_end(self):
+        from factorio_agent.production_site import _processor_approach
+
+        for x, y in ((-600, 300), (330, -450)):
+            band = (x, y, x + 28, y + 320)
+            blue = [[x + 80, y + 22], [x + 111, y + 38]]
+            header = (x - 55.5, y + 497.5)
+            for limit in (256, 320):
+                p = _processor_approach(blue, header, band, limit)
+                self.assertLess(p.origin[0], band[0])
+                self.assertLess(0, header[1] - p.origin[1])
+                self.assertLess(header[1] - p.origin[1], limit)
+                self.assertLess(p.escape["y"], band[1])
+                self.assertLess(p.north[0], band[0])
+                self.assertLess(p.north[1], band[1])
+                self.assertEqual(p.north[2], 12)
+                self.assertLess(p.south_x, band[0])
+            self.assertIsNone(_processor_approach(blue, header, band, 500))
+            self.assertIsNone(_processor_approach(blue, (x + 80.5, header[1]), band, 320))
+            self.assertIsNone(_processor_approach(blue, header, None, 320))
+
     def test_remote_east_acid_uses_separate_circuit_approaches(self):
         from factorio_agent.production_site import _processor_approach, _processor_leg
 
