@@ -22,7 +22,9 @@ for i,v in ipairs(x.moves) do
  local take=v.type=="take"
  if x.district_fuel then
   local r=e.name=="stone-furnace" and e.get_recipe()
-  if not r or r.name~="iron-plate" or e.status~=defines.entity_status.no_fuel or v.type~="insert"
+  local expected=v.expected_recipe or "iron-plate"
+  if not r or (expected~="iron-plate" and expected~="copper-plate") or r.name~=expected
+   or e.status~=defines.entity_status.no_fuel or v.type~="insert"
    or v.inventory~="fuel" or v.item~="coal" or v.count~=8 then
    return success{status="waiting",reason="district_fuel_changed"} end
  elseif e.name=="lab" then

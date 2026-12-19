@@ -447,6 +447,7 @@ class V2Bootstrap(DeterministicBootstrap):
         if item in self._stock_ownership_cache[4]:
             feeds = self._stock_ownership_cache[4][item]
             packed = {}
+            copper_lanes = {}
             acid_stock = {}
             science_iron = observation.get("production_science_iron") and observation.get("research") in (
                 "research-speed-5",
@@ -460,6 +461,14 @@ class V2Bootstrap(DeterministicBootstrap):
                 stock = e.get("takeable_belt_inventory", e.get("belt_inventory")) or {}
                 if key in feeds and stock.get(item) == 8:
                     packed.setdefault(feeds[key], set()).add(key)
+                if (
+                    item == "copper-plate"
+                    and key in feeds
+                    and stock in ({item: 4}, {item: 8})
+                    and e.get("belt_inventory") == stock
+                    and e.get("unit_number")
+                ):
+                    copper_lanes.setdefault(feeds[key], {})[key] = stock[item]
                 if (
                     item == "iron-plate"
                     and (observation.get("connecting_remote_iron") or science_iron)
@@ -499,6 +508,17 @@ class V2Bootstrap(DeterministicBootstrap):
                 borrow.update(sorted(fullest)[:7])
             elif len(fullest) >= 5:
                 borrow.update(sorted(fullest)[:2])
+            elif item == "copper-plate":
+                # Two full tiles or four one-sided tiles fund a 16-plate
+                # trip. Keep at least 24 plates on the same exclusive feed.
+                lane = max(copper_lanes.values(), key=lambda row: sum(row.values()), default={})
+                if sum(lane.values()) >= 40:
+                    remaining = 16
+                    for key in sorted(lane, key=lambda k: (-lane[k], k)):
+                        borrow.add(key)
+                        remaining -= lane[key]
+                        if not remaining:
+                            break
 
         if item == "iron-plate" and not borrow:
             borrow = _backed_up_iron(

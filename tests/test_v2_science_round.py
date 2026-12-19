@@ -120,6 +120,24 @@ x={world_id="w",moves={
         def act():
             return lua.execute(_one_line(SCIENCE_ROUND))
 
+        lua.execute("""
+old_x=x;old_target=target;defines.inventory.fuel=3;defines.entity_status={no_fuel=9}
+x={district_fuel=true,world_id="w",moves={}};inv.n=32;burners={inventory(0,8),inventory(0,8)}
+for i=1,2 do
+ x.moves[i]={world_id="w",unit_number=i,position=i,type="insert",name="stone-furnace",
+ inventory="fuel",item="coal",count=8,expected_recipe="copper-plate"}
+end
+function target(p,n)
+ return {name=n,unit_number=p,force=f,status=9,get_recipe=function()return {name=p==1 and "copper-plate" or "iron-plate"}end,
+ get_inventory=function()return burners[p]end}
+end
+""")
+        self.assertEqual(act().reason, "district_fuel_changed")
+        self.assertEqual(lua.eval("inv.n"), 32)
+        lua.execute('x.moves[2].expected_recipe="iron-plate"')
+        self.assertEqual(act().moved, 16)
+        self.assertEqual(act().reason, "district_fuel_reserve")
+        lua.execute("x=old_x;target=old_target;inv.n=0")
         self.assertFalse(act().ok)
         self.assertEqual(lua.eval("src.n"), 5)
         lua.execute('x.moves[2].unit_number=2;x.moves[1].item="rail"')

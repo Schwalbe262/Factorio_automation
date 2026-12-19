@@ -574,6 +574,23 @@ class ConstructionSupplyTests(unittest.TestCase):
             belts[-1]["belt_inventory"]["copper-plate"] = 7
             self.assertIsNone(self.bootstrap._take_output(obs, "copper-plate", 5))
 
+            # Keep the shared bus tile out of the total even when full.
+            belts[-1]["belt_inventory"]["copper-plate"] = 4
+            belts.append(dict(entity(7, 0), belt_inventory={"copper-plate": 4}))
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board))
+            take = self.bootstrap._take_output(obs, "copper-plate", 5)
+            self.assertEqual(sum(1 for s in take["sources"] if s["unit_number"] != belts[0]["unit_number"]), 2)
+            belts[-1]["belt_inventory"]["iron-plate"] = 4
+            self.assertIsNone(self.bootstrap._take_output(obs, "copper-plate", 5))
+            for belt in belts[1:]:
+                belt["belt_inventory"] = {"copper-plate": 4}
+            belts.extend(dict(entity(i, 0), belt_inventory={"copper-plate": 4}) for i in range(8, 12))
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board))
+            take = self.bootstrap._take_output(obs, "copper-plate", 5)
+            self.assertEqual(len(take["sources"]), 4)
+            belts[-1]["takeable_belt_inventory"] = {}
+            self.assertIsNone(self.bootstrap._take_output(obs, "copper-plate", 5))
+
     def test_commissioned_mall_stock_and_wait_precede_generic_collection_or_handcraft(self):
         obs = {"inventory": {"transport-belt": 150}, "entities": []}
         pickup = {"type": "take_mall_stock", "item": "transport-belt", "count": 50}

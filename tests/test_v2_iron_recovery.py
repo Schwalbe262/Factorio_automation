@@ -155,6 +155,66 @@ class IronFuel(unittest.TestCase):
         self.obs["entities"][0]["status_name"] = "working"
         self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, tick=500)))
 
+    def test_parallel_copper_restart_preserves_power_and_requires_connected_pairs(self):
+        from factorio_agent.district_restart import restart
+
+        self.ex.game = SimpleNamespace(backend="assisted")
+        self.obs["inventory"]["coal"] = 50
+        copper = [entity("stone-furnace", i * 3, 10) for i in (1, 2)]
+        self.ex.smelting.state["banks"].append(dict(resource="copper-ore", producer_rows=dict(left=copper)))
+        self.obs["entities"].extend(
+            dict(q, unit_number=i, recipe="copper-plate", inventory={"copper-ore": 2}, status_name="no_fuel")
+            for i, q in enumerate(copper, 3)
+        )
+        arms = [entity("inserter", x + 0.5, y + dy, 0) for x in (3, 6) for y in (0, 10) for dy in (-1.5, 1.5)]
+        self.obs["entities"].extend(
+            dict(q, unit_number=i, electric_network_connected=True) for i, q in enumerate(arms, 10)
+        )
+        boiler = dict(name="boiler", status_name="working", inventory={"coal": 4})
+        self.obs["entities"].append(boiler)
+        plan = dict(entities=arms + [q for b in self.ex.smelting.state["banks"] for q in b["producer_rows"]["left"]])
+        self.ex.smelting.state["plan"] = plan
+        board = dict(world_id="w", catalog_fingerprint="c", blocks={"smelting_district": plan})
+        self.ex.planned_bus._board = lambda: board
+
+        def step():
+            self.obs["tick"] += 300
+            return restart(self.ex, self.obs)
+
+        result = step()
+        self.assertTrue(result["district_fuel"])
+        self.assertEqual([m["expected_recipe"] for m in result["moves"]], ["copper-plate"] * 2 + ["iron-plate"] * 2)
+        self.assertEqual(sum(m["count"] for m in result["moves"]), 32)
+        self.assertIsNone(restart(self.ex, self.obs))
+        for row, field, value in (
+            (board, "world_id", "other"),
+            (boiler, "status_name", "no_fuel"),
+            (self.obs["entities"][-2], "electric_network_connected", False),
+            (self.obs["entities"][2], "status_name", "working"),
+        ):
+            with patch.dict(row, {field: value}):
+                self.assertIsNone(step())
+
+    def test_district_restart_stops_at_paired_feed_capacity(self):
+        from factorio_agent.district_restart import _cold
+
+        row = [entity("stone-furnace", x, 0) for x in range(0, 24, 3)]
+        bank = dict(resource="copper-ore", producer_rows={"left": row})
+        arms = {(x + 0.5, y): 0 for x in range(0, 24, 3) for y in (-1.5, 1.5)}
+        live = {
+            (i * 3, 0): dict(
+                q, unit_number=i + 1, inventory={"copper-ore": 2}, recipe="copper-plate", status_name="no_fuel"
+            )
+            for i, q in enumerate(row)
+        }
+        self.assertEqual(len(_cold(bank, live, arms)), 4)
+        for x in (0, 3):
+            live[x, 0]["status_name"] = "working"
+        self.assertEqual(len(_cold(bank, live, arms)), 2)
+        for x in (6, 9):
+            live[x, 0]["status_name"] = "full_output"
+        self.assertEqual(_cold(bank, live, arms), [])
+
     def test_dry_chests_use_proven_belt_stock_without_drawing_down_power_reserve(self):
         self.obs["inventory"].clear()
         boiler = dict(name="boiler", status_name="no_fuel")
