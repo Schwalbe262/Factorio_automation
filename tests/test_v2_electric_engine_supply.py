@@ -408,10 +408,14 @@ class ElectricSupply(unittest.TestCase):
         self.obs["inventory"]["copper-plate"] = 72
         machines = [wire, spare, green]
         self.assertIsNone(wire_copper(None, self.obs, machines))
+        self.assertEqual(wire_copper(None, self.obs, machines, red_waiting=1)["unit_number"], 55)
+        self.assertIsNone(wire_copper(None, self.obs, [wire, spare], red_waiting=1))
+        self.assertEqual(wire_copper(None, self.obs, [wire, spare], red_waiting=2)["unit_number"], 55)
         machines.append(dict(green, inventory={"iron-plate": 2, "copper-cable": 1}))
         action = wire_copper(None, self.obs, machines)
         self.assertEqual((action["type"], action["unit_number"], action["count"]), ("insert", 55, 50))
         wire["status_name"] = "full_output"
+        self.assertIsNone(wire_copper(None, self.obs, machines, red_waiting=2))
         self.assertIsNone(wire_copper(None, self.obs, machines))
         wire["status_name"] = "working"
         green["inventory"].clear()

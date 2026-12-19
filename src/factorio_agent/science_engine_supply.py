@@ -125,9 +125,9 @@ def circuit_iron(ex, obs, *, launch=False, requested=None, stalled=False):
         and e["inventory"].get("plastic-bar", 0) >= 2
     ]
     wire_needed = sum(inv.get("electronic-circuit", 0) >= 2 and inv.get("copper-cable", 0) < 4 for inv in waiting)
-    if wire_needed >= 2:
-        delivery = wire_copper(ex, obs, machines, direct=True)
-        if delivery or stalled:
+    if wire_needed:
+        delivery = wire_copper(ex, obs, machines, red_waiting=wire_needed)
+        if delivery:
             return delivery
     if stalled and sum(inv.get("electronic-circuit", 0) < 2 and inv.get("copper-cable", 0) >= 4 for inv in waiting) < 2:
         return None
@@ -158,22 +158,22 @@ def circuit_iron(ex, obs, *, launch=False, requested=None, stalled=False):
     return None
 
 
-def wire_copper(ex, obs, machines, *, direct=False):
-    # Keep the second wire assembler running when several circuit machines
-    # already have iron but the first wire assembler cannot feed them all.
+def wire_copper(ex, obs, machines, *, red_waiting=0):
+    # Both direct red inputs and green inputs draw from the same wire pair.
     wire = [e for e in machines if e["recipe"] == "copper-cable"]
     empty = [e for e in wire if e.get("status_name") == "item_ingredient_shortage" and not e["inventory"]]
     short = [e for e in machines if e["recipe"] == "electronic-circuit" and e["inventory"].get("copper-cable", 0) < 3]
+    green_waiting = sum(
+        e["inventory"].get("iron-plate", 0) > 0 and e.get("status_name") == "item_ingredient_shortage" for e in short
+    )
+    demand = red_waiting + green_waiting
     parallel = (
-        sum(
-            e["inventory"].get("iron-plate", 0) > 0 and e.get("status_name") == "item_ingredient_shortage"
-            for e in short
-        )
-        >= 2
+        demand >= 2
         and any(e.get("status_name") == "working" for e in wire)
         and not any(e.get("status_name") == "full_output" for e in wire)
     )
-    if empty and ((short and (len(empty) == len(wire) or parallel)) or (direct and len(empty) == len(wire))):
+    restart = len(empty) == len(wire) and (demand >= 2 if red_waiting else bool(short))
+    if empty and (restart or parallel):
         held = obs["inventory"].get("copper-plate", 0)
         if held < 20:
             action = ex.bootstrap.ensure_item(obs, "copper-plate", 50)
