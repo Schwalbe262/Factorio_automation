@@ -9,6 +9,7 @@ from factorio_agent.fluid_distribution import (
     FluidDistribution,
     execute_build_fluid_distribution,
     FLUID_PROOF_LUA,
+    _crossing_offsets,
     _key,
     _payload,
 )
@@ -25,6 +26,14 @@ except ImportError:
 
 
 class RefineryScopeTests(unittest.TestCase):
+    def test_lubricant_has_wider_mirrored_fallbacks_only_after_near_pair(self):
+        offsets = _crossing_offsets("lubricant")
+        self.assertEqual(offsets[:2], ((12, 18, 1), (12, -18, -1)))
+        self.assertIn((16, -22, -1), offsets)
+        for x, y, side in offsets:
+            self.assertIn((x, -y, -side), offsets)
+        self.assertFalse(_crossing_offsets("heavy-oil"))
+
     @unittest.skipUnless(LuaRuntime, "requires Lua")
     def test_only_back_of_verified_light_oil_mouth_can_face_crude_pipe(self):
         from factorio_agent.gas_distribution import OUTLET_GUARD_LUA

@@ -50,6 +50,14 @@ def manifold_core(x, y, fluid, aliases, side=-1):
     return core
 
 
+def _crossing_offsets(item):
+    # Widen the diagonal in small steps when a neighbouring reserved block
+    # covers the first outlet. Keep the near pair first on existing maps.
+    if item != "lubricant":
+        return ()
+    return tuple((run, side * (run + 6), side) for run in (12, 16, 20) for side in (1, -1))
+
+
 class FluidDistribution(GasDistribution):
     """Use existing paid routing/edge proofs without changing old producer claims."""
 
@@ -174,7 +182,7 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
         west = ((-12, -12, -1), (-12, 12, 1), (-24, -24, -1), (-24, 24, 1)) if source["facing"] == 12 else ()
         if west and source["item"] == "heavy-oil":
             west += ((-16, 0, -1),)
-        extra = ((12, 18, 1), (12, -18, -1)) if source["item"] == "lubricant" else ()
+        extra = _crossing_offsets(source["item"])
         for dx, dy, side in (
             west
             + (
