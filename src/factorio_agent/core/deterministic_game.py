@@ -791,6 +791,10 @@ if not a.mine_entity(e) then return failure("mining_failed") end
 return success{status="succeeded"}
 """
         elif kind == "build":
+            if "water_peers" in action:
+                from ..late_water import CHECK
+
+                body += CHECK + 'if not water_site(x) then return failure("commissioned_water_site_changed") end; '
             body += """
 if x.science_ghost and (not x.previous_unit or
  (x.name~="small-electric-pole" and x.name~="assembling-machine-2")) then return failure("invalid_science_rebuild") end
@@ -849,6 +853,10 @@ if not e then inv.insert{name=item,count=1};return failure("build_failed") end
 if x.science_ghost then
  d.science_replacements=d.science_replacements or {}
  d.science_replacements[tostring(x.previous_unit)]=e.unit_number
+end
+if x.water_peers then
+ d.water_replacements=d.water_replacements or {}
+ d.water_replacements[tostring(x.previous_unit)]=e.unit_number
 end
 return success{status="succeeded",unit_number=e.unit_number}
 """

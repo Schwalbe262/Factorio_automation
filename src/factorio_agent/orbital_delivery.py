@@ -64,6 +64,11 @@ def step(ex, obs, *, workshop=False):
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != launch.get("silo_unit_number"):
         return dict(status="blocked", reason="orbital_silo_changed")
+    from .late_water import restore
+
+    water = restore(ex, obs)
+    if water:
+        return water
     if silo.get("rocket_silo_status") != "rocket_ready":
         return ex._rocket_parts().step(obs, {})
     solar_ready = (obs.get("enabled_recipes") or {}).get("solar-panel")
