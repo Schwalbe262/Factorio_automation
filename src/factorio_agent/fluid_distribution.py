@@ -13,7 +13,7 @@ from factorio_agent.core.deterministic_game import DeterministicGame
 from factorio_agent.core.deterministic_state import _atomic_json
 from .chemical_production import _handoff, fluid_source_blocks, plan_typed_fluid_connection, source_owned_apron
 from .fluid_handoffs import bound_handoffs
-from .gas_distribution import GasDistribution, GAS_PROOF_LUA, gas_manifold_core, _edges
+from .gas_distribution import GasDistribution, GAS_PROOF_LUA, OUTLET_GUARD_LUA, gas_manifold_core, _edges
 from .industrial import PlanningBudget
 from .petroleum import pipeline_extent
 from .planning import overlap, preflight, survey_slots
@@ -172,6 +172,8 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
         # Source-relative header (a manifold at its outlet), checked against every unbuilt external plan.
         planned = block_sites.planned_tiles(self.builder, obs, self.path.parent, board, exclude=(self.block_id,))
         west = ((-12, -12, -1), (-12, 12, 1), (-24, -24, -1), (-24, 24, 1)) if source["facing"] == 12 else ()
+        if west and source["item"] == "heavy-oil":
+            west += ((-16, 0, -1),)
         extra = ((12, 18, 1), (12, -18, -1)) if source["item"] == "lubricant" else ()
         for dx, dy, side in (
             west
@@ -211,6 +213,9 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
                 continue
             crossing = (dx, dy, side) in extra
             options = {"lubricant_crossing": True} if crossing else {}
+            if source["item"] == "light-oil":
+                options["refinery_outlet"] = True
+                crossing = True
             route = plan_typed_fluid_connection(
                 budget.game, self.builder, obs, source, core["inlet"], core, [], **options
             )
@@ -233,7 +238,8 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             if not extent.get("ok"):
                 failures.append(extent.get("reason"))
                 continue
-            isolation = self._isolation(budget.game, source, es, route["maximum_underground_span"])
+            witnesses = route.get("preserved_fluid_crossings", [])
+            isolation = self._isolation(budget.game, source, es, route["maximum_underground_span"], assets=witnesses)
             if not isolation.get("ok"):
                 failures.append(isolation.get("reason"))
                 continue
@@ -262,7 +268,7 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             if crossing:
                 plan.update(
                     fluid_underground_pairs=route["underground_pairs"],
-                    preserved_fluid_crossings=route["preserved_fluid_crossings"],
+                    preserved_fluid_crossings=witnesses,
                 )
             return dict(
                 ok=True,
@@ -507,8 +513,12 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
 FLUID_PROOF_LUA = GAS_PROOF_LUA.replace('"petroleum-gas"', "args.fluid ")
 
 
-BUILD_GUARD_LUA = r"""
+BUILD_GUARD_LUA = (
+    r"""
 local args=helpers.json_to_table(PAYLOAD)
+"""
+    + OUTLET_GUARD_LUA
+    + r"""
 if not d or d.world_id~=args.world_id then return {ok=false,reason="fluid_distribution_world_changed",pre_effect=true}end
 local allowed={};local source=target(args.source.position,args.source.name)
 if not source or source.force~=f or source.surface~=s or source.unit_number~=args.source.unit_number then return {ok=false,reason="fluid_distribution_source_changed",pre_effect=true}end
@@ -537,7 +547,7 @@ for _,q in ipairs(args.nodes)do local p=q.position
  if q.unit_number~=args.source.unit_number then
   if s.count_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}},type="resource"}>0 then return {ok=false,reason="fluid_distribution_resource_changed",pre_effect=true}end
   for _,e in pairs(s.find_entities_filtered{area={{p.x-1.49,p.y-1.49},{p.x+1.49,p.y+1.49}}})do
-   if not allowed[e.unit_number]then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return {ok=false,reason="fluid_distribution_incidental_foreign_fluid",pre_effect=true}end end
+   if not allowed[e.unit_number] and not behind_outlet(q,e) then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return {ok=false,reason="fluid_distribution_incidental_foreign_fluid",pre_effect=true}end end
   end
   if q.name=="pipe-to-ground"then for _,e in pairs(s.find_entities_filtered{position=p,radius=args.maximum,name="pipe-to-ground"})do
    if(e.position.x==p.x or e.position.y==p.y)and not allowed[e.unit_number]then return {ok=false,reason="fluid_distribution_foreign_buried_peer",pre_effect=true}end
@@ -545,6 +555,7 @@ for _,q in ipairs(args.nodes)do local p=q.position
  end
 end
 """
+)
 
 
 def execute_build_fluid_distribution(game, action):

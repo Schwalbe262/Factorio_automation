@@ -25,6 +25,35 @@ except ImportError:
 
 
 class RefineryScopeTests(unittest.TestCase):
+    @unittest.skipUnless(LuaRuntime, "requires Lua")
+    def test_only_back_of_verified_light_oil_mouth_can_face_crude_pipe(self):
+        from factorio_agent.gas_distribution import OUTLET_GUARD_LUA
+
+        lua = LuaRuntime()
+        setup = """
+        f={} s={}
+        args={source={item="light-oil",position={x=1,y=2},facing=0},
+         assets={{name="pipe",position={x=1,y=0},fluid="crude-oil",unit_number=12}}}
+        q={name="pipe-to-ground",direction=8,position={x=1,y=1}}
+        e={name="pipe",unit_number=12,position={x=1,y=0},force=f,surface=s,
+         get_fluid_contents=function()return {["crude-oil"]=5}end}
+        function target()return e end
+        """
+        check = lua.execute(OUTLET_GUARD_LUA + "return function()return behind_outlet(q,e)end")
+        lua.execute(setup)
+        self.assertTrue(check())
+        for change in (
+            "q.direction=0",
+            "q.name='pipe'",
+            "args.source.item='water'",
+            "e.unit_number=13",
+            "e.position.y=2",
+            "e.get_fluid_contents=function()return {water=1}end",
+            "args.assets={}",
+        ):
+            lua.execute(setup + change)
+            self.assertFalse(check(), change)
+
     def test_turn_needs_free_mouth_and_full_route_validation(self):
         from factorio_agent.chemical_production import _turn_across_pipe
         from factorio_agent.petroleum import compile_pipe_crossings

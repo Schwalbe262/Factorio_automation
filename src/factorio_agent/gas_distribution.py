@@ -22,6 +22,27 @@ from .transport import VECTORS, xy
 CONSUMER_ID = "chemistry-gas"
 ALIASES = ("plastic-gas", "sulfur-gas")
 
+# A mouth has a single surface connection, toward the source. The witnessed
+# crude pipe and its two diagonal neighbours lie on the buried side.
+OUTLET_GUARD_LUA = r"""
+local function behind_outlet(q,e)
+ local src=args.source
+ if src.item~="light-oil" or q.name~="pipe-to-ground" or e.name~="pipe" or e.force~=f or e.surface~=s then return false end
+ local v=({[0]={0,-1},[4]={1,0},[8]={0,1},[12]={-1,0}})[src.facing]
+ if not v or q.direction~=(src.facing+8)%16 or q.position.x~=src.position.x+v[1] or q.position.y~=src.position.y+v[2]
+  or (e.position.x-q.position.x)*v[1]+(e.position.y-q.position.y)*v[2]~=1 then return false end
+ for _,a in ipairs(args.assets or {})do
+  if a.name=="pipe" and a.fluid=="crude-oil" and a.position.x==q.position.x+v[1] and a.position.y==q.position.y+v[2] then
+   local pipe=target(a.position,"pipe")
+   if not pipe or pipe.unit_number~=a.unit_number or pipe.force~=f or pipe.surface~=s then return false end
+   for name in pairs(e.get_fluid_contents())do if name~="crude-oil" then return false end end
+   return true
+  end
+ end
+ return false
+end
+"""
+
 
 def _key(e):
     return e["name"] + ":" + str(e["position"]["x"]) + ":" + str(e["position"]["y"])
@@ -410,15 +431,17 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
         return {"ok": True, "assets": assets}
 
     @staticmethod
-    def _isolation(game, source, es, span):
+    def _isolation(game, source, es, span, *, assets=()):
         return game.query(
             """local args=helpers.json_to_table("""
-            + _payload({"source": source, "entities": es, "span": span})
-            + """)
+            + _payload({"source": source, "entities": es, "span": span, "assets": assets})
+            + ")"
+            + OUTLET_GUARD_LUA
+            + """
 for _,q in ipairs(args.entities)do local p=q.position
  if target(p,"pipe")or target(p,"pipe-to-ground")then return{ok=false,reason="gas_manifold_requires_empty_paid_footprint"}end
  for _,e in pairs(s.find_entities_filtered{area={{p.x-1.49,p.y-1.49},{p.x+1.49,p.y+1.49}}})do
-  if e.unit_number~=args.source.unit_number then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return{ok=false,reason="gas_manifold_near_foreign_fluid_network"}end end
+  if e.unit_number~=args.source.unit_number and not behind_outlet(q,e) then for _ in pairs(e.prototype.fluidbox_prototypes or{})do return{ok=false,reason="gas_manifold_near_foreign_fluid_network"}end end
  end
  if q.name=="pipe-to-ground"then for _,e in pairs(s.find_entities_filtered{area={{p.x-args.span,p.y-args.span},{p.x+args.span,p.y+args.span}},name="pipe-to-ground"})do
   if(p.x==e.position.x or p.y==e.position.y)and math.abs(p.x-e.position.x)+math.abs(p.y-e.position.y)<=args.span then return{ok=false,reason="gas_manifold_existing_buried_peer_conflict"}end end end

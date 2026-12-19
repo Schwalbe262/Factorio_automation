@@ -741,6 +741,7 @@ def plan_typed_fluid_connection(
     *,
     owned_prior=None,
     remote_acid=False,
+    refinery_outlet=False,
     refinery_feed=False,
     lubricant_crossing=False,
     acid_feed=False,
@@ -835,7 +836,8 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             apron_crossing = matches[0]
     reservations = [p["reserved_area"] for p in blocks]
     oil = _plastic_crossings(obs, board, plastic, source, bounds) if source["item"] == "petroleum-gas" else []
-    if remote_acid or (remote_water and source["item"] == "water"):
+    outlet = refinery_outlet and source["item"] == "light-oil"
+    if remote_acid or outlet or (remote_water and source["item"] == "water"):
         planned = {xy(e) for e in board["blocks"].get("basic_petroleum", {}).get("entities", []) if e["name"] == "pipe"}
         oil = [
             dict(position=e["position"], unit_number=e["unit_number"])
@@ -847,6 +849,9 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             and bounds["min_x"] + 1 <= xy(e)[0] <= bounds["max_x"] - 1
             and bounds["min_y"] + 1 <= xy(e)[1] <= bounds["max_y"] - 1
         ]
+        if outlet:
+            for pipe in oil:
+                pipe["fluid"] = "crude-oil"
     lubricant_crossing = lubricant_crossing and source["item"] == "lubricant"
     if (
         remote_acid
@@ -979,6 +984,14 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         return {"ok": False, "reason": "chemical_source_apron_native_obstruction", "preflight": clear}
     maximum = span["spans"][0]
     soft.update(permitted)
+    # An existing crude line can run two tiles ahead of a refinery outlet.
+    # Only a backwards-facing underground mouth can safely occupy the first tile.
+    mouth = None
+    if outlet and len(apron["path"]) >= 3:
+        first, second = ((p["x"], p["y"]) for p in apron["path"][1:3])
+        if first not in crossings and any(q.get("fluid") == "crude-oil" for q in crossings.get(second, [])):
+            mouth = first
+            soft.discard(first)
 
     def accepts(row):
         prefix = apron["path"]
@@ -998,6 +1011,9 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         if not validate_underpasses(compiled, permitted, owners).get("ok"):
             return False
         by = {xy(e): e for e in compiled["entities"]}
+        if mouth:
+            inlet = by.get(mouth, {})
+            return inlet.get("name") == "pipe-to-ground" and inlet.get("direction") == (source["facing"] + 8) % 16
         normal = prefix[:2] if apron_crossing else prefix
         return all(by.get((p["x"], p["y"]), {}).get("name") == "pipe" for p in normal)
 
