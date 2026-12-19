@@ -38,6 +38,24 @@ def _commissioned_feed(rows, obs):
     return None
 
 
+def processor_crafts_to_reserve(state, obs):
+    """Credit stocked processors toward the ten-craft science buffer, keeping one craft ready."""
+    if obs.get("research") not in ("research-speed-5", "research-speed-6"):
+        return 10
+    output = state.get("line", {}).get("output") or {}
+    if (
+        output.get("item") != UNIT
+        or output.get("direction") != "output"
+        or output.get("name") not in ("wooden-chest", "iron-chest", "steel-chest")
+        or output not in state["plan"].get("ports", [])
+    ):
+        return 10
+    for e in obs["entities"]:
+        if e["name"] == output["name"] and e.get("unit_number") and e["position"] == output["position"]:
+            return max(1, 10 - e.get("inventory", {}).get(UNIT, 0))
+    return 10
+
+
 def share(rows, obs):
     feed = _commissioned_feed(rows, obs)
     return _balance(rows, obs, *feed) if feed else None

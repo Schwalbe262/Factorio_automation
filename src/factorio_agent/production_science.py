@@ -190,8 +190,8 @@ def _rail_stone(ex, obs, count):
 
 
 def _processor_surplus(ex, obs, *, green=False):
-    """Keep ten processor crafts in reserve for either circuit type."""
-    from .circuit_split import UNIT, RED, _commissioned_feed
+    """Keep the processor buffer covered by finished units and input circuits."""
+    from .circuit_split import UNIT, RED, _commissioned_feed, processor_crafts_to_reserve
     from .electric_engine_supply import _collect_surplus
     from .production_rows import BLOCK_PREFIX
     from .rocket_feed import launch_verified
@@ -205,7 +205,8 @@ def _processor_surplus(ex, obs, *, green=False):
     plan = feed[0]["plan"]
     if (rows._board(obs) or {}).get("blocks", {}).get(BLOCK_PREFIX + UNIT) != plan:
         return None
-    item, reserve = ("electronic-circuit", 200) if green else (RED, 20)
+    item, per_craft = ("electronic-circuit", 20) if green else (RED, 2)
+    reserve = per_craft * processor_crafts_to_reserve(feed[0], obs)
     tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
     belts = [
         e
@@ -256,7 +257,20 @@ def _bank_round(ex, obs, machines, labs, missing=None):
         ]
         return (0, sum(gap > 0 for gap in gaps))
 
-    for m in sorted(_work_order(machines, held), key=priority):
+    # A second module assembler must not take the reds left for a furnace.
+    # Keep the existing stock priority for the first of each recipe.
+    ordered = []
+    deferred = []
+    first = set()
+    for machine in sorted(_work_order(machines, held), key=priority):
+        recipe = machine["recipe"]
+        if recipe in (FURNACE, MODULE) and recipe in first:
+            deferred.append(machine)
+        else:
+            first.add(recipe)
+            ordered.append(machine)
+    ordered.extend(deferred)
+    for index, m in enumerate(ordered):
         product = m["recipe"]
         if held.get(product, 0) >= (100 if product in (RAIL, STICK) else 10):
             continue
@@ -264,7 +278,18 @@ def _bank_round(ex, obs, machines, labs, missing=None):
             item, amount = i["name"], int(i["amount"])
             staged = m["inventory"].get(item, 0)
             if staged < amount and held.get(item, 0) >= amount - staged:
-                move(m, item, min(held[item], amount * BATCH[product] - staged), "crafter_input")
+                available = held[item]
+                if item == "advanced-circuit" and product in (FURNACE, MODULE):
+                    # Both products use five reds. Leave a craft for the other
+                    # product before loading the second or third craft here.
+                    other = MODULE if product == FURNACE else FURNACE
+                    for peer in ordered[index + 1 :]:
+                        if peer["recipe"] == other:
+                            gap = max(0, amount - peer["inventory"].get(item, 0))
+                            if available >= amount - staged + gap:
+                                available -= gap
+                            break
+                move(m, item, min(available, amount * BATCH[product] - staged), "crafter_input")
             elif staged < amount and item not in BANK and missing is not None:
                 missing.setdefault(item, amount * BATCH[product] - staged)
     if len(moves) == 1:
@@ -285,6 +310,18 @@ def feed(ex, obs, machines, labs):
     # The dedicated green line needs iron even while the pack machines are
     # busy with a previous batch. Cover the trip before the next red shortage.
     active = obs.get("research") in (TECH, "research-speed-6")
+    missing = {}
+    paired = obs.get("research") == "research-speed-6"
+    if paired:
+        # A yellow-loaded lab is waiting for purple. Finish a possible craft
+        # before sending its courier back upstream for more iron.
+        action = _bank_round(ex, obs, machines, labs, missing)
+        if action:
+            return action
+        if "advanced-circuit" in missing:
+            action = _processor_surplus(ex, obs)
+            if action:
+                return action
     if active:
         # Steel furnaces can keep the iron feed below eight plates per tile.
         # Draw only a full batch above the acid reserve, on this job's view.
@@ -302,10 +339,10 @@ def feed(ex, obs, machines, labs):
             action = feed_green(ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True))
             if action:
                 return action
-    missing = {}
-    action = _bank_round(ex, obs, machines, labs, missing)
-    if action:
-        return action
+    if not paired:
+        action = _bank_round(ex, obs, machines, labs, missing)
+        if action:
+            return action
     if "stone" in missing:
         action = _rail_stone(ex, obs, missing["stone"])
         if action:

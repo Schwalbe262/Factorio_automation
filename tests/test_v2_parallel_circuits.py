@@ -118,6 +118,42 @@ class ParallelCircuits(unittest.TestCase):
 
     @patch("factorio_agent.rocket_feed.launch_verified", return_value=True)
     @patch("factorio_agent.circuit_split._commissioned_feed")
+    def test_only_stock_at_published_processor_output_releases_science_circuits(self, feed, launch):
+        from factorio_agent.production_science import _processor_surplus
+        from factorio_agent.production_rows import BLOCK_PREFIX
+        from factorio_agent.circuit_split import processor_crafts_to_reserve
+        from factorio_agent.construction_supply import validate_take_many
+
+        green = "electronic-circuit"
+        output = dict(name="steel-chest", position=dict(x=3.5, y=4.5), item="processing-unit", direction="output")
+        chest = dict(output, unit_number=17, inventory={"processing-unit": 300})
+        belts = [
+            dict(pc.entity("transport-belt", i + 40.5, 1.5, 4), unit_number=100 + i, belt_inventory={green: 8})
+            for i in range(6)
+        ]
+        plan = dict(entities=belts, ports=[output])
+        state = dict(plan=plan, line=dict(output=output))
+        feed.return_value = (state, {})
+        self.board["blocks"][BLOCK_PREFIX + "processing-unit"] = plan
+        self.obs.update(research="research-speed-6", entities=[chest, *belts])
+        action = _processor_surplus(self.ex, self.obs, green=True)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 28)
+        chest["inventory"]["processing-unit"] = 5
+        self.assertEqual(processor_crafts_to_reserve(state, self.obs), 5)
+        self.assertIsNone(_processor_surplus(self.ex, self.obs, green=True))
+        chest["inventory"]["processing-unit"] = 300
+        self.obs["research"] = "rocket-silo"
+        self.assertEqual(processor_crafts_to_reserve(state, self.obs), 10)
+        self.obs["research"] = "research-speed-5"
+        chest["position"] = dict(x=5.5, y=4.5)
+        self.assertEqual(processor_crafts_to_reserve(state, self.obs), 10)
+        chest["position"] = output["position"]
+        plan["ports"] = []
+        self.assertEqual(processor_crafts_to_reserve(state, self.obs), 10)
+
+    @patch("factorio_agent.rocket_feed.launch_verified", return_value=True)
+    @patch("factorio_agent.circuit_split._commissioned_feed")
     def test_green_buffer_and_bound_target(self, feed, launch):
         from factorio_agent.production_rows import BLOCK_PREFIX
         from factorio_agent.construction_supply import validate_take_many

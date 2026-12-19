@@ -153,7 +153,7 @@ def grow(ex, obs, *, wire=False, tail=False):
 
 def feed_green(ex, obs, *, replenish=None):
     """Use buffered processor inputs to exceed the dedicated green assembler's rate."""
-    from .circuit_split import UNIT, _commissioned_feed
+    from .circuit_split import UNIT, _commissioned_feed, processor_crafts_to_reserve
     from .construction_supply import COLLECT_BATCH, MAX_SOURCES
     from .gas_link_build import _read
     from .production_rows import BLOCK_PREFIX
@@ -220,7 +220,8 @@ def feed_green(ex, obs, *, replenish=None):
     ]
     count = 3 * COLLECT_BATCH - held
     belts.sort(key=lambda e: -e["belt_inventory"][green])
-    if sum(e["belt_inventory"][green] for e in belts) < 200 + count:
+    reserve = 20 * processor_crafts_to_reserve(feed[0], obs)
+    if sum(e["belt_inventory"][green] for e in belts) < reserve + count:
         return replenish() if replenish else None
     if sum(e["belt_inventory"][green] for e in belts[:MAX_SOURCES]) < count:
         return None
@@ -233,5 +234,5 @@ def feed_green(ex, obs, *, replenish=None):
             dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"])
             for e in belts[:MAX_SOURCES]
         ],
-        reason="share buffered green circuits while retaining ten processor crafts",
+        reason="share green circuits above the processor reserve",
     )

@@ -51,7 +51,9 @@ class ProductionScienceTests(unittest.TestCase):
         iron.assert_called_once_with(self.ex, dict(self.obs, production_science_iron=True), requested=ps.TECH)
         self.assertNotIn("production_science_iron", self.obs)
         self.obs["research"] = "research-speed-6"
-        self.assertEqual(ps.feed(self.ex, self.obs, [self.m], []), iron.return_value)
+        self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
+        self.assertEqual(ps.feed(self.ex, self.obs, [self.m], [])["inventory"], "crafter_output")
+        self.assertEqual(ps.feed(self.ex, self.obs, [dict(self.m, output_inventory={})], []), iron.return_value)
         iron.assert_called_with(self.ex, dict(self.obs, production_science_iron=True), requested="research-speed-6")
 
     @patch("factorio_agent.science_engine_supply.circuit_iron", return_value=None)
@@ -181,6 +183,22 @@ class ProductionScienceTests(unittest.TestCase):
         self.assertEqual(
             (action["inventory"], action["count"], action["expected_recipe"]), ("crafter_input", 60, ps.PACK)
         )
+
+    @patch("factorio_agent.science_engine_supply.circuit_iron")
+    def test_paired_lab_splits_last_red_batch_before_preload(self, iron):
+        red = "advanced-circuit"
+        self.ex.catalog.recipes = {p: dict(ingredients=[dict(name=red, amount=5)]) for p in (ps.MODULE, ps.FURNACE)}
+        self.obs.update(research="research-speed-6", inventory={red: 10})
+        module = dict(self.m, recipe=ps.MODULE, output_inventory={})
+        furnace = dict(self.m, recipe=ps.FURNACE, unit_number=9, output_inventory={})
+        action = ps.feed(self.ex, self.obs, [module, furnace], [])
+        self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(7, 5), (9, 5)])
+        second = dict(module, unit_number=8)
+        for n in (10, 18):
+            self.obs["inventory"][red] = n
+            action = ps.feed(self.ex, self.obs, [module, second, furnace], [])
+            self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(7, n - 5), (9, 5)])
+        iron.assert_not_called()
 
     def test_finish_partial_furnace_before_funding_surplus_modules(self):
         red = "advanced-circuit"
