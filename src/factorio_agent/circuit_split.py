@@ -1,4 +1,4 @@
-"""Share the red circuit feed after both consumers are commissioned."""
+"""Share the red circuit feed during processor commissioning and production."""
 
 from copy import deepcopy
 
@@ -12,12 +12,12 @@ UNIT = "processing-unit"
 RED = "advanced-circuit"
 
 
-def _commissioned_feed(rows, obs):
+def _commissioned_feed(rows, obs, *, first_craft=False):
     state = rows.state(UNIT) or {}
     # Adding a slot reopens the row while its original input tap stays live.
-    extending = state.get("phase") == "build" and state.get("extended") and state.get("bar_set")
+    ready = state.get("phase") == "build" and (state.get("extended") or first_craft) and state.get("bar_set")
     if (
-        (state.get("phase") != "verified" and not extending)
+        (state.get("phase") != "verified" and not ready)
         or state.get("refit")
         or state.get("item") != UNIT
         or state.get("key") != UNIT
@@ -56,8 +56,8 @@ def processor_crafts_to_reserve(state, obs):
     return 10
 
 
-def share(rows, obs):
-    feed = _commissioned_feed(rows, obs)
+def share(rows, obs, *, first_craft=False):
+    feed = _commissioned_feed(rows, obs, first_craft=first_craft)
     return _balance(rows, obs, *feed) if feed else None
 
 

@@ -566,6 +566,18 @@ class ProductionRowsTests(unittest.TestCase):
         self.rows._publish(obs, state)
         self.assertIsNone(share(self.rows, dict(obs, world_id="changed")))
         self.assertIsNone(share(self.rows, dict(obs, entities=[dict(live, direction=4)])))
+        state["phase"] = "build"
+        self.rows.save(key, state)
+        self.assertIsNone(share(self.rows, obs, first_craft=True))
+        state["bar_set"] = True
+        self.rows.save(key, state)
+        self.assertIsNone(share(self.rows, obs))
+        first = share(self.rows, obs, first_craft=True)
+        self.assertEqual(first["output_priority"], "none")
+        state["phase"] = "verified"
+        state.pop("bar_set")
+        self.rows.save(key, state)
+        self.rows._publish(obs, state)
         action = share(self.rows, obs)
         self.assertEqual(
             (action["type"], action["output_priority"], action["expected_splitter_unit"]),

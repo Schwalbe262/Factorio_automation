@@ -694,7 +694,15 @@ def commission_processor(ex, obs):
             and machine["inventory"].get(CIRCUIT, 0) >= 20
             and machine["inventory"].get("advanced-circuit", 0) < 2
         ):
-            return _red_surplus(ex, obs, pu, machine)
+            delivery = _red_surplus(ex, obs, pu, machine)
+            if delivery or not pu.get("bar_set") or not machine.get("electric_network_connected"):
+                return delivery
+            # A busy science row may never back up enough to start this row.
+            # Only the completed build waiting on the first red input may
+            # share the registered splitter before its first output proof.
+            from .circuit_split import share
+
+            return share(rows, obs, first_craft=True)
     return None
 
 

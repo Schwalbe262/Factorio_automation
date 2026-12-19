@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from factorio_agent.electric_engine_supply import buffers, supply, CIRCUIT, ENGINE, PRODUCT
 from factorio_agent.board import entity
@@ -514,6 +515,14 @@ class ElectricSupply(unittest.TestCase):
         self.obs["inventory"]["advanced-circuit"] = 30
         self.obs["entities"] = [target]
         self.assertEqual(commission_processor(ex, self.obs)["position"], target["position"])
+        pu["bar_set"] = True
+        self.obs["inventory"].clear()
+        with patch("factorio_agent.circuit_split.share", return_value=dict(type="configure_splitter")) as share:
+            self.assertEqual(commission_processor(ex, self.obs)["type"], "configure_splitter")
+            share.assert_called_once_with(rows, self.obs, first_craft=True)
+            self.obs["entities"] = [dict(target, electric_network_connected=False)]
+            self.assertIsNone(commission_processor(ex, self.obs))
+            self.assertEqual(share.call_count, 1)
         for change in (dict(products_finished=1), dict(fluids={}), dict(inventory={}), dict(recipe="other")):
             self.obs["entities"] = [dict(target, **change)]
             self.assertIsNone(commission_processor(ex, self.obs))
