@@ -332,6 +332,11 @@ class ProductionRows:
         board = self._board(obs)
         if board is None:
             return {"ok": False, "reason": "production_row_board_identity_changed"}
+        saved = self.state(key or row_key(parameters))
+        if saved and saved.get("requested_rate") == parameters["rate_per_minute"]:
+            repaired = self._bridge_pipe(obs, saved)
+            if repaired:
+                return repaired
         designed = self.design(obs, board, parameters, key=key)
         if not designed["ok"]:
             return designed
@@ -544,6 +549,8 @@ class ProductionRows:
         taps = []
         for tap in state.get("taps") or []:
             demand = round(input_demand(self.catalog, world, tap["item"]), 3)
+            if tap["item"] == state.get("arm_feed") and demand > inserter_rate(self.catalog, "long-handed-inserter"):
+                return {"status": "blocked", "reason": "production_row_arm_feed_capacity_exceeded"}
             taps.append(dict(tap, demand_per_minute=max(float(tap.get("demand_per_minute") or 0), demand)))
         if taps:
             blocked = planned_tap.redeclare(self.root, obs["world_id"], taps)
@@ -728,6 +735,14 @@ class ProductionRows:
             return handoff
         result = self.builder.ensure_plan(obs, self._construction_plan(obs, state["plan"]))
         if result.get("status") != "succeeded":
+            if result.get("reason") == "reserved block placement is obstructed":
+                repaired = self._bridge_pipe(obs, state)
+                if repaired:
+                    self.save(key, repaired)
+                    return self._publish(obs, repaired) or {
+                        "status": "waiting",
+                        "reason": "production_row_pipe_bridge_planned",
+                    }
             return self._extension_clearance(obs, state, result)
         bar = self._bar(obs, state)
         if bar is not None:
@@ -767,6 +782,94 @@ class ProductionRows:
             else f"belt-fed assemblers stock {item} in a capped chest"
         )
         return {"status": "succeeded", "reason": reason, "evidence": evidence}
+
+    def _bridge_pipe(self, obs, state):
+        """Feed a parallel belt one tile aside when pipes occupy the two missing bend tiles."""
+        from .board import entity
+        from .planning import preflight
+        from .power_grid import plan_connection
+        from .production_site import foreign_keepouts
+        from .routing import VECTORS
+        from .core.deterministic_builder import _plan
+
+        arm = "long-handed-inserter"
+        if (
+            state.get("phase") != "build"
+            or state.get("arm_feed")
+            or state.get("world_id") != obs.get("world_id")
+            or state.get("catalog_fingerprint") != self.catalog.fingerprint
+        ):
+            return None
+        if arm not in _enabled(obs) or not state.get("taps"):
+            return None
+        plan = state["plan"]
+        belts = {xy(e): e for e in plan["entities"] if e["name"] == "transport-belt"}
+        live = {(e["name"], *xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+        for tap in state["taps"]:
+            port = tap["port"]
+            facing = port["facing"]
+            x, y = xy(port)
+            dx, dy = VECTORS[facing]
+            turn = belts.get((x + dx, y + dy), {}).get("direction")
+            if turn not in VECTORS:
+                continue
+            if (turn - facing) % 16 not in (4, 12):
+                continue
+            tx, ty = VECTORS[turn]
+
+            def point(i, j=0):
+                return (x + i * dx + j * tx, y + i * dy + j * ty)
+
+            bends = [point(1), point(1, 1)]
+            if any(("pipe", *p) not in live for p in bends):
+                continue
+            if any(belts.get(p, {}).get("direction") != d for p, d in zip(bends, (turn, facing))):
+                continue
+            if any(
+                belts.get(p, {}).get("direction") != facing
+                or live.get(("transport-belt", *p), {}).get("direction") != facing
+                for p in [point(0), point(2, 1), point(3, 1), point(4, 1), point(5, 1)]
+            ):
+                continue
+            demand = input_demand(self.catalog, state["line"], tap["item"])
+            if not 0 < demand <= inserter_rate(self.catalog, arm) or tap.get("demand_per_minute", 0) > inserter_rate(
+                self.catalog, arm
+            ):
+                continue
+            key = state["key"]
+            board = self._board(obs)
+            owner = BLOCK_PREFIX + key
+            if not board or board["blocks"].get(owner) != plan:
+                return None
+            kept = [e for e in plan["entities"] if e["name"] != "transport-belt" or xy(e) not in bends]
+            extra = [entity(arm, *point(2), (facing + 8) % 16), entity("transport-belt", *point(4), turn)]
+            (left, top), (right, bottom) = plan["reserved_area"]
+            if not all(left < px < right and top < py < bottom for px, py in (point(2), point(4), point(2, -1))):
+                continue
+            # Do not admit a second material from an adjacent lane into the drop belt.
+            if any(("transport-belt", *p) in live or p in belts for p in (point(3), point(5), point(4, -1))):
+                continue
+            keepouts = foreign_keepouts(self.builder, obs, board, owner)
+            power = plan_connection(
+                self.game,
+                self.builder,
+                obs,
+                entity("small-electric-pole", *point(2, -1))["position"],
+                [e for e in kept if e["name"] != "small-electric-pole"] + extra + keepouts,
+            )
+            if not power.get("ok"):
+                continue
+            extra.extend(power["entities"])
+            if self.builder._occupied_by_plan(extra) & self.builder._occupied_by_plan(kept + keepouts):
+                continue
+            check = preflight(self.game, self.builder, obs, extra)
+            if not check.get("ok"):
+                continue
+            rebuilt = dict(plan, **_plan(kept + extra, plan["ports"]))
+            rebuilt["clear_obstacles"] = list(plan.get("clear_obstacles", [])) + check["clear_obstacles"]
+            rebuilt["clearance_world_id"] = obs["world_id"]
+            return dict(state, plan=rebuilt, arm_feed=tap["item"])
+        return None
 
     def _extension_clearance(self, obs, state, result):
         """Reserved slots may contain trees outside the original construction footprint."""

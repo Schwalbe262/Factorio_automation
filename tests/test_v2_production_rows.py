@@ -851,6 +851,71 @@ class ProductionRowsTests(unittest.TestCase):
                 self.assertEqual(e["splitter_output_priority"], "none")
             self.assertFalse(planned_tap.sync_science_priorities(self.root, row))
 
+    def test_pipe_bridge_preserves_tap_and_built_lane_and_requires_clear_powered_feed(self):
+        from factorio_agent.board import entity
+        from factorio_agent.routing import VECTORS
+        from factorio_agent.core.deterministic_builder import FactoryBuilder
+
+        self.builder._occupied_by_plan = FactoryBuilder.__new__(FactoryBuilder)._occupied_by_plan
+        for facing in VECTORS:
+            turn = (facing + 12) % 16
+            dx, dy = VECTORS[facing]
+            tx, ty = VECTORS[turn]
+
+            def pos(i, j=0):
+                return 10.5 + i * dx + j * tx, 12.5 + i * dy + j * ty
+
+            ends = [entity("transport-belt", *pos(0), facing)] + [
+                entity("transport-belt", *pos(i, 1), facing) for i in range(2, 6)
+            ]
+            bends = [entity("transport-belt", *pos(1), turn), entity("transport-belt", *pos(1, 1), facing)]
+            pipes = [entity("pipe", *pos(1, j)) for j in (0, 1)]
+            obs = dict(
+                world_id="w",
+                enabled_recipes={"long-handed-inserter": True},
+                entities=[dict(e, unit_number=i + 1) for i, e in enumerate(ends + pipes)],
+            )
+            plan = dict(entities=ends + bends, ports=[], reserved_area=[[0, 0], [25, 25]])
+            tap = dict(item="iron-plate", port=dict(position=ends[0]["position"], facing=facing))
+            state = dict(
+                phase="build",
+                key="feed",
+                world_id="w",
+                catalog_fingerprint=self.catalog.fingerprint,
+                plan=plan,
+                line={},
+                taps=[tap],
+            )
+            board = {"blocks": {BLOCK_PREFIX + "feed": plan}}
+            with (
+                patch.object(self.rows, "_board", return_value=board),
+                patch("factorio_agent.production_rows.input_demand", return_value=14) as demand,
+                patch(
+                    "factorio_agent.power_grid.plan_connection",
+                    return_value=dict(ok=True, entities=[entity("small-electric-pole", *pos(2, -1))]),
+                ) as power,
+                patch("factorio_agent.planning.preflight", return_value=dict(ok=True, clear_obstacles=[])) as check,
+            ):
+                result = self.rows._bridge_pipe(obs, state)
+                self.assertEqual(result["arm_feed"], "iron-plate")
+                built = result["plan"]["entities"]
+                self.assertEqual(built[:5], ends)
+                self.assertIn(entity("long-handed-inserter", *pos(2), (facing + 8) % 16), built)
+                self.assertIn(entity("transport-belt", *pos(4), turn), built)
+                self.assertEqual(result["plan"]["required_items"]["transport-belt"], 6)
+                self.assertEqual(state["plan"]["entities"], ends + bends)
+                self.assertIsNone(self.rows._bridge_pipe(dict(obs, entities=obs["entities"][:-1]), state))
+                check.return_value = {"ok": False}
+                self.assertIsNone(self.rows._bridge_pipe(obs, state))
+                check.return_value = {"ok": True, "clear_obstacles": []}
+                demand.return_value = 41
+                self.assertIsNone(self.rows._bridge_pipe(obs, state))
+                self.assertEqual(self.rows._raise_input_claims(obs, result, {})["status"], "blocked")
+                demand.return_value = 14
+                power.return_value = {"ok": False}
+                self.assertIsNone(self.rows._bridge_pipe(obs, state))
+                self.builder.ensure_plan.assert_not_called()
+
     def test_extension_rechecks_only_published_obstruction_before_paid_clearance(self):
         slot = dict(name="assembling-machine-1", position=dict(x=6.5, y=2.5))
         state = dict(extended=2, plan=dict(entities=[slot]))
