@@ -1016,6 +1016,19 @@ class StarterExecutors:
             ):
                 self.reserve_mine_iron = False
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
+        # Long mine corridors and late science both need many consecutive
+        # actions. Alternate first refusal across slices, retaining slack guards.
+        if (
+            len(owners) == 1
+            and jobs[owners[0]]["capability"] == "utility_science"
+            and obs.get("research") == "research-speed-6"
+            and not any(jobs[k]["capability"] in ("nest_sweep", "defense_perimeter") for k in order)
+            and not _unresolved_world_effect(jobs.values())
+        ):
+            outposts = [k for k in order if jobs[k]["capability"] == "mining_outpost"]
+            if outposts and order[0] in (owners[0], outposts[0]):
+                turns = sum(jobs[k]["actions"] for k in owners + outposts)
+                return outposts[0] if turns % 2 else owners[0]
         # Continuous pack deliveries otherwise starve even cost-free clearing.
         # Count both jobs across slices. Priority changes neither slack claims nor guards.
         if (

@@ -315,6 +315,27 @@ class IdleActionTests(unittest.TestCase):
         ex.research_turn(obs, jobs, ["mine"])
         self.assertTrue(ex.reserve_mine_iron)
 
+    def test_late_lab_and_mine_share_turns_across_slices_without_preempting_defense(self):
+        ex = self.executors
+        obs = self.obs(research="research-speed-6")
+        jobs = {
+            "coal": dict(capability="mining_outpost", parameters={"resource": "coal"}, actions=0),
+            "lab": dict(capability="utility_science", actions=0),
+        }
+        for expected in ("lab", "coal", "lab", "coal"):
+            key = ex.research_turn(obs, jobs, list(jobs))
+            self.assertEqual(key, expected)
+            jobs[key]["actions"] += 1
+        jobs["coal"]["pending_action"] = {}
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+        del jobs["coal"]["pending_action"]
+        jobs["defense"] = dict(capability="nest_sweep")
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+        jobs["defense"] = dict(capability="defense_perimeter")
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+        jobs["defense"] = dict(capability="steam_expansion")
+        self.assertIsNone(ex.research_turn(obs, jobs, ["defense", "coal", "lab"]))
+
     def test_remote_iron_gets_every_third_turn_during_production_science(self):
         ex = self.executors
         obs = self.obs(research="research-speed-5")
