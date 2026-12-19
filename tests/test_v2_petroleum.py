@@ -240,6 +240,14 @@ class PetroleumGeometryTests(unittest.TestCase):
             result = plan_crude_connection(game, builder, {"world_id": "w"}, source, far, {"entities": []})
             self.assertEqual(result["reason"], "pipe_corridor_survey_budget_exceeded")
             self.assertEqual(len(surveys), 2)
+            surveys.clear()
+            diagonal = {"position": {"x": 378.5, "y": 392.5}, "facing": 4}
+            result = plan_crude_connection(game, builder, {"world_id": "w"}, source, diagonal, {"entities": []})
+            self.assertTrue(result["ok"], result.get("reason"))
+            sizes = [(b["max_x"] - b["min_x"] + 1) * (b["max_y"] - b["min_y"] + 1) for b in surveys]
+            self.assertLessEqual(sum(sizes), 160000)
+            self.assertLessEqual(max(sizes), 40000)
+            self.assertGreaterEqual(surveys[-1]["max_y"], diagonal["position"]["y"])
 
     def test_real_planner_keeps_future_refinery_slots_empty_except_typed_entry(self):
         with tempfile.TemporaryDirectory() as root:

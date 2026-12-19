@@ -21,7 +21,7 @@ from .planning import overlap, preflight, survey_slots
 from .power_grid import plan_connection as power_connection
 from .resource_policy import mining_reservations
 from . import remedy
-from .routing import LONG_ROUTE_TURNS, VECTORS, route_trunks
+from .routing import LONG_ROUTE_STATE_BUDGET, LONG_ROUTE_TURNS, VECTORS, route_trunks
 from .smelting import merge_entities
 from .transport import bus_keepout_block, unbuilt_external_keepouts, xy
 
@@ -330,13 +330,17 @@ def plan_crude_connection(game, builder, obs, source, destination, core):
 
 def _plan_crude_leg(game, builder, obs, source, destination, core):
     a, b = source["position"], destination["position"]
-    bounds = {
-        "min_x": min(a["x"], b["x"]) - 12,
-        "max_x": max(a["x"], b["x"]) + 12,
-        "min_y": min(a["y"], b["y"]) - 12,
-        "max_y": max(a["y"], b["y"]) + 12,
-    }
-    cells = (bounds["max_x"] - bounds["min_x"] + 1) * (bounds["max_y"] - bounds["min_y"] + 1)
+    # Shrink only the search margin. Every candidate tile must still be surveyed.
+    for margin in range(12, 1, -1):
+        bounds = {
+            "min_x": min(a["x"], b["x"]) - margin,
+            "max_x": max(a["x"], b["x"]) + margin,
+            "min_y": min(a["y"], b["y"]) - margin,
+            "max_y": max(a["y"], b["y"]) + margin,
+        }
+        cells = (bounds["max_x"] - bounds["min_x"] + 1) * (bounds["max_y"] - bounds["min_y"] + 1)
+        if cells <= PIPE_SURVEY_MAX_CELLS:
+            break
     if cells > PIPE_SURVEY_MAX_CELLS or bounds["max_x"] - bounds["min_x"] + 1 > PIPE_SURVEY_CELLS:
         return {
             "ok": False,
@@ -388,6 +392,7 @@ return {ok=true,spans=out}""")
     hard.update(future)
     hard.update(builder._occupied_by_plan(core["entities"]))
     area = core.get("reserved_area")
+    reverse_search = bool(area and cells * 4 > LONG_ROUTE_STATE_BUDGET)
     if area:
         # Preserve empty future refinery slots as well as today's hardware.
         cells = {
@@ -420,6 +425,9 @@ return {ok=true,spans=out}""")
         candidate_validator=accepts,
         # Keep straight underground mouths feasible during the long-route search.
         crossing=(soft, boxes["spans"][0]),
+        # For wide surveys, fan out from the constrained refinery throat
+        # before the open field consumes the directional state budget.
+        reverse_long_search=reverse_search,
         long_route_turns=relax["long_route_turns"] or LONG_ROUTE_TURNS,
         **reach,
     )

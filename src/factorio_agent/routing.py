@@ -109,14 +109,36 @@ def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_tur
 
     starts = [start_direction] if start_direction is not None else list(VECTORS)
     heap, parent, cost, done = [], {}, {}, set()
+    wide = (limits["max_x"] - limits["min_x"] + 1) * (
+        limits["max_y"] - limits["min_y"] + 1
+    ) * 4 > LONG_ROUTE_STATE_BUDGET
+
+    def enqueue(turns, length, cell, heading):
+        # A* lower bounds for large grids. Each distinct outstanding heading
+        # costs a turn, plus returning to the current heading if it must finish.
+        estimate = distance = 0
+        if wide:
+            remaining = set()
+            dx, dy = b[0] - cell[0], b[1] - cell[1]
+            if dx:
+                remaining.add(4 if dx > 0 else 12)
+            if dy:
+                remaining.add(8 if dy > 0 else 0)
+            if end_direction is not None:
+                remaining.add(end_direction)
+            remaining.discard(heading)
+            distance = abs(dx) + abs(dy)
+            estimate = len(remaining) + int(heading == end_direction and bool(remaining))
+        heapq.heappush(heap, (turns + estimate, length + distance, turns, length, cell, heading))
+
     for d in starts:
         n = (a[0] + VECTORS[d][0], a[1] + VECTORS[d][1])
         if free(n):
             parent[(n, d)], cost[(n, d)] = None, (0, 1)
-            heapq.heappush(heap, (0, 1, n, d))
+            enqueue(0, 1, n, d)
     popped = 0
     while heap:
-        turns, length, cell, d = heapq.heappop(heap)
+        _, _, turns, length, cell, d = heapq.heappop(heap)
         if (cell, d) in done or cost[(cell, d)] != (turns, length):
             continue
         done.add((cell, d))
@@ -151,7 +173,7 @@ def _fewest_turns(a, b, blocked, limits, start_direction, end_direction, max_tur
             if cost.get((n, nd), (math.inf, math.inf)) <= (t, length + 1):
                 continue
             parent[(n, nd)], cost[(n, nd)] = (cell, d), (t, length + 1)
-            heapq.heappush(heap, (t, length + 1, n, nd))
+            enqueue(t, length + 1, n, nd)
     return None
 
 
@@ -474,6 +496,7 @@ def route_trunks(
     long_route_turns=None,
     long_route_distance=None,
     crossing=None,
+    reverse_long_search=False,
 ):
     """Select whole straight trunk corridors, never incremental squiggles.
 
@@ -782,17 +805,24 @@ def route_trunks(
             # skeleton families describe (stone bank north of the district, furnace
             # block south of the bus: 7 turns). Fall back to the fewest-turn whole
             # corridor; the same hard-obstacle, detour and crossing-layer gates apply.
+            origin, target, departure, arrival = a, b, start_direction, end_direction
+            if reverse_long_search:
+                origin, target = b, a
+                departure = None if end_direction is None else (end_direction + 8) % 16
+                arrival = None if start_direction is None else (start_direction + 8) % 16
             for path in min_turn_paths(
-                a,
-                b,
+                origin,
+                target,
                 blocked,
                 limits,
-                start_direction,
-                end_direction,
+                departure,
+                arrival,
                 long_route_turns,
                 max_detour_ratio * direct + 4,
                 crossing,
             ):
+                if reverse_long_search:
+                    path = path[::-1]
                 m = metrics(path)
                 segments = _segments(path, start_direction, end_direction)
                 if candidate_validator and not candidate_validator({"ok": True, "segments": segments, "metrics": m}):

@@ -82,6 +82,28 @@ class LongRouteFallbackTests(unittest.TestCase):
         self.assertEqual(result["segments"][0]["direction"], 4)
         self.assertEqual(result["segments"][-1]["direction"], 8)
 
+    def test_reverse_wide_search_restores_flow_before_validation(self):
+        from unittest.mock import patch
+        from factorio_agent.routing import expand
+
+        vertices, hard, bounds = self.corridor_case()
+        candidates = []
+        with patch("factorio_agent.routing.LONG_ROUTE_STATE_BUDGET", len(hard)):
+            result = route_trunks(
+                vertices[0],
+                vertices[-1],
+                occupied=hard,
+                bounds=bounds,
+                start_direction=4,
+                end_direction=8,
+                long_route_turns=7,
+                reverse_long_search=True,
+                candidate_validator=lambda route: candidates.append(route["segments"]) is None,
+            )
+        self.assertTrue(result["ok"], result)
+        self.assertEqual([(p["x"], p["y"]) for p in result["path"]], expand(vertices))
+        self.assertEqual(candidates, [result["segments"]])
+
     def test_fallback_keeps_the_turn_and_validator_gates(self):
         from factorio_agent.routing import LONG_ROUTE_ALTERNATIVES
 
