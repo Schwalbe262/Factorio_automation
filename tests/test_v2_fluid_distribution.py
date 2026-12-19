@@ -25,6 +25,50 @@ except ImportError:
 
 
 class RefineryScopeTests(unittest.TestCase):
+    def test_turn_needs_free_mouth_and_full_route_validation(self):
+        from factorio_agent.chemical_production import _turn_across_pipe
+        from factorio_agent.petroleum import compile_pipe_crossings
+        from factorio_agent.transport import xy
+
+        soft = {(4.5, y + 0.5) for y in (1, 2, 3)}
+
+        def plan(hard, accept):
+            return _turn_across_pipe(
+                dict(x=0.5, y=0.5),
+                dict(x=15.5, y=18.5),
+                4,
+                dict(path=[{}] * 4),
+                hard,
+                soft,
+                dict(min_x=-3, min_y=-3, max_x=24, max_y=24),
+                10,
+                accept,
+                4,
+            )
+
+        route = plan(set(), lambda q: compile_pipe_crossings(q, soft, 10)["ok"])
+        self.assertEqual(xy(route["segments"][0]), (0.5, 0.5))
+        self.assertEqual(compile_pipe_crossings(route, soft, 10)["underground_pairs"][0]["span"], 4)
+        self.assertIsNone(plan({(4.5, 0.5)}, lambda q: True))
+        self.assertIsNone(plan(set(), lambda q: False))
+
+    def test_only_witnessed_same_world_surface_pipe_can_be_buried(self):
+        from factorio_agent.core.deterministic_builder import FactoryBuilder
+
+        controller = FluidDistribution.__new__(FluidDistribution)
+        controller.builder = FactoryBuilder.__new__(FactoryBuilder)
+        pipe = dict(entity("pipe", 1.5, 0.5), unit_number=15, type="pipe", force_index=1)
+        obs = dict(world_id="w", entities=[pipe])
+        witness = dict(pipe, world_id="w", fluid="crude-oil")
+        route = dict(
+            underground_pairs=[dict(first=[0.5, 0.5], direction=4, span=2)], preserved_fluid_crossings=[witness]
+        )
+        self.assertFalse(controller._crossed_assets(obs, route)["ok"])
+        self.assertEqual(controller._crossed_assets(obs, route, preserve_pipes=True)["assets"], [witness])
+        for change in (dict(unit_number=16), dict(world_id="other"), dict(fluid="lubricant")):
+            route["preserved_fluid_crossings"] = [dict(witness, **change)]
+            self.assertFalse(controller._crossed_assets(obs, route, preserve_pipes=True)["ok"])
+
     def test_legacy_scope_requires_matching_verified_plan_and_bound_output(self):
         from pathlib import Path
         import tempfile

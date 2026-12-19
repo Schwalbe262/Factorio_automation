@@ -371,7 +371,7 @@ if(fluids["petroleum-gas"]or 0)<=0 or not e.has_fluid_segment(1)then return{ok=f
 return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototypes.utility_constants.default_pipeline_extent}"""
         )
 
-    def _crossed_assets(self, obs, route):
+    def _crossed_assets(self, obs, route, *, preserve_pipes=False):
         buried = set()
         for pair in route["underground_pairs"]:
             a = pair["first"]
@@ -386,8 +386,23 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             "long-handed-inserter",
         }
         assets = []
+        pipes = {}
+        if preserve_pipes:
+            from .chemical_production import _valid_fluid_crossing, _observed_fluid_crossing
+
+            for q in route.get("preserved_fluid_crossings", []):
+                if (
+                    q.get("name") == "pipe"
+                    and q.get("fluid") in ("water", "crude-oil", "heavy-oil")
+                    and _valid_fluid_crossing(q, obs["world_id"])
+                    and _observed_fluid_crossing(obs, q)
+                ):
+                    pipes[q["unit_number"]] = q
         for e in obs["entities"]:
             if e["name"] == "character" or not (self.builder._occupied_by_plan([e]) & buried):
+                continue
+            if e["name"] == "pipe" and e.get("unit_number") in pipes:
+                assets.append(deepcopy(pipes[e["unit_number"]]))
                 continue
             if e["name"] not in allowed or type(e.get("unit_number")) is not int:
                 return {"ok": False, "reason": "gas_manifold_cannot_bury_under_foreign_producer"}

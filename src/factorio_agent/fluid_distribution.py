@@ -172,14 +172,19 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
         # Source-relative header (a manifold at its outlet), checked against every unbuilt external plan.
         planned = block_sites.planned_tiles(self.builder, obs, self.path.parent, board, exclude=(self.block_id,))
         west = ((-12, -12, -1), (-12, 12, 1), (-24, -24, -1), (-24, 24, 1)) if source["facing"] == 12 else ()
-        for dx, dy, side in west + (
-            (8, 0, -1),
-            (12, -12, -1),
-            (12, 12, 1),
-            (24, -24, -1),
-            (24, 24, 1),
-            (40, -40, -1),
-            (40, 40, 1),
+        extra = ((12, 18, 1), (12, -18, -1)) if source["item"] == "lubricant" else ()
+        for dx, dy, side in (
+            west
+            + (
+                (8, 0, -1),
+                (12, -12, -1),
+                (12, 12, 1),
+                (24, -24, -1),
+                (24, 24, 1),
+                (40, -40, -1),
+                (40, 40, 1),
+            )
+            + extra
         ):
             if budget.expired():
                 return budget.failure(candidate_failures=failures[-5:])
@@ -204,7 +209,11 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             if not land.get("ok") or 1 not in land.get("legal", []):
                 failures.append({"reason": "manifold_area_not_buildable", "at": at})
                 continue
-            route = plan_typed_fluid_connection(budget.game, self.builder, obs, source, core["inlet"], core, [])
+            crossing = (dx, dy, side) in extra
+            options = {"lubricant_crossing": True} if crossing else {}
+            route = plan_typed_fluid_connection(
+                budget.game, self.builder, obs, source, core["inlet"], core, [], **options
+            )
             if not route.get("ok"):
                 failures.append({"reason": route.get("reason"), "at": at})
                 continue
@@ -237,7 +246,7 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             if not defense.get("ok"):
                 failures.append(defense.get("reason"))
                 continue
-            crossed = self._crossed_assets(obs, route)
+            crossed = self._crossed_assets(obs, route, preserve_pipes=crossing)
             if not crossed.get("ok"):
                 failures.append(crossed.get("reason"))
                 continue
@@ -250,6 +259,11 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
                 clearance_world_id=obs["world_id"],
                 layout_policy=core["layout_policy"],
             )
+            if crossing:
+                plan.update(
+                    fluid_underground_pairs=route["underground_pairs"],
+                    preserved_fluid_crossings=route["preserved_fluid_crossings"],
+                )
             return dict(
                 ok=True,
                 world_id=obs["world_id"],
@@ -330,6 +344,12 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             return dict(status="blocked", reason="fluid_distribution_world_or_catalog_changed")
         if self.state.get("pending_build"):
             return dict(status="blocked", reason="fluid_distribution_build_outcome_requires_reconciliation")
+        if self.state.get("plan", {}).get("preserved_fluid_crossings"):
+            from .chemical_production import fluid_crossing_proof
+
+            guard = fluid_crossing_proof(self.game, obs, self.state["plan"])
+            if not guard.get("ok"):
+                return dict(status="blocked", reason="fluid_distribution_crossing_changed", evidence=guard)
         ready = self._registry(obs)
         if not ready.get("ok"):
             return dict(ready, status="blocked")
@@ -408,6 +428,13 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
         self.last_proof_failure = None
         if not self.state or not self._identity(obs, self.state):
             return None
+        if self.state["plan"].get("preserved_fluid_crossings"):
+            from .chemical_production import fluid_crossing_proof
+
+            guard = fluid_crossing_proof(self.game, obs, self.state["plan"])
+            if not guard.get("ok"):
+                self.last_proof_failure = guard
+                return None
         ready = self._registry(obs)
         if not ready.get("ok"):
             self.last_proof_failure = ready
@@ -494,6 +521,10 @@ local limit=prototypes.utility_constants.default_pipeline_extent
 if maxx-minx>limit or maxy-miny>limit then return {ok=false,reason="fluid_distribution_native_extent_changed",pre_effect=true}end
 for _,q in ipairs(args.assets)do local e=target(q.position,q.name)
  if not e or e.force~=f or e.surface~=s or e.unit_number~=q.unit_number or e.direction~=q.direction then return {ok=false,reason="fluid_distribution_crossed_asset_changed",pre_effect=true}end
+ if q.name=="pipe" then
+  if e.quality.name~="normal" or q.world_id~=d.world_id or e.force.index~=q.force_index then return {ok=false,reason="fluid_distribution_pipe_changed",pre_effect=true}end
+  for name in pairs(e.get_fluid_contents())do if name~=q.fluid then return {ok=false,reason="fluid_distribution_pipe_changed",pre_effect=true}end end
+ end
 end
 for _,q in ipairs(args.nodes)do local e=target(q.position,q.name)
  if q.unit_number then

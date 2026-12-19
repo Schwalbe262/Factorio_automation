@@ -665,6 +665,54 @@ def _plastic_crossings(obs, board, plastic, source, bounds):
     return result
 
 
+def _turn_across_pipe(a, b, facing, apron, hard, soft, bounds, maximum, accepts, end_direction):
+    """Step away from the crossing before turning into a straight underground mouth."""
+    from .routing import _segments, metrics
+
+    dx, dy = VECTORS[facing]
+    reach = len(apron["path"]) - 1
+    if reach < 1:
+        return None
+    for side in (-1, 1):
+
+        def point(i, j):
+            return a["x"] + i * dx - side * j * dy, a["y"] + i * dy + side * j * dx
+
+        if not all(point(reach + 1, j) in soft for j in (1, 2, 3)):
+            continue
+        head = [point(i, 0) for i in range(reach + 1)]
+        head.extend((point(reach, -1), point(reach + 1, -1)))
+        head.extend(point(reach + 1, j) for j in range(6))
+        if any(
+            p in hard or not (bounds["min_x"] <= p[0] <= bounds["max_x"] and bounds["min_y"] <= p[1] <= bounds["max_y"])
+            for p in head
+        ):
+            continue
+        prefix = _segments(head, facing, None)[:-1]
+
+        def validate(row):
+            return accepts(dict(row, segments=prefix + row["segments"]))
+
+        route = route_trunks(
+            dict(x=head[-1][0], y=head[-1][1]),
+            b,
+            occupied=hard | set(head[:-1]),
+            bounds=bounds,
+            end_direction=end_direction,
+            max_nodes=200000,
+            max_turns=PIPE_TURNS,
+            max_detour_ratio=PIPE_DETOUR,
+            candidate_validator=validate,
+            long_route_turns=20,
+            crossing=(soft, maximum),
+        )
+        if route.get("ok"):
+            segments = prefix + route["segments"]
+            path = [xy(e) for e in segments]
+            return dict(route, segments=segments, path=path, metrics=metrics(path))
+    return None
+
+
 def plan_typed_fluid_connection(
     game,
     builder,
@@ -677,6 +725,7 @@ def plan_typed_fluid_connection(
     owned_prior=None,
     remote_acid=False,
     refinery_feed=False,
+    lubricant_crossing=False,
     acid_feed=False,
     remote_water=False,
     plastic=None,
@@ -772,7 +821,12 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             and bounds["min_x"] + 1 <= xy(e)[0] <= bounds["max_x"] - 1
             and bounds["min_y"] + 1 <= xy(e)[1] <= bounds["max_y"] - 1
         ]
-    if (refinery_feed and source["item"] == "heavy-oil") or (acid_feed and source["item"] == "sulfuric-acid"):
+    lubricant_crossing = lubricant_crossing and source["item"] == "lubricant"
+    if (
+        lubricant_crossing
+        or (refinery_feed and source["item"] == "heavy-oil")
+        or (acid_feed and source["item"] == "sulfuric-acid")
+    ):
         producers = {"advanced_petroleum"}
         if acid_feed:
             producers.update(
@@ -793,7 +847,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
                 bounds["min_x"] + 1 <= x <= bounds["max_x"] - 1 and bounds["min_y"] + 1 <= y <= bounds["max_y"] - 1
             ):
                 continue
-            if max(abs(x - a["x"]), abs(y - a["y"])) <= 2:
+            if max(abs(x - a["x"]), abs(y - a["y"])) <= (1 if lubricant_crossing else 2):
                 continue
             for fluid in ("water", "crude-oil", "heavy-oil"):
                 if (e.get("fluids") or {}).get(fluid, 0) > 0:
@@ -941,6 +995,13 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             else {}
         ),
     )
+    if lubricant_crossing and not route.get("ok"):
+        route = (
+            _turn_across_pipe(
+                a, b, source["facing"], apron, hard, soft, bounds, maximum, accepts, destination["facing"]
+            )
+            or route
+        )
     result = compile_pipe_crossings(route, soft, maximum)
     if not result.get("ok"):
         return result
