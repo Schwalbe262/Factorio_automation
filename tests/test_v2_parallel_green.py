@@ -57,6 +57,61 @@ class GreenExtension(TestCase):
         self.board["blocks"][NAME] = extended
         self.assertIsNone(prepare(None, self.builder, self.obs, self.board))
 
+    def test_existing_row_balances_one_paid_batch_only_across_ready_machines(self):
+        from factorio_agent.parallel_green import grow
+        from pathlib import Path
+
+        specs = [dict(self.machine, position=dict(x=4 * i + 0.5, y=1.5)) for i in range(4)]
+        self.board["blocks"][OWNER]["entities"] = specs
+        green = dict(
+            phase="verified",
+            catalog_fingerprint="c",
+            world_id="w",
+            plan=self.board["blocks"][OWNER],
+            commissioned_lab_units=[7],
+        )
+        machines = [
+            dict(
+                m,
+                unit_number=10 + i,
+                status_name="item_ingredient_shortage",
+                inventory={"inserter": 2},
+                electric_network_connected=True,
+                products_finished=i + 1,
+            )
+            for i, m in enumerate(specs)
+        ]
+        lab = dict(entity("lab", 0.5, 5.5), unit_number=7, inventory={})
+        self.obs.update(entities=machines + [lab], inventory={}, tick=1, enabled_recipes={MACHINE: True})
+        ex = SimpleNamespace(
+            green=SimpleNamespace(state=green),
+            game=SimpleNamespace(backend="assisted"),
+            catalog=SimpleNamespace(fingerprint="c"),
+            production_rows=SimpleNamespace(root=Path("."), _board=lambda obs: self.board),
+            bootstrap=Mock(),
+        )
+
+        def step():
+            self.obs["tick"] += 100
+            return grow(ex, self.obs, start=True)
+
+        take = dict(type="take_many", item="transport-belt", count=30, sources=[dict(kind="belt")])
+        ex.bootstrap._take_output.return_value = take
+        self.assertIsNone(step())
+        take["sources"][0]["kind"] = "chest"
+        self.assertEqual(step(), take)
+        self.obs["inventory"]["transport-belt"] = 30
+        machines[-1]["inventory"] = {}
+        action = step()
+        self.assertEqual([(m["unit_number"], m["count"]) for m in action["moves"]], [(10, 10), (11, 10), (12, 10)])
+        self.obs["inventory"]["transport-belt"] = 10
+        self.assertEqual([m["count"] for m in step()["moves"]], [5, 5])
+        lab["inventory"][PACK] = 1
+        self.assertIsNone(step())
+        lab["inventory"].clear()
+        machines[1]["recipe"] = "inserter"
+        self.assertIsNone(step())
+
     def test_feed_only_machine_stocks_and_keep_batches(self):
         ex = SimpleNamespace(bootstrap=Mock())
         action = dict(type="take_many", count=30, sources=[dict(kind="belt")])

@@ -129,6 +129,55 @@ def feed(ex, obs, machines):
     return None
 
 
+def _refill_row(ex, obs, green, specs):
+    """Share chest stock between stalled parallel assemblers before adding more."""
+    from .production_science import _transfer
+
+    labs = set(green.get("commissioned_lab_units", ()))
+    present = {e["unit_number"]: e for e in obs["entities"] if e.get("name") == "lab" and e.get("unit_number") in labs}
+    if not labs or labs != present.keys() or all(e["inventory"].get(PACK) for e in present.values()):
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    idle = []
+    for spec in specs:
+        m = live.get(_key(spec))
+        if (
+            not m
+            or m.get("recipe") != PACK
+            or not m.get("electric_network_connected")
+            or not m.get("products_finished")
+        ):
+            return None
+        if m.get("status_name") == "item_ingredient_shortage":
+            idle.append(m)
+    for item, other in (("transport-belt", "inserter"), ("inserter", "transport-belt")):
+        targets = [m for m in idle if m["inventory"].get(other) and not m["inventory"].get(item)]
+        if len(targets) < 2:
+            continue
+        held = obs["inventory"].get(item, 0)
+        if held < 10:
+            action = ex.bootstrap._take_output(obs, item, 30)
+            if (
+                action
+                and action.get("type") == "take_many"
+                and action.get("count", 0) >= 10
+                and action.get("sources")
+                and all(s["kind"] == "chest" for s in action["sources"])
+            ):
+                return action
+            continue
+        targets.sort(key=lambda m: m["products_finished"])
+        targets = targets[: min(held // 5, 32)]
+        count = min(10, held // len(targets))
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=[_transfer(obs, m, item, count, "crafter_input") for m in targets],
+            reason="balance missing inputs across green science assemblers",
+        )
+    return None
+
+
 def grow(ex, obs, *, start=False):
     green = getattr(getattr(ex, "green", None), "state", None) or {}
     if (
@@ -148,6 +197,12 @@ def grow(ex, obs, *, start=False):
     board = ex.production_rows._board(obs)
     if not board or board["blocks"].get(OWNER) != green.get("plan"):
         return None
+    if start:
+        specs = [
+            v for v in green["plan"]["entities"] if v.get("recipe") == PACK and v["name"] == "assembling-machine-1"
+        ]
+        if len(specs) >= 2:
+            return _refill_row(ex, obs, green, specs)
     plan = board["blocks"].get(NAME)
     if not plan:
         if not start or path.exists():

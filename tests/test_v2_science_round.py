@@ -140,3 +140,13 @@ x.moves[1].expected_recipe=recipe;x.moves[1].item=recipe;x.moves[2].item="batter
         self.assertFalse(act().ok)
         lua.execute('x.moves[1].item="battery"')
         self.assertTrue(act().ok)
+        lua.execute("""recipe="logistic-science-pack";inv.n=20;dest.n=0;defines.inventory.crafter_input=3
+for _,m in ipairs(x.moves)do m.name="assembling-machine-1";m.type="insert";m.expected_recipe=recipe
+m.inventory="crafter_input";m.item="transport-belt";m.count=10 end
+x.moves[2].item="iron-plate" """)
+        self.assertFalse(act().ok)
+        self.assertEqual(lua.eval("inv.n"), 20)
+        lua.execute('x.moves[2].item="inserter";x.moves[1].count=11')
+        self.assertFalse(act().ok)
+        lua.execute("x.moves[1].count=10")
+        self.assertEqual(act().moved, 2)
