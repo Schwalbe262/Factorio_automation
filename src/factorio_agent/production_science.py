@@ -24,13 +24,14 @@ BANK = (STICK, RAIL, FURNACE, MODULE, MODULE, PACK, PACK)
 BATCH = {STICK: 25, RAIL: 50, FURNACE: 2, MODULE: 3, PACK: 2}
 
 
-def prepare(game, builder, obs, board):
+def prepare(game, builder, obs, board, *, bank=BANK, occupied=()):
     anchors = [
         e
         for e in obs["entities"]
         if e["name"] == "small-electric-pole" and e.get("unit_number") and e.get("electric_network_id")
     ]
     blocked = {xy(e) for e in obs["entities"]}
+    blocked.update(occupied)
     zones = []
     for block in board["blocks"].values():
         blocked.update(builder._occupied_by_plan(block.get("entities", [])))
@@ -45,7 +46,7 @@ def prepare(game, builder, obs, board):
             if p in seen:
                 continue
             seen.add(p)
-            spec = entity(MACHINE, *p, recipe=BANK[len(rows)])
+            spec = entity(MACHINE, *p, recipe=bank[len(rows)])
             cells = builder._occupied_by_plan([spec])
             if blocked & cells or any(l <= i < r and t <= j < b for (l, t), (r, b) in zones for i, j in cells):
                 continue
@@ -55,7 +56,7 @@ def prepare(game, builder, obs, board):
             rows.append(spec)
             witnesses[_key(pole)] = pole["unit_number"]
             blocked.update(cells)
-            if len(rows) == len(BANK):
+            if len(rows) == len(bank):
                 check = preflight(game, builder, obs, rows)
                 if not check.get("ok"):
                     return None
@@ -333,8 +334,8 @@ return success{tick=game.tick,done=t.researched,consumed=f.get_item_production_s
 """
 
 
-def proof(ex, obs):
-    state = _read(ex.production_rows.root / "production-science.json")
+def proof(ex, obs, *, file="production-science.json", survey=SURVEY, tech=TECH, bank=BANK):
+    state = _read(ex.production_rows.root / file)
     if (
         not state
         or state.get("world_id") != obs["world_id"]
@@ -342,25 +343,29 @@ def proof(ex, obs):
         or not state.get("verified_tick")
     ):
         return None
-    now = ex.game.query(SURVEY)
+    now = ex.game.query(survey)
     if now.get("ok") and now["done"] and now["tick"] >= state["verified_tick"] and now["consumed"] > state["consumed"]:
-        return dict(technology=TECH, consumed=now["consumed"] - state["consumed"], tick=now["tick"], machines=len(BANK))
+        return dict(technology=tech, consumed=now["consumed"] - state["consumed"], tick=now["tick"], machines=len(bank))
     return None
 
 
 def step(ex, obs):
+    return run_bank(ex, obs, OWNER, BANK, SURVEY, ex.site.production_science, operate)
+
+
+def run_bank(ex, obs, owner, bank, survey, site, run):
     root = ex.production_rows.root
-    path = root / "production-science.json"
+    path = root / (owner.replace("_", "-") + ".json")
     board = ex.production_rows._board(obs)
-    if not board or ex.game.backend != "assisted" or not all(obs["enabled_recipes"].get(n) for n in (*BANK, MACHINE)):
+    if not board or ex.game.backend != "assisted" or not all(obs["enabled_recipes"].get(n) for n in (*bank, MACHINE)):
         return dict(status="blocked", reason="production_science_requirements_missing")
     state = _read(path)
-    plan = board["blocks"].get(OWNER)
+    plan = board["blocks"].get(owner)
     if not state:
-        now = ex.game.query(SURVEY)
+        now = ex.game.query(survey)
         if not now.get("ok") or now["done"] or plan:
             return dict(status="blocked", reason="production_science_baseline_missing")
-        plan = ex.site.production_science(ex.builder, obs, board)
+        plan = site(ex.builder, obs, board)
         if not plan:
             return dict(status="blocked", reason="production_science_no_connected_site")
         state = dict(
@@ -380,11 +385,11 @@ def step(ex, obs):
     ):
         return dict(status="blocked", reason="production_science_state_changed")
     if not plan:
-        if state["bindings"] or ex.site.production_science(ex.builder, obs, board) != state["plan"]:
+        if state["bindings"] or site(ex.builder, obs, board) != state["plan"]:
             return dict(status="blocked", reason="production_science_reservation_changed")
         plan = state["plan"]
-    if OWNER not in board["blocks"]:
-        board["blocks"][OWNER] = plan
+    if owner not in board["blocks"]:
+        board["blocks"][owner] = plan
         _atomic_json(root / "pcb-board.json", board)
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
     if any(
@@ -395,7 +400,7 @@ def step(ex, obs):
     if len(machines) > len(state["bindings"]):
         state["bindings"] = {_key(e): e["unit_number"] for e in machines}
         _atomic_json(path, state)
-    if len(machines) != len(BANK) or tuple(e.get("recipe") for e in machines) != BANK:
+    if len(machines) != len(bank) or tuple(e.get("recipe") for e in machines) != bank:
         result = ex.builder.ensure_plan(obs, plan)
         if result.get("status") == "succeeded":
             return dict(status="waiting", reason="production_science_refresh")
@@ -405,6 +410,10 @@ def step(ex, obs):
     if not state.get("verified_tick") and all(e.get("products_finished", 0) > 0 for e in machines):
         state["verified_tick"] = obs["tick"]
         _atomic_json(path, state)
+    return run(ex, obs, state, board, machines)
+
+
+def operate(ex, obs, state, board, machines):
     labs = _labs(ex, obs)
     if state.get("verified_tick") and labs:
         evidence = proof(ex, obs)

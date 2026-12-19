@@ -86,6 +86,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board)
 
+    def utility_science(self, builder, obs, board):
+        from ..utility_science import prepare
+
+        return prepare(self.game, builder, obs, board)
+
     def parallel_science(self, builder, obs, blue, board):
         """Use the reverse side of a built science header and its own delivery belt."""
         from ..parallel_science import prepare

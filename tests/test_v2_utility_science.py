@@ -1,0 +1,101 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from factorio_agent import utility_science as us
+from factorio_agent.core.deterministic_state import _atomic_json
+from factorio_agent.jobs import RESEARCH_CAPABILITIES
+
+
+class UtilityScienceTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ex = SimpleNamespace(
+            game=Mock(backend="assisted"),
+            builder=Mock(),
+            site=Mock(),
+            catalog=SimpleNamespace(fingerprint="fp", recipes={}),
+            production_rows=SimpleNamespace(root=self.root),
+        )
+        self.pipe = dict(us.entity("pipe", 0.5, 0.5), fluids={us.ACID: 100}, unit_number=3)
+        self.pole = dict(us.entity("small-electric-pole", 3.5, 2.5), unit_number=4, electric_network_id=12)
+        self.board = dict(blocks={"production_row_processing-unit": dict(entities=[self.pipe])})
+        self.ex.production_rows._board = lambda obs: self.board
+        self.obs = dict(
+            world_id="w",
+            tick=100,
+            inventory={},
+            entities=[self.pipe, self.pole],
+            technologies={us.purple.TECH: True, us.PACK: True},
+            enabled_recipes={k: True for k in (*us.BANK, us.purple.MACHINE)},
+        )
+        self.ex.builder._occupied_by_plan.side_effect = lambda rows: {us.xy(q) for q in rows}
+
+    @patch.object(us.purple, "prepare", return_value=dict(entities=[], interface_units={}))
+    @patch.object(us, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_acid_must_be_live_and_published(self, check, rest):
+        plan = us.prepare(self.ex.game, self.ex.builder, self.obs, self.board)
+        self.assertEqual(plan["acid_unit"], 3)
+        self.assertEqual(plan["entities"][0]["recipe"], us.CELL)
+        self.assertEqual(plan["interface_units"][us._key(self.pole)], 4)
+        self.assertIsNone(us.prepare(self.ex.game, self.ex.builder, self.obs, dict(blocks={})))
+        self.pipe["fluids"] = {"petroleum-gas": 100}
+        self.assertIsNone(us.prepare(self.ex.game, self.ex.builder, self.obs, self.board))
+
+    def test_publish_before_paid_action_and_block_changed_acid(self):
+        self.assertIn(us.OWNER, RESEARCH_CAPABILITIES)
+        self.ex.game.query.return_value = dict(ok=True, done=False, tick=100, consumed=3)
+        self.ex.site.utility_science.return_value = dict(entities=[], interface_units={us._key(self.pipe): 3})
+        self.ex.builder.ensure_plan.return_value = dict(type="craft")
+        self.assertEqual(us.step(self.ex, self.obs)["type"], "craft")
+        self.assertTrue((self.root / "utility-science.json").exists())
+        self.assertIn(us.OWNER, self.board["blocks"])
+        self.pipe["unit_number"] = 12
+        self.assertEqual(us.step(self.ex, self.obs)["status"], "blocked")
+        self.ex.builder.ensure_plan.assert_called_once()
+
+    def test_meter_plates_not_fluids_and_use_bound_lab(self):
+        self.ex.catalog.recipes[us.CELL] = dict(
+            ingredients=[dict(name=us.ACID, type="fluid", amount=20), dict(name="iron-plate", amount=1)]
+        )
+        self.obs["inventory"] = {"iron-plate": 40, us.ACID: 20}
+        plant = dict(us.entity("chemical-plant", 1.5, 2.5, recipe=us.CELL), unit_number=12, inventory={})
+        action = us.feed(self.ex, self.obs, [plant], [])
+        self.assertEqual((action["item"], action["count"], action["unit_number"]), ("iron-plate", 20, 12))
+        lab = dict(us.entity("lab", 6.5, 2.5), unit_number=18, inventory={})
+        self.obs["inventory"][us.PACK] = 5
+        action = us.feed(self.ex, self.obs, [plant], [lab])
+        self.assertTrue(action["utility_science"])
+        self.assertEqual((action["item"], action["inventory"], action["count"]), (us.PACK, "lab_input", 5))
+
+    @patch("factorio_agent.science_steel.support", return_value=None)
+    @patch.object(us, "purple_feed", return_value={"type": "take_many"})
+    @patch.object(us, "_labs")
+    def test_match_labs_even_when_totals_are_equal(self, labs, refill, steel):
+        lab = dict(us.entity("lab", 6.5, 2.5), unit_number=10, inventory={})
+        yellow = dict(lab, unit_number=20, inventory={us.PACK: 5})
+        violet = dict(lab, unit_number=30, inventory={us.purple.PACK: 5})
+        labs.return_value = [lab, yellow, violet]
+        self.obs["research"] = us.TECH
+        us.operate(self.ex, self.obs, {}, self.board, [])
+        refill.assert_called_once_with(self.ex, self.obs, self.board, [yellow])
+        self.obs["inventory"][us.PACK] = 5
+        action = us.operate(self.ex, self.obs, {}, self.board, [])
+        self.assertEqual(action["unit_number"], 30)
+
+    def test_native_completion_and_consumption_required(self):
+        _atomic_json(
+            self.root / "utility-science.json",
+            dict(world_id="w", catalog_fingerprint="fp", verified_tick=90, consumed=3),
+        )
+        self.ex.game.query.return_value = dict(ok=True, done=False, tick=101, consumed=503)
+        self.assertIsNone(us.proof(self.ex, self.obs))
+        self.ex.game.query.return_value.update(done=True, consumed=3)
+        self.assertIsNone(us.proof(self.ex, self.obs))
+        self.ex.game.query.return_value.update(consumed=503)
+        self.assertEqual(us.proof(self.ex, self.obs)["technology"], us.TECH)
+        self.assertIn(us.PACK, self.ex.game.query.call_args.args[0])

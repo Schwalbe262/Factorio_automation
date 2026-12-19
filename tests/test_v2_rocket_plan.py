@@ -380,7 +380,7 @@ class RocketTailTests(unittest.TestCase):
         )
         prior = "orbital_collection"
         for row, expected in zip(
-            next_trip["tail"][-7:],
+            next_trip["tail"][-8:],
             (
                 "orbital_workshop",
                 "orbital_crushing",
@@ -389,6 +389,7 @@ class RocketTailTests(unittest.TestCase):
                 "orbital_research",
                 "orbital_resupply",
                 "production_science",
+                "utility_science",
             ),
             strict=True,
         ):

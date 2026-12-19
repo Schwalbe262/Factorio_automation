@@ -16,6 +16,7 @@ MODULES = (
     "late_fluids",
     "defense",
     "rocket",
+    "utility",
 )
 
 

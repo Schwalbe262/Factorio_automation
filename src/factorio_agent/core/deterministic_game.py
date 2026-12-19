@@ -856,10 +856,12 @@ if x.production_science then
  if not d or x.world_id~=d.world_id or not x.unit_number or e.unit_number~=x.unit_number
   or e.force~=f or not e.is_connected_to_electric_network() then return failure("production_science_target_changed") end
  if e.name=="lab" then
-  if x.type~="insert" or x.inventory~="lab_input" or x.item~="production-science-pack" then
+  local pack=x.utility_science and "utility-science-pack" or "production-science-pack"
+  if x.type~="insert" or x.inventory~="lab_input" or x.item~=pack then
    return failure("production_science_lab_changed") end
  else
-  local recipe=e.name=="assembling-machine-2" and e.get_recipe()
+  local battery=x.utility_science and e.name=="chemical-plant" and x.expected_recipe=="battery"
+  local recipe=(e.name=="assembling-machine-2" or battery) and e.get_recipe()
   if not recipe or recipe.name~=x.expected_recipe or
    (x.type=="take" and (x.inventory~="crafter_output" or x.item~=recipe.name)) or
    (x.type=="insert" and x.inventory~="crafter_input") then return failure("production_science_recipe_changed") end

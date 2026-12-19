@@ -1,0 +1,212 @@
+"""Utility packs from an acid-side battery plant and parallel frame and pack assemblers."""
+
+from . import production_science as purple
+from .advanced_circuits import _key
+from .board import entity
+from .core.deterministic_builder import _plan
+from .gas_link_build import _read
+from .orbital_research import _labs
+from .planning import preflight
+from .research_queue import queue_action
+from .transport import VECTORS, xy
+
+OWNER = "utility_science"
+TECH = "research-speed-6"
+PACK = "utility-science-pack"
+FRAME = "flying-robot-frame"
+CELL = "battery"
+ACID = "sulfuric-acid"
+BANK = (CELL, FRAME, FRAME, PACK, PACK)
+SURVEY = purple.SURVEY.replace(purple.TECH, TECH).replace(purple.PACK, PACK)
+
+
+def prepare(game, builder, obs, board):
+    occupied = {xy(e) for e in obs["entities"]}
+    zones = [q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area")]
+    published = set()
+    for name, block in board["blocks"].items():
+        specs = block.get("entities", [])
+        occupied.update(builder._occupied_by_plan(specs))
+        if block.get("reserved_area"):
+            zones.append(block["reserved_area"])
+        if name.startswith("fluid_distribution_") or name in (
+            "fluid_product_sulfuric-acid",
+            "production_row_processing-unit",
+        ):
+            published.update(xy(q) for q in specs if q["name"] == "pipe")
+    poles = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "small-electric-pole" and e.get("electric_network_id") and e.get("unit_number")
+    ]
+    pipes = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "pipe"
+        and xy(e) in published
+        and e.get("unit_number")
+        and set(e.get("fluids") or {}) == {ACID}
+        and e["fluids"][ACID] >= 50
+    ]
+    for pipe in sorted(pipes, key=lambda e: e["unit_number"]):
+        x, y = xy(pipe)
+        for d, (u, v) in VECTORS.items():
+            # First chemical plant input is one tile left of centre when facing north.
+            i, j = x - 2 * u - v, y - 2 * v + u
+            pole = next((p for p in poles if max(abs(xy(p)[0] - i), abs(xy(p)[1] - j)) <= 3), None)
+            if not pole:
+                continue
+            plant = entity("chemical-plant", i, j, d, recipe=CELL)
+            cells = builder._occupied_by_plan([plant])
+            if occupied & cells or any(
+                l <= a < r and t <= b < bottom for (l, t), (r, bottom) in zones for a, b in cells
+            ):
+                continue
+            if not preflight(game, builder, obs, [plant]).get("ok"):
+                continue
+            rest = purple.prepare(game, builder, obs, board, bank=BANK[1:], occupied=cells)
+            if not rest:
+                continue
+            specs = [plant, *rest["entities"]]
+            check = preflight(game, builder, obs, specs)
+            if check.get("ok"):
+                return _plan(
+                    specs,
+                    [],
+                    layout_policy=OWNER,
+                    clearance_world_id=obs["world_id"],
+                    acid_unit=pipe["unit_number"],
+                    clear_obstacles=check["clear_obstacles"],
+                    interface_units={
+                        **rest["interface_units"],
+                        _key(pipe): pipe["unit_number"],
+                        _key(pole): pole["unit_number"],
+                    },
+                )
+
+
+def proof(ex, obs):
+    return purple.proof(ex, obs, file="utility-science.json", survey=SURVEY, tech=TECH, bank=BANK)
+
+
+def step(ex, obs):
+    if not obs.get("technologies", {}).get(purple.TECH):
+        return dict(status="waiting", reason="utility_science_needs_research_speed_5")
+    if not obs["technologies"].get(PACK):
+        return queue_action(obs, [PACK], reason="unlock utility science") or dict(
+            status="waiting", reason="utility_science_unlock"
+        )
+    return purple.run_bank(ex, obs, OWNER, BANK, SURVEY, ex.site.utility_science, operate)
+
+
+def transfer(obs, machine, item, n, slot):
+    return dict(purple._transfer(obs, machine, item, n, slot), utility_science=True, reason="supply research speed 6")
+
+
+def yellow_delivery(obs, labs):
+    """Complete a matched lab load before filling an empty lab."""
+    batch = purple.SCIENCE_COURIER_BATCH
+    if obs["inventory"].get(PACK, 0) < batch:
+        return None
+
+    def priority(lab):
+        stock = lab["inventory"]
+        return (-stock.get(purple.PACK, 0), stock.get(PACK, 0), lab["unit_number"])
+
+    for lab in sorted(labs, key=priority):
+        if lab["inventory"].get(PACK, 0) < batch:
+            return transfer(obs, lab, PACK, batch, "lab_input")
+
+
+def feed(ex, obs, machines, labs):
+    held = obs["inventory"]
+    batch = purple.SCIENCE_COURIER_BATCH
+    delivery = yellow_delivery(obs, labs)
+    if delivery:
+        return delivery
+    for m in machines:
+        item = m["recipe"]
+        count = m.get("output_inventory", {}).get(item, 0)
+        if (
+            count
+            and held.get(item, 0) < (20 if item == CELL else 10)
+            and (m.get("status_name") != "working" or count >= batch)
+        ):
+            return transfer(obs, m, item, count, "crafter_output")
+    missing = {}
+    for m in sorted(machines, key=lambda q: (q["recipe"] != CELL, q.get("products_finished", 0))):
+        product = m["recipe"]
+        if held.get(product, 0) >= (20 if product == CELL else 10):
+            continue
+        for entry in ex.catalog.recipes[product]["ingredients"]:
+            item = entry["name"]
+            if entry.get("type") == "fluid":
+                continue
+            amount = int(entry["amount"])
+            have = m["inventory"].get(item, 0)
+            if have >= amount:
+                continue
+            target = amount * (20 if product == CELL else 5) - have
+            if held.get(item, 0) >= amount - have:
+                return transfer(obs, m, item, min(held[item], target), "crafter_input")
+            if item not in BANK:
+                missing.setdefault(item, max(10, target))
+    for item, amount in missing.items():
+        if item == "electronic-circuit":
+            action = purple._processor_surplus(ex, obs, green=True) or purple._green_supply(ex, obs)
+            if action:
+                return action
+        result = ex.bootstrap.ensure_item(obs, item, amount)
+        if result.get("type") in ("take", "take_many"):
+            return result
+    return dict(status="waiting", reason="utility_science_batch", evidence=dict(missing=missing))
+
+
+def purple_feed(ex, obs, board, labs):
+    state = _read(ex.production_rows.root / "production-science.json")
+    if (
+        not state.get("verified_tick")
+        or state["world_id"] != obs["world_id"]
+        or state["catalog_fingerprint"] != ex.catalog.fingerprint
+        or state["verified_tick"] > obs["tick"]
+        or state["plan"] != board["blocks"].get(purple.OWNER)
+    ):
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    machines = [live.get(_key(q), {}) for q in state["plan"]["entities"]]
+    if any(
+        not m
+        or m.get("recipe") != recipe
+        or not m.get("electric_network_connected")
+        or state["bindings"].get(_key(m)) != m["unit_number"]
+        for m, recipe in zip(machines, purple.BANK, strict=True)
+    ):
+        return None
+    return purple.feed(ex, obs, machines, labs)
+
+
+def operate(ex, obs, state, board, machines):
+    from .science_steel import support
+
+    labs = _labs(ex, obs)
+    if state.get("verified_tick"):
+        evidence = proof(ex, obs)
+        if evidence:
+            return dict(status="succeeded", reason="research speed 6 completed with utility science", evidence=evidence)
+        if labs:
+            queue = queue_action(obs, [TECH], reason="increase lab speed with utility science")
+            if queue:
+                return queue
+    action = support(ex, obs, board)
+    if action:
+        return action
+    if obs.get("research") == TECH:
+        waiting = [e for e in labs if e["inventory"].get(PACK, 0) > e["inventory"].get(purple.PACK, 0)]
+        delivery = yellow_delivery(obs, labs)
+        if delivery:
+            return delivery
+        if waiting:
+            action = purple_feed(ex, obs, board, waiting)
+            if action and action.get("type"):
+                return action
+    return feed(ex, obs, machines, labs)

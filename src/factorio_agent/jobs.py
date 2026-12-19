@@ -461,6 +461,12 @@ CAPABILITIES = {
         "native_recipes": ["rocket-part"],
         "effect": "feed the silo's crafter input until a rocket stands ready: carried ingredients in stacks (guarded paid transfer), or a routed inserter feed from free belt ports when it costs less actor time; never writes the part counter; prove rocket_ready",
     },
+    "utility_science": {
+        "parameters": {},
+        "requires": ["production_science"],
+        "native_recipes": ["battery", "flying-robot-frame", "utility-science-pack"],
+        "effect": "supply acid-side batteries and parallel frames and utility packs to complete research speed 6",
+    },
     "production_science": {
         "parameters": {},
         "requires": ["orbital_resupply"],
@@ -728,6 +734,7 @@ RESEARCH_CAPABILITIES = frozenset(
         "orbital_research",
         "orbital_resupply",
         "production_science",
+        "utility_science",
     }
 )
 
