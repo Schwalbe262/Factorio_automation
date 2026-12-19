@@ -1,0 +1,84 @@
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as NS
+from unittest.mock import Mock, patch
+
+from factorio_agent import production_science as ps
+from factorio_agent.core.deterministic_state import _atomic_json
+from factorio_agent.jobs import RESEARCH_CAPABILITIES
+
+
+class ProductionScienceTests(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        self.ex = NS(
+            builder=Mock(),
+            game=Mock(backend="assisted"),
+            production_rows=NS(root=Path(root.name), _board=lambda o: {"blocks": {}}),
+            catalog=NS(fingerprint="fp"),
+            site=Mock(),
+        )
+        self.obs = dict(
+            world_id="w", tick=85, entities=[], inventory={}, enabled_recipes={n: True for n in (*ps.BANK, ps.MACHINE)}
+        )
+        self.m = dict(
+            name=ps.MACHINE,
+            position=dict(x=1.5, y=0.5),
+            unit_number=7,
+            recipe=ps.PACK,
+            inventory={},
+            output_inventory={ps.PACK: 6},
+        )
+        self.path = self.ex.production_rows.root / "production-science.json"
+
+    def test_native_evidence_and_rollback(self):
+        self.assertIn(ps.OWNER, RESEARCH_CAPABILITIES)
+        _atomic_json(self.path, dict(world_id="w", catalog_fingerprint="fp", consumed=10, verified_tick=80))
+        for tick, done, count in [(79, True, 15), (81, False, 15), (81, True, 10)]:
+            self.ex.game.query.return_value = dict(ok=True, tick=tick, done=done, consumed=count)
+            self.assertIsNone(ps.proof(self.ex, self.obs))
+        self.ex.game.query.return_value = dict(ok=True, tick=85, done=True, consumed=510)
+        self.assertEqual(ps.proof(self.ex, self.obs)["consumed"], 500)
+        self.assertIsNone(ps.proof(self.ex, dict(self.obs, world_id="other")))
+
+    def test_output_and_five_pack_lab_transfer(self):
+        action = ps.feed(self.ex, self.obs, [self.m], [])
+        self.assertEqual((action["type"], action["inventory"], action["count"]), ("take", "crafter_output", 6))
+        self.obs["inventory"][ps.PACK] = 6
+        lab = dict(self.m, name="lab", unit_number=8, recipe=None)
+        action = ps.feed(self.ex, self.obs, [self.m], [lab, dict(lab, inventory={ps.PACK: 6}, unit_number=9)])
+        self.assertEqual((action["unit_number"], action["inventory"], action["count"]), (8, "lab_input", 5))
+
+    def test_two_crafts_of_rail_per_batch(self):
+        self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[dict(name=ps.RAIL, amount=30)])}
+        self.obs["inventory"][ps.RAIL] = 95
+        action = ps.feed(self.ex, self.obs, [dict(self.m, output_inventory={})], [])
+        self.assertEqual(
+            (action["inventory"], action["count"], action["expected_recipe"]), ("crafter_input", 60, ps.PACK)
+        )
+
+    def test_published_plan_is_bound_to_original_grid(self):
+        _atomic_json(self.path, dict(world_id="w", catalog_fingerprint="fp", tick=1, bindings={}, plan={}))
+        self.assertEqual(ps.step(self.ex, self.obs)["status"], "blocked")
+
+    def test_parallel_site_avoids_reservations_and_rejects_failed_preflight(self):
+        poles = [
+            dict(
+                name="small-electric-pole",
+                unit_number=i + 1,
+                position=dict(x=i * 12 + 0.5, y=3.5),
+                electric_network_id=1,
+            )
+            for i in range(9)
+        ]
+        builder = Mock()
+        builder._occupied_by_plan.side_effect = lambda rows: {ps.xy(e) for e in rows}
+        board = dict(blocks={"busy": {"reserved_area": [[-5, -5], [6, 9]]}})
+        with patch.object(ps, "preflight", return_value=dict(ok=True, clear_obstacles=[])) as check:
+            plan = ps.prepare(self.ex.game, builder, dict(self.obs, entities=poles), board)
+            self.assertEqual(tuple(q["recipe"] for q in plan["entities"]), ps.BANK)
+            self.assertTrue(all(ps.xy(q)[0] > 6 for q in plan["entities"]))
+            check.return_value = dict(ok=False)
+            self.assertIsNone(ps.prepare(self.ex.game, builder, dict(self.obs, entities=poles), board))

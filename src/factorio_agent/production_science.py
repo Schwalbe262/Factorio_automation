@@ -1,0 +1,227 @@
+"""Parallel paid production science workstations feeding the existing lab bank."""
+
+from .advanced_circuits import _key
+from .board import entity
+from .core.deterministic_builder import _plan
+from .core.deterministic_state import _atomic_json
+from .gas_link_build import _read
+from .industry import SCIENCE_COURIER_BATCH
+from .orbital_research import _labs
+from .parallel_science import MACHINE
+from .planning import preflight
+from .research_queue import queue_action
+from .transport import xy
+
+TECH = "research-speed-5"
+PACK = "production-science-pack"
+OWNER = "production_science"
+MODULE = "productivity-module"
+FURNACE = "electric-furnace"
+STICK = "iron-stick"
+RAIL = "rail"
+# Two pack assemblers, backed by enough module machines for 12 packs/min.
+BANK = (STICK, RAIL, FURNACE, MODULE, MODULE, PACK, PACK)
+BATCH = {STICK: 25, RAIL: 30, FURNACE: 2, MODULE: 3, PACK: 2}
+
+
+def prepare(game, builder, obs, board):
+    anchors = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "small-electric-pole" and e.get("unit_number") and e.get("electric_network_id")
+    ]
+    blocked = {xy(e) for e in obs["entities"]}
+    zones = []
+    for block in board["blocks"].values():
+        blocked.update(builder._occupied_by_plan(block.get("entities", [])))
+        if block.get("reserved_area"):
+            zones.append(block["reserved_area"])
+    zones.extend(r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area"))
+    rows, witnesses, seen = [], {}, set()
+    for pole in sorted(anchors, key=lambda e: e["unit_number"]):
+        x, y = xy(pole)
+        for dx, dy in ((2, 0), (-2, 0), (0, 2), (0, -2), (2, 2), (2, -2), (-2, 2), (-2, -2)):
+            p = (x + dx, y + dy)
+            if p in seen:
+                continue
+            seen.add(p)
+            spec = entity(MACHINE, *p, recipe=BANK[len(rows)])
+            cells = builder._occupied_by_plan([spec])
+            if blocked & cells or any(l <= i < r and t <= j < b for (l, t), (r, b) in zones for i, j in cells):
+                continue
+            check = preflight(game, builder, obs, [spec])
+            if not check.get("ok"):
+                continue
+            rows.append(spec)
+            witnesses[_key(pole)] = pole["unit_number"]
+            blocked.update(cells)
+            if len(rows) == len(BANK):
+                check = preflight(game, builder, obs, rows)
+                if not check.get("ok"):
+                    return None
+                return _plan(
+                    rows,
+                    [],
+                    layout_policy=OWNER,
+                    interface_units=witnesses,
+                    clearance_world_id=obs["world_id"],
+                    clear_obstacles=check["clear_obstacles"],
+                )
+    return None
+
+
+def _transfer(obs, machine, item, count, inventory):
+    return dict(
+        type="take" if inventory == "crafter_output" else "insert",
+        name=machine["name"],
+        position=machine["position"],
+        unit_number=machine["unit_number"],
+        world_id=obs["world_id"],
+        expected_recipe=machine.get("recipe"),
+        production_science=True,
+        inventory=inventory,
+        item=item,
+        count=count,
+        reason="transfer a batch for research speed 5",
+    )
+
+
+def feed(ex, obs, machines, labs):
+    held = obs["inventory"]
+    if labs:
+        lab = min(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"]))
+        if lab["inventory"].get(PACK, 0) < SCIENCE_COURIER_BATCH and held.get(PACK, 0) >= SCIENCE_COURIER_BATCH:
+            return _transfer(obs, lab, PACK, SCIENCE_COURIER_BATCH, "lab_input")
+    for m in reversed(machines):
+        item = m["recipe"]
+        output = m.get("output_inventory", {}).get(item, 0)
+        minimum = {RAIL: 30, STICK: 10}.get(item, 1)
+        if output < minimum and m.get("status_name") == "working":
+            continue
+        if output and held.get(item, 0) < (100 if item in (RAIL, STICK) else 10):
+            return _transfer(obs, m, item, output, "crafter_output")
+    missing = {}
+    for m in sorted(machines, key=lambda e: e.get("products_finished", 0)):
+        product = m["recipe"]
+        if held.get(product, 0) >= (100 if product in (RAIL, STICK) else 10):
+            continue
+        for i in ex.catalog.recipes[product]["ingredients"]:
+            item = i["name"]
+            amount = int(i["amount"])
+            if m["inventory"].get(item, 0) >= amount:
+                continue
+            target = amount * BATCH[product]
+            if held.get(item, 0) >= amount:
+                return _transfer(obs, m, item, min(held[item], target), "crafter_input")
+            if item not in BANK:
+                missing.setdefault(item, target)
+    for item, count in missing.items():
+        if item == "advanced-circuit":
+            from .oil_speed import collect_red
+
+            blue = ex.blue.state or {}
+            if (
+                blue.get("world_id") == obs["world_id"]
+                and blue.get("phase") == "verified"
+                and blue.get("catalog_fingerprint") == ex.catalog.fingerprint
+            ):
+                action = collect_red(obs, blue, count - held.get(item, 0))
+                if action:
+                    return action
+        result = ex.bootstrap.ensure_item(obs, item, count)
+        if result.get("type") in ("take", "take_many"):
+            return result
+    return dict(status="waiting", reason="production_science_batch", evidence=dict(missing=missing))
+
+
+SURVEY = """
+local t=f.technologies["research-speed-5"]
+if not t or not t.enabled then return failure("production_research_missing") end
+for _,v in pairs(t.prerequisites) do if not v.researched then return failure("production_research_locked") end end
+return success{tick=game.tick,done=t.researched,consumed=f.get_item_production_statistics(s).get_output_count("production-science-pack")}
+"""
+
+
+def proof(ex, obs):
+    state = _read(ex.production_rows.root / "production-science.json")
+    if (
+        not state
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not state.get("verified_tick")
+    ):
+        return None
+    now = ex.game.query(SURVEY)
+    if now.get("ok") and now["done"] and now["tick"] >= state["verified_tick"] and now["consumed"] > state["consumed"]:
+        return dict(technology=TECH, consumed=now["consumed"] - state["consumed"], tick=now["tick"], machines=len(BANK))
+    return None
+
+
+def step(ex, obs):
+    root = ex.production_rows.root
+    path = root / "production-science.json"
+    board = ex.production_rows._board(obs)
+    if not board or ex.game.backend != "assisted" or not all(obs["enabled_recipes"].get(n) for n in (*BANK, MACHINE)):
+        return dict(status="blocked", reason="production_science_requirements_missing")
+    state = _read(path)
+    plan = board["blocks"].get(OWNER)
+    if not state:
+        now = ex.game.query(SURVEY)
+        if not now.get("ok") or now["done"] or plan:
+            return dict(status="blocked", reason="production_science_baseline_missing")
+        plan = ex.site.production_science(ex.builder, obs, board)
+        if not plan:
+            return dict(status="blocked", reason="production_science_no_connected_site")
+        state = dict(
+            world_id=obs["world_id"],
+            catalog_fingerprint=ex.catalog.fingerprint,
+            bindings={},
+            plan=plan,
+            consumed=now["consumed"],
+            tick=obs["tick"],
+        )
+        _atomic_json(path, state)
+    if (
+        state["world_id"] != obs["world_id"]
+        or state["catalog_fingerprint"] != ex.catalog.fingerprint
+        or state["tick"] > obs["tick"]
+        or (plan and plan != state["plan"])
+    ):
+        return dict(status="blocked", reason="production_science_state_changed")
+    if not plan:
+        if state["bindings"] or ex.site.production_science(ex.builder, obs, board) != state["plan"]:
+            return dict(status="blocked", reason="production_science_reservation_changed")
+        plan = state["plan"]
+    if OWNER not in board["blocks"]:
+        board["blocks"][OWNER] = plan
+        _atomic_json(root / "pcb-board.json", board)
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    if any(
+        live.get(k, {}).get("unit_number") != v for k, v in {**plan["interface_units"], **state["bindings"]}.items()
+    ):
+        return dict(status="blocked", reason="production_science_unit_changed")
+    machines = [live[_key(q)] for q in plan["entities"] if _key(q) in live]
+    if len(machines) > len(state["bindings"]):
+        state["bindings"] = {_key(e): e["unit_number"] for e in machines}
+        _atomic_json(path, state)
+    if len(machines) != len(BANK) or tuple(e.get("recipe") for e in machines) != BANK:
+        result = ex.builder.ensure_plan(obs, plan)
+        if result.get("status") == "succeeded":
+            return dict(status="waiting", reason="production_science_refresh")
+        return result
+    if not all(e.get("electric_network_connected") for e in machines):
+        return dict(status="waiting", reason="production_science_power")
+    if not state.get("verified_tick") and all(e.get("products_finished", 0) > 0 for e in machines):
+        state["verified_tick"] = obs["tick"]
+        _atomic_json(path, state)
+    labs = _labs(ex, obs)
+    if state.get("verified_tick") and labs:
+        evidence = proof(ex, obs)
+        if evidence:
+            return dict(
+                status="succeeded", reason="research speed 5 completed with production science", evidence=evidence
+            )
+        queue = queue_action(obs, [TECH], reason="increase lab research speed with production science")
+        if queue:
+            return queue
+    return feed(ex, obs, machines, labs)

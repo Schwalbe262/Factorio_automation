@@ -76,6 +76,11 @@ class SiteService:
         self.world_id = None
         self.surveys = 0
 
+    def production_science(self, builder, obs, board):
+        from ..production_science import prepare
+
+        return prepare(self.game, builder, obs, board)
+
     def parallel_science(self, builder, obs, blue, board):
         """Use the reverse side of a built science header and its own delivery belt."""
         from ..parallel_science import prepare

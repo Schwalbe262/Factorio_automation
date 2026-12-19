@@ -343,6 +343,21 @@ def orbital_research_proof(ex, obs, result, parameters):
     return proof(ex, obs)
 
 
+def production_step(ex, obs, parameters):
+    from ..production_science import step
+
+    return defense_upkeep_while_waiting(ex, obs, step(ex, obs))
+
+
+def production_proof(ex, obs, result, parameters):
+    from ..production_science import proof
+
+    return proof(ex, obs)
+
+
+register("production_science", step=production_step, proof=production_proof, validate=_no_parameters)
+
+
 def resupply_step(ex, obs, parameters):
     from ..orbital_resupply import step
 

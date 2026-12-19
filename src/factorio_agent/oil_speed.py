@@ -91,42 +91,48 @@ def buy_module(ex, obs, blue):
     cost = next(i["amount"] for i in ex.catalog.recipes[MODULE]["ingredients"] if i["name"] == RED)
     missing = cost - held.get(RED, 0)
     if missing > 0:
-        belts = [
-            e
-            for e in obs["entities"]
-            if e.get("name") == "transport-belt"
-            and e.get("unit_number")
-            and set(e.get("belt_inventory") or {}) == {RED}
-            and blue["bindings"].get(_key(e)) == e["unit_number"]
-        ][:MAX_SOURCES]
-        if not belts:
-            return None
-        count = min(missing, sum(e["belt_inventory"][RED] for e in belts))
-        # The observed circuits keep travelling during a scheduling slice.
-        lane = {
-            xy(e): e
-            for e in obs["entities"]
-            if e.get("name") == "transport-belt"
-            and e.get("unit_number")
-            and blue["bindings"].get(_key(e)) == e["unit_number"]
-        }
-        candidates = {xy(e): e for e in belts}
-        for _ in range(5):
-            for (x, y), e in list(candidates.items()):
-                dx, dy = VECTORS.get(e.get("direction"), (0, 0))
-                p = (x + dx, y + dy)
-                if p in lane and len(candidates) < MAX_SOURCES:
-                    candidates[p] = lane[p]
-        return dict(
-            type="take_many",
-            item=RED,
-            count=count,
-            world_id=obs["world_id"],
-            sources=[
-                dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt")
-                for e in candidates.values()
-            ],
-            reason="pay one speed module from the commissioned red circuit feed",
-        )
+        return collect_red(obs, blue, missing)
     result = ex.bootstrap.ensure_item(obs, MODULE, 1)
     return result if result.get("type") else None
+
+
+def collect_red(obs, blue, missing):
+    if missing <= 0:
+        return None
+    belts = [
+        e
+        for e in obs["entities"]
+        if e.get("name") == "transport-belt"
+        and e.get("unit_number")
+        and set(e.get("belt_inventory") or {}) == {RED}
+        and blue["bindings"].get(_key(e)) == e["unit_number"]
+    ][:MAX_SOURCES]
+    if not belts:
+        return None
+    count = min(missing, sum(e["belt_inventory"][RED] for e in belts))
+    # The observed circuits keep travelling during a scheduling slice.
+    lane = {
+        xy(e): e
+        for e in obs["entities"]
+        if e.get("name") == "transport-belt"
+        and e.get("unit_number")
+        and blue["bindings"].get(_key(e)) == e["unit_number"]
+    }
+    candidates = {xy(e): e for e in belts}
+    for _ in range(5):
+        for (x, y), e in list(candidates.items()):
+            dx, dy = VECTORS.get(e.get("direction"), (0, 0))
+            p = (x + dx, y + dy)
+            if p in lane and len(candidates) < MAX_SOURCES:
+                candidates[p] = lane[p]
+    return dict(
+        type="take_many",
+        item=RED,
+        count=count,
+        world_id=obs["world_id"],
+        sources=[
+            dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt")
+            for e in candidates.values()
+        ],
+        reason="collect a batch from the commissioned red circuit feed",
+    )
