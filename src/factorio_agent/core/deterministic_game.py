@@ -796,7 +796,9 @@ if x.steam_ghost then
  local matched=false
  for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
   if g.unit_number==x.steam_ghost and g.ghost_name==x.name and g.quality.name=="normal"
-   and g.position.x==x.position.x and g.position.y==x.position.y and g.direction==(x.direction or 0)
+   and g.position.x==x.position.x and g.position.y==x.position.y
+   and (g.direction==(x.direction or 0) or (x.name=="steam-engine" and g.direction%8==(x.direction or 0)%8))
+   and (x.name~="underground-belt" or g.belt_to_ground_type==x.belt_to_ground_type)
    and d and d.world_id==x.world_id then matched=true end
  end
  if not matched then return success{status="waiting",reason="steam_ghost_changed"} end
@@ -826,7 +828,7 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
             elif (
                 action.get("cable_spill")
                 or action.get("science_mix")
-                or (action.get("steam_ghost") and action["name"] == "transport-belt")
+                or (action.get("steam_ghost") and action["name"] in ("transport-belt", "underground-belt"))
             ):
                 from .deterministic_spill import CABLE_PICKUP
 

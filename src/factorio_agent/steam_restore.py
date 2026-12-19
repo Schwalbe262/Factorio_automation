@@ -1,4 +1,4 @@
-"""Rebuild paid steam extensions from surviving engine pairs and matching loss ghosts."""
+"""Restore commissioned steam stages from their published plans and native loss ghosts."""
 
 import json
 from pathlib import Path
@@ -7,7 +7,38 @@ from .core.deterministic_builder import _plan
 from .planning import preflight
 from .transport import xy
 
-ORDER = ("transport-belt", "pipe", "boiler", "burner-inserter", "small-electric-pole")
+ORDER = (
+    "underground-belt",
+    "transport-belt",
+    "pipe-to-ground",
+    "pipe",
+    "boiler",
+    "burner-inserter",
+    "small-electric-pole",
+    "steam-engine",
+)
+
+
+def _aligned(spec, actual):
+    direction = spec.get("direction", 0)
+    if spec["name"] == "steam-engine":
+        return direction % 8 == actual.get("direction", 0) % 8
+    return direction == actual.get("direction", 0)
+
+
+def _engine_sites(specs, obs, ghosts):
+    sites = [q for q in specs if q["name"] == "steam-engine"]
+    if len({xy(q) for q in sites}) != 2 or len(sites) != 2:
+        return None
+    live = {xy(e): e for e in obs["entities"] if e["name"] == "steam-engine" and e.get("position")}
+    anchors = []
+    for site in sites:
+        pos = xy(site)
+        actual = live.get(pos) or ghosts.get(pos)
+        if not actual or not actual.get("unit_number") or not _aligned(site, actual):
+            return None
+        anchors.append(dict(position=site["position"], unit=actual["unit_number"], direction=site.get("direction", 0)))
+    return anchors
 
 
 def candidates(steam, obs, fingerprint, blocks, ghosts):
@@ -34,12 +65,19 @@ def candidates(steam, obs, fingerprint, blocks, ghosts):
         ):
             continue
         pair = {e["unit_number"] for e in samples[-1]["engines"]}
-        if len(pair) != 2 or not pair <= engines:
+        if len(pair) != 2:
             continue
+        anchors = []
+        if not pair <= engines:
+            anchors = _engine_sites(specs, obs, ghosts)
+            if not anchors:
+                continue
         for spec in specs:
             ghost = ghosts.get(xy(spec))
-            if ghost and spec["name"] in ORDER and ghost.get("direction") == spec.get("direction", 0):
-                yield spec, ghost["unit_number"]
+            if spec["name"] == "underground-belt" and spec.get("belt_to_ground_type") not in ("input", "output"):
+                continue
+            if ghost and spec["name"] in ORDER and _aligned(spec, ghost):
+                yield spec, ghost["unit_number"], anchors
 
 
 def restore(ex, obs):
@@ -61,14 +99,24 @@ def restore(ex, obs):
     if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != ex.catalog.fingerprint:
         return None
     rows = candidates(steam, obs, ex.catalog.fingerprint, board["blocks"], ghosts)
-    for spec, unit in sorted(rows, key=lambda row: ORDER.index(row[0]["name"])):
-        probe = json.dumps(json.dumps(dict(position=spec["position"], name=spec["name"], unit=unit)))
+    for spec, unit, anchors in sorted(rows, key=lambda row: (bool(row[2]), ORDER.index(row[0]["name"]))):
+        probe = json.dumps(json.dumps(dict(spec, unit=unit, anchors=anchors)))
         witness = ex.game.query(
             "local x=helpers.json_to_table("
             + probe
             + """)
+for _,site in ipairs(x.anchors) do
+ local found=false
+ for _,e in pairs(s.find_entities_filtered{position=site.position,force=f}) do
+  if e.unit_number==site.unit and e.quality.name=="normal" and e.direction%8==site.direction%8
+   and e.position.x==site.position.x and e.position.y==site.position.y and
+   (e.name=="steam-engine" or (e.type=="entity-ghost" and e.ghost_name=="steam-engine")) then found=true end
+ end
+ if not found then return success{tick=game.tick,matched=false} end
+end
 for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
- if g.unit_number==x.unit and g.ghost_name==x.name and g.quality.name=="normal" then
+ if g.unit_number==x.unit and g.ghost_name==x.name and g.quality.name=="normal"
+  and (x.name~="underground-belt" or g.belt_to_ground_type==x.belt_to_ground_type) then
   return success{tick=game.tick,matched=true}
  end
 end
@@ -79,7 +127,7 @@ return success{tick=game.tick,matched=false}
             continue
         check = preflight(ex.game, ex.builder, obs, [spec], ignored_units=[unit])
         spill = (
-            spec["name"] == "transport-belt"
+            spec["name"] in ("transport-belt", "underground-belt")
             and check.get("reason") == "block_protected_entity_obstruction"
             and check.get("entity") == "item-on-ground"
         )
@@ -88,6 +136,8 @@ return success{tick=game.tick,matched=false}
         action = ex.builder.ensure_plan(obs, _plan([spec], []))
         ex.steam_loss_check = obs["tick"] + 60
         if action.get("type") == "build" and action["name"] == spec["name"] and xy(action) == xy(spec):
+            if action.get("belt_to_ground_type") != spec.get("belt_to_ground_type") or not _aligned(spec, action):
+                continue
             return dict(action, steam_ghost=unit, world_id=obs["world_id"], reason="restore paid steam extension")
         if action.get("type") in ("craft", "take", "take_many"):
             return action

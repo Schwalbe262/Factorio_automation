@@ -55,6 +55,40 @@ class SteamRestore(TestCase):
         check.assert_called_once()
         self.ex.builder.ensure_plan.assert_not_called()
 
+    def publish(self):
+        path = self.ex.steam_expansion.path.parent / "pcb-board.json"
+        board = json.loads(path.read_text())
+        board["blocks"]["steam_expansion_4"] = self.state["plan"]
+        path.write_text(json.dumps(board))
+
+    @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=True))
+    def test_lost_pair_requires_both_engine_sites_and_native_witness(self, check):
+        engines = [dict(name="steam-engine", position=dict(x=x, y=8.5), direction=8) for x in (3.5, 9.5)]
+        self.state["plan"]["entities"].extend(engines)
+        self.publish()
+        self.obs["entities"] = self.obs["entities"][2:] + [
+            dict(e, name="entity-ghost", unit_number=10 + i, direction=0) for i, e in enumerate(engines)
+        ]
+        self.assertEqual(restore(self.ex, self.obs)["steam_ghost"], 3)
+        self.ex.game.query.return_value = dict(matched=False)
+        self.obs["tick"] += 400
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.obs["entities"].pop()
+        self.obs["tick"] += 400
+        self.ex.game.query.reset_mock()
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.ex.game.query.assert_not_called()
+
+    @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=True))
+    def test_underground_requires_matching_role(self, check):
+        self.spec.update(name="underground-belt", belt_to_ground_type="output")
+        self.publish()
+        self.ex.builder.ensure_plan.return_value = dict(self.spec, type="build", belt_to_ground_type="input")
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.obs["tick"] += 400
+        self.ex.builder.ensure_plan.return_value = dict(self.spec, type="build")
+        self.assertEqual(restore(self.ex, self.obs)["belt_to_ground_type"], "output")
+
     def test_refuse_rollback_changed_plan_or_lost_pair(self):
         self.obs["tick"] = 1800
         self.assertIsNone(restore(self.ex, self.obs))

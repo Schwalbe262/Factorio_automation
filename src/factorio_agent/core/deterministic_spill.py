@@ -3,12 +3,14 @@
 CABLE_PICKUP = r"""
 local copper=x.copper_peer
 local cargo=copper and "copper-plate" or "copper-cable"
+local steam_end=x.steam_ghost and x.name=="underground-belt" and
+ (x.belt_to_ground_type=="input" or x.belt_to_ground_type=="output")
 if x.steam_ghost then
- if copper or x.science_mix or x.name~="transport-belt" then return failure("invalid_steam_gap") end
+ if copper or x.science_mix or (x.name~="transport-belt" and not steam_end) then return failure("invalid_steam_gap") end
  cargo="coal"
 end
 if not d or x.world_id~=d.world_id or item~=x.name or
- (x.name~="transport-belt" and not (copper and x.name=="underground-belt" and x.belt_to_ground_type=="output"))
+ (x.name~="transport-belt" and not steam_end and not (copper and x.name=="underground-belt" and x.belt_to_ground_type=="output"))
  then return failure("invalid_cable_site") end
 if copper then
  local peer=target(copper.position,"underground-belt")
