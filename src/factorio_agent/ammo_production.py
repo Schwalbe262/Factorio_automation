@@ -550,6 +550,30 @@ return {ok=true,tick=game.tick,assembler_unit=machine.unit_number,products_finis
             )
         return None
 
+    def _restore_planned_row(self, obs):
+        """Resume the paid build on its original footprint before waiting for ammunition."""
+        from .production_rows import BLOCK_PREFIX
+
+        item = planned_products.AMMO_ROW["item"]
+        state = self.rows.state(item)
+        board = self.rows._board(obs)
+        if (
+            not self._identity(obs, state)
+            or state.get("phase") != "verified"
+            or state.get("item") != item
+            or state.get("key") != item
+            or not state.get("plan")
+            or not board
+            or board["blocks"].get(BLOCK_PREFIX + item) != state["plan"]
+        ):
+            return {"status": "blocked", "reason": "ammo_rebuild_plan_changed"}
+        # A successful row step only proves production. The caller still
+        # needs a fresh chest reading before it can report a refill.
+        step = planned_products.step(self.rows, obs, planned_products.AMMO_ROW)
+        if step.get("type") or step.get("status") == "blocked":
+            return step
+        return None
+
     def ensure_full_magazines(self, obs, count):
         if type(count) is not int or not 1 <= count <= 500:
             raise ValueError(
@@ -565,6 +589,11 @@ return {ok=true,tick=game.tick,assembler_unit=machine.unit_number,products_finis
             return {"status": "blocked", "reason": "ammo_world_or_catalog_changed"}
         buffer = self._buffer(obs)
         if not buffer.get("ok"):
+            if planned and buffer.get("reason") == "ammo_buffer_not_built":
+                return self._restore_planned_row(obs) or {
+                    "status": "waiting",
+                    "reason": "waiting_for_rebuilt_ammo_buffer",
+                }
             return {"status": "blocked", "reason": buffer["reason"]}
         # The planned row's chest bar is the produce stock bound (2 stacks), not one slot.
         if not planned and buffer["bar_slots"] != 1:
@@ -574,6 +603,9 @@ return {ok=true,tick=game.tick,assembler_unit=machine.unit_number,products_finis
             return None
         if not buffer["full_magazines"]:
             if planned:
+                repair = self._restore_planned_row(obs)
+                if repair:
+                    return repair
                 delivery = self._feed_planned_ammo(obs)
                 if delivery:
                     return delivery

@@ -312,6 +312,22 @@ class AmmoRowTests(unittest.TestCase):
             self.assertEqual(action["type"], "take_full_magazines")
             self.assertEqual((action["position"], action["count"]), (chest["position"], 15))
             self.assertEqual(action["expected_entity_unit"], 77)
+            # A lost chest must not deadlock every perimeter refill. Reuse
+            # the original row, including when the chest returns before the assembler.
+            with patch.object(rows_, "step", return_value={"type": "build", "name": chest["name"]}) as rebuild:
+                self.assertEqual(ammo.ensure_full_magazines(obs, 20)["type"], "build")
+                rebuild.assert_called_once_with(obs, {"item": "firearm-magazine", "rate_per_minute": 10})
+                rows_.game.query.return_value["full_magazines"] = 0
+                rebuilt = dict(obs, entities=[live])
+                self.assertEqual(ammo.ensure_full_magazines(rebuilt, 20)["type"], "build")
+                rebuild.return_value = {"status": "succeeded"}
+                self.assertEqual(ammo.ensure_full_magazines(rebuilt, 20)["status"], "waiting")
+                rebuild.reset_mock()
+                rows_.game.query.return_value = {"ok": False, "reason": "ammo_buffer_identity_changed"}
+                self.assertEqual(ammo.ensure_full_magazines(rebuilt, 20)["reason"], "ammo_buffer_identity_changed")
+                with patch.object(rows_, "_board", return_value={"blocks": {}}):
+                    self.assertEqual(ammo.ensure_full_magazines(obs, 20)["reason"], "ammo_rebuild_plan_changed")
+                rebuild.assert_not_called()
 
 
 class SteelGrowthTests(unittest.TestCase):
