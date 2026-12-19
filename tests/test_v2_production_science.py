@@ -48,7 +48,8 @@ class ProductionScienceTests(unittest.TestCase):
         self.obs["research"] = ps.TECH
         iron.return_value = dict(type="insert", item="iron-plate")
         self.assertEqual(ps.feed(self.ex, self.obs, [self.m], []), iron.return_value)
-        iron.assert_called_once_with(self.ex, self.obs, requested=ps.TECH)
+        iron.assert_called_once_with(self.ex, dict(self.obs, production_science_iron=True), requested=ps.TECH)
+        self.assertNotIn("production_science_iron", self.obs)
 
     def test_output_and_five_pack_lab_transfer(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}

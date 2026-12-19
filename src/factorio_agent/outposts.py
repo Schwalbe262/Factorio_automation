@@ -43,8 +43,24 @@ MAX_BANK_REPLANS = 2
 # A bank whose plan patch has no site tries this many of the plan's other patches (best first).
 MAX_OTHER_PATCHES = 2
 MAX_OTHER_PATCH_DISTANCE = 200  # tiles from the plan start: farther patches are outposts, not primaries
-MAX_CONNECTED_PATCH_DISTANCE = 320
+MAX_CONNECTED_PATCH_DISTANCE = 480
 NO_COMPLIANT_BANK = "no_policy_compliant_paired_bank_with_growth_and_power"
+
+
+def _elbows(source, destination):
+    """Put the bend near a rectangle corner so each native survey stays narrow."""
+    x, y = xy(source)
+    a, b = xy(destination)
+    if min(abs(a - x), abs(b - y)) < 80:
+        return []
+    dx, dy = (1 if a > x else -1), (1 if b > y else -1)
+    east_west, north_south = (4 if dx > 0 else 12), (8 if dy > 0 else 0)
+    return [
+        (x + 12 * dx, b - 7 * dy, east_west),
+        (a - 12 * dx, y + 7 * dy, north_south),
+        (x + 34 * dx, b - 15 * dy, east_west),
+        (a - 26 * dx, y + 16 * dy, north_south),
+    ]
 
 
 def _key(e):
@@ -791,6 +807,12 @@ class MiningOutposts:
             route = belt_connection(
                 self.game, self.builder, obs, source, destination, extra["plan"]["entities"], **routing
             )
+            if route.get("reason") == "belt_corridor_survey_budget_exceeded" and (via := _elbows(source, destination)):
+                from .transport import waypoint_connection
+
+                route = waypoint_connection(
+                    self.game, self.builder, obs, source, destination, extra["plan"]["entities"], via=via, **routing
+                )
             if not route.get("ok"):
                 tried["failures"].append(route.get("reason"))
                 if route.get("reason") in {

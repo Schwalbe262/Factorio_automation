@@ -6,6 +6,35 @@ from factorio_agent.outposts import MiningOutposts, mining_bank, validate_parame
 
 
 class AlignedMiningBankTests(unittest.TestCase):
+    def test_diagonal_trunk_survey_splits_only_after_survey_budget_failure(self):
+        from factorio_agent.outposts import _elbows
+
+        start = dict(position=dict(x=250.5, y=-350.5), item="iron-ore")
+        end = dict(position=dict(x=0.5, y=60.5))
+        via = _elbows(start, end)
+        self.assertEqual(via[:2], [(238.5, 53.5, 12), (12.5, -343.5, 8)])
+        self.assertFalse(_elbows(start, dict(position=dict(x=250.5, y=60.5))))
+        mine = MiningOutposts.__new__(MiningOutposts)
+        mine.game = mine.builder = Mock()
+        extra = dict(plan=dict(resource="iron-ore", ports=[start], entities=[]))
+        target = dict(target={}, destination=end)
+        route = dict(ok=True, entities=[], underground_pairs=[], route_metrics=dict(length=662))
+        with (
+            patch("factorio_agent.outposts.belt_connection") as direct,
+            patch("factorio_agent.transport.waypoint_connection", return_value=route) as legs,
+            patch("factorio_agent.outposts.preflight") as check,
+        ):
+            direct.return_value = dict(ok=False, reason="no_safe_bounded_mining_exit")
+            self.assertIsNone(mine._route_to_trunk({"world_id": "w"}, extra, [], target)[0])
+            legs.assert_not_called()
+            direct.return_value = dict(ok=False, reason="belt_corridor_survey_budget_exceeded")
+            check.return_value = dict(ok=False, reason="foreign_asset")
+            self.assertIsNone(mine._route_to_trunk({"world_id": "w"}, extra, [], target)[0])
+            self.assertEqual(legs.call_args.kwargs["via"], via)
+            check.return_value = dict(ok=True, clear_obstacles=[])
+            result, _ = mine._route_to_trunk({"world_id": "w"}, extra, [], target)
+            self.assertEqual(result["consumer_connection"]["route_metrics"]["length"], 662)
+
     def test_collector_is_outside_drill_footprints_and_power_poles_do_not_overlap(self):
         geometry = FactoryBuilder.__new__(FactoryBuilder)
         for count in (1, 2, 8):

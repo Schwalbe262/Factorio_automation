@@ -184,6 +184,12 @@ class ConstructionSupplyTests(unittest.TestCase):
                 return self.bootstrap._unreserved_stock_observation(view, "iron-plate")["entities"]
 
             self.assertFalse(released(obs))
+            science = dict(obs, production_science_iron=True)
+            self.assertFalse(released(science))
+            science["research"] = "research-speed-5"
+            self.assertEqual(len(released(science)), 13)
+            self.assertNotIn(belts[0], released(science))
+            self.assertFalse(released(dict(science, entities=belts[:-1])))
             obs["connecting_remote_iron"] = True
             self.assertEqual(len(released(obs)), 13)
             self.assertNotIn(belts[0], released(obs))

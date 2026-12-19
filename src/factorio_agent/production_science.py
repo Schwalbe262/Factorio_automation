@@ -261,6 +261,9 @@ def feed(ex, obs, machines, labs):
     # The dedicated green line needs iron even while the pack machines are
     # busy with a previous batch. Cover the trip before the next red shortage.
     if obs.get("research") == TECH:
+        # Steel furnaces can keep the iron feed below eight plates per tile.
+        # Draw only a full batch above the acid reserve, on this job's view.
+        obs = dict(obs, production_science_iron=True)
         action = circuit_iron(ex, obs, requested=TECH)
         if action:
             return action

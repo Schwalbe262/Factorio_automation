@@ -451,7 +451,13 @@ class V2Bootstrap(DeterministicBootstrap):
                     packed.setdefault(feeds[key], set()).add(key)
                 if (
                     item == "iron-plate"
-                    and observation.get("connecting_remote_iron")
+                    and (
+                        observation.get("connecting_remote_iron")
+                        or (
+                            observation.get("production_science_iron")
+                            and observation.get("research") == "research-speed-5"
+                        )
+                    )
                     and key in feeds
                     and set(stock) == {item}
                     and type(stock[item]) is int
