@@ -1403,9 +1403,10 @@ class StarterExecutors:
         if adjustment:
             return adjustment
         from .iron_recovery import post_launch_coal
+        from .mine_restore import restore as restore_mine
         from .steam_restore import restart
 
-        power = restart(self, obs) or post_launch_coal(self, obs, capability)
+        power = restart(self, obs) or restore_mine(self, obs) or post_launch_coal(self, obs, capability)
         if power:
             return power
         is_research = capability == "research"

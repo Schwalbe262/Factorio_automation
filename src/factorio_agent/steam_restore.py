@@ -363,15 +363,21 @@ def tapped_surplus(ex, obs, *, plastic=False):
         or not plan.get("replaced_feed")
     ):
         return None
-    live = {xy(e): e for e in obs["entities"] if e.get("unit_number") and e.get("belt_inventory") == {"coal": 8}}
+    live = {
+        xy(e): e
+        for e in obs["entities"]
+        if e.get("unit_number") and e.get("belt_inventory") in ({"coal": 8}, {"coal": 4})
+    }
     sources = {}
+    stock = {}
     for q in tap.get("kept", []):
         e = live.get(xy(q))
         if q["name"] == "transport-belt" and e and e["name"] == q["name"] and _aligned(q, e) and q in plan["entities"]:
+            stock[e["unit_number"]] = e["belt_inventory"]["coal"]
             sources[e["unit_number"]] = dict(
                 kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
             )
-    if len(sources) * 8 < (7 if plastic else 4) * MAX_ITEMS:
+    if sum(stock.values()) < (7 if plastic else 4) * MAX_ITEMS:
         return None
     return dict(
         type="take_many",

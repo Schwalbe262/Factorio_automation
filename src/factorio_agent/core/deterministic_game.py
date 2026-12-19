@@ -799,7 +799,11 @@ return success{status="succeeded"}
 if x.science_ghost and (not x.previous_unit or
  (x.name~="small-electric-pole" and x.name~="assembling-machine-2")) then return failure("invalid_science_rebuild") end
 if x.grid_ghost and x.name~="small-electric-pole" then return failure("invalid_grid_rebuild") end
-local loss_ghost=x.steam_ghost or x.science_ghost or x.grid_ghost or x.processor_ghost
+if x.mine_ghost and (x.steam_ghost or x.science_ghost or x.grid_ghost or x.processor_ghost or
+ (x.name~="electric-mining-drill" and x.name~="transport-belt" and x.name~="small-electric-pole") or
+ (x.name=="electric-mining-drill" and x.mining_resource~="coal") or
+ (x.mining_resource and x.mining_resource~="coal")) then return failure("invalid_coal_rebuild") end
+local loss_ghost=x.mine_ghost or x.steam_ghost or x.science_ghost or x.grid_ghost or x.processor_ghost
 local processor=x.processor_ghost and x.name=="assembling-machine-2"
 if processor and not (f.recipes["processing-unit"] and f.recipes["processing-unit"].enabled) then return failure("recipe_locked") end
 if loss_ghost then
@@ -812,7 +816,7 @@ if loss_ghost then
    and (x.name~="underground-belt" or g.belt_to_ground_type==x.belt_to_ground_type)
    and d and d.world_id==x.world_id then matched=true end
  end
- if not matched then return success{status="waiting",reason=x.processor_ghost and "processor_ghost_changed" or (x.science_ghost or x.grid_ghost) and "science_ghost_changed" or "steam_ghost_changed"} end
+ if not matched then return success{status="waiting",reason=x.mine_ghost and "mine_ghost_changed" or x.processor_ghost and "processor_ghost_changed" or (x.science_ghost or x.grid_ghost) and "science_ghost_changed" or "steam_ghost_changed"} end
 end
 local existing=target(x.position,x.name)
 if existing then
@@ -840,6 +844,7 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
                 action.get("cable_spill")
                 or action.get("science_mix")
                 or action.get("plastic_coal_gap")
+                or (action.get("mine_ghost") and action["name"] == "transport-belt")
                 or (action.get("steam_ghost") and action["name"] in ("transport-belt", "underground-belt"))
             ):
                 from .deterministic_spill import CABLE_PICKUP

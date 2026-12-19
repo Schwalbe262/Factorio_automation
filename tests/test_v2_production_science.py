@@ -403,6 +403,14 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         action = fetch()
         validate_take_many(action)
         self.assertEqual((action["item"], action["count"]), ("coal", 50))
+        half = dict(kept[0], position=dict(x=101.5, y=9.5))
+        with patch.dict(self.obs["entities"][-1], belt_inventory={"coal": 4}):
+            self.assertIsNone(fetch())
+            kept.append(half)
+            self.obs["entities"].append(dict(half, unit_number=200, belt_inventory={"coal": 4}))
+            validate_take_many(fetch())
+            kept.pop()
+            self.obs["entities"].pop()
         for target, field, value in (
             (tap, "world_id", "other"),
             (feed, "trunk", "stale"),

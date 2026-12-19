@@ -5,7 +5,7 @@ local copper=x.copper_peer
 local cargo=copper and "copper-plate" or "copper-cable"
 local steam_end=x.steam_ghost and x.name=="underground-belt" and
  (x.belt_to_ground_type=="input" or x.belt_to_ground_type=="output")
-if x.steam_ghost then
+if x.steam_ghost or x.mine_ghost then
  if copper or x.science_mix or (x.name~="transport-belt" and not steam_end) then return failure("invalid_steam_gap") end
  cargo="coal"
 end
@@ -50,7 +50,8 @@ for _,row in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y
    counts[st.name]=(counts[st.name] or 0)+st.count
    ground[#ground+1]=row
   end
- elseif row.type~="corpse" and not (x.steam_ghost and row.type=="entity-ghost" and row.unit_number==x.steam_ghost)
+ elseif row.type=="resource" and x.mine_ghost and x.mining_resource=="coal" and row.name=="coal" then
+ elseif row.type~="corpse" and not ((x.steam_ghost or x.mine_ghost) and row.type=="entity-ghost" and row.unit_number==(x.steam_ghost or x.mine_ghost))
   then return failure("cable_site_obstructed") end
 end
 for name,n in pairs(counts) do
