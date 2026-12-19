@@ -193,6 +193,24 @@ class WaterHeaderTests(unittest.TestCase):
         self.assertEqual(self.c.step(self.obs)["status"], "waiting")
         self.assertEqual(json.loads(self.c.registry_path.read_text()), self.registry)
 
+    def test_unbuilt_external_belt_crosses_only_above_a_buried_section(self):
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        belt = {"name": "transport-belt", "position": {"x": 89.5, "y": -36.5}, "direction": 4}
+        board["blocks"]["feed"] = {"entities": [belt], "reserved_area": [[110, -40], [120, -30]]}
+        path.write_text(json.dumps(board))
+        self.c.state = self.c.prepare(self.obs)
+        self.assertEqual(self.c.state["planned_belts"], [belt])
+        self.assertTrue(
+            any(pair["last"][1] < -36.5 < pair["first"][1] for pair in self.c.state["core"]["underground_pairs"])
+        )
+        self.obs["entities"].append(dict(belt, unit_number=999))
+        self.assertTrue(self.c._guard(self.obs)["ok"])
+        self.assertIn("999", self.game.query.call_args.args[0])
+        self.obs["entities"][-1]["direction"] = 12
+        self.c._guard(self.obs)
+        self.assertNotIn("999", self.game.query.call_args.args[0])
+
     def test_owned_producer_apron_coordinates_are_independent_of_json_key_order(self):
         self.c.state = self.c.prepare(self.obs)
         self.c.state["foreign_assets"] = {}

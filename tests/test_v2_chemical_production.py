@@ -360,6 +360,7 @@ class ChemicalApronTests(unittest.TestCase):
         core_position=(108.5, -21.5),
         crossing_x=93.5,
         owner_right=93,
+        planned=(),
     ):
         source = dict(
             self.source, item="water", position={"x": 90.5, "y": -25.5}, unit_number=6989, defense_scope_id="water"
@@ -395,7 +396,10 @@ class ChemicalApronTests(unittest.TestCase):
                 "position": witness["position"],
             }
         with tempfile.TemporaryDirectory() as root:
-            Path(root, "pcb-board.json").write_text(json.dumps({"world_id": "w", "blocks": {"water": block}}))
+            blocks = {"water": block}
+            if planned:
+                blocks["feed"] = {"reserved_area": [[50, -35], [55, -30]], "entities": planned}
+            Path(root, "pcb-board.json").write_text(json.dumps({"world_id": "w", "blocks": blocks}))
             game = SimpleNamespace(
                 cfg=SimpleNamespace(runtime_dir=root), query=Mock(side_effect=[{"ok": True, "spans": [10]}, survey])
             )
@@ -409,6 +413,20 @@ class ChemicalApronTests(unittest.TestCase):
                     core,
                 )
         return result, witness, block, game
+
+    def test_water_can_tunnel_under_a_future_surface_belt_but_not_a_pipe(self):
+        for name in ("transport-belt", "pipe"):
+            result, *_ = self.water_crossing(
+                planned=[entity(name, 96.5, y + 0.5) for y in range(-50, 1)],
+                observed=[],
+                survey={"ok": True, "hard": [], "soft": []},
+                preflight_result={"ok": True},
+            )
+            self.assertEqual(result["ok"], name == "transport-belt", result.get("reason"))
+            if result["ok"]:
+                self.assertTrue(result["underground_pairs"])
+                self.assertFalse(any(e["position"]["x"] == 96.5 for e in result["entities"]))
+                self.assertEqual(result["preserved_fluid_crossings"], [])
 
     def test_real_router_buries_exact_observed_belt_beyond_unchanged_water_first_neighbor(self):
         result, witness, block, _ = self.water_crossing()

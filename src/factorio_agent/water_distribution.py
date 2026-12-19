@@ -304,6 +304,11 @@ class WaterDistribution:
         if not survey.get("ok"):
             return survey
         soft = {(q["x"], q["y"]) for q in survey.get("soft", [])}
+        belts = []
+        future = unbuilt_external_keepouts(self.builder, obs, board["blocks"], crossable_belts=belts)
+        corridor = {(p["x"], p["y"]) for p in points}
+        crossings = [q for q in belts if xy(q) in corridor]
+        soft.update(xy(q) for q in crossings)
         if soft and facing == 0:
             low = min(p[1] for p in soft)
             high = max(p[1] for p in soft) + 1
@@ -320,7 +325,8 @@ class WaterDistribution:
         protected += [q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area")]
         if any(overlap(core["reserved_area"], p) for p in protected):
             return {"ok": False, "reason": "water_header_reserved_corridor_conflict"}
-        future = unbuilt_external_keepouts(self.builder, obs, board["blocks"])
+        if any(xy(q) in soft for q in core["entities"] + core["output_access"]):
+            return {"ok": False, "reason": "water_header_foreign_future_corridor"}
         if any((q["x"], q["y"]) in future for q in core["full_path"][1:]):
             return {"ok": False, "reason": "water_header_foreign_future_corridor"}
         whole = preflight(self.game, self.builder, obs, core["entities"] + core["output_access"])
@@ -362,6 +368,7 @@ class WaterDistribution:
             tap=tap,
             bindings={},
             foreign_assets=survey.get("assets") or [],
+            planned_belts=crossings,
             foreign_pipes=survey.get("pipes") or [],
             defense_scope_id=scope,
             defense_preview=defense,
@@ -376,7 +383,14 @@ class WaterDistribution:
         actual = {(q["name"], *xy(q)): q for q in obs["entities"]}
         # Factorio encodes an empty Lua table as {} in existing checkpoints.
         assets = self.state["foreign_assets"]
-        for q in self.state["original"] + ([] if assets == {} else assets):
+        # A surveyed future belt can be commissioned while the header is being built.
+        # Bind only its exact surface position and direction for the native guard.
+        assets = list(assets)
+        for belt in self.state.get("planned_belts", []):
+            live = actual.get(("transport-belt", *xy(belt)))
+            if live and live.get("direction", 0) == belt.get("direction", 0):
+                assets.append(dict(belt, unit_number=live["unit_number"]))
+        for q in self.state["original"] + assets:
             live = actual.get((q["name"], *xy(q)))
             if (
                 not live
@@ -398,7 +412,7 @@ class WaterDistribution:
             world_id=obs["world_id"],
             nodes=self.state["original"] + new,
             new_nodes=new,
-            assets=self.state["foreign_assets"],
+            assets=assets,
             pipes=self.state["foreign_pipes"],
             path=self.state["core"]["full_path"],
             zones=mining_reservations(self.game, obs["world_id"]),

@@ -905,7 +905,8 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         return survey
     hard = {(p["x"], p["y"]) for p in survey.get("hard", [])}
     hard.update(builder._occupied_by_plan(core["entities"] + core["output_access"]))
-    future_hard = unbuilt_external_keepouts(builder, obs, board["blocks"])
+    future_belts = [] if source["item"] == "water" else None
+    future_hard = unbuilt_external_keepouts(builder, obs, board["blocks"], crossable_belts=future_belts)
     if xy(source) in future_hard or xy(destination) in future_hard:
         return {"ok": False, "reason": "chemical_fluid_endpoint_conflicts_with_unbuilt_external_plan"}
     hard.update(future_hard)
@@ -967,6 +968,9 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     # A bare "soft" cell is not permission to bury an unidentified native asset.
     hard.update(soft - crossings.keys())
     soft.intersection_update(crossings)
+    # Surface belts without a live unit need no native witness yet. Reserve
+    # their tiles exclusively for the interior of a buried water crossing.
+    soft.update(xy(e) for e in future_belts or ())
     # Force the whole clearance halo underground. The live pipe itself still needs
     # a native witness and must remain in the buried cells through commissioning.
     for q in oil:
