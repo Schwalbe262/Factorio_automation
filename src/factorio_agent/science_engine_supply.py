@@ -193,6 +193,11 @@ def wire_copper(ex, obs, machines, *, red_waiting=0):
         if held < 20:
             action = ex.bootstrap.ensure_item(obs, "copper-plate", 50)
             if action.get("type") in ("take", "take_many"):
+                # Tiny moving sources can preempt the launch payload on every turn.
+                if obs.get("technologies", {}).get("rocket-silo") and action.get("count", 0) < 10:
+                    if obs["tick"] < getattr(ex, "next_small_wire_haul", 0):
+                        return None
+                    ex.next_small_wire_haul = obs["tick"] + 300
                 return action
         else:
             target = min(empty, key=lambda e: e.get("products_finished", 0))

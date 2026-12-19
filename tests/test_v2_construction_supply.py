@@ -169,6 +169,28 @@ class ConstructionSupplyTests(unittest.TestCase):
         obs["entities"][2]["belt_inventory"]["coal"] = 1
         self.assertIsNone(_engine_surplus(ex, obs))
         obs["entities"] = deepcopy(plan["entities"])
+        other_key = engine + "__belt"
+        other_belts = [dict(entity(i, 0), belt_inventory={steel: 4}, direction=4) for i in range(30, 40)]
+        extra = dict(
+            row,
+            key=other_key,
+            line=dict(tail=dict(mode="belt")),
+            plan=dict(entities=other_belts, clearance_world_id="w"),
+            sources=[dict(block="steel_production", kind="route_tap", item=steel)],
+        )
+        ex.production_rows.state.side_effect = lambda k: row if k == engine else extra
+        ex.production_rows._board.return_value["blocks"]["production_row_" + other_key] = extra["plan"]
+        obs["entities"] = obs["entities"][:13] + deepcopy(other_belts)
+        self.assertIsNone(_engine_surplus(ex, obs))
+        obs["entities"].extend(dict(entity(i, 0), belt_inventory={engine: 8}) for i in range(50, 75))
+        batch = _engine_surplus(ex, obs)
+        validate_take_many(batch)
+        self.assertEqual(batch["count"], 23)
+        extra["world_id"] = "old"
+        self.assertIsNone(_engine_surplus(ex, obs))
+        extra["world_id"] = "w"
+        obs["entities"] = obs["entities"][:19] + obs["entities"][23:]
+        self.assertIsNone(_engine_surplus(ex, obs))
         published["entities"].pop()
         self.assertIsNone(_engine_surplus(ex, obs))
 

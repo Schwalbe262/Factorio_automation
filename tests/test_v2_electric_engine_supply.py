@@ -402,6 +402,17 @@ class ElectricSupply(unittest.TestCase):
         red["bindings"].clear()
         self.assertIsNone(science_circuits(ex, self.obs))
 
+    def test_small_wire_haul_yields_between_launch_turns(self):
+        from factorio_agent.science_engine_supply import wire_copper
+
+        ex = SimpleNamespace(bootstrap=SimpleNamespace(ensure_item=lambda *args: dict(type="take_many", count=3)))
+        obs = dict(tick=10, inventory={}, technologies={"rocket-silo": True})
+        machines = [dict(recipe="copper-cable", status_name="item_ingredient_shortage", inventory={})]
+        self.assertEqual(wire_copper(ex, obs, machines, red_waiting=2)["count"], 3)
+        self.assertIsNone(wire_copper(ex, obs, machines, red_waiting=2))
+        obs["tick"] += 300
+        self.assertEqual(wire_copper(ex, obs, machines, red_waiting=2)["count"], 3)
+
     def test_start_second_wire_machine_only_with_parallel_demand(self):
         from factorio_agent.science_engine_supply import wire_copper
 

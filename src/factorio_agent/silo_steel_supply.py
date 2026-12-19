@@ -69,7 +69,7 @@ def supply(ex, obs, *, foundation=False):
 
 
 def _engine_surplus(ex, obs):
-    """Keep 50 steel plates on the engine feed while the chest holds at least 100 engines."""
+    """Reserve 50 steel for engines, split across both feeds when engines back up."""
     from .electric_engine_supply import _collect_surplus
     from .transport import xy
 
@@ -112,7 +112,43 @@ def _engine_surplus(ex, obs):
         and lane[xy(e)] == e.get("direction", 0)
         and set(e.get("belt_inventory") or {}) == {steel}
     ]
-    return _collect_surplus(obs, belts, steel, 50, "feed platform construction from surplus engine steel")
+    reason = "feed platform construction from surplus engine steel"
+    action = _collect_surplus(obs, belts, steel, 50, reason)
+    if action or sum((e.get("belt_inventory") or {}).get(engine, 0) for e in obs["entities"]) < 200:
+        return action
+    key = engine + "__belt"
+    other = ex.production_rows.state(key) or {}
+    if (
+        other.get("phase") != "verified"
+        or other.get("key") != key
+        or other.get("item") != engine
+        or other.get("world_id") != obs["world_id"]
+        or other.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or other.get("line", {}).get("tail", {}).get("mode") != "belt"
+        or other.get("plan", {}).get("clearance_world_id") != obs["world_id"]
+        or board["blocks"].get("production_row_" + key) != other["plan"]
+        or dict(block="steel_production", item=steel, kind="route_tap") not in other.get("sources", [])
+    ):
+        return None
+    secondary = {
+        xy(q): q.get("direction", 0)
+        for q in other["plan"]["entities"]
+        if q["name"] == "transport-belt" and xy(q) not in lane
+    }
+    extra = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and xy(e) in secondary
+        and secondary[xy(e)] == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {steel}
+    ]
+    # Draw from one branch only. Do not count a shared tile twice.
+    branches = sorted((belts, extra), key=lambda group: sum(e["belt_inventory"][steel] for e in group))
+    if sum(e["belt_inventory"][steel] for e in branches[0]) < 25:
+        return None
+    return _collect_surplus(obs, branches[1], steel, 25, reason)
 
 
 def _recover(ex, obs, state, furnaces):
