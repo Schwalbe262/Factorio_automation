@@ -162,6 +162,25 @@ class PumpSegmentTests(unittest.TestCase):
         self.assertTrue(all(kinds[path[i]] == "pipe" and kinds[path[i + 1]] == "pipe" for i in split["pumps"]))
         self.assertLess(split["pumps"][0], 250)
 
+    def test_long_crude_route_can_power_pump_past_two_blocked_neighbors(self):
+        path, kinds = self.straight(430)
+        route = {
+            "full_path": [{"x": x, "y": y} for x, y in path],
+            "entities": [petroleum.entity(name, *p) for p, name in kinds.items()],
+        }
+        obs = {"enabled_recipes": {"pump": True}}
+        source = {"extent": self.BOX, "limit": 320}
+        blocked = {"ok": False, "reason": "power_target_footprint_obstructed"}
+        with patch.object(
+            petroleum, "power_connection", side_effect=[blocked] * 3 + [{"ok": True, "entities": []}]
+        ) as power:
+            result = petroleum.plan_pumps(None, None, obs, route, {"crude_pipes": []}, source, [])
+        self.assertEqual(len(result["pumps"]), 1)
+        self.assertEqual([call.args[3]["y"] for call in power.call_args_list], [1.5, -0.5, 2.5, -1.5])
+        with patch.object(petroleum, "power_connection", return_value=blocked):
+            failed = petroleum.plan_pumps(None, None, obs, route, {"crude_pipes": []}, source, [])
+        self.assertEqual(failed["reason"], "pump_power_connection_failed")
+
     def test_pump_entities_face_the_flow_and_join_the_pipes_on_both_sides(self):
         path, _ = self.straight(10)
         pumps, replaced, poles = petroleum.pump_entities(path, [4])

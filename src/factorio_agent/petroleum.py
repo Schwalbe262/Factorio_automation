@@ -463,7 +463,9 @@ def pipeline_extent(source_box, entities, limit):
 
 PUMP = "pump"
 PUMP_MARGIN = 2  # tiles kept below the native extent per segment
-PUMP_POLE_SIDES = (1, -1)  # the pump's pole one tile beside its first tile, either side
+# Prefer adjacent poles. A second tile on either side is still within
+# the small pole's 2.5 tile supply radius when the near sites are blocked.
+PUMP_POLE_SIDES = (1, -1, 2, -2)
 
 
 def _box(points):
