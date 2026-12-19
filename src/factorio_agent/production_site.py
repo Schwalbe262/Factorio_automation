@@ -453,7 +453,9 @@ def _no_mirror(t) -> bool:
     return t.mirror is None
 
 
-def _choose(obs, catalog, site, design: dict, owner: str, returns_to_bus: bool) -> tuple[list[dict], dict]:
+def _choose(
+    obs, catalog, site, design: dict, owner: str, returns_to_bus: bool, *, board=None
+) -> tuple[list[dict], dict]:
     """Feasible options best first (probe: one allocation, best orientation) and the exploration choice."""
     from . import layout_selection as selection
 
@@ -474,6 +476,8 @@ def _choose(obs, catalog, site, design: dict, owner: str, returns_to_bus: bool) 
             )
         except Exception:  # noqa: BLE001 - a candidate without a block is just infeasible
             blocks = []
+        if not blocks and board and returns_to_bus and design["spec"]["product"] == "electronic-circuit":
+            blocks = _circuit_blocks(site, obs, board, owner, size)
         if not blocks:
             infeasible.append({"variant": candidate["descriptor"]["id"], "reason": "no_allocation"})
             continue
@@ -500,7 +504,7 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
         return _place_one(game, builder, obs, catalog, site, board, design, owner=owner, returns_to_bus=returns_to_bus)
     from . import layout_selection as selection
 
-    options, choice = _choose(obs, catalog, site, design, owner, returns_to_bus)
+    options, choice = _choose(obs, catalog, site, design, owner, returns_to_bus, board=board)
     if not options:
         return {"ok": False, "reason": "no_layout_candidate_fits_a_site", "infeasible": choice["infeasible"][-6:]}
     # Remedy ladder rung "layout:next_variant" (remedy.RELAXATIONS): start with the next ranked candidate.
@@ -691,10 +695,6 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
 def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False, product="low-density-structure"):
     """Site structures and platform foundations near their dedicated feeders."""
     import math
-    from types import SimpleNamespace
-
-    from .site.geometry import Rect
-    from .site.worldmap import UnsurveyedError
 
     foundation = product == "space-platform-foundation"
     bus = planned_tap.published(board, obs["world_id"])
@@ -729,14 +729,44 @@ def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False, 
         return blocks
     if not foundation and not split and any(b.side == side for b in blocks):
         return sorted(blocks, key=lambda b: b.side != side)
-    # Probe beyond the occupied production strip, near the short steel branch.
-    # Route, power, reservations and native placement still pass through _place_one.
+    nearby = _nearby_blocks(site, obs, board, size, view, side, sign, sources[0][0], split)
+    # An existing district slot can be on the same side but beyond the
+    # reachable steel branch. Retain it after the short foundation routes.
+    return nearby + list(blocks) if foundation else nearby or blocks
+
+
+def _circuit_blocks(site, obs, board, owner, size):
+    """When the district is full, look outside it for a two-tap circuit line."""
+    if not hasattr(site, "world"):
+        return []
+    bus = planned_tap.published(board, obs["world_id"])
+    if not bus or any(
+        resolve(board, "electronic-circuit", item, owner=owner).get("kind") != "planned_bus_tap"
+        for item in ("iron-plate", "copper-plate")
+    ):
+        return []
+    view = planned_tap.BusView(bus)
+    return [
+        block
+        for side, sign in (("left", -1), ("right", 1))
+        for block in _nearby_blocks(site, obs, board, size, view, side, sign, view.bus.length // 2, False)
+    ]
+
+
+def _nearby_blocks(site, obs, board, size, view, side, sign, anchor, split):
+    """Probe beyond the production strip. _place_one checks routes, power and native placement."""
+    import math
+    from types import SimpleNamespace
+
+    from .site.geometry import Rect
+    from .site.worldmap import UnsurveyedError
+
     world = site.world(obs["world_id"])
     occupied = {xy(m) for m in obs["entities"]}
     areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
     w, h = size
     length, depth = (h, w) if view.facing in (0, 8) else (w, h)
-    center = sources[0][0] - length // 2
+    center = anchor - length // 2
     edge = view.bus.half if sign > 0 else -view.bus.half - 1
     step = max(2, depth // 4)
     candidates = sorted(
@@ -778,9 +808,7 @@ def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False, 
         )
         if len(nearby) >= 2:
             break
-    # An existing district slot can be on the same side but beyond the
-    # reachable steel branch. Retain it after the short foundation routes.
-    return nearby + list(blocks) if foundation else nearby or blocks
+    return nearby
 
 
 def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner: str, returns_to_bus: bool = False):
@@ -799,6 +827,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         )
     except Exception as exc:  # noqa: BLE001 - the allocator reports, never crashes the job
         return {"ok": False, "reason": "production_row_site_allocation_failed", "detail": str(exc)[:200]}
+    if not blocks and product == "electronic-circuit" and returns_to_bus:
+        blocks = _circuit_blocks(site, obs, board, owner, size)
     if product in ("low-density-structure", "space-platform-foundation") and not returns_to_bus:
         blocks = _structure_blocks(
             site,

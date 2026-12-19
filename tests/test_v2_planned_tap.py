@@ -816,6 +816,29 @@ class ProduceTests(unittest.TestCase):
 
 
 class BandTests(unittest.TestCase):
+    def test_circuit_overflow_checks_both_bus_sides_and_requires_both_taps(self):
+        world = Mock()
+        world.free_rect.return_value = SimpleNamespace(free=True, resources=False)
+        site = SimpleNamespace(world=lambda _: world)
+        obs = dict(world_id="w", entities=[])
+        board = dict(shared_main_bus=published("W"), blocks={})
+
+        def options():
+            return production_site._circuit_blocks(site, obs, board, "green", (28, 16))
+
+        with patch.object(production_site, "resolve", return_value=dict(kind="planned_bus_tap")) as resolve:
+            blocks = options()
+            self.assertEqual({b.side for b in blocks}, {"left", "right"})
+            r = blocks[0].rect
+            self.assertEqual((r.x1 - r.x0, r.y1 - r.y0), (28, 16))
+            board["blocks"]["saved"] = dict(reserved_area=[[r.x0, r.y0], [r.x1, r.y1]])
+            self.assertNotIn(r, [b.rect for b in options()])
+            world.free_rect.return_value.resources = True
+            self.assertFalse(options())
+            world.free_rect.return_value.resources = False
+            resolve.side_effect = [dict(kind="planned_bus_tap"), dict(kind="board_port")]
+            self.assertFalse(options())
+
     def test_structure_row_prefers_dedicated_supply_side_and_clear_survey(self):
         for facing in "NESW":
             for sign, side in [(-1, "left"), (1, "right")]:
