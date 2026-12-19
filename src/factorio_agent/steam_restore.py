@@ -299,6 +299,47 @@ return success{matched=wet and math.max(r-l,b-t)<=prototypes.utility_constants.d
     return None
 
 
+def _steam_overflow(stages, obs):
+    """Borrow one load from a running steam branch, leaving at least four loads."""
+    from .construction_supply import MAX_ITEMS, MAX_SOURCES
+
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number") and e.get("position")}
+    for specs, _ in stages:
+        boilers = [q for q in specs if q["name"] == "boiler"]
+        if len(boilers) != 1:
+            continue
+        boiler = live.get(xy(boilers[0]), {})
+        if (
+            boiler.get("name") != "boiler"
+            or not _aligned(boilers[0], boiler)
+            or boiler.get("status_name") not in ("working", "full_output")
+            or boiler.get("inventory", {}).get("coal", 0) < 4
+        ):
+            continue
+        sites = _engine_sites(specs, obs, {})
+        if not sites or not all(live.get(xy(q), {}).get("status_name") == "working" for q in sites):
+            continue
+        sources = {}
+        for spec in specs:
+            if spec["name"] != "transport-belt":
+                continue
+            e = live.get(xy(spec), {})
+            if e.get("name") == "transport-belt" and _aligned(spec, e) and e.get("belt_inventory") == {"coal": 4}:
+                sources[e["unit_number"]] = dict(
+                    kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
+                )
+        if len(sources) * 4 >= 5 * MAX_ITEMS:
+            return dict(
+                type="take_many",
+                world_id=obs["world_id"],
+                item="coal",
+                count=MAX_ITEMS,
+                sources=list(sources.values())[:MAX_SOURCES],
+                reason="share backed-up steam coal with dry boilers",
+            )
+    return None
+
+
 def restart(ex, obs):
     """Restart a dry expansion before waiting on an electrically powered defense line."""
     steam = getattr(ex, "steam_expansion", None)
@@ -329,9 +370,15 @@ def restart(ex, obs):
         for e in obs["entities"]
         if e["name"] == "steam-engine" and e.get("status_name") == "no_input_fluid"
     }
-    for specs, pair in _commissioned(steam, obs, ex.catalog.fingerprint, board["blocks"]):
+    stages = list(_commissioned(steam, obs, ex.catalog.fingerprint, board["blocks"]))
+    for specs, pair in stages:
         if not pair <= engines:
-            continue
+            # Rebuilt engines have new unit numbers. Require both live sites
+            # on the commissioned plan, with the original orientation.
+            sites = _engine_sites(specs, obs, {})
+            if not sites:
+                continue
+            pair = {q["unit"] for q in sites}
         if pair <= idle and any(
             q["name"] == "boiler" and xy(q) in starved and _aligned(q, starved[xy(q)]) for q in specs
         ):
@@ -350,7 +397,7 @@ def restart(ex, obs):
                 if take and take.get("type") in ("take", "take_many"):
                     return take
                 if not held:
-                    return _bus_coal(ex, obs, board) or _half_lane_coal(ex, obs, board)
+                    return _bus_coal(ex, obs, board) or _half_lane_coal(ex, obs, board) or _steam_overflow(stages, obs)
             return dict(
                 type="insert",
                 name="boiler",

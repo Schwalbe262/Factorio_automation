@@ -165,6 +165,57 @@ class SteamRestore(TestCase):
         self.obs["entities"][0]["status_name"] = "working"
         self.assertIsNone(restart(self.ex, self.obs))
 
+    def test_rebuilt_steam_pair_shares_only_paid_running_branch_overflow(self):
+        from factorio_agent.construction_supply import validate_take_many
+        from factorio_agent.steam_restore import restart
+
+        def plant(x, unit):
+            return [
+                dict(
+                    name="boiler",
+                    position=dict(x=x, y=0),
+                    unit_number=unit,
+                    inventory={},
+                    fluids={"water": 200},
+                    status_name="no_fuel",
+                ),
+                *[
+                    dict(name="steam-engine", position=dict(x=x, y=i * 5), unit_number=unit + i, status_name="working")
+                    for i in (1, 2)
+                ],
+            ]
+
+        dry = plant(1, 5)
+        source = plant(10, 10)
+        source[0].update(inventory={"coal": 5}, status_name="full_output")
+        belts = [
+            dict(self.spec, position=dict(x=i + 0.5, y=20.5), belt_inventory={"coal": 4}, unit_number=100 + i)
+            for i in range(63)
+        ]
+        plans = [dict(entities=dry), dict(entities=source + belts)]
+        self.ex.steam_expansion._stage_states.return_value = [dict(self.state, plan=p) for p in plans]
+        self.ex.production_rows._board.return_value = dict(
+            world_id="w", catalog_fingerprint="c", blocks=dict(steam_expansion=plans[0], steam_expansion_2=plans[1])
+        )
+        self.ex.bootstrap.ensure_item.return_value = dict(type="mine")
+        self.obs.update(inventory={}, entities=dry + source + belts)
+
+        def step():
+            return restart(self.ex, self.obs)
+
+        batch = step()
+        validate_take_many(batch)
+        self.assertEqual(batch["count"], 50)
+        belts[-1]["belt_inventory"] = {"coal": 4, "iron-ore": 4}
+        self.assertIsNone(step())
+        belts[-1]["belt_inventory"] = {"coal": 4}
+        source[1]["status_name"] = "no_input_fluid"
+        self.assertIsNone(step())
+        self.obs["inventory"]["coal"] = 50
+        self.assertEqual(step()["unit_number"], 5)
+        self.obs["entities"].remove(dry[-1])
+        self.assertIsNone(step())
+
     def test_restart_precedes_powered_ammo_wait_only_for_proven_wet_stage(self):
         from factorio_agent.steam_restore import restart
 
