@@ -444,6 +444,20 @@ class FactoryBuilder:
                         missing.add((wanted["name"], p["x"], p["y"]))
                 wanted_count = min(cap, len(missing))
                 result = self.bootstrap.ensure_item(observation, item, wanted_count)
+                # A competing science delivery can spend a 50-plate pickup
+                # before the next one arrives. Start one affordable machine
+                # without changing batch collection or accepting a second wait.
+                if (
+                    wanted_count > 1
+                    and entity_type in ("assembling-machine", "inserter")
+                    and not result.get("type")
+                    and result.get("status") == "waiting"
+                    and result.get("reason") == "waiting for drill-fed iron-plate production"
+                    and observation.get("inventory", {}).get("iron-plate", 0) > 0
+                ):
+                    single = self.bootstrap.ensure_item(observation, item, 1)
+                    if single.get("type") == "craft" and single.get("recipe") == item and single.get("count") == 1:
+                        result = single
                 if self.construction_materials is not None:
                     result = self.construction_materials.ensure(observation, result)
                 if defer is not None and (why := defer.after(item, result)):

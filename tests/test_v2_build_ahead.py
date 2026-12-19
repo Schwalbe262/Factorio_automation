@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import Mock
 
 from factorio_agent.core.deterministic_builder import BUILD_AHEAD_CHECKS, FactoryBuilder
 
@@ -15,6 +16,7 @@ CATALOG = SimpleNamespace(
         "boiler": {"type": "boiler"},
         "steam-engine": {"type": "generator"},
         "inserter": {"type": "inserter"},
+        "assembling-machine-2": {"type": "assembling-machine"},
         "electric-mining-drill": {"type": "mining-drill"},
     },
 )
@@ -63,6 +65,25 @@ class BuildAheadTests(unittest.TestCase):
 
     def plan(self, *entities):
         return {"ok": True, "entities": list(entities)}
+
+    def test_start_one_affordable_assembler_when_two_wait_for_iron(self):
+        item = "assembling-machine-2"
+        plan = self.plan(entity(item, 0), entity(item, 4))
+        obs = self.obs({"iron-plate": 50})
+        builder = self.builder()
+        craft = dict(type="craft", recipe=item, count=1)
+        ensure = self.bootstrap.ensure_item = Mock(side_effect=[WAIT, craft])
+        self.assertEqual(builder.ensure_plan(obs, plan), craft)
+        self.assertEqual([call.args[2] for call in ensure.call_args_list], [2, 1])
+
+    def test_smaller_request_does_not_redirect_collection_or_override_queue(self):
+        plan = self.plan(entity("inserter", 0), entity("inserter", 1))
+        obs = self.obs({"iron-plate": 4})
+        builder = self.builder()
+        busy = dict(status="waiting", reason="engine crafting queue is busy")
+        self.bootstrap.ensure_item = Mock(side_effect=[WAIT, dict(type="take", item="iron-plate"), busy])
+        self.assertEqual(builder.ensure_plan(obs, plan), WAIT)
+        self.assertEqual(builder.ensure_plan(obs, plan), busy)
 
     def test_waiting_for_belts_places_a_carried_boiler(self):
         plan = self.plan(entity("transport-belt", 0), entity("transport-belt", 1), entity("boiler", 5))
