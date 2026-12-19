@@ -422,6 +422,9 @@ def prepare_client(cfg: Any) -> tuple[list[str], Path]:
         str(mods),
         "--disable-migration-window",
         "--disable-audio",
+        # The automation uses keyboard and mouse. Avoid DirectInput/HID
+        # gamepad enumeration, observed blocking during a fleet-wide hang.
+        "--nogamepad",
         "--force-graphics-preset",
         "very-low",
         "--window-size",

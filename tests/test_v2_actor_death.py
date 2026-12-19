@@ -550,7 +550,8 @@ class SupervisorDeathTests(unittest.TestCase):
             )
             with patch("factorio_agent.runtime.configuration", return_value=cfg):
                 config.write_text(defaults + "; local settings")
-                prepare_client(cfg)
+                command, _ = prepare_client(cfg)
+                self.assertIn("--nogamepad", command)
                 self.assertEqual(config.read_text(), defaults + "; local settings")
                 self.assertFalse(reconnect_dropped_player(root, "w", status))
                 config.write_text(defaults)
