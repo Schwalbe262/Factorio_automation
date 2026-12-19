@@ -11,7 +11,7 @@ import re
 from factorio_agent.core.deterministic_builder import _plan
 from factorio_agent.core.deterministic_game import DeterministicGame
 from factorio_agent.core.deterministic_state import _atomic_json
-from .chemical_production import _handoff, fluid_source_blocks, plan_typed_fluid_connection, source_owned_apron
+from .chemical_production import _handoff, distribution_apron, fluid_source_blocks, plan_typed_fluid_connection
 from .fluid_handoffs import bound_handoffs
 from .gas_distribution import GasDistribution, GAS_PROOF_LUA, OUTLET_GUARD_LUA, gas_manifold_core, _edges
 from .industrial import PlanningBudget
@@ -165,7 +165,7 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
             for block in blocks
         ):
             return dict(ok=False, reason="fluid_distribution_registered_producer_port_required")
-        apron = source_owned_apron(self.builder, source, blocks)
+        apron = distribution_apron(self.builder, source, blocks, self.path.parent, board, obs)
         if not apron.get("ok"):
             return apron
         start = apron["path"][-1] if apron["path"] else source["position"]
@@ -273,7 +273,7 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
                 clearance_world_id=obs["world_id"],
                 layout_policy=core["layout_policy"],
             )
-            if crossing:
+            if crossing or "required_belt_unit" in apron:
                 plan.update(
                     fluid_underground_pairs=route["underground_pairs"],
                     preserved_fluid_crossings=witnesses,

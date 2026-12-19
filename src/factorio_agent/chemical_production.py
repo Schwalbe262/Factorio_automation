@@ -311,6 +311,58 @@ def fluid_source_blocks(root, board, source):
     return blocks
 
 
+def distribution_apron(builder, source, blocks, root, board, obs):
+    """A commissioned acid producer may have its own iron belt across the outlet."""
+    result = source_owned_apron(builder, source, blocks)
+    if (
+        source.get("item") != "sulfuric-acid"
+        or result.get("reason") != "chemical_source_apron_prospective_producer_obstruction"
+    ):
+        return result
+    try:
+        state = json.loads((Path(root) / "fluid-products.json").read_text(encoding="utf-8"))["products"][
+            "sulfuric-acid"
+        ]
+    except (OSError, ValueError, KeyError):
+        return result
+    plan = board["blocks"].get("fluid_product_sulfuric-acid")
+    if (
+        not plan
+        or state.get("phase") != "verified"
+        or board.get("world_id") != obs["world_id"]
+        or state.get("world_id") != obs["world_id"]
+        or not board.get("catalog_fingerprint")
+        or state.get("catalog_fingerprint") != board["catalog_fingerprint"]
+        or state.get("plan") != plan
+        or state.get("proof", {}).get("source") != source
+    ):
+        return result
+    x, y = xy(source)
+    dx, dy = VECTORS[source["facing"]]
+    eligible = {(x + dx * n, y + dy * n) for n in range(2, 5)}
+    belts = [e for e in plan["entities"] if e["name"] == "transport-belt" and xy(e) in eligible]
+    for belt in belts:
+        unit = state.get("bindings", {}).get(_key(belt))
+        if (
+            type(unit) is not int
+            or unit <= 0
+            or not any(
+                e.get("unit_number") == unit
+                and e.get("type") == "transport-belt"
+                and e.get("direction") == belt["direction"]
+                and _key(e) == _key(belt)
+                for e in obs["entities"]
+            )
+        ):
+            continue
+        # Re-run every ownership and reservation check with just this one surface tile crossed.
+        view = dict(plan, entities=[e for e in plan["entities"] if e is not belt])
+        exit_path = source_owned_apron(builder, source, [view if b is plan else b for b in blocks])
+        if exit_path.get("ok") and belt["position"] in exit_path["path"][2:]:
+            return dict(exit_path, required_belt_unit=unit)
+    return result
+
+
 def source_owned_apron(builder, source, blocks, maximum_steps=4):
     """Producer-approved straight exit, never a wholesale reservation exemption."""
     if type(maximum_steps) is not int or not 1 <= maximum_steps <= 4:
@@ -872,7 +924,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     blocks += [
         {"reserved_area": r["area"]} for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")
     ]
-    apron = source_owned_apron(builder, source, blocks)
+    apron = distribution_apron(builder, source, blocks, game.cfg.runtime_dir, board, obs)
     if not apron.get("ok"):
         return apron
     apron_crossing = None
@@ -1148,6 +1200,8 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             if old and old != q:
                 return {"ok": False, "reason": "chemical_fluid_crossing_witness_conflict"}
             preserved[q["unit_number"]] = q
+    if "required_belt_unit" in apron and apron["required_belt_unit"] not in preserved:
+        return {"ok": False, "reason": "chemical_source_apron_native_obstruction"}
     result["preserved_fluid_crossings"] = [deepcopy(preserved[u]) for u in sorted(preserved)]
     return result
 

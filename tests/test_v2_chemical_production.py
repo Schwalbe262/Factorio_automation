@@ -275,6 +275,45 @@ class ChemicalApronTests(unittest.TestCase):
         self.assertEqual(result["path"], [{"x": x, "y": -61.5} for x in (150.5, 151.5, 152.5, 153.5)])
         self.assertEqual(self.block["reserved_area"], [[128, -75], [153, -53]])
 
+    def test_acid_exit_only_crosses_exact_bound_producer_belt_after_first_tile(self):
+        from factorio_agent.chemical_production import distribution_apron
+
+        self.source["item"] = self.block["ports"][0]["item"] = "sulfuric-acid"
+        belt = entity("transport-belt", 153.5, -61.5, 8)
+        self.block["entities"].append(belt)
+        board = dict(world_id="w", catalog_fingerprint="c", blocks={"fluid_product_sulfuric-acid": self.block})
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            plan=self.block,
+            proof=dict(source=self.source),
+            bindings={_key(belt): 7},
+        )
+        live = dict(belt, type="transport-belt", unit_number=7)
+        obs = dict(world_id="w", entities=[live])
+        with tempfile.TemporaryDirectory() as tmp:
+
+            def attempt(*others):
+                (Path(tmp) / "fluid-products.json").write_text(json.dumps(dict(products={"sulfuric-acid": state})))
+                return distribution_apron(self.builder, self.source, [self.block, *others], tmp, board, obs)
+
+            self.assertEqual(attempt()["required_belt_unit"], 7)
+            self.assertIn(belt, self.block["entities"])
+            self.assertFalse(attempt(dict(reserved_area=[[153, -62], [154, -61]]))["ok"])
+            live["unit_number"] = 8
+            self.assertFalse(attempt()["ok"])
+            live["unit_number"] = 7
+            live["direction"] = 4
+            self.assertFalse(attempt()["ok"])
+            live["direction"] = 8
+            state["phase"] = "build"
+            self.assertFalse(attempt()["ok"])
+            state["phase"] = "verified"
+            belt["position"]["x"] = 151.5
+            state["bindings"] = {_key(belt): 7}
+            self.assertFalse(attempt()["ok"])
+
     def test_wrong_owner_wrong_typed_port_foreign_block_and_producer_obstacle_reject(self):
         wrong = dict(self.source, defense_scope_id="foreign")
         self.assertFalse(source_owned_apron(self.builder, wrong, [self.block])["ok"])
