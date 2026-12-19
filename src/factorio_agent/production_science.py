@@ -166,38 +166,102 @@ def _rail_stone(ex, obs, count):
     )
 
 
-def feed(ex, obs, machines, labs):
-    from .science_engine_supply import circuit_iron
+def _processor_surplus(ex, obs):
+    """Take backed-up red circuits only, keeping ten processor crafts in reserve."""
+    from .circuit_split import UNIT, RED, _commissioned_feed
+    from .electric_engine_supply import _collect_surplus
+    from .production_rows import BLOCK_PREFIX
+    from .rocket_feed import launch_verified
 
-    held = obs["inventory"]
-    if labs:
-        lab = min(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"]))
-        if lab["inventory"].get(PACK, 0) < SCIENCE_COURIER_BATCH and held.get(PACK, 0) >= SCIENCE_COURIER_BATCH:
-            return _transfer(obs, lab, PACK, SCIENCE_COURIER_BATCH, "lab_input")
-    for m in reversed(machines):
+    if not launch_verified(obs):
+        return None
+    rows = ex.production_rows
+    feed = _commissioned_feed(rows, obs)
+    if not feed:
+        return None
+    plan = feed[0]["plan"]
+    if (rows._board(obs) or {}).get("blocks", {}).get(BLOCK_PREFIX + UNIT) != plan:
+        return None
+    tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and tiles.get(xy(e)) == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {RED}
+    ]
+    if not any(e["belt_inventory"][RED] >= 4 for e in belts):
+        return None
+    return _collect_surplus(obs, belts, RED, 20, "supply purple science from backed-up processor input")
+
+
+def _bank_round(ex, obs, machines, labs, missing=None):
+    """Plan one courier round against the same bound bank, debiting each stack once."""
+    held = dict(obs["inventory"])
+    moves = []
+
+    def move(m, item, n, slot):
+        moves.append(_transfer(obs, m, item, n, slot))
+        held[item] = held.get(item, 0) + (n if slot == "crafter_output" else -n)
+
+    for m in machines:
         item = m["recipe"]
-        output = m.get("output_inventory", {}).get(item, 0)
-        minimum = {RAIL: 30, STICK: 10}.get(item, 1)
-        if output < minimum and m.get("status_name") == "working":
-            continue
-        if output and held.get(item, 0) < (100 if item in (RAIL, STICK) else 10):
-            return _transfer(obs, m, item, output, "crafter_output")
-    missing = {}
-    for m in _work_order(machines, held):
+        n = m.get("output_inventory", {}).get(item, 0)
+        limit = 100 if item in (RAIL, STICK) else 10
+        if (
+            n
+            and held.get(item, 0) < limit
+            and (m.get("status_name") != "working" or n >= {RAIL: 10, STICK: 10}.get(item, 1))
+        ):
+            move(m, item, n, "crafter_output")
+
+    for lab in sorted(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"])):
+        if held.get(PACK, 0) < SCIENCE_COURIER_BATCH or lab["inventory"].get(PACK, 0) >= SCIENCE_COURIER_BATCH:
+            break
+        move(lab, PACK, SCIENCE_COURIER_BATCH, "lab_input")
+
+    # Prefer a pack assembler that can finish with this load. Otherwise two
+    # partially filled machines can each wait for the other's component.
+    def priority(m):
+        if m["recipe"] != PACK:
+            return (1, 0)
+        gaps = [
+            max(0, int(i["amount"]) - m["inventory"].get(i["name"], 0) - held.get(i["name"], 0))
+            for i in ex.catalog.recipes[PACK]["ingredients"]
+        ]
+        return (0, sum(gap > 0 for gap in gaps))
+
+    for m in sorted(_work_order(machines, held), key=priority):
         product = m["recipe"]
         if held.get(product, 0) >= (100 if product in (RAIL, STICK) else 10):
             continue
         for i in ex.catalog.recipes[product]["ingredients"]:
-            item = i["name"]
-            amount = int(i["amount"])
+            item, amount = i["name"], int(i["amount"])
             staged = m["inventory"].get(item, 0)
-            if staged >= amount:
-                continue
-            target = amount * BATCH[product] - staged
-            if held.get(item, 0) >= amount - staged:
-                return _transfer(obs, m, item, min(held[item], target), "crafter_input")
-            if item not in BANK:
-                missing.setdefault(item, target)
+            if staged < amount and held.get(item, 0) >= amount - staged:
+                move(m, item, min(held[item], amount * BATCH[product] - staged), "crafter_input")
+            elif staged < amount and item not in BANK and missing is not None:
+                missing.setdefault(item, amount * BATCH[product] - staged)
+    if len(moves) == 1:
+        return moves[0]
+    if moves:
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=moves,
+            reason="collect and redistribute paid production science batches",
+        )
+
+
+def feed(ex, obs, machines, labs):
+    from .science_engine_supply import circuit_iron
+
+    held = obs["inventory"]
+    missing = {}
+    action = _bank_round(ex, obs, machines, labs, missing)
+    if action:
+        return action
     if "stone" in missing:
         action = _rail_stone(ex, obs, missing["stone"])
         if action:
@@ -225,7 +289,9 @@ def feed(ex, obs, machines, labs):
                 # Use the wait for a full craft to keep parallel red assemblers supplied.
                 if red and red["count"] + held.get(item, 0) >= 5:
                     return red
-                action = feed_green(ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True))
+                action = _processor_surplus(ex, obs) or feed_green(
+                    ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True)
+                )
                 if action:
                     return action
                 if red:

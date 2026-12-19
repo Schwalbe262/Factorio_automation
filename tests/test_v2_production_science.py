@@ -44,8 +44,10 @@ class ProductionScienceTests(unittest.TestCase):
         self.assertIsNone(ps.proof(self.ex, dict(self.obs, world_id="other")))
 
     def test_output_and_five_pack_lab_transfer(self):
+        self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
         action = ps.feed(self.ex, self.obs, [self.m], [])
         self.assertEqual((action["type"], action["inventory"], action["count"]), ("take", "crafter_output", 6))
+        self.m["output_inventory"] = {}
         self.obs["inventory"][ps.PACK] = 6
         lab = dict(self.m, name="lab", unit_number=8, recipe=None)
         action = ps.feed(self.ex, self.obs, [self.m], [lab, dict(lab, inventory={ps.PACK: 6}, unit_number=9)])

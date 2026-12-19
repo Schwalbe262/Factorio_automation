@@ -1016,6 +1016,12 @@ return success{status="running"}
             from .deterministic_collector import BUILD_CRUSHER
 
             body += BUILD_CRUSHER
+        elif kind == "science_round":
+            if self.backend != "assisted":
+                raise ValueError("science rounds require the assisted backend")
+            from .deterministic_science import SCIENCE_ROUND
+
+            body += SCIENCE_ROUND
         elif kind == "orbital_solar":
             from .deterministic_collector import BUILD_SOLAR
 
