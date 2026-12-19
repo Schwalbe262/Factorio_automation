@@ -1011,6 +1011,23 @@ class ProductionRowsTests(unittest.TestCase):
             released.return_value = {}
             self.assertEqual(self.rows._construction_plan(obs, plan)["entities"], [belt, extra])
 
+    def test_pending_tap_defers_rebuilding_but_does_not_prove_a_missing_belt(self):
+        from factorio_agent.planned_tap import STATE_FILE
+
+        belt = dict(name="transport-belt", position=dict(x=1.5, y=2.5), direction=0)
+        extra = dict(name="transport-belt", position=dict(x=1.5, y=3.5), direction=0)
+        tap = dict(
+            built=False,
+            remove=[belt["position"]],
+            splitter=dict(name="splitter", position=dict(x=1, y=2.5), direction=0),
+        )
+        (self.root / STATE_FILE).write_text(json.dumps(dict(world_id="w", taps=[tap])))
+        obs = dict(world_id="w", entities=[])
+        plan = dict(entities=[belt, extra])
+        self.assertEqual(self.rows._construction_plan(obs, plan, defer_pending=True)["entities"], [extra])
+        self.assertEqual(self.rows._construction_plan(obs, plan), plan)
+        self.assertEqual(self.rows._construction_plan(dict(obs, world_id="other"), plan, defer_pending=True), plan)
+
     def test_extension_accepts_only_the_published_crossing_over_a_verified_tunnel(self):
         from factorio_agent.planned_tap import STATE_FILE
 

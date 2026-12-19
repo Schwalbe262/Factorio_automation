@@ -119,6 +119,30 @@ class LayoutTests(unittest.TestCase):
             self.assertTrue(pt._paid_trunk_repair(root, obs, tap, live))
             self.assertFalse(pt._paid_trunk_repair(root, obs, tap, dict(live, direction=4)))
 
+            prior["owner"] = "production_row_engine-unit"
+            (root / pt.STATE_FILE).write_text(json.dumps(dict(world_id="w", taps=[tap, prior])))
+            self.assertFalse(pt._paid_trunk_repair(root, obs, tap, live))
+            board["blocks"][prior["owner"]] = dict(entities=[e])
+            (root / "pcb-board.json").write_text(json.dumps(board))
+            other = dict(e, type="build", direction=4)
+            events[0]["action"] = dict(type="build_many", actions=[other, dict(e, type="build")])
+            receipts = [dict(ok=True, status="succeeded", unit_number=u) for u in (32, 33)]
+            events[1]["result"] = dict(ok=True, status="succeeded", completed=2, results=receipts)
+
+            def recognized():
+                (root / "job-events.jsonl").write_text("\n".join(json.dumps(dict(d, key="j", tick=80)) for d in events))
+                return pt._paid_trunk_repair(root, obs, tap, live)
+
+            self.assertTrue(recognized())
+            receipts.reverse()
+            self.assertFalse(recognized())
+            receipts.reverse()
+            receipts[1]["reused"] = True
+            self.assertFalse(recognized())
+            receipts[1]["reused"] = False
+            events[1]["result"]["completed"] = 1
+            self.assertFalse(recognized())
+
     def test_upstream_tap_leaves_verified_head_row_and_requires_window_gap(self):
         view = pt.BusView(published("S"))
         rows, _ = pt.candidates(view, "iron-plate", "right", -30, 0, 1, span=SPAN, verified_head=True)

@@ -733,7 +733,7 @@ class ProductionRows:
         handoff = production_fluids.handoff_step(self.game, self.catalog, obs, item, state.get("fluid_handoff"))
         if handoff is not None:
             return handoff
-        result = self.builder.ensure_plan(obs, self._construction_plan(obs, state["plan"]))
+        result = self.builder.ensure_plan(obs, self._construction_plan(obs, state["plan"], defer_pending=True))
         if result.get("status") != "succeeded":
             if result.get("reason") == "reserved block placement is obstructed":
                 repaired = self._bridge_pipe(obs, state)
@@ -885,15 +885,22 @@ class ProductionRows:
             return self.builder._next_clearance(obs, check["clear_obstacles"]) or result
         return result
 
-    def _construction_plan(self, obs, plan, actual=None):
-        """Respect the same commissioned replacements as proof when extending a row."""
+    def _construction_plan(self, obs, plan, actual=None, *, defer_pending=False):
+        """Construction leaves published cutovers alone. Proof still requires their hardware."""
         released = planned_tap.released_tiles(self.root, obs["world_id"])
-        if not released:
+        pending = set()
+        if defer_pending:
+            pending = (
+                planned_tap.released_tiles(self.root, obs["world_id"], include_pending=True).keys() - released.keys()
+            )
+        if not released and not pending:
             return plan
         if actual is None:
             actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
         retained = []
         for e in plan["entities"]:
+            if e["name"] == "transport-belt" and xy(e) in pending:
+                continue
             if planned_tap.released_belt_stands(actual, released, e):
                 live = actual.get((e["name"], *xy(e)))
                 if live is None or (

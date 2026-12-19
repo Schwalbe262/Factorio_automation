@@ -1013,6 +1013,23 @@ def _mark_built(root, world_id, taps) -> None:
         publish(root, world_id, [t for t in state["taps"] if t["name"] in names])
 
 
+def _paid_build_matches(action, result, old):
+    if not result.get("ok") or result.get("reused"):
+        return False
+    if action.get("type") == "build":
+        return result.get("unit_number") == old["unit_number"] and all(
+            action.get(k) == old.get(k) for k in ("name", "position", "direction")
+        )
+    if action.get("type") != "build_many" or result.get("status") != "succeeded":
+        return False
+    actions, receipts = action.get("actions") or [], result.get("results") or []
+    if len(actions) != len(receipts) or result.get("completed") != len(actions):
+        return False
+    if any(not r.get("ok") or r.get("status") != "succeeded" for r in receipts):
+        return False
+    return any(a.get("type") == "build" and _paid_build_matches(a, r, old) for a, r in zip(actions, receipts))
+
+
 def _paid_trunk_repair(root, obs, tap, old):
     """Recognize only a paid restoration on an already published cutover tile."""
     if not root or not obs.get("world_id") or not isinstance(old.get("unit_number"), int):
@@ -1034,13 +1051,21 @@ def _paid_trunk_repair(root, obs, tap, old):
             )
 
         blocks = board["blocks"]
-        # Green science used to restore a missing trunk extension even after
-        # a later consumer had published that exact tile for a splitter.
-        green = matches(blocks.get("logistic_science", {})) and any(
-            prior.get("built") and prior.get("owner") == "logistic_science" and matches(prior)
-            for prior in bus.get("taps", [])
-        )
-        if not green and not matches(blocks.get("bus_lane:coal", {})):
+
+        # A prior extension can restore a belt during another row's cutover.
+        # Require both the commissioned tap and its published owner plan.
+        def prior_extension(prior):
+            owner = prior.get("owner")
+            return (
+                prior.get("built")
+                and isinstance(owner, str)
+                and (owner == "logistic_science" or owner.startswith("production_row_"))
+                and matches(blocks.get(owner, {}))
+                and matches(prior)
+            )
+
+        restored = any(prior_extension(prior) for prior in bus.get("taps", []))
+        if not restored and not matches(blocks.get("bus_lane:coal", {})):
             return False
         with (root / "job-events.jsonl").open("rb") as stream:
             size = stream.seek(0, 2)
@@ -1058,13 +1083,10 @@ def _paid_trunk_repair(root, obs, tap, old):
                     result = event["result"]
                     action = pending["action"]
                     if (
-                        result.get("ok")
-                        and result.get("unit_number") == old["unit_number"]
-                        and event["key"] == pending["key"]
-                        and jobs["jobs"][event["key"]]["world_id"] == obs["world_id"]
+                        event["key"] == pending["key"]
                         and pending["tick"] == event["tick"] <= obs["tick"]
-                        and action.get("type") == "build"
-                        and all(action.get(k) == old.get(k) for k in ("name", "position", "direction"))
+                        and _paid_build_matches(action, result, old)
+                        and jobs["jobs"][event["key"]]["world_id"] == obs["world_id"]
                     ):
                         return True
                     pending = None
