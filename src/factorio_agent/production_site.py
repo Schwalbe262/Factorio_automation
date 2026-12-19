@@ -539,6 +539,16 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     options, choice = _choose(obs, catalog, site, design, owner, returns_to_bus, board=board)
     if not options:
         return {"ok": False, "reason": "no_layout_candidate_fits_a_site", "infeasible": choice["infeasible"][-6:]}
+    if (
+        design.get("fluid_source") == "concrete-water"
+        and getattr(game, "backend", None) == "assisted"
+        and choice["pool"] <= 1
+    ):
+        from pathlib import Path
+
+        if _brick_intake_failed(Path(game.cfg.runtime_dir), obs):
+            # Leave approach space at the remaining shore without dropping the selected rate.
+            options = _compact_at_rate(options)
     # Remedy ladder rung "layout:next_variant" (remedy.RELAXATIONS): start with the next ranked candidate.
     chosen = options[(choice["index"] + int(remedy.option("layout_rotate", 0) or 0)) % len(options)]
     order = [chosen] + [o for o in options if o is not chosen]
@@ -596,6 +606,41 @@ def _processing_origin(blue, header, band, limit):
         # Keep a chunk clear of the bus head and leave room for the header escape.
         return (x + 21, min(band[1] - 31.5, y + limit // 2))
     return near_blue
+
+
+def _compact_at_rate(options):
+    options = list(options)
+    rate = options[0]["candidate"]["line"]["rated_per_minute"]
+    slots = [i for i, v in enumerate(options) if v["candidate"]["line"]["rated_per_minute"] == rate]
+
+    def area(option):
+        width, height = footprint_size(option["candidate"]["line"])
+        return width * height
+
+    ranked = sorted((options[i] for i in slots), key=area)
+    for i, option in zip(slots, ranked):
+        options[i] = option
+    return options
+
+
+def _brick_intake_failed(root, obs):
+    """Try the existing intake after the secondary shore survey has failed in this world."""
+    from .jobs import Ledger
+
+    ledger = Ledger(root).data
+    world = obs.get("world_id")
+    return bool(
+        world
+        and ledger.get("world_id") == world
+        and any(
+            job.get("world_id") == world
+            and job.get("capability") == "water_gathering"
+            and job.get("parameters") == {"source_key": "brick-water"}
+            and job.get("status") == "blocked"
+            and job.get("reason") == "no_independent_resource_free_defended_water_intake"
+            for job in ledger["jobs"].values()
+        )
+    )
 
 
 def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
@@ -677,6 +722,22 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
             preferred = (x + 6, y - h // 2)
             south_concrete = True
             assisted = {"iron-ore": ore["block"], "stone-brick": feed["block"]}
+    elif (
+        product == "concrete"
+        and board
+        and design.get("fluid_source") == "concrete-water"
+        and getattr(game, "backend", None) == "assisted"
+        and _brick_intake_failed(Path(game.cfg.runtime_dir), obs)
+    ):
+        # The original water source was checked above. Keep its short pipe
+        # and use the same paid paired deliveries as the remote kiln layout.
+        assisted = {}
+        for item in ("stone-brick", "iron-ore"):
+            feed = resolve(board, product, item, owner=owner)
+            if feed.get("kind") != "board_port" or not feed.get("block"):
+                return []
+            assisted[item] = feed["block"]
+        south_concrete = True
     elif product == "electric-engine-unit" and board and getattr(game, "backend", None) == "assisted":
         if not all(
             k in board["blocks"] for k in ("production_row_engine-unit", "production_row_electronic-circuit__belt")

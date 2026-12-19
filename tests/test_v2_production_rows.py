@@ -256,6 +256,65 @@ class FluidRowTests(unittest.TestCase):
             self.assertTrue(_fluid_blocks(*args, board={"blocks": {}}))
             self.assertEqual(survey.call_args.args[-1], (2.5, 22.5))
 
+    def test_compact_concrete_prioritizes_space_only_at_equal_rate(self):
+        from factorio_agent.production_site import _compact_at_rate
+
+        def option(width, rate):
+            return dict(candidate=dict(line=dict(reserved_area=[[0, 0], [width, 12]], rated_per_minute=rate)))
+
+        wide, slow, small = option(14, 45), option(8, 30), option(10, 45)
+        self.assertEqual(_compact_at_rate([wide, slow, small]), [small, slow, wide])
+
+    def test_failed_brick_intake_uses_buffered_concrete_only_with_both_sources_in_this_world(self):
+        from factorio_agent.production_site import _fluid_blocks
+        from factorio_agent.jobs import Ledger
+
+        design = dict(
+            inputs=[dict(kind="item", item=i) for i in ("stone-brick", "iron-ore")]
+            + [dict(kind="fluid", item="water")],
+            fluid_source="concrete-water",
+            spec=dict(product="concrete"),
+            reserved_area=[[0, 0], [10, 12]],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=directory), backend="assisted")
+            ledger = Ledger(Path(directory))
+            job = dict(
+                world_id="w",
+                capability="water_gathering",
+                parameters={"source_key": "brick-water"},
+                status="blocked",
+                reason="no_independent_resource_free_defended_water_intake",
+            )
+            ledger.data.update(world_id="w", jobs={"intake": job})
+            ledger.save()
+
+            def water(root, obs, catalog, key, *args):
+                return dict(ok=key == "concrete-water", source=dict(position=dict(x=10.5, y=10.5)))
+
+            def blocks(world="w"):
+                return _fluid_blocks(game, dict(world_id=world), None, Mock(), design, board={"blocks": {}})
+
+            with (
+                patch("factorio_agent.production_fluids.source", side_effect=water),
+                patch(
+                    SITE + "resolve", side_effect=lambda board, prod, item, **kw: dict(kind="board_port", block=item)
+                ) as resolve,
+                patch("factorio_agent.block_sites.fluid_sites", return_value=[(16.5, 4.5)]),
+            ):
+                self.assertFalse(blocks("other"))
+                (block,) = blocks()
+                self.assertEqual(set(block.assisted_inputs), {"iron-ore", "stone-brick"})
+                self.assertTrue(block.south_concrete)
+                resolve.side_effect = None
+                resolve.return_value = dict(kind="missing")
+                self.assertFalse(blocks())
+                job["status"] = "running"
+                ledger.save()
+                resolve.reset_mock()
+                self.assertFalse(blocks())
+                resolve.assert_not_called()
+
     def test_eastbound_concrete_uses_inner_intake_and_south_side(self):
         from factorio_agent.production_site import _fluid_blocks, _fluid_route
 
