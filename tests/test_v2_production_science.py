@@ -51,6 +51,40 @@ class ProductionScienceTests(unittest.TestCase):
         action = ps.feed(self.ex, self.obs, [self.m], [lab, dict(lab, inventory={ps.PACK: 6}, unit_number=9)])
         self.assertEqual((action["unit_number"], action["inventory"], action["count"]), (8, "lab_input", 5))
 
+    def test_refill_commissioned_circuits_and_take_only_surplus(self):
+        green = "electronic-circuit"
+        key = green + "__belt"
+        m = dict(
+            self.m,
+            recipe=green,
+            products_finished=3,
+            electric_network_connected=True,
+            status_name="item_ingredient_shortage",
+            inventory={"copper-cable": 8},
+        )
+        belts = [
+            dict(
+                name="transport-belt",
+                unit_number=i + 12,
+                position=dict(x=i + 0.5, y=7.5),
+                direction=4,
+                belt_inventory={green: 8},
+            )
+            for i in range(4)
+        ]
+        line = dict(entities=[m, *belts])
+        row = dict(key=key, phase="verified", world_id="w", catalog_fingerprint="fp", plan=line, line=line)
+        self.ex.production_rows.state = lambda name: row
+        self.ex.production_rows._board = lambda o: {"blocks": {"production_row_" + key: line}}
+        self.obs.update(inventory={"iron-plate": 50}, entities=[m])
+        action = ps._green_supply(self.ex, self.obs)
+        self.assertEqual((action["type"], action["item"], action["count"]), ("insert", "iron-plate", 50))
+        self.obs["entities"].extend(belts)
+        action = ps._green_supply(self.ex, self.obs)
+        self.assertEqual((action["type"], action["item"], action["count"]), ("take_many", green, 27))
+        row["world_id"] = "other"
+        self.assertIsNone(ps._green_supply(self.ex, self.obs))
+
     def test_two_crafts_of_rail_per_batch(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[dict(name=ps.RAIL, amount=30)])}
         self.obs["inventory"][ps.RAIL] = 95

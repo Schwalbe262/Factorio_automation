@@ -86,7 +86,46 @@ def _transfer(obs, machine, item, count, inventory):
     )
 
 
+def _green_supply(ex, obs):
+    """Keep the commissioned circuit row supplied and collect a batch at its output."""
+    from .electric_engine_supply import CIRCUIT, _collect_surplus, feed_circuit_machine
+    from .science_engine_supply import batch_iron
+
+    rows = ex.production_rows
+    key = CIRCUIT + "__belt"
+    row = rows.state(key) or {}
+    if (
+        row.get("phase") != "verified"
+        or row.get("key") != key
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not row.get("plan")
+        or (rows._board(obs) or {}).get("blocks", {}).get("production_row_" + key) != row["plan"]
+    ):
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+
+    def find(spec):
+        return live.get(_key(spec), {})
+
+    belts = [
+        e
+        for spec in row["line"]["entities"]
+        if spec["name"] == "transport-belt"
+        and (e := find(spec))
+        and e.get("direction") == spec.get("direction")
+        and set(e.get("belt_inventory") or {}) == {CIRCUIT}
+    ]
+    return _collect_surplus(
+        obs, belts, CIRCUIT, 5, "collect circuits for productivity modules"
+    ) or feed_circuit_machine(
+        row, find, lambda machine: batch_iron(ex, obs, machine, "supply iron for production science circuits")
+    )
+
+
 def feed(ex, obs, machines, labs):
+    from .science_engine_supply import circuit_iron
+
     held = obs["inventory"]
     if labs:
         lab = min(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"]))
@@ -115,6 +154,14 @@ def feed(ex, obs, machines, labs):
                 return _transfer(obs, m, item, min(held[item], target), "crafter_input")
             if item not in BANK:
                 missing.setdefault(item, target)
+    if "advanced-circuit" in missing:
+        action = circuit_iron(ex, obs, requested=TECH)
+        if action:
+            return action
+    if "electronic-circuit" in missing:
+        action = _green_supply(ex, obs)
+        if action:
+            return action
     for item, count in missing.items():
         if item == "advanced-circuit":
             from .oil_speed import collect_red
