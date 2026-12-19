@@ -90,6 +90,52 @@ class OilSpeedTests(unittest.TestCase):
         self.pump["unit_number"] = 101
         self.assertIsNone(upgrade(self.ex, self.obs))
 
+    def test_speed_module_targets_only_live_verified_extension(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from factorio_agent.core.deterministic_state import _atomic_json
+        from factorio_agent.parallel_oil import NAME
+
+        self.pump["free_speed_slots"] = 0
+        extension = dict(self.pump, position=dict(x=6.5, y=3.5), unit_number=21, free_speed_slots=2)
+        pipe = dict(name="pipe", position=dict(x=3.5, y=3.5), unit_number=22)
+        anchor = dict(name="pipe", position=dict(x=2.5, y=3.5), unit_number=23)
+        self.obs["entities"].extend([extension, pipe, anchor])
+        plan = dict(entities=[pipe, dict(extension)])
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            complete=True,
+            plan=plan,
+            taps=[dict(pipe=anchor["position"], unit=23)],
+            bindings={"pumpjack:6.5:3.5": 21, "pipe:3.5:3.5": 22},
+        )
+        with TemporaryDirectory() as td:
+            path = Path(td) / "parallel-oil.json"
+            _atomic_json(path, state)
+            self.ex.production_rows = NS(root=Path(td), _board=lambda obs: dict(blocks={NAME: plan}))
+            self.ex.game = Mock()
+            self.ex.game.query.return_value = dict(ok=True)
+            validate_take_many(upgrade(self.ex, self.obs))
+            self.obs["inventory"]["speed-module"] = 1
+            action = upgrade(self.ex, self.obs)
+            self.assertEqual(
+                (action["unit_number"], action["count"], action["inventory"]), (21, 1, "mining_drill_modules")
+            )
+            self.ex.game.query.return_value = dict(ok=False)
+            self.assertIsNone(upgrade(self.ex, self.obs))
+            self.ex.game.query.return_value = dict(ok=True)
+            anchor["unit_number"] = 24
+            self.assertIsNone(upgrade(self.ex, self.obs))
+            anchor["unit_number"] = 23
+            extension["unit_number"] = 28
+            self.assertIsNone(upgrade(self.ex, self.obs))
+            extension["unit_number"] = 21
+            for changed in (dict(world_id="another"), dict(complete=False)):
+                _atomic_json(path, dict(state, **changed))
+                self.assertIsNone(upgrade(self.ex, self.obs))
+
     def test_refine_buffered_crude_when_plastic_waits_for_gas(self):
         self.pump["free_speed_slots"] = 0
         machine = dict(

@@ -248,6 +248,32 @@ def prepare(game, builder, obs, catalog, root):
     return None
 
 
+def working_extension(ex, obs):
+    """Only accelerate a complete, still connected well on the published oil branch."""
+    rows = getattr(ex, "production_rows", None)
+    if not rows or not isinstance(getattr(rows, "root", None), Path):
+        return None
+    state = _read(rows.root / "parallel-oil.json")
+    if not state.get("complete") or not pet._identity(obs, state, ex.catalog):
+        return None
+    plan = state["plan"]
+    well = next((q for q in plan["entities"] if q["name"] == "pumpjack"), None)
+    if not well:
+        return None
+    unit = state["bindings"].get(pet._key(well))
+    machine = next((e for e in obs["entities"] if e.get("unit_number") == unit and e.get("name") == "pumpjack"), None)
+    if not unit or not machine or machine.get("status_name") != "working" or machine.get("free_speed_slots", 0) <= 0:
+        return None
+    if (rows._board(obs) or {}).get("blocks", {}).get(NAME) != plan:
+        return None
+    bound = _bind(obs, state, OIL)
+    if not bound or len(bound) != len(plan["entities"]) or bound != state["bindings"]:
+        return None
+    if plan.get("underground_pairs") and not _isolated(obs, state):
+        return None
+    return machine if valid(ex.game, state, bound) else None
+
+
 def grow(ex, obs):
     if (
         not obs.get("research")

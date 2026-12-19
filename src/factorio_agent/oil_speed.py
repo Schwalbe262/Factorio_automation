@@ -44,7 +44,22 @@ def upgrade(ex, obs):
     if not gas_limited(obs):
         return None
     oil = getattr(getattr(ex, "oil_gathering", None), "state", {}) or {}
-    return _upgrade(ex, obs, oil, oil.get("core", {}).get("pumpjack"), "mining_drill_modules")
+    primary = _upgrade(ex, obs, oil, oil.get("core", {}).get("pumpjack"), "mining_drill_modules")
+    if primary:
+        return primary
+    from .parallel_oil import working_extension
+
+    blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    well = working_extension(ex, obs)
+    if well:
+        return _module(ex, obs, blue, well, well["unit_number"], "mining_drill_modules")
+    return None
 
 
 def _upgrade(ex, obs, oil, well, inventory):
@@ -68,6 +83,10 @@ def _upgrade(ex, obs, oil, well, inventory):
         for e in obs["entities"]
     ):
         return None
+    return _module(ex, obs, blue, well, unit, inventory)
+
+
+def _module(ex, obs, blue, well, unit, inventory):
     held = obs["inventory"]
     if held.get(MODULE):
         return dict(
