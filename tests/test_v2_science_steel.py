@@ -59,9 +59,13 @@ class ScienceSteel(unittest.TestCase):
         for i, q in enumerate(self.plan["entities"]):
             self.obs["entities"].append(dict(q, unit_number=100 + i, electric_network_connected=True, inventory={}))
         self.assertEqual(self.step()["count"], 8)
+        furnaces = [e for e in self.obs["entities"] if e["name"] == ss.FURNACE]
+        furnaces[0]["inventory"] = {"wood": 99, ss.IRON: 6}
+        furnaces[1]["status_name"] = "full_output"
+        self.assertEqual(self.step()["unit_number"], furnaces[2]["unit_number"])
         for e in self.obs["entities"]:
             if e["name"] == ss.FURNACE:
-                e.update(inventory={"coal": 6}, products_finished=4, output_inventory={ss.STEEL: 4})
+                e.update(inventory={"wood": 6}, products_finished=4, output_inventory={ss.STEEL: 4})
         take = self.step()
         validate_take_many(take)
         self.assertEqual(take["count"], 32)

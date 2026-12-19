@@ -166,8 +166,8 @@ def _rail_stone(ex, obs, count):
     )
 
 
-def _processor_surplus(ex, obs):
-    """Take backed-up red circuits only, keeping ten processor crafts in reserve."""
+def _processor_surplus(ex, obs, *, green=False):
+    """Keep ten processor crafts in reserve for either circuit type."""
     from .circuit_split import UNIT, RED, _commissioned_feed
     from .electric_engine_supply import _collect_surplus
     from .production_rows import BLOCK_PREFIX
@@ -182,6 +182,7 @@ def _processor_surplus(ex, obs):
     plan = feed[0]["plan"]
     if (rows._board(obs) or {}).get("blocks", {}).get(BLOCK_PREFIX + UNIT) != plan:
         return None
+    item, reserve = ("electronic-circuit", 200) if green else (RED, 20)
     tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
     belts = [
         e
@@ -189,11 +190,11 @@ def _processor_surplus(ex, obs):
         if e["name"] == "transport-belt"
         and e.get("unit_number")
         and tiles.get(xy(e)) == e.get("direction", 0)
-        and set(e.get("belt_inventory") or {}) == {RED}
+        and set(e.get("belt_inventory") or {}) == {item}
     ]
-    if not any(e["belt_inventory"][RED] >= 4 for e in belts):
+    if not any(e["belt_inventory"][item] >= 4 for e in belts):
         return None
-    return _collect_surplus(obs, belts, RED, 20, "supply purple science from backed-up processor input")
+    return _collect_surplus(obs, belts, item, reserve, "supply purple science from backed-up processor input")
 
 
 def _bank_round(ex, obs, machines, labs, missing=None):
@@ -280,7 +281,7 @@ def feed(ex, obs, machines, labs):
         if action:
             return action
     if "electronic-circuit" in missing:
-        action = _green_supply(ex, obs)
+        action = _processor_surplus(ex, obs, green=True) or _green_supply(ex, obs)
         if action:
             return action
     for item, count in missing.items():

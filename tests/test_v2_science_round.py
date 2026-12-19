@@ -75,6 +75,20 @@ class ScienceRound(unittest.TestCase):
             obs["entities"] = belts[:3]
             self.assertIsNone(ps._processor_surplus(ex, obs))
             obs["entities"] = belts
+            belts.extend(
+                dict(
+                    belts[0],
+                    unit_number=i + 1,
+                    position=dict(x=i + 0.5, y=1.5),
+                    belt_inventory={"electronic-circuit": 8},
+                )
+                for i in range(4, 31)
+            )
+            action = ps._processor_surplus(ex, obs, green=True)
+            validate_take_many(action)
+            self.assertEqual((action["item"], action["count"]), ("electronic-circuit", 16))
+            belts.pop()
+            self.assertIsNone(ps._processor_surplus(ex, obs, green=True))
             blocks.clear()
             self.assertIsNone(ps._processor_surplus(ex, obs))
 

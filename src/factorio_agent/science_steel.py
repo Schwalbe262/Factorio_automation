@@ -149,7 +149,10 @@ def support(ex, obs, board):
         _atomic_json(path, state)
     held = obs["inventory"]
     for e in furnaces:
-        if e["inventory"].get("coal", 0) > 1:
+        # Surplus wood can occupy the single fuel stack. A coal insert
+        # would move nothing and indefinitely hide later furnaces.
+        stock = e["inventory"]
+        if stock.get("coal", 0) > 1 or set(stock) - {IRON, STEEL, "coal"} or e.get("status_name") == "full_output":
             continue
         if held.get("coal", 0) < FUEL_BATCH:
             action = ex.bootstrap.ensure_item(obs, "coal", FUEL_BATCH * COUNT)
