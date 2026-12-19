@@ -159,6 +159,37 @@ def feed(ex, obs, machines, labs):
         result = ex.bootstrap.ensure_item(obs, item, amount)
         if result.get("type") in ("take", "take_many"):
             return result
+        if item == "electric-engine-unit":
+            from .construction_supply import COLLECT_BATCH
+            from .electric_engine_supply import supply
+
+            action = supply(ex.production_rows, obs)
+            if action:
+                return action
+            # The silo and orbital couriers retire before frame production starts.
+            # Refill circuits only for a verified, powered motor row short on greens.
+            rows = ex.production_rows
+            row = rows.state(item) or {}
+            if (
+                row.get("phase") == "verified"
+                and row.get("item") == item
+                and row.get("world_id") == obs["world_id"]
+                and row.get("catalog_fingerprint") == ex.catalog.fingerprint
+                and row.get("plan", {}).get("assisted_inputs")
+                and held.get("electronic-circuit", 0) < COLLECT_BATCH
+            ):
+                motors = {_key(q) for q in row["plan"]["entities"] if q.get("recipe") == item}
+                if any(
+                    q.get("recipe") == item
+                    and _key(q) in motors
+                    and q.get("electric_network_connected")
+                    and q.get("status_name") == "item_ingredient_shortage"
+                    and not q["inventory"].get("electronic-circuit")
+                    for q in obs["entities"]
+                ):
+                    action = purple._processor_surplus(ex, obs, green=True) or purple._green_supply(ex, obs)
+                    if action:
+                        return action
     return dict(status="waiting", reason="utility_science_batch", evidence=dict(missing=missing))
 
 

@@ -58,6 +58,38 @@ class UtilityScienceTests(TestCase):
         self.assertEqual(us.step(self.ex, self.obs)["status"], "blocked")
         self.ex.builder.ensure_plan.assert_called_once()
 
+    @patch.object(us.purple, "_green_supply", return_value={"type": "take_many"})
+    @patch.object(us.purple, "_processor_surplus", return_value=None)
+    @patch("factorio_agent.electric_engine_supply.supply", return_value=None)
+    def test_frame_wait_restarts_verified_motor_circuit_supply(self, supply, surplus, green):
+        item = "electric-engine-unit"
+        self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=item, amount=1)])
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap.ensure_item.return_value = dict(status="waiting")
+        motor = dict(
+            us.entity("assembling-machine-2", 6.5, 1.5, recipe=item),
+            inventory={},
+            electric_network_connected=True,
+            status_name="item_ingredient_shortage",
+        )
+        self.obs["entities"].append(motor)
+        row = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="fp",
+            item=item,
+            plan=dict(entities=[motor], assisted_inputs=True),
+        )
+        self.ex.production_rows.state = Mock(return_value=row)
+        machines = [dict(recipe=us.FRAME, inventory={})]
+        self.assertEqual(us.feed(self.ex, self.obs, machines, []), green.return_value)
+        row["world_id"] = "old"
+        self.assertEqual(us.feed(self.ex, self.obs, machines, [])["status"], "waiting")
+        green.assert_called_once()
+        self.ex.bootstrap.ensure_item.return_value = dict(type="take", item=item)
+        self.assertEqual(us.feed(self.ex, self.obs, machines, [])["item"], item)
+        self.assertEqual(supply.call_count, 2)
+
     def test_meter_plates_not_fluids_and_use_bound_lab(self):
         self.ex.catalog.recipes[us.CELL] = dict(
             ingredients=[dict(name=us.ACID, type="fluid", amount=20), dict(name="iron-plate", amount=1)]
