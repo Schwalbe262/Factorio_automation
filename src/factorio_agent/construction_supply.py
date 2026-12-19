@@ -594,8 +594,8 @@ class V2Bootstrap(DeterministicBootstrap):
     def _trunk_fuel_sources(self, observation, resource="coal") -> list[tuple[int, dict]]:
         """Fullest belts of proven mining banks and the commissioned stone lane."""
         tiles = self._trunk_fuel_tiles(observation, resource)
-        if resource == "stone":
-            tiles = tiles | self._stone_lane_tiles(observation)
+        stone_lane = self._stone_lane_tiles(observation) if resource == "stone" else set()
+        tiles = tiles | stone_lane
         if not tiles:
             return []
         rows = []
@@ -606,7 +606,10 @@ class V2Bootstrap(DeterministicBootstrap):
             if type(unit) is not int or unit < 1 or (p["x"], p["y"]) not in tiles:
                 continue
             stock = (e.get("belt_inventory") or {}).get(resource, 0)
-            if type(stock) in (int, float) and stock >= TRUNK_FUEL_TILE_MIN:
+            # A single-sided stone bus backs up at four per tile. Only the
+            # verified pure lane qualifies. Callers still reserve brick stock.
+            minimum = 4 if (p["x"], p["y"]) in stone_lane else TRUNK_FUEL_TILE_MIN
+            if type(stock) in (int, float) and stock >= minimum:
                 rows.append((int(stock), {"name": e["name"], "position": dict(p), "unit_number": unit, "kind": "belt"}))
         rows.sort(key=lambda r: (-r[0], r[1]["unit_number"]))
         return rows[:MAX_SOURCES]

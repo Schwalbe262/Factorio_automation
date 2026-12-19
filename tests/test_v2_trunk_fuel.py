@@ -87,6 +87,12 @@ class TrunkFuelTests(unittest.TestCase):
         self.belts[0]["direction"] = 4
         self.belts[1]["belt_inventory"]["coal"] = 1
         self.assertEqual(sum(n for n, _ in self.bootstrap._trunk_fuel_sources(self.obs, "stone")), 32)
+        for b in self.belts:
+            b["belt_inventory"]["stone"] = 4
+        self.assertEqual(sum(n for n, _ in self.bootstrap._trunk_fuel_sources(self.obs, "stone")), 16)
+        for b in self.belts:
+            b["belt_inventory"]["stone"] = 3
+        self.assertFalse(self.bootstrap._trunk_fuel_sources(self.obs, "stone"))
 
     def test_full_fetch_from_the_bank_belts_fullest_first(self):
         self.belts[3]["belt_inventory"] = {"coal": 7}
