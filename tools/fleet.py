@@ -390,7 +390,7 @@ def copy_checkpoint(source, target, *, server_port, rcon_port, branched_from):
     return target
 
 
-def checkpoint_facts(root):
+def checkpoint_facts(root, *, client=actor_client.NONE):
     """What a branch needs from a stopped run, or ValueError: why its save cannot be continued.
 
     The world must have been paused by the lifecycle safe stop (``lifecycle-pause.json`` phase
@@ -410,8 +410,14 @@ def checkpoint_facts(root):
         raise ValueError(f"{root.name}: pause marker is for another world")
     if not save.exists() or save.stat().st_mtime_ns < (root / "lifecycle-pause.json").stat().st_mtime_ns:
         raise ValueError(f"{root.name}: no save written after the safe-stop pause")
-    if actor_client.mode(root) != actor_client.NONE:
-        raise ValueError(f"{root.name}: only client-free (--client none) runs can be branched")
+    if client not in (actor_client.NONE, actor_client.ALWAYS) or actor_client.mode(root) != client:
+        raise ValueError(f"{root.name}: branch must match source mode (client-free or --client always)")
+    if client == actor_client.ALWAYS:
+        record = actor_client.read(root)
+        if any(record.get(k) for k in ("detached", "detach_intent", "adopted", "test_mode")) or _read(
+            root / "run.json", {}
+        ).get("test_mode"):
+            raise ValueError(f"{root.name}: cannot branch a detached or client-free actor with a client")
     if death_stopped(root):
         # Its controller state says "stopped after an actor death": the watcher would end the branch at once.
         raise ValueError(f"{root.name}: the supervisor stopped after an unrecovered actor death")
@@ -1141,7 +1147,9 @@ class Fleet:
         live = [k for k, v in run_records(root).items() if alive(v)]
         if live:
             raise RuntimeError(f"{fleet['name']}:{run['seed']} is not stopped (live {', '.join(live)})")
-        facts = checkpoint_facts(root)
+        if self.client == actor_client.ALWAYS and fleet.get("client") != self.client:
+            raise ValueError("client branch needs a matching always-client source fleet")
+        facts = checkpoint_facts(root, client=self.client)
         return dict(
             fleet=fleet["name"],
             seed=run["seed"],
@@ -1213,7 +1221,7 @@ class Fleet:
             branch=True,
             branched_from=[r["branched_from"] for r in runs],
             planner=self.planner,
-            client=actor_client.NONE,
+            client=self.client,
             explore=False,
             postmortem=self.postmortem,
             keep_problem=self.keep_problem,
@@ -1916,7 +1924,7 @@ def main(argv=None):
         dest="branch_from",
         metavar="FLEET:SEED[,FLEET:SEED...]",
         help="branch: continue stopped runs from their saves with the current code (new folders, fresh ports;"
-        " TEST runs, never proof; --count/--seeds/--client/--explore/--respawn do not apply)",
+        " TEST runs, never proof; use --client always for always-client sources)",
     )
     start.add_argument("--name")
     start.add_argument("--parallel", type=int, default=4, help="runs starting at once (map generation is serial)")
@@ -1992,12 +2000,14 @@ def main(argv=None):
             if (
                 args.count is not None
                 or args.seeds != "random"
-                or args.client != actor_client.NONE
+                or args.client not in (actor_client.NONE, actor_client.ALWAYS)
                 or args.keep_client
                 or args.explore
                 or args.respawn
             ):
-                parser.error("--from keeps each source's seed and settings: drop --count/--seeds/--client/--explore")
+                parser.error(
+                    "--from requires matching --client none or always and no seed, count, explore, keep-client or respawn overrides"
+                )
             value = fleet.branch(
                 args.branch_from,
                 args.minutes,

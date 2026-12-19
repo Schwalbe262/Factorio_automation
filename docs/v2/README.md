@@ -87,7 +87,10 @@ Stopped runs keep their folders; nothing is deleted.
 
 Checkpoint branches (mid-game probes in tens of minutes):
 `python -B tools/fleet.py start --from FLEET:SEED[,FLEET:SEED...] --minutes M [--name NAME]`
-continues stopped client-free runs with the current code. Each source must
+continues stopped client-free runs with the current code. Add `--client always`
+to continue an always-connected fleet with hidden clients. The source fleet and
+each runtime must agree on that mode. Branches are test runs and cannot count
+towards fresh-seed launch reproducibility. Each source must
 have no live server/supervisor/client, a safe-stop pause marker
 (`lifecycle-pause.json` phase `paused`) and a save written after it, and must
 not have stopped on an actor death (otherwise refused: the state could be newer

@@ -184,6 +184,26 @@ class BranchTests(unittest.TestCase):
         fleet.alive, fleet.run_alive, fleet.machine, fleet.port_free, fleet.git_commit = self.saved
         self.tmp.cleanup()
 
+    def test_client_branch_requires_matching_fleet_and_attached_actor(self):
+        self.tool.client = fleet.actor_client.ALWAYS
+        with self.assertRaisesRegex(ValueError, "source fleet"):
+            self.tool.branch("src:7", 30, "br", stagger=0, out=SILENT)
+        source = self.tool.load("src")
+        source["client"] = "always"
+        write(self.tool.manifest_path("src"), source)
+        with self.assertRaisesRegex(ValueError, "match source"):
+            self.tool.branch("src:7", 30, "br", stagger=0, out=SILENT)
+        write(self.source / "actor-client.json", dict(client="always", detached=True))
+        with self.assertRaisesRegex(ValueError, "detached"):
+            self.tool.branch("src:7", 30, "br", stagger=0, out=SILENT)
+        write(self.source / "actor-client.json", dict(client="always"))
+        before = digest(self.source)
+        value = self.tool.branch("src:7", 30, "br", stagger=0, out=SILENT)
+        self.assertEqual(value["client"], "always")
+        self.assertTrue(value["branch"])
+        self.assertEqual(value["runs"][0]["status"], "running")
+        self.assertEqual(digest(self.source), before)
+
     def test_branch_copies_starts_and_labels_the_run(self):
         before = digest(self.source)
         value = self.tool.branch("src:7", 30, "br", stagger=0, out=SILENT)
