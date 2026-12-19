@@ -166,12 +166,19 @@ def planned_green_layouts(
     # Remedy ladder rung "layout:next_form" (remedy.RELAXATIONS): the next form is tried first.
     index = (index + int(remedy.option("layout_rotate", 0) or 0)) % len(options)
     chosen = options[index]
+    # Keep the one-site ranking probes cheap. After a failed connection,
+    # look farther along the bus before relaxing the route constraints.
+    from .block_sites import CANDIDATES_MAX
+    from .site.placement import DEFAULT_COUNT
+
+    wider = remedy.option("block_site_candidates")
+    count = min(wider, CANDIDATES_MAX) if type(wider) is int and wider > DEFAULT_COUNT else DEFAULT_COUNT
     found = []
     for option in [chosen] + [o for o in options if o is not chosen]:
         if option["form"] == "cluster":
-            cores = planned_green_clusters(site, world_id, catalog, lab_port)
+            cores = planned_green_clusters(site, world_id, catalog, lab_port, count=count)
         else:
-            cores = planned_green_split(site, world_id, catalog, built=split_start)
+            cores = planned_green_split(site, world_id, catalog, count=count, built=split_start)
         record = selection.record(
             options, option, config=config, pool_size=pool, tick=tick, horizon=need, excluded=excluded or None
         )

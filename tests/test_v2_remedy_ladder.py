@@ -276,7 +276,10 @@ class ResolverTests(unittest.TestCase):
                 break
             order.append(rung.kind)
             tried = remedy.record(tried, rung, needs, {"fits": False}, 0)
-        self.assertEqual(order, ["replan", "layout", "site", "relax"])
+        self.assertEqual(order, ["replan", "layout", "site", "site", "relax"])
+        self.assertEqual(
+            [r["rung"] for r in tried if r["rung"].startswith("site:")], ["site:more_blocks", "site:longer_connection"]
+        )
         self.assertEqual(order, sorted(order, key=remedy.LADDER.index))
         # A different constraint opens the ladder again.
         other = plan_needs.make("route", "no_clean_trunk_corridor", item="iron-plate")
@@ -551,7 +554,7 @@ class SupervisorLadderTests(LadderFixture):
         self.assertEqual(json.loads(retry[retry.index("--remedy") + 1])["options"], {"layout_rotate": 1})
         node = self.s.work.node_for_job("green")
         self.assertEqual(node["needs"]["kind"], "site")
-        self.assertEqual(node["retry_plan"]["next_remedy"]["rung"], "site:longer_connection")
+        self.assertEqual(node["retry_plan"]["next_remedy"]["rung"], "site:more_blocks")
 
     def test_a_bus_lane_that_now_carries_the_item_replans_its_waiting_consumer_at_once(self):
         # br-steel2-1114 seed 649402784: steel_supply waited for the coal lane; a proven lane is the

@@ -101,7 +101,7 @@ SITE_MORE_BLOCKS = Rung(
     "site",
     {"block_site_candidates": 12},  # block_sites.CANDIDATES_MAX
     kinds=("site", "tap", "route", "preflight", "power", "plan"),
-    note="twelve district blocks probed for a fixed oil/chemistry core instead of six (block_sites)",
+    note="probe up to twelve district blocks for a fixed production or science layout",
 )
 
 CLEAR_REBUILD = Rung(
@@ -142,6 +142,7 @@ RELAXATIONS: dict[str, tuple[Rung, ...]] = {
     ),
     "logistic_science": (
         Rung("layout:next_form", "layout", {"layout_rotate": 1}, note="the other green form (cluster/split) first"),
+        SITE_MORE_BLOCKS,
         ROUTE_RELAX_1,
         ROUTE_RELAX_2,
     ),

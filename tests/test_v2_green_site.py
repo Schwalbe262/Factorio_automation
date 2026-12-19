@@ -191,6 +191,27 @@ class World:
 
 
 class GreenSitePlanTests(unittest.TestCase):
+    def test_green_site_remedy_reaches_a_legal_fifth_site_before_relaxing_routes(self):
+        from factorio_agent import remedy
+
+        rungs = remedy.ladder("logistic_science")
+        wider = next(r for r in rungs if r.name == "site:more_blocks")
+        self.assertLess(rungs.index(wider), rungs.index(remedy.ROUTE_RELAX_1))
+        with TemporaryDirectory() as directory:
+            world = World(Path(directory), None)
+            counts = []
+
+            def fifth(game, slots):
+                counts.append(len(slots))
+                return {"ok": True, "legal": [5] if len(slots) >= 5 else []}
+
+            world.legal = fifth
+            self.assertFalse(world.prepare(rate=30)["ok"])
+            with remedy.applied(wider.options):
+                plan = world.prepare(rate=30)
+            self.assertTrue(plan["ok"], plan.get("reason"))
+            self.assertEqual(counts, [4, 12])
+
     def test_split_start_matches_connected_supply_and_declares_the_installed_draw(self):
         for rate, limit, built in ((11, 6, 3), (30, 2, 2), (30, 7, 6), (30, 1, 1)):
             with self.subTest(rate=rate, limit=limit), TemporaryDirectory() as directory:
