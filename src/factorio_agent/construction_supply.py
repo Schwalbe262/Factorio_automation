@@ -279,7 +279,7 @@ def bus_fed_plates(bus, phase) -> set[str]:
 
 
 def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
-    """Expose at most one batch from one stocked row, keeping 96 plates on untouched belts."""
+    """Prefer one full batch. During low power pool smaller surpluses above each row's reserve."""
     if not outputs and not remote_iron:
         return set()
     item = "iron-plate"
@@ -287,7 +287,10 @@ def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
     by_row = {}
     mixed = set()
     green_packs = 0
+    brownout = False
     for e in entities:
+        if e.get("status_name") == "low_power":
+            brownout = True
         pos = e.get("position")
         if not _position(pos):
             continue
@@ -310,10 +313,11 @@ def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
             if set(stock) != {item}:
                 mixed.add(key)  # Count the iron in the reserve but never take from a mixed belt.
             by_row.setdefault(inputs[key], {})[key] = amount
+    pool = {}
     for name in sorted(stocked, key=lambda k: (-sum(by_row.get(k, {}).values()), k)):
         amounts = by_row.get(name, {})
         spare = sum(amounts.values()) - 12 * 8
-        if spare < PLATE_BATCH:
+        if spare <= 0 or (spare < PLATE_BATCH and not brownout):
             break
         chosen = set()
         for key in sorted(amounts.keys() - mixed, key=lambda k: (-amounts[k], k))[:MAX_SOURCES]:
@@ -322,6 +326,19 @@ def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
                 spare -= amounts[key]
                 if sum(amounts[k] for k in chosen) >= PLATE_BATCH:
                     return chosen
+        if brownout and name.startswith("production_row_"):
+            pool.update((k, amounts[k]) for k in chosen)
+    # A brownout can stall the next steam pair while iron is split across
+    # several stocked lines. Keep trips batched and exclude science feeds.
+    selected = set()
+    total = 0
+    for key in sorted(pool, key=lambda k: (-pool[k], k))[:MAX_SOURCES]:
+        selected.add(key)
+        total += pool[key]
+        if total >= PLATE_BATCH:
+            break
+    if total >= 16:
+        return selected
     return set()
 
 

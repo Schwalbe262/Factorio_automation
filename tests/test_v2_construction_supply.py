@@ -222,6 +222,25 @@ class ConstructionSupplyTests(unittest.TestCase):
             self.assertIsNone(_stage_silo_steel(ex, obs))
             self.assertIsNone(_stage_silo_steel(ex, dict(obs, tick=901, entities=belts[:-1])))
 
+    def test_brownout_pools_small_surpluses_only_from_stocked_rows(self):
+        from factorio_agent.construction_supply import _backed_up_iron
+
+        rows, inputs, outputs = [], {}, {}
+        for offset, product in ((0, "inserter"), (100, "transport-belt")):
+            owner = "production_row_" + product
+            for i in range(offset, offset + 26):
+                rows.append(entity(i + 1, 4))
+                inputs[("transport-belt", i + 1.5, 0.5)] = owner
+            rows.append(dict(entity(offset + 30, 0, "iron-chest"), inventory={product: 50}))
+            outputs[("iron-chest", offset + 30.5, 0.5)] = (owner, product)
+        self.assertFalse(_backed_up_iron(rows, inputs, outputs))
+        rows.append(dict(status_name="low_power"))
+        selected = _backed_up_iron(rows, inputs, outputs)
+        for owner in set(inputs.values()):
+            self.assertEqual(sum(inputs[k] == owner for k in selected), 2)
+        rows[-2]["inventory"]["transport-belt"] = 49
+        self.assertFalse(_backed_up_iron(rows, inputs, outputs))
+
     def test_stocked_row_spares_one_iron_batch_only_above_its_reserve(self):
         import json
         from pathlib import Path

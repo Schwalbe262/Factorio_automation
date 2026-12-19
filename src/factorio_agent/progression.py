@@ -959,7 +959,10 @@ def science_admission_priority(node, observation):
     evidence = row.get("evidence") or {}
     machines = evidence.get("machine_status") or []
     labs = evidence.get("lab_status") or []
-    if not labs or not machines or any(e.get("status_name") == "low_power" for e in observation.get("entities") or ()):
+    # jobs.summary sends entity counts to the supervisor. The power receipt
+    # measures shortages before the detailed entity rows are discarded.
+    power = observation.get("power_growth") or {}
+    if not labs or not machines or power.get("brownout_share") != 0:
         return priority
     if params["machines"] > row.get("machines", params["machines"]):
         if "missing_science_packs" in labs and all(s == "working" for s in machines):

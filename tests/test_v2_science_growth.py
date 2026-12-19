@@ -712,7 +712,7 @@ class AutopilotTests(unittest.TestCase):
                 target_labs=2,
                 evidence=dict(machine_status=["working"] * 2, lab_status=["missing_science_packs"]),
             )
-            obs = {"research": "logistics"}
+            obs = {"research": "logistics", "entities": {"lab": 2}, "power_growth": {"brownout_share": 0.0}}
             if pack:
                 obs["pack_growth"] = {pack: row}
             else:
@@ -722,7 +722,7 @@ class AutopilotTests(unittest.TestCase):
             self.assertLess(pg.TOP_PRIORITY, priority)
             self.assertLess(priority, pg.URGENT_DEFENSE_PRIORITY)
             self.assertLess(priority, pg.CAPACITY_PRIORITY)
-            for change in (dict(research=None), dict(entities=[dict(status_name="low_power")])):
+            for change in (dict(research=None), dict(power_growth=None), dict(power_growth={"brownout_share": 0.1})):
                 self.assertEqual(pg.science_admission_priority(node, dict(obs, **change)), node["priority"])
             row["evidence"]["machine_status"][0] = "no_ingredients"
             self.assertEqual(pg.science_admission_priority(node, obs), node["priority"])
@@ -731,7 +731,7 @@ class AutopilotTests(unittest.TestCase):
             self.assertEqual(pg.science_admission_priority(node, obs), node["priority"])
 
     def test_busy_labs_can_expand_before_the_next_roadmap_step(self):
-        obs = dict(self.obs(), research="logistics")
+        obs = dict(self.obs(), research="logistics", entities={"lab": 2}, power_growth={"brownout_share": 0})
         obs["science_growth"].update(
             labs=2, machines=2, evidence=dict(machine_status=["full_output"] * 2, lab_status=["working"] * 2)
         )
