@@ -120,9 +120,17 @@ class GreenExtension(TestCase):
         self.assertIsNone(step())
         take["sources"][0]["kind"] = "chest"
         self.assertEqual(step(), take)
+        from factorio_agent.parallel_green import refill_existing
+
+        self.obs["tick"] += 100
+        ex.catalog.technologies = {"test": dict(ingredients=[dict(name=PACK)])}
+        self.assertIsNone(refill_existing(ex, self.obs))
+        self.obs["research"] = "test"
+        self.assertEqual(refill_existing(ex, self.obs), take)
         self.obs["inventory"]["transport-belt"] = 30
         machines[-1]["inventory"] = {}
-        action = step()
+        action = refill_existing(ex, self.obs)
+        self.assertIsNone(refill_existing(ex, self.obs))
         self.assertEqual([(m["unit_number"], m["count"]) for m in action["moves"]], [(10, 10), (11, 10), (12, 10)])
         self.obs["inventory"]["transport-belt"] = 10
         self.assertEqual([m["count"] for m in step()["moves"]], [5, 5])

@@ -178,7 +178,26 @@ def _refill_row(ex, obs, green, specs):
     return None
 
 
-def grow(ex, obs, *, start=False):
+def refill_existing(ex, obs):
+    """Serve an installed row even when research never reaches the lab wait handler."""
+    from .science_engine_supply import uses_pack
+
+    tick = obs.get("tick", 0)
+    if tick < getattr(ex, "next_green_delivery", 0) or not uses_pack(ex, obs, PACK):
+        return None
+    ex.next_green_delivery = tick + 180
+    action = grow(ex, obs, refill_only=True)
+    if action and action["type"] == "science_round":
+        ex.next_green_delivery = tick + 900
+    elif action and not getattr(ex, "green_pickup_pending", False):
+        ex.green_pickup_pending = True
+        ex.next_green_delivery = tick
+        return action
+    ex.green_pickup_pending = False
+    return action
+
+
+def grow(ex, obs, *, start=False, refill_only=False):
     green = getattr(getattr(ex, "green", None), "state", None) or {}
     if (
         green.get("phase") != "verified"
@@ -191,18 +210,21 @@ def grow(ex, obs, *, start=False):
         return None
     root = ex.production_rows.root
     path = root / "parallel-green.json"
-    if not start and not path.exists():
+    if not (start or refill_only) and not path.exists():
         return None
-    ex.next_green_cell = obs["tick"] + 90
+    if not refill_only:
+        ex.next_green_cell = obs["tick"] + 90
     board = ex.production_rows._board(obs)
     if not board or board["blocks"].get(OWNER) != green.get("plan"):
         return None
-    if start:
+    if start or refill_only:
         specs = [
             v for v in green["plan"]["entities"] if v.get("recipe") == PACK and v["name"] == "assembling-machine-1"
         ]
         if len(specs) >= 2:
             return _refill_row(ex, obs, green, specs)
+        if refill_only:
+            return None
     plan = board["blocks"].get(NAME)
     if not plan:
         if not start or path.exists():

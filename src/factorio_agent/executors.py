@@ -1478,7 +1478,11 @@ class StarterExecutors:
                 if repair:
                     return repair
                 if obs.get("launch"):
-                    refill = restart_circuits(self, obs, (parameters or {}).get("technology"))
+                    from .parallel_green import refill_existing
+
+                    refill = refill_existing(self, obs) or restart_circuits(
+                        self, obs, (parameters or {}).get("technology")
+                    )
                     if refill:
                         return refill
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
