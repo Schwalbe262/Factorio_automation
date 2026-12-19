@@ -944,6 +944,37 @@ def released_belt_stands(actual: dict, released: dict, wanted: dict) -> bool:
     return live is not None and live.get("direction", 0) == splitter.get("direction", 0)
 
 
+def released_crossing_stands(root, obs, wanted, live, splitter):
+    """A commissioned tap can carry a new belt over the old lane's underground pair."""
+    from .transport import underground_proof
+
+    state = _read(Path(root) / STATE_FILE)
+    if state.get("world_id") != obs["world_id"]:
+        return False
+    point = _tile(wanted["position"])
+    for tap in state.get("taps", []):
+        if not tap.get("built") or any(tap.get("splitter", {}).get(k) != v for k, v in splitter.items()):
+            continue
+        if point not in {_tile(p) for p in tap.get("remove", [])}:
+            continue
+        if not any(
+            e["name"] == "transport-belt" and _tile(e["position"]) == point and e["direction"] == live["direction"]
+            for e in tap["entities"]
+        ):
+            continue
+        for pair in tap.get("underground_pairs", []):
+            if pair["direction"] != wanted["direction"]:
+                continue
+            x, y = pair["input"]
+            dx, dy = VECTORS[pair["direction"]]
+            span = pair["span"]
+            if (x + span * dx, y + span * dy) != tuple(pair["output"]):
+                continue
+            if any((x + i * dx, y + i * dy) == point for i in range(1, span)):
+                return _present(obs, [tap]) and underground_proof(obs, tap)
+    return False
+
+
 def tap_plan(taps, *, clear_obstacles=(), world_id=None) -> dict:
     entities = merge_entities(*(tap["entities"] for tap in taps))
     return _plan(

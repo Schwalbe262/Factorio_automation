@@ -952,6 +952,40 @@ class ProductionRowsTests(unittest.TestCase):
             released.return_value = {}
             self.assertEqual(self.rows._construction_plan(obs, plan)["entities"], [belt, extra])
 
+    def test_extension_accepts_only_the_published_crossing_over_a_verified_tunnel(self):
+        from factorio_agent.planned_tap import STATE_FILE
+
+        old = dict(name="transport-belt", position=dict(x=1.5, y=2.5), direction=0)
+        crossing = dict(old, direction=12)
+        splitter = dict(name="splitter", position=dict(x=3, y=1.5), direction=0)
+        first = dict(name="underground-belt", position=dict(x=1.5, y=3.5), direction=0)
+        last = dict(first, position=dict(x=1.5, y=1.5))
+        pair = dict(input=[1.5, 3.5], output=[1.5, 1.5], span=2, direction=0)
+        tap = dict(
+            built=True,
+            splitter=splitter,
+            remove=[old["position"]],
+            entities=[splitter, crossing, first, last],
+            underground_pairs=[pair],
+        )
+        path = self.root / STATE_FILE
+        path.write_text(json.dumps(dict(world_id="w", taps=[tap])), encoding="utf-8")
+        entry = dict(first, underground_pair_verified=True, underground_neighbour=dict(unit_number=42))
+        exit_belt = dict(last, underground_pair_verified=True, unit_number=42)
+
+        def retained(*entities):
+            obs = dict(world_id="w", entities=list(entities))
+            return self.rows._construction_plan(obs, dict(entities=[old]))["entities"]
+
+        self.assertEqual(retained(splitter, crossing, entry, exit_belt), [])
+        self.assertEqual(retained(splitter, dict(crossing, direction=4), entry, exit_belt), [old])
+        self.assertEqual(retained(splitter, crossing, entry, dict(exit_belt, unit_number=43)), [old])
+        self.assertEqual(retained(splitter, crossing, entry), [old])
+        self.assertEqual(retained(crossing, entry, exit_belt), [old])
+        pair.update(input=[2.5, 3.5], output=[2.5, 1.5])
+        path.write_text(json.dumps(dict(world_id="w", taps=[tap])), encoding="utf-8")
+        self.assertEqual(retained(splitter, crossing, entry, exit_belt), [old])
+
     def test_capped_arm_sends_the_whole_shortfall_to_another_row(self):
         initial = dict(item="pipe", rate_per_minute=30)
         self.rows.step(self.obs(), initial)

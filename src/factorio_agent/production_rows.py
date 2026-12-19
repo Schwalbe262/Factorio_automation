@@ -885,17 +885,24 @@ class ProductionRows:
             return self.builder._next_clearance(obs, check["clear_obstacles"]) or result
         return result
 
-    def _construction_plan(self, obs, plan):
+    def _construction_plan(self, obs, plan, actual=None):
         """Respect the same commissioned replacements as proof when extending a row."""
         released = planned_tap.released_tiles(self.root, obs["world_id"])
         if not released:
             return plan
-        actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
-        retained = [
-            e
-            for e in plan["entities"]
-            if (e["name"], *xy(e)) in actual or not planned_tap.released_belt_stands(actual, released, e)
-        ]
+        if actual is None:
+            actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
+        retained = []
+        for e in plan["entities"]:
+            if planned_tap.released_belt_stands(actual, released, e):
+                live = actual.get((e["name"], *xy(e)))
+                if live is None or (
+                    live.get("direction") is not None
+                    and live["direction"] != e["direction"]
+                    and planned_tap.released_crossing_stands(self.root, obs, e, live, released[xy(e)])
+                ):
+                    continue
+            retained.append(e)
         return dict(plan, entities=retained)
 
     def _route_taps(self, obs, key: str, state: dict) -> dict | None:
@@ -983,11 +990,8 @@ class ProductionRows:
                 self.last_proof_failure = crossing
                 return None
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
-        released = planned_tap.released_tiles(self.root, obs["world_id"])
-        for wanted in state["plan"]["entities"]:
+        for wanted in self._construction_plan(obs, state["plan"], actual)["entities"]:
             live = actual.get((wanted["name"], *xy(wanted)))
-            if live is None and planned_tap.released_belt_stands(actual, released, wanted):
-                continue  # a later bus tap's splitter replaced this lane-extension belt
             if live is None:
                 self.last_proof_failure = {"reason": "planned_entity_missing", "entity": wanted["name"]}
                 return None
