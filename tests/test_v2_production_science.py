@@ -51,6 +51,27 @@ class ProductionScienceTests(unittest.TestCase):
         iron.assert_called_once_with(self.ex, dict(self.obs, production_science_iron=True), requested=ps.TECH)
         self.assertNotIn("production_science_iron", self.obs)
 
+    @patch("factorio_agent.science_engine_supply.circuit_iron", return_value=None)
+    @patch("factorio_agent.parallel_circuits.feed_green")
+    def test_preload_parallel_green_yields_next_turn_to_packs(self, green, iron):
+        self.obs["research"] = ps.TECH
+        self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
+        green.return_value = dict(type="insert", item="electronic-circuit")
+        self.assertEqual(ps.feed(self.ex, self.obs, [self.m], []), green.return_value)
+        self.obs["tick"] += 60
+        self.assertEqual(ps.feed(self.ex, self.obs, [self.m], [])["inventory"], "crafter_output")
+        green.assert_called_once()
+
+    @patch("factorio_agent.oil_speed.collect_red")
+    @patch("factorio_agent.production_science._processor_surplus")
+    def test_backed_up_red_batch_before_moving_science_belt(self, spare, red):
+        self.ex.blue = NS(state=dict(phase="verified", world_id="w", catalog_fingerprint="fp"))
+        self.ex.catalog.recipes = {ps.MODULE: dict(ingredients=[dict(name="advanced-circuit", amount=5)])}
+        machine = dict(self.m, recipe=ps.MODULE, output_inventory={})
+        spare.return_value = dict(type="take_many", count=30)
+        self.assertEqual(ps.feed(self.ex, self.obs, [machine], []), spare.return_value)
+        red.assert_not_called()
+
     def test_output_and_five_pack_lab_transfer(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
         action = ps.feed(self.ex, self.obs, [self.m], [])

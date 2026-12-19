@@ -206,6 +206,11 @@ class ConstructionSupplyTests(unittest.TestCase):
             self.assertEqual(len(released(obs)), 13)
             self.assertNotIn(belts[0], released(obs))
             self.assertFalse(released(dict(obs, entities=belts[:-1])))
+            for belt in belts:
+                belt["belt_inventory"]["iron-plate"] = 8
+            self.assertEqual(len(released(science)), 16)
+            self.assertEqual(len(released(dict(science, entities=belts[:22]))), 9)
+            self.assertEqual(len(released(obs)), 8)
 
     def test_iron_to_bound_electronic_circuit_machine_only_when_red_supplier_is_starved(self):
         from factorio_agent.handlers.research import _circuit_iron

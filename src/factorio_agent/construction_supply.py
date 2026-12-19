@@ -475,7 +475,13 @@ class V2Bootstrap(DeterministicBootstrap):
             if item == "iron-plate":
                 # Acid uses a slow iron feed. Leave at least twelve packed tiles for it.
                 if len(fullest) >= 20:
-                    borrow.update(sorted(fullest)[:8])
+                    # On a busy science feed, eight observed full tiles can
+                    # partly drain in transit. Offer more fallback sources
+                    # without changing the haul size or twelve-tile reserve.
+                    limit = 8
+                    if observation.get("production_science_iron") and observation.get("research") == "research-speed-5":
+                        limit = min(MAX_SOURCES, len(fullest) - 12)
+                    borrow.update(sorted(fullest)[:limit])
                 elif acid_stock:
                     # A single loaded lane can hold hundreds of plates but never
                     # fill a tile. Keep twelve full tiles' worth on the acid feed.

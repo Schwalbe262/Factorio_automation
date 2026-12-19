@@ -268,6 +268,16 @@ def feed(ex, obs, machines, labs):
         action = circuit_iron(ex, obs, requested=TECH)
         if action:
             return action
+        # Refill the other green line before the module bank runs dry.
+        # Limit this work to one trip per six seconds so the bank still
+        # gets turns while the processor reserve is being replenished.
+        if obs["tick"] >= getattr(ex, "next_parallel_green", 0):
+            from .parallel_circuits import feed_green
+
+            ex.next_parallel_green = obs["tick"] + 360
+            action = feed_green(ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True))
+            if action:
+                return action
     missing = {}
     action = _bank_round(ex, obs, machines, labs, missing)
     if action:
@@ -295,13 +305,16 @@ def feed(ex, obs, machines, labs):
                 and blue.get("phase") == "verified"
                 and blue.get("catalog_fingerprint") == ex.catalog.fingerprint
             ):
+                # A backed-up processor branch can supply several complete
+                # module/furnace pairs without chasing individual moving reds.
+                surplus = _processor_surplus(ex, obs)
+                if surplus:
+                    return surplus
                 red = collect_red(obs, blue, count - held.get(item, 0))
                 # Use the wait for a full craft to keep parallel red assemblers supplied.
                 if red and red["count"] + held.get(item, 0) >= 5:
                     return red
-                action = _processor_surplus(ex, obs) or feed_green(
-                    ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True)
-                )
+                action = feed_green(ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True))
                 if action:
                     return action
                 if red:
