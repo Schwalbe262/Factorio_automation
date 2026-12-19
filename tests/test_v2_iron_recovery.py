@@ -75,6 +75,45 @@ class IronFuel(unittest.TestCase):
         self.assertEqual(step()["type"], "build")
         self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], [remote])
 
+    @patch.object(recovery, "preflight", return_value={"ok": True})
+    def test_district_recovers_only_isolated_registered_pair_and_plain_splitter(self, check):
+        splitter = entity("splitter", -4, 1, 4)
+        a, b = [
+            dict(entity("underground-belt", x, 1, 4), belt_to_ground_type=role)
+            for x, role in ((1, "input"), (4, "output"))
+        ]
+        pair = dict(input=[1, 1], output=[4, 1], direction=4, span=3)
+        plan = dict(ok=True, entities=[splitter, a, b], underground_pairs=[pair])
+        self.ex.smelting.state["plan"] = plan
+        published = dict(plan)
+        self.ex.planned_bus._board = Mock(
+            return_value=dict(world_id="w", catalog_fingerprint="c", blocks=dict(smelting_district=published))
+        )
+        self.ex.game, self.ex.builder = Mock(), Mock()
+        self.ex.game.query.return_value = dict(ok=True, max_span=4)
+        self.ex.builder.ensure_plan.return_value = dict(type="build")
+
+        def step():
+            self.obs["tick"] += 200
+            if recovery.repair_feed(self.ex, self.obs):
+                return self.ex.builder.ensure_plan.call_args.args[1]["entities"]
+
+        self.assertEqual(step(), [splitter])
+        splitter["splitter_output_priority"] = "left"
+        self.assertEqual(step(), [a, b])
+        published["underground_pairs"] = []
+        self.assertIsNone(step())
+        published["underground_pairs"] = [pair]
+        self.obs["entities"].append(dict(a, unit_number=10))
+        self.assertEqual(step(), [b])
+        self.obs["entities"][-1]["underground_neighbour"] = {"unit_number": 12}
+        self.assertIsNone(step())
+        self.obs["entities"][-1] = dict(entity("underground-belt", 3, 1, 4), unit_number=12)
+        self.assertIsNone(step())
+        self.obs["entities"].pop()
+        self.ex.game.query.return_value = dict(ok=True, max_span=2)
+        self.assertIsNone(step())
+
     def test_restart_only_a_verified_starved_bank(self):
         self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, world_id="other")))
         self.ex.planned_bus.state["phase"] = "commission"

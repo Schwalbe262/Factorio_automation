@@ -239,8 +239,50 @@ def _verified_district(ex, obs):
     return district
 
 
+def _paired_gaps(ex, obs, plan, published, live):
+    from .planned_tap import max_span
+    from .transport import surface_pipe_proof
+
+    kind = "underground-belt"
+    ends = {xy(q): q for q in plan["entities"] if q["name"] == kind}
+    if not ends or all((kind, p) in live for p in ends):
+        return
+    reach = max_span(ex.game)
+    if not reach:
+        return
+    for pair in plan.get("underground_pairs", []):
+        if pair not in published.get("underground_pairs", []):
+            continue
+        start, end = tuple(pair["input"]), tuple(pair["output"])
+        d, span = pair["direction"], pair["span"]
+        if d not in VECTORS or not 1 <= span <= reach:
+            continue
+        dx, dy = VECTORS[d]
+        x, y = start
+        if end != (x + dx * span, y + dy * span):
+            continue
+        missing = []
+        for p, role in ((start, "input"), (end, "output")):
+            q = ends.get(p)
+            if not q or q.get("belt_to_ground_type") != role or q.get("direction") != d:
+                break
+            actual = live.get((kind, p))
+            if not actual:
+                missing.append(q)
+            elif actual.get("belt_to_ground_type") != role or actual.get("underground_neighbour"):
+                break
+        else:
+            # Even a temporary connection to a third mouth can divert live ore.
+            if not missing or any(
+                (kind, (x + i * dx, y + i * dy)) in live for i in range(-reach, span + reach + 1) if i not in (0, span)
+            ):
+                continue
+            if surface_pipe_proof(ex.game, obs, {"underground_pairs": [pair]}).get("ok"):
+                yield missing
+
+
 def repair_feed(ex, obs):
-    """Restore surface belts still owned by the published district."""
+    """Restore transport still owned by the published district."""
     tick = obs.get("tick", 0)
     if tick < getattr(ex, "next_feed_check", 0):
         return None
@@ -249,12 +291,13 @@ def repair_feed(ex, obs):
         return None
     ex.next_feed_check = tick + 180
     entities = district["plan"]["entities"]
-    live = {xy(e): e for e in obs["entities"] if e.get("unit_number") and e["name"] == BELT}
+    kinds = (BELT, "splitter", "underground-belt")
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number") and e["name"] in kinds}
     missing = []
     for q in entities:
-        if q["name"] != BELT:
+        if q["name"] not in kinds:
             continue
-        belt = live.get(xy(q))
+        belt = live.get((q["name"], xy(q)))
         if not belt:
             missing.append(q)
         elif belt.get("direction", 0) != q.get("direction", 0):
@@ -271,7 +314,7 @@ def repair_feed(ex, obs):
     ):
         return None
     # An attack on one route must not veto repairs across the district.
-    remaining = {xy(q): q for q in missing}
+    remaining = {xy(q): q for q in missing if q["name"] == BELT}
     while remaining:
         todo = [next(iter(remaining))]
         gap = []
@@ -281,6 +324,17 @@ def repair_feed(ex, obs):
             if q:
                 gap.append(q)
                 todo.extend(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+        action = _repair_gap(ex, obs, gap)
+        if action and action.get("type"):
+            ex.next_feed_check = tick + 30
+            return action
+    for q in missing:
+        if q["name"] == "splitter" and not any(k.startswith("splitter_") for k in q):
+            action = _repair_gap(ex, obs, [q])
+            if action and action.get("type"):
+                ex.next_feed_check = tick + 30
+                return action
+    for gap in _paired_gaps(ex, obs, district["plan"], published, live):
         action = _repair_gap(ex, obs, gap)
         if action and action.get("type"):
             ex.next_feed_check = tick + 30
