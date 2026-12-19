@@ -250,6 +250,8 @@ class MiningOutposts:
             return {"status": "blocked", "reason": "mining_reservation_board_world_changed"}
         counts = {}
         conflict = None
+        from .mine_trunk import trunk_key
+
         for bank in banks:
             declared = bank.get("pending_extension", bank)
             owner = bank["plan"]["resource"]
@@ -257,12 +259,34 @@ class MiningOutposts:
             counts[owner] = index + 1
             name = owner + "_mining" + ("_" + str(index) if index else "")
             area = declared["reserved_area"]
+            extra = {}
+            for field in ("mining_reserved_area", "layout_contract", "reserved_rects", "patch_frame"):
+                if declared.get(field) is not None:
+                    extra[field] = declared[field]
+            proposed = dict(declared["plan"], reserved_area=area, **extra)
+            # A commissioned trunk can acquire a return feed inside its own
+            # reservation. Republishing an identical bank adds no new footprint.
+            attached = None
+            if (
+                bank.get("ready")
+                and declared is bank
+                and proposed.get("ports")
+                and board["blocks"].get(name) == proposed
+            ):
+                key = "trunk_return_feed:" + owner
+                feed = board["blocks"].get(key, {})
+                if (
+                    feed.get("template") == "trunk_return_feed"
+                    and feed.get("owner") == "mine_trunk"
+                    and feed.get("trunk") == trunk_key(bank)
+                ):
+                    attached = key
             mine = block_rects(declared)
             met = next(
                 (
                     key
                     for key, b in board["blocks"].items()
-                    if key != name and any(overlap(r, o) for r in mine for o in block_rects(b))
+                    if key not in (name, attached) and any(overlap(r, o) for r in mine for o in block_rects(b))
                 ),
                 None,
             )
@@ -275,11 +299,7 @@ class MiningOutposts:
                         "conflicting_block": met,
                     }
                 continue
-            extra = {}
-            for field in ("mining_reserved_area", "layout_contract", "reserved_rects", "patch_frame"):
-                if declared.get(field) is not None:
-                    extra[field] = declared[field]
-            board["blocks"][name] = dict(declared["plan"], reserved_area=area, **extra)
+            board["blocks"][name] = proposed
         _atomic_json(path, board)
         return conflict
 
@@ -1368,13 +1388,42 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
             retained = validate_retained_units(obs, declared)
             if not retained["ok"]:
                 return dict(retained, status="blocked")
-        check = preflight(self.game, self.builder, obs, missing)
+        ghosts = [
+            e
+            for e in obs["entities"]
+            if e["name"] == "entity-ghost"
+            and e.get("unit_number")
+            and any(e["position"] == p["position"] for p in missing)
+        ]
+        if ghosts:
+            from .science_restore import _witness
+
+            ghost = ghosts[0]
+            if not _witness(self.game, ghost["unit_number"], "small-electric-pole"):
+                return blocked
+            missing = [
+                dict(
+                    next(p for p in missing if p["position"] == ghost["position"]), direction=ghost.get("direction", 0)
+                )
+            ]
+            check = preflight(self.game, self.builder, obs, missing, ignored_units=[ghost["unit_number"]])
+        else:
+            check = preflight(self.game, self.builder, obs, missing)
         if not check.get("ok") or check.get("clear_obstacles"):
             return dict(blocked, evidence=check)
         coverage = self._construction_coverage(obs, bank)
         if coverage is not None:
             return coverage
         result = self.builder.ensure_plan(obs, _plan(missing, []))
+        if ghosts and result.get("type") == "build":
+            if result.get("name") != "small-electric-pole" or result.get("position") != ghost["position"]:
+                return blocked
+            return dict(
+                result,
+                grid_ghost=ghost["unit_number"],
+                world_id=obs["world_id"],
+                reason="restore mining power at verified pole ghost",
+            )
         if result.get("status") == "succeeded":
             return {"status": "waiting", "reason": "verify restored mining power before extending"}
         return result

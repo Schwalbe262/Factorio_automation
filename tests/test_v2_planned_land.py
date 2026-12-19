@@ -285,6 +285,35 @@ class OutpostPublishTests(unittest.TestCase):
         o.state = {"world_id": "w", "banks": banks}
         return o
 
+    def test_commissioned_bank_can_republish_beside_its_own_return_feed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            area = [[0, 0], [16, 8]]
+            coal = paired_bank("coal", area)
+            coal["plan"]["ports"] = [dict(position=dict(x=2.5, y=1.5))]
+            coal["ready"] = True
+            bank = dict(coal["plan"], reserved_area=area)
+            feed = dict(
+                template="trunk_return_feed", owner="mine_trunk", trunk="coal@2.5,1.5", reserved_area=[[3, 2], [5, 5]]
+            )
+            blocks = {"coal_mining": bank, "trunk_return_feed:coal": feed}
+            board(tmp, blocks)
+            o = self.outposts(tmp, [coal])
+
+            def publish():
+                return o.publish_reservations(dict(world_id="w"), "coal")
+
+            self.assertIsNone(publish())
+            self.assertEqual(json.loads((Path(tmp) / "pcb-board.json").read_text())["blocks"], blocks)
+            coal["pending_extension"] = dict(plan=coal["plan"], reserved_area=area)
+            self.assertIsNotNone(publish())
+            del coal["pending_extension"]
+            coal["ready"] = False
+            self.assertIsNotNone(publish())
+            coal["ready"] = True
+            feed["trunk"] = "coal@9.5,1.5"
+            board(tmp, blocks)
+            self.assertIsNotNone(publish())
+
     def test_one_conflicting_bank_blocks_only_its_own_lane(self):
         with tempfile.TemporaryDirectory() as tmp:
             board(tmp, {"power_coal_feed": feed_block(FEED_PLAN)})

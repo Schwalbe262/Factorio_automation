@@ -70,6 +70,19 @@ class OutpostExpansionTests(unittest.TestCase):
         self.assertEqual(self.c.step(self.obs, self.request)["status"], "waiting")
         self.c.bank_proof.assert_not_called()
 
+    @patch("factorio_agent.outposts.preflight", return_value={"ok": True})
+    def test_lost_pole_ghost_requires_native_match_before_repair(self, check):
+        pole = self._lost_pole()
+        self.obs["entities"].append(dict(pole, name="entity-ghost", unit_number=75))
+        self.c.perimeter.ensure_coverage.return_value = None
+        self.c.game.query.return_value = dict(matched=False)
+        self.assertEqual(self.c._restore_power(self.obs, self.old, [pole])["status"], "blocked")
+        check.assert_not_called()
+        self.c.game.query.return_value = dict(matched=True)
+        self.c.builder.ensure_plan.return_value = dict(pole, type="build")
+        self.assertEqual(self.c._restore_power(self.obs, self.old, [pole])["grid_ghost"], 75)
+        self.assertEqual(check.call_args.kwargs["ignored_units"], [75])
+
     @patch("factorio_agent.outposts.preflight", return_value={"ok": False})
     def test_pole_repair_respects_retained_identity_current_design_and_site(self, check):
         pole = self._lost_pole()
