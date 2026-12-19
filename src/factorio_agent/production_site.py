@@ -549,6 +549,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     x, y = xy(found["source"])
     w, h = footprint_size(design)
     anchor = (x, y)
+    preferred = (x + 6, y - h // 2)
     if len(inputs) == 2:
         if not board:
             return []
@@ -557,14 +558,19 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         if feed.get("kind") != "board_port":
             return []
         bx, by = xy(feed["source"])
-        if abs(bx - x) + abs(by - y) > 64:
+        distance = abs(bx - x) + abs(by - y)
+        if distance > 128:
             return []
         anchor = (bx, by)
+        preferred = (bx + 6, by - h // 2)
+        if distance > 64:
+            # Keep the longer pipe on its own side of the dedicated belt.
+            # Leave turning space for the belt before it enters the row.
+            preferred = (bx - 2 * w if x < bx else bx + w, by - 3 * h if y < by else by + 2 * h)
 
     def probe(i, j):
         return {"reserved_area": [[i - 0.5, j - 0.5], [i + w - 0.5, j + h - 0.5]]}
 
-    preferred = (anchor[0] + 6, anchor[1] - h // 2)
     assisted = False
     south_concrete = False
     if (

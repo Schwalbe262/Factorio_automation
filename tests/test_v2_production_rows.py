@@ -376,11 +376,19 @@ class FluidRowTests(unittest.TestCase):
             resolve.return_value = dict(ok=True, kind="board_port", source={"position": {"x": 3.5, "y": 3.5}})
             self.assertEqual(len(_fluid_blocks(*args, **kwargs)), 1)
             self.assertEqual(survey.call_args.args[-1], (9.5, -1.5))
+            resolve.return_value["source"]["position"] = {"x": 2.5, "y": 28.5}
+            self.assertEqual(len(_fluid_blocks(*args, **kwargs)), 1)
+            self.assertEqual(survey.call_args.args[-1], (-15.5, -4.5))
+            resolve.return_value["source"]["position"] = {"x": -89.5, "y": -23.5}
+            self.assertEqual(len(_fluid_blocks(*args, **kwargs)), 1)
+            self.assertEqual(survey.call_args.args[-1], (-80.5, -1.5))
+            self.assertEqual(survey.call_count, 3)
+            survey.reset_mock()
             resolve.return_value["source"]["position"]["x"] = 100.5
             self.assertEqual(_fluid_blocks(*args, **kwargs), [])
             resolve.return_value = dict(ok=True, kind="planned_bus_tap")
             self.assertEqual(_fluid_blocks(*args, **kwargs), [])
-            survey.assert_called_once()
+            survey.assert_not_called()
 
 
 class ForeignKeepoutTests(unittest.TestCase):
