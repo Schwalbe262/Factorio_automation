@@ -1008,6 +1008,9 @@ return {ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototyp
             "outlet": self.state["core"]["ports"][1],
             "handoffs": handoffs,
         }
+        from .pumped_well import include_peer
+
+        include_peer(self.game, self.path.parent, obs, self.catalog, args)
         result = self.game.query(PETROLEUM_PROOF_LUA.replace("PAYLOAD", _payload(args)))
         if not result.get("ok"):
             self.last_proof_failure = result
@@ -1063,6 +1066,12 @@ for _,q in ipairs(args.nodes)do local e=target(q.position,q.name)
   local b=e.get_fluid_segment_extent_bounding_box(1)
   if b.right_bottom.x-b.left_top.x>limit or b.right_bottom.y-b.left_top.y>limit then return {ok=false,reason="petroleum_native_pipeline_extent_exceeded"}end
  end
+ live[key(q)]=e
+end
+if args.well_pump then
+ local q=args.well_pump;local e=target(q.position,"pump")
+ if not e or e.force~=f or e.unit_number~=q.unit_number or e.direction~=q.direction or e.energy<=0 then
+  return {ok=false,reason="petroleum_well_pump_changed"}end
  live[key(q)]=e
 end
 for _,edge in ipairs(args.edges)do local a=live[key(edge.a)];local b=live[key(edge.b)]

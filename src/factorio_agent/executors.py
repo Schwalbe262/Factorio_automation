@@ -1469,8 +1469,9 @@ class StarterExecutors:
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
                 from .orbital_cycle import upkeep
                 from .parallel_density import supply_steel
+                from .pumped_well import grow as grow_well
 
-                turn = upkeep(self, obs) or supply_steel(self, obs)
+                turn = upkeep(self, obs) or supply_steel(self, obs) or grow_well(self, obs)
                 if turn:
                     return turn
                 if obs.get("enabled_recipes", {}).get("processing-unit"):

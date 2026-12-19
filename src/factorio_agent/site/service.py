@@ -168,6 +168,11 @@ class SiteService:
 
         return prepare(controller, obs)
 
+    def pumped_well(self, builder, obs, catalog):
+        from ..pumped_well import prepare
+
+        return prepare(self.game, builder, obs, catalog, self.root)
+
     def parallel_oil(self, builder, obs, catalog):
         from ..parallel_oil import prepare
 
