@@ -265,15 +265,19 @@ def silo_supply_turn(ex, obs):
         return construction
 
     turn = getattr(ex, "silo_courier_turn", 0)
-    ex.silo_courier_turn = (turn + 1) % 3
-    if turn < 2:
+    ex.silo_courier_turn = (turn + 1) % 9
+    if turn % 3 < 2:
+        # Keep pickup and delivery together. Repeated lab and engine refills
+        # must leave turns for both circuit lines as processor demand rises.
+        first = (None, _circuit_iron, processing_iron)[turn // 3]
         return (
-            science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restart iron inputs for the lab science feed"))
+            (first(ex, obs) if first else None)
+            or science_gears(ex, obs, lambda e: _batch_iron(ex, obs, e, "restart iron inputs for the lab science feed"))
             or _stock_pipe_iron(ex, obs)
             or _engine_iron(ex, obs)
-            or _circuit_iron(ex, obs)
+            or (None if first is _circuit_iron else _circuit_iron(ex, obs))
             or _stage_silo_steel(ex, obs)
-            or processing_iron(ex, obs)
+            or (None if first is processing_iron else processing_iron(ex, obs))
             or (None if getattr(ex, "reserve_mine_iron", False) is True else steel_feed(ex, obs))
         )
     return None

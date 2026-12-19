@@ -486,6 +486,20 @@ class ElectricSupply(unittest.TestCase):
             line=dict(tail=dict(chest=chest), entities=[machine]),
         )
         self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        src = self.states[CIRCUIT + "__belt"]
+        second = dict(green, unit_number=74, position=dict(x=25.5, y=9.5))
+        self.obs["entities"].append(second)
+        src["line"]["entities"].append(second)
+        src.update(key=CIRCUIT + "__belt", plan=dict(entities=src["line"]["entities"]))
+        self.rows._board = lambda obs: dict(blocks={"production_row_" + src["key"]: src["plan"]})
+        action = processing_iron(ex, self.obs)
+        self.assertEqual(action["type"], "science_round")
+        self.assertEqual([(m["unit_number"], m["count"]) for m in action["moves"]], [(73, 25), (74, 25)])
+        self.rows._board = lambda obs: dict(blocks={})
+        self.assertIsNone(processing_iron(ex, self.obs))
+        del src["plan"]
+        src["line"]["entities"].pop()
+        self.obs["entities"].pop()
         from unittest.mock import patch
 
         machine["inventory"][CIRCUIT] = 20
@@ -502,6 +516,12 @@ class ElectricSupply(unittest.TestCase):
             dict(e, unit_number=200 + i, belt_inventory={CIRCUIT: 8}) for i, e in enumerate(pu["plan"]["entities"])
         )
         self.assertIsNone(processing_iron(ex, self.obs))
+        pu["line"]["main"] = dict(count=1, rated_per_minute=4.5, growth=dict(remaining_slots=1))
+        self.obs["research"] = "rocket-silo"
+        self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        pu["line"]["main"]["growth"]["remaining_slots"] = 0
+        self.assertIsNone(processing_iron(ex, self.obs))
+        self.obs.pop("research")
         machine.update(status_name="item_ingredient_shortage", products_finished=3, electric_network_connected=True)
         machine["inventory"]["advanced-circuit"] = 2
         trip = processing_iron(ex, self.obs)

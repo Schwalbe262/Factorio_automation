@@ -50,6 +50,63 @@ class ProcessorRepair(TestCase):
         self.obs["tick"] += 301
         return restore(self.ex, self.obs)
 
+    def test_double_only_after_two_minutes_of_both_feeds_and_finish_after_research(self):
+        from factorio_agent.processor_restore import grow
+
+        self.obs["research"] = "rocket-silo"
+        main = dict(count=1, growth=dict(remaining_slots=1), rated_per_minute=1, entities=[self.machine])
+        self.state["line"]["main"] = main
+        self.obs["entities"].append(dict(self.machine, unit_number=81, status_name="working", products_finished=4))
+        self.ex.catalog.recipes = {
+            ITEM: dict(
+                ingredients=[dict(type="item", name=k, amount=1) for k in ("advanced-circuit", "electronic-circuit")]
+            )
+        }
+        for i, item in enumerate(("advanced-circuit", "electronic-circuit")):
+            spec = dict(name="transport-belt", direction=4, position=dict(x=i + 3.5, y=4.5))
+            self.state["plan"]["entities"].append(spec)
+            self.obs["entities"].append(dict(spec, unit_number=84 + i, belt_inventory={item: 4}))
+        self.ex.production_rows.step.return_value = dict(type="build")
+
+        def turn():
+            self.obs["tick"] += 181
+            return grow(self.ex, self.obs)
+
+        belt = self.obs["entities"][-1]
+        belt["direction"] = 8
+        self.assertIsNone(turn())
+        belt["direction"] = 4
+        belt["belt_inventory"]["electronic-circuit"] = 3
+        self.assertIsNone(turn())
+        belt["belt_inventory"]["electronic-circuit"] = 4
+        self.assertEqual(turn()["type"], "build")
+        self.ex.production_rows.step.assert_called_once_with(self.obs, dict(item=ITEM, rate_per_minute=2))
+        self.assertIsNone(grow(self.ex, self.obs))
+        main["count"] = 2
+        self.assertIsNone(turn())
+        self.obs["research"] = None
+        self.state.update(phase="build", extended=1, requested_rate=2)
+        belt["belt_inventory"].clear()
+        self.assertEqual(turn()["type"], "build")
+        self.state["world_id"] = "other"
+        self.assertIsNone(turn())
+
+    def test_silo_courier_rotates_two_turns_per_feed_even_under_constant_lab_demand(self):
+        from factorio_agent.handlers.research import silo_supply_turn
+
+        self.obs["research"] = "rocket-silo"
+        with (
+            patch("factorio_agent.parallel_labs.finish_batch", return_value=None),
+            patch("factorio_agent.parallel_engines.finish_batch", return_value=None),
+            patch("factorio_agent.science_engine_supply.science_gears", return_value="labs"),
+            patch("factorio_agent.handlers.research._circuit_iron", return_value="red"),
+            patch("factorio_agent.electric_engine_supply.processing_iron", return_value="processor"),
+        ):
+            self.assertEqual(
+                [silo_supply_turn(self.ex, self.obs) for _ in range(10)],
+                ["labs", "labs", None, "red", "red", None, "processor", "processor", None, "labs"],
+            )
+
     def test_identity_preflight_and_recheck(self):
         action = self.step()
         self.assertEqual((action["processor_ghost"], action["world_id"]), (77, "w"))

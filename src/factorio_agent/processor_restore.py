@@ -19,6 +19,59 @@ ORDER = (
 )
 
 
+def grow(ex, obs):
+    """Fill the second reserved slot once the feed holds two minutes for both machines."""
+    if obs["tick"] < getattr(ex, "next_processor_growth", 0):
+        return None
+    ex.next_processor_growth = obs["tick"] + 180
+    rows = ex.production_rows
+    state = rows.state(ITEM) or {}
+    if (
+        state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or state.get("key") != ITEM
+        or state.get("item") != ITEM
+        or not state.get("bar_set")
+        or state.get("refit")
+        or state.get("sibling")
+    ):
+        return None
+    main = state["line"]["main"]
+    if state["phase"] == "verified":
+        if main["count"] != 1 or not main["growth"]["remaining_slots"] or obs.get("research") != "rocket-silo":
+            return None
+        if (rows._board(obs) or {}).get("blocks", {}).get("production_row_" + ITEM) != state["plan"]:
+            return None
+        live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+        machine = next((live.get((e["name"], xy(e))) for e in main["entities"] if e.get("recipe") == ITEM), None)
+        if (
+            not machine
+            or machine.get("recipe") != ITEM
+            or machine.get("status_name") != "working"
+            or not machine.get("products_finished")
+        ):
+            return None
+        target = main["rated_per_minute"] * 2
+        tiles = {xy(e): e["direction"] for e in state["plan"]["entities"] if e["name"] == "transport-belt"}
+        belts = [
+            e.get("belt_inventory") or {}
+            for (name, p), e in live.items()
+            if name == "transport-belt" and p in tiles and tiles[p] == e.get("direction")
+        ]
+        for ingredient in ex.catalog.recipes[ITEM]["ingredients"]:
+            if (
+                ingredient["type"] == "item"
+                and sum(b.get(ingredient["name"], 0) for b in belts) < 2 * target * ingredient["amount"]
+            ):
+                return None
+    elif state["phase"] == "build" and state.get("extended") == 1 and main["count"] == 2:
+        target = state["requested_rate"]
+    else:
+        return None
+    result = rows.step(obs, dict(item=ITEM, rate_per_minute=target))
+    return result if result.get("type") else None
+
+
 def restore(ex, obs):
     if (
         not obs.get("technologies", {}).get("rocket-silo")

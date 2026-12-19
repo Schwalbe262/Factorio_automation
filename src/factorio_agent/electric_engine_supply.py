@@ -599,8 +599,21 @@ def processing_iron(ex, obs):
         for spec in pu.get("plan", {}).get("entities", ())
         if spec["name"] == "transport-belt"
     )
-    if in_transit >= 40 * pu["line"].get("main", {}).get("rated_per_minute", pu.get("rate", 4.5)):
+    main = pu["line"].get("main", {})
+    reserve = 40 * main.get("rated_per_minute", pu.get("rate", 4.5))
+    if (
+        obs.get("research") == "rocket-silo"
+        and main.get("count") == 1
+        and main.get("growth", {}).get("remaining_slots")
+    ):
+        # Stock both slots before expansion. Allow for consumption during the next delivery.
+        reserve = reserve * 2 + COLLECT_BATCH
+    if in_transit >= reserve:
         return None
+    if src.get("plan") and rows.game.backend == "assisted":
+        from .production_science import _green_supply
+
+        return _green_supply(ex, obs, refill_only=True)
     return feed_circuit_machine(src, find, lambda e: _batch_iron(ex, obs, e, "supply launch processing unit circuits"))
 
 

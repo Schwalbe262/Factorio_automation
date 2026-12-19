@@ -1526,10 +1526,15 @@ class StarterExecutors:
                     return turn
                 if obs.get("enabled_recipes", {}).get("processing-unit"):
                     from .parallel_cable import grow as grow_cable
+                    from .processor_restore import grow as grow_processors
 
                     wire = grow_cable(self, obs)
                     if wire:
                         return wire
+                    if capability in ("research", "rocket_silo"):
+                        expansion = grow_processors(self, obs)
+                        if expansion:
+                            return expansion
                 if obs["launch"].get("rockets_launched", 0) > 0 or obs.get("enabled_recipes", {}).get(
                     "processing-unit"
                 ):
