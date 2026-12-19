@@ -168,6 +168,30 @@ class PetroleumGeometryTests(unittest.TestCase):
             self.assertLessEqual(result["route_metrics"]["turns"], 6)
             self.assertLessEqual(result["route_metrics"]["length"], 1.35 * 20 + 4)
 
+    def test_future_row_feed_requires_buried_crude_and_clear_endpoints(self):
+        with tempfile.TemporaryDirectory() as root:
+            game = SimpleNamespace(
+                cfg=SimpleNamespace(runtime_dir=root), query=Mock(return_value={"ok": True, "spans": [10]})
+            )
+            builder = FactoryBuilder.__new__(FactoryBuilder)
+            source = {"position": {"x": 0.5, "y": 0.5}, "unit_number": 1, "facing": 4}
+            target = {"position": {"x": 20.5, "y": 0.5}, "facing": 4}
+
+            def plan(name, x):
+                row = {
+                    "reserved_area": [[8, 15], [18, 25]],
+                    "entities": [entity(name, x, y + 0.5) for y in range(-13, 13)],
+                }
+                Path(root, "pcb-board.json").write_text(json.dumps({"world_id": "w", "blocks": {"row": row}}))
+                return plan_crude_connection(game, builder, {"world_id": "w"}, source, target, {"entities": []})
+
+            result = plan("transport-belt", 10.5)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(len(result["underground_pairs"]), 1)
+            self.assertFalse(any(e["position"]["x"] == 10.5 for e in result["entities"]))
+            self.assertFalse(plan("pipe", 10.5)["ok"])
+            self.assertEqual(plan("transport-belt", 20.5)["reason"], "crude_endpoint_conflicts_with_future_hardware")
+
     def test_long_crude_route_turns_clear_of_buried_mouths_at_narrow_gates(self):
         # Alternating gaps force eight turns. Turning immediately after a gap
         # would put a corner on the exit of its underground crossing.

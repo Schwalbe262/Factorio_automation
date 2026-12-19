@@ -23,7 +23,7 @@ from .resource_policy import mining_reservations
 from . import remedy
 from .routing import LONG_ROUTE_TURNS, VECTORS, route_trunks
 from .smelting import merge_entities
-from .transport import xy
+from .transport import bus_keepout_block, unbuilt_external_keepouts, xy
 
 
 def _payload(value):
@@ -373,7 +373,19 @@ return {ok=true,spans=out}""")
             return part
         survey["hard"] += part.get("hard", [])
         survey["soft"] += part.get("soft", [])
+    # A row can publish a belt before the actor reaches it. Protect the
+    # external feed as well as the district, including the bus tap approach.
+    blocks = dict(board.get("blocks", {}))
+    bus = bus_keepout_block(game.cfg.runtime_dir, board, obs)
+    if bus:
+        blocks["shared_main_bus"] = bus
+    belts = []
+    future = unbuilt_external_keepouts(builder, obs, blocks, crossable_belts=belts)
+    belt_cells = {xy(e) for e in belts}
+    if {xy(source), xy(destination)} & (future | belt_cells):
+        return {"ok": False, "reason": "crude_endpoint_conflicts_with_future_hardware"}
     hard = {xy({"position": p}) for p in survey.get("hard", [])}
+    hard.update(future)
     hard.update(builder._occupied_by_plan(core["entities"]))
     area = core.get("reserved_area")
     if area:
@@ -387,6 +399,7 @@ return {ok=true,spans=out}""")
         hard.update(cells - entry)
     hard -= {(a["x"], a["y"]), (b["x"], b["y"])}
     soft = {(p["x"], p["y"]) for p in survey.get("soft", [])}
+    soft.update(belt_cells)
 
     def accepts(route):
         return compile_pipe_crossings(route, soft, boxes["spans"][0]).get("ok", False)
@@ -811,6 +824,7 @@ return {ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototyp
                 clear_obstacles=check["clear_obstacles"],
                 clearance_world_id=obs["world_id"],
                 layout_policy="guarded-basic-petroleum-v1",
+                fluid_underground_pairs=route.get("underground_pairs", []),
             )
             actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
             bindings = {
