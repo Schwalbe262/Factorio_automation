@@ -418,14 +418,17 @@ def _plastic_outlet(ex, obs, blocks, red):
         return None
     bindings = state.get("bindings", {})
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number") and bindings.get(_key(e)) == e["unit_number"]}
-    if not any(
-        q.get("recipe") == item
-        and (e := live.get(_key(q)))
-        and e.get("recipe") == item
-        and e.get("status_name") == "full_output"
-        and e.get("products_finished", 0) > 0
-        for q in plan["entities"]
-    ):
+    for q in plan["entities"]:
+        e = live.get(_key(q))
+        if q.get("recipe") != item or not e or e.get("recipe") != item or not e.get("products_finished"):
+            continue
+        if e.get("status_name") == "item_ingredient_shortage" and not e.get("inventory", {}).get("coal"):
+            from .science_belt_repair import plastic_coal
+
+            return plastic_coal(ex, obs, blocks, state, e)
+        if e.get("status_name") == "full_output":
+            break
+    else:
         return None
     belts = {
         _key(q): e

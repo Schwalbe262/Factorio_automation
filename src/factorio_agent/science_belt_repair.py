@@ -1,4 +1,4 @@
-"""Rebuild a broken red science ingredient belt between two live, mixed tiles."""
+"""Repair short gaps between live science and chemical feed belts."""
 
 from .core.deterministic_builder import _plan
 from .planned_tap import released_tiles
@@ -9,7 +9,7 @@ BELT = "transport-belt"
 MIX = {"copper-plate", "iron-gear-wheel"}
 
 
-def _missing(specs, live):
+def _missing(specs, live, cargo=MIX):
     belts = {xy(q): q for q in specs if q["name"] == BELT}
     for p, q in belts.items():
         if p in live or q.get("direction") not in VECTORS:
@@ -26,14 +26,67 @@ def _missing(specs, live):
             belts.get(t, {}).get("direction") == direction
             and live.get(t, {}).get("name") == BELT
             and live[t].get("direction") == direction
-            and set(live[t].get("belt_inventory") or {}) <= MIX
+            and set(live[t].get("belt_inventory") or {}) <= cargo
             for t in ends
         ):
             continue
-        if not any(set(live[t].get("belt_inventory") or {}) == MIX for t in ends):
+        if not any(set(live[t].get("belt_inventory") or {}) == cargo for t in ends):
             continue
         return missing, [dict(position=live[t]["position"], unit_number=live[t]["unit_number"]) for t in ends]
     return None
+
+
+def plastic_coal(ex, obs, blocks, state, plant):
+    """Restore the last stretch of a commissioned coal feed, downstream first."""
+    from .advanced_circuits import _key
+
+    if ex.game.backend != "assisted" or not plant.get("electric_network_connected"):
+        return None
+    x, y = xy(plant)
+    specs = [q for q in state["plan"]["entities"] if q["name"] == BELT and abs(xy(q)[0] - x) + abs(xy(q)[1] - y) <= 20]
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
+    gap = _missing(specs, live, {"coal"})
+    if not gap:
+        return None
+    missing, ends = gap
+    inlet = live[xy(ends[0])]
+    bindings = state["bindings"]
+    if (
+        len(missing) > 8
+        or not inlet.get("belt_inventory", {}).get("coal")
+        or bindings.get(_key(inlet)) != inlet["unit_number"]
+        or not all(bindings.get(_key(q)) for q in missing)
+    ):
+        return None
+    cells = {xy(q) for q in missing}
+    if cells.intersection(released_tiles(ex.production_rows.root, obs["world_id"], include_pending=True)):
+        return None
+    if any(
+        cells.intersection(ex.builder._occupied_by_plan(b.get("entities", [])))
+        for k, b in blocks.items()
+        if k != "chemical_plastic-bar"
+    ):
+        return None
+    q = missing[-1]
+    check = preflight(ex.game, ex.builder, obs, [q])
+    if check.get("clear_obstacles") or not (
+        check.get("ok")
+        or (check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground")
+    ):
+        return None
+    if not obs["inventory"].get(BELT):
+        action = ex.bootstrap.ensure_item(obs, BELT, len(missing))
+        return action if action.get("type") else None
+    return dict(
+        type="build",
+        name=BELT,
+        item=BELT,
+        position=q["position"],
+        direction=q["direction"],
+        world_id=obs["world_id"],
+        plastic_coal_gap=ends,
+        reason="restore coal delivery to the plastic plant",
+    )
 
 
 def repair(ex, obs):

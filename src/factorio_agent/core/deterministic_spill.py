@@ -25,9 +25,12 @@ if copper then
    then return failure("copper_pair_changed") end
  end
 end
-if x.science_mix then
- if copper or x.name~="transport-belt" or #x.science_mix~=2 then return failure("invalid_science_gap") end
- for _,spec in ipairs(x.science_mix) do
+local gap=x.science_mix or x.plastic_coal_gap
+if gap then
+ if copper or x.steam_ghost or (x.science_mix and x.plastic_coal_gap) or x.name~="transport-belt" or #gap~=2
+  then return failure("invalid_science_gap") end
+ if x.plastic_coal_gap then cargo="coal" end
+ for _,spec in ipairs(gap) do
   local e=target(spec.position,x.name)
   if not e or not spec.unit_number or e.unit_number~=spec.unit_number or e.direction~=x.direction or e.force~=f
    then return failure("science_gap_changed") end

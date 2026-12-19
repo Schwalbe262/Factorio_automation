@@ -133,6 +133,17 @@ rows={cable(-1.8),{type="entity-ghost",unit_number=77}}
         lua.execute("rows[2].unit_number=77")
         self.assertEqual(run().status, "build")
         self.assertEqual(lua.eval("held"), 8)
+        lua.execute("""
+x.steam_ghost=nil;x.plastic_coal_gap={{position=1,unit_number=5},{position=2,unit_number=6}}
+rows={cable(-1.8)}
+""")
+        self.assertFalse(run().ok)
+        lua.execute('rows[1].stack.name="coal";x.plastic_coal_gap[2].unit_number=7')
+        self.assertFalse(run().ok)
+        self.assertEqual(lua.eval("held"), 8)
+        lua.execute("x.plastic_coal_gap[2].unit_number=6")
+        self.assertEqual(run().status, "build")
+        self.assertEqual(lua.eval("held"), 10)
 
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_preserve_stack_until_pickup_and_stop_on_changed_site(self):

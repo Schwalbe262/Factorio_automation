@@ -839,6 +839,7 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
             elif (
                 action.get("cable_spill")
                 or action.get("science_mix")
+                or action.get("plastic_coal_gap")
                 or (action.get("steam_ghost") and action["name"] in ("transport-belt", "underground-belt"))
             ):
                 from .deterministic_spill import CABLE_PICKUP

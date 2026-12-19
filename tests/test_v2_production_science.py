@@ -388,6 +388,37 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
             with patch.dict(target, {field: value}):
                 self.assertIsNone(fetch())
 
+    @patch(
+        "factorio_agent.science_belt_repair.preflight",
+        return_value=dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground"),
+    )
+    def test_plastic_coal_gap_requires_paid_belts_and_bound_inlet(self, check):
+        from factorio_agent.science_belt_repair import plastic_coal
+
+        belt = "transport-belt"
+        specs = [ps.entity(belt, i + 0.5, 0.5, 4) for i in range(4)]
+        plant = dict(ps.entity("chemical-plant", 5.5, 0.5), electric_network_connected=True)
+        state = dict(plan=dict(entities=specs), bindings={ps._key(q): i + 1 for i, q in enumerate(specs)})
+        inlet = dict(specs[0], unit_number=1, belt_inventory={"coal": 4})
+        self.obs["entities"] = [inlet, dict(specs[-1], unit_number=4)]
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap.ensure_item.return_value = dict(type="craft")
+
+        def repair():
+            return plastic_coal(self.ex, self.obs, {}, state, plant)
+
+        self.assertEqual(repair()["type"], "craft")
+        self.ex.bootstrap.ensure_item.assert_called_once_with(self.obs, belt, 2)
+        self.obs["inventory"][belt] = 2
+        self.assertEqual(repair()["position"], specs[2]["position"])
+        self.obs["entities"].append(dict(specs[2], unit_number=50))
+        self.assertEqual(repair()["position"], specs[1]["position"])
+        inlet["unit_number"] = 17
+        self.assertIsNone(repair())
+        inlet["unit_number"] = 1
+        check.return_value = dict(ok=False, entity="iron-ore")
+        self.assertIsNone(repair())
+
     def test_spare_plastic_requires_stocked_row_and_live_red_bindings(self):
         from factorio_agent.construction_supply import validate_take_many
 
