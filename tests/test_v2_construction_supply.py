@@ -125,6 +125,14 @@ class ConstructionSupplyTests(unittest.TestCase):
         self.assertEqual(batch["count"], 20)
         belts[0]["belt_inventory"]["coal"] = 1
         self.assertEqual(recover()["item"], "iron-plate")
+        working = [
+            dict(furnace, unit_number=i, position=dict(x=i + 0.5, y=2.5), status_name="working") for i in range(10, 18)
+        ]
+        plan["entities"].extend(working[:7])
+        self.assertEqual(recover()["item"], "iron-plate")
+        plan["entities"].append(working[-1])
+        self.assertIsNone(recover())
+        del plan["entities"][-8:]
         ex.production_rows._board.return_value["blocks"].clear()
         self.assertIsNone(recover())
 

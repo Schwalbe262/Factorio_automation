@@ -20,6 +20,37 @@ def cell(dx, dy, fx, fy):
 
 
 class FoundationGrowth(TestCase):
+    def test_original_wire_cell_restarts_without_a_parallel_extension(self):
+        from factorio_agent.parallel_foundation import OWNER, cable_supply
+
+        line = cell(-1, 0, 0, 1)
+        plan = dict(entities=line["entities"], clearance_world_id="w")
+        row = dict(
+            phase="verified",
+            key=ITEM,
+            item=ITEM,
+            plan=plan,
+            line=line,
+            world_id="w",
+            catalog_fingerprint="fp",
+            bar_set=True,
+        )
+        ex = Mock()
+        ex.catalog.fingerprint = "fp"
+        ex.game.backend = "assisted"
+        ex.production_rows._board.return_value = dict(blocks={OWNER: plan})
+        machines = [dict(q, products_finished=1, unit_number=i + 1) for i, q in enumerate(line["entities"])]
+        machines[1].update(electric_network_connected=True, inventory={}, status_name="item_ingredient_shortage")
+        obs = dict(world_id="w", entities=machines, inventory={"copper-plate": 23})
+        action = cable_supply(ex, obs, row, 5)
+        self.assertEqual((action["count"], action["unit_number"]), (23, 2))
+        self.assertIsNone(cable_supply(ex, obs, dict(row, world_id="old"), 5))
+        machines[0]["products_finished"] = 0
+        self.assertIsNone(cable_supply(ex, obs, row, 5))
+        machines[0]["products_finished"] = 1
+        machines.pop()
+        self.assertIsNone(cable_supply(ex, obs, row, 5))
+
     def test_belt_fed_expansion_requires_loaded_original_and_spare_steel(self):
         from factorio_agent.parallel_foundation import _extension_supply
 

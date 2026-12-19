@@ -81,6 +81,32 @@ def prepare(game, builder, obs, board, row):
     return None
 
 
+def _original_interfaces(ex, obs, row, live):
+    """Require an operating original cell when no extension has recorded its interfaces."""
+    if (
+        row.get("key") != ITEM
+        or row.get("item") != ITEM
+        or not row.get("bar_set")
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or row["plan"].get("clearance_world_id") != obs["world_id"]
+    ):
+        return {}
+    line = row["line"]
+    specs = [q for q in line["entities"] if q.get("recipe") in (ITEM, "copper-cable")]
+    if {q["recipe"] for q in specs} != {ITEM, "copper-cable"}:
+        return {}
+    units = {}
+    for q in [*specs, line["tail"]["chest"]]:
+        machine = live.get(_key(q))
+        if not machine or q not in row["plan"]["entities"]:
+            return {}
+        if q.get("recipe") and (machine.get("recipe") != q["recipe"] or not machine.get("products_finished")):
+            return {}
+        units[_key(q)] = machine["unit_number"]
+    return units
+
+
 def cable_supply(ex, obs, row, missing):
     """Keep the shared wire machine running when copper backs up before the tap."""
     copper = "copper-plate"
@@ -88,10 +114,10 @@ def cable_supply(ex, obs, row, missing):
         return None
     blocks = (ex.production_rows._board(obs) or {}).get("blocks", {})
     plan = blocks.get(NAME) or {}
-    if plan.get("layout_policy") != NAME or blocks.get(OWNER) != row.get("plan"):
+    if (NAME in blocks and plan.get("layout_policy") != NAME) or blocks.get(OWNER) != row.get("plan"):
         return None
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
-    bindings = plan["interface_units"]
+    bindings = plan["interface_units"] if plan else _original_interfaces(ex, obs, row, live)
     if any(live.get(k, {}).get("unit_number") != unit for k, unit in bindings.items()):
         return None
     for spec in row["line"]["entities"]:

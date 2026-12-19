@@ -37,7 +37,8 @@ def supply(ex, obs, *, foundation=False):
         surplus = _engine_surplus(ex, obs)
         if surplus:
             return surplus
-    if sum(e.get("status_name") == "working" or e["inventory"].get("iron-plate", 0) >= need for e in furnaces) >= 5:
+    limit = 8 if foundation else 5
+    if sum(e.get("status_name") == "working" or e["inventory"].get("iron-plate", 0) >= need for e in furnaces) >= limit:
         return None
     for e in furnaces:
         inv = e["inventory"]
