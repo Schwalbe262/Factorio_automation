@@ -251,13 +251,14 @@ def _stage_silo_steel(ex, obs):
 
 def silo_supply_turn(ex, obs):
     """Reserve two turns for collection and delivery before optional refills."""
+    from ..parallel_engines import finish_batch as finish_engine
+
     if obs.get("research") != "rocket-silo":
-        return None
+        return finish_engine(ex, obs)
     from ..electric_engine_supply import processing_iron
     from ..science_engine_supply import science_gears
     from ..silo_steel_supply import supply as steel_feed
     from ..parallel_labs import finish_batch
-    from ..parallel_engines import finish_batch as finish_engine
 
     construction = finish_batch(ex, obs) or finish_engine(ex, obs)
     if construction:

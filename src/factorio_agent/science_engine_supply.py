@@ -236,18 +236,26 @@ def connect_science_copper(ex, obs):
 
 
 def native_science_turn(ex, obs, result):
-    """Keep native research supplied between jobs after a verified launch."""
+    """Use waiting turns for early blue expansion and post-launch research supply."""
     from .rocket_feed import launch_verified
 
     if (
         not obs.get("research")
-        or not launch_verified(obs)
         or not isinstance(result, dict)
         or result.get("type")
         or result.get("status") != "waiting"
+        or "tick" not in obs
         or obs["tick"] < getattr(ex, "next_native_science", 0)
     ):
         return result
+    if not launch_verified(obs):
+        if not uses_pack(ex, obs) or not getattr(ex, "production_rows", None) or not getattr(ex, "site", None):
+            return result
+        from .parallel_engines import finish_batch, grow as add_engine
+        from .parallel_science import grow as add_blue
+
+        ex.next_native_science = obs["tick"] + 300
+        return finish_batch(ex, obs) or add_engine(ex, obs) or add_blue(ex, obs) or result
     ex.next_native_science = obs["tick"] + 300
     if uses_pack(ex, obs):
         from .circuit_split import share, surplus_for_science

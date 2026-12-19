@@ -5,6 +5,29 @@ from factorio_agent.science_engine_supply import supplement, ENGINE, BLUE
 
 
 class EngineSupply(unittest.TestCase):
+    def test_prelaunch_blue_uses_waits_for_engine_then_pack_expansion(self):
+        from unittest.mock import patch
+        from factorio_agent.science_engine_supply import native_science_turn
+
+        self.obs.update(tick=300, launch={"rockets_launched": 0})
+        self.ex.site = object()
+        wait = {"status": "waiting"}
+        engine = {"type": "build", "item": "assembling-machine-2"}
+        blue = {"type": "take_many", "item": "inserter"}
+        with (
+            patch("factorio_agent.parallel_engines.grow", side_effect=[engine, None]) as grow,
+            patch("factorio_agent.parallel_science.grow", return_value=blue) as packs,
+        ):
+            for busy in ({"type": "build"}, {"status": "blocked"}, {"status": "succeeded"}):
+                self.assertIs(native_science_turn(self.ex, self.obs, busy), busy)
+            self.assertIs(native_science_turn(self.ex, dict(self.obs, research="green"), wait), wait)
+            grow.assert_not_called()
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), engine)
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+            packs.assert_not_called()
+            self.obs["tick"] += 300
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), blue)
+
     def test_native_blue_research_refills_engine_inputs_before_expansion(self):
         from unittest.mock import patch
         from factorio_agent.science_engine_supply import native_science_turn

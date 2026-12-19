@@ -175,10 +175,16 @@ class EngineGrowth(unittest.TestCase):
             board["blocks"]["other"] = dict(reserved_area=[[-1, 3], [2, 6]])
             self.assertIsNone(pe.prepare(None, builder, obs, board, row))
             del board["blocks"]["other"]
+            ex.catalog.technologies = {"early-blue": {"ingredients": [{"name": "chemical-science-pack"}]}}
+            self.assertIsNone(pe.grow(ex, dict(obs, research="green-only")))
+            obs["research"] = "early-blue"
             self.assertEqual(pe.grow(ex, obs)["type"], "take_many")
             p = json.loads((root / "pcb-board.json").read_text())["blocks"][pe.NAME]
             builder.ensure_plan.return_value = dict(type="craft")
-            self.assertEqual(pe.finish_batch(ex, obs)["type"], "craft")
+            from factorio_agent.handlers.research import silo_supply_turn
+
+            self.assertEqual(silo_supply_turn(ex, obs)["type"], "craft")
+            obs["research"] = "rocket-silo"
             self.assertEqual(ex.engine_collection_steps, 0)
             live.extend(
                 dict(e, unit_number=i, electric_network_connected=True, products_finished=0)

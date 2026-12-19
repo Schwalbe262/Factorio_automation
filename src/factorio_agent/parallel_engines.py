@@ -161,18 +161,16 @@ def prepare(game, builder, obs, board, state, *, outlet=False, mirror=False):
 
 
 def grow(ex, obs, *, continuing=False, outlet=False, mirror=False):
-    if not obs.get("enabled_recipes", {}).get(MACHINE):
+    from .science_engine_supply import uses_pack
+
+    if not obs.get("enabled_recipes", {}).get(MACHINE) or not uses_pack(ex, obs):
         return None
     if mirror:
         outlet = True
         if not getattr(getattr(ex, "site", None), "engine_mirror", None):
             return None
-    if outlet:
-        from .science_engine_supply import uses_pack
-
-        if not uses_pack(ex, obs) or not getattr(getattr(ex, "site", None), "engine_outlet", None):
-            return None
-    elif obs.get("research") != "rocket-silo":
+    locator = "engine_outlet" if outlet else "parallel_engine"
+    if not getattr(getattr(ex, "site", None), locator, None):
         return None
     cooldown = "next_engine_mirror" if mirror else "next_engine_outlet" if outlet else "next_belt_engine"
     if not continuing and obs["tick"] < getattr(ex, cooldown, 0):
