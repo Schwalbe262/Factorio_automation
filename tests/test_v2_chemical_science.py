@@ -75,6 +75,23 @@ class BlueCoreTests(unittest.TestCase):
             self.assertFalse(any("pickup_position" in e or "drop_position" in e for e in p["entities"]))
         self.assertEqual(chemical_science_rates(c, 4)["science_per_minute"], 10)
 
+    def test_parallel_reservation_fits_a_real_return_and_four_more_assemblers(self):
+        from factorio_agent import parallel_science as row
+
+        builder = FactoryBuilder.__new__(FactoryBuilder)
+        core = chemical_science_core(catalog(), 0.5, 0.5, 4, parallel=True)
+        hardware = core["entities"] + core["output_access"]
+        live = [dict(e, unit_number=i) for i, e in enumerate(hardware, 1)]
+        blue = dict(core=core, bindings={row._key(e): e["unit_number"] for e in live})
+        board = dict(blocks={row.OWNER: dict(entities=hardware)})
+        with patch.object(row, "preflight", return_value=dict(ok=True, clear_obstacles=[])):
+            plan = row.prepare(None, builder, dict(world_id="w", entities=live), blue, board)
+        self.assertEqual(plan["required_items"][row.MACHINE], 4)
+        cells = builder._occupied_by_plan(plan["entities"])
+        (x0, y0), (x1, y1) = core["reserved_area"]
+        self.assertTrue(all(x0 <= x < x1 and y0 <= y < y1 for x, y in cells))
+        self.assertFalse(cells & builder._occupied_by_plan(hardware))
+
     def test_changed_category_or_overloaded_native_recipe_is_rejected(self):
         c = catalog()
         c.recipes[PRODUCT]["category"] = "chemistry"
@@ -300,7 +317,7 @@ class BlueControllerTests(unittest.TestCase):
         from factorio_agent.chemical_science import chemical_science_core
         from factorio_agent.site.geometry import Rect
 
-        _, _, dx, dy = block_sites.footprint(lambda x, y: chemical_science_core(self.cat, x, y))
+        _, _, dx, dy = block_sites.footprint(lambda x, y: chemical_science_core(self.cat, x, y, parallel=True))
         kept = []
 
         class Site:
@@ -315,9 +332,24 @@ class BlueControllerTests(unittest.TestCase):
         ready = self.c.prepare(self.obs)
         self.assertTrue(ready["ok"], ready)
         self.assertEqual(ready["core"]["anchor"], {"x": 150 + dx, "y": -40 + dy})
+        self.assertTrue(ready["core"]["parallel_reservation"])
+        self.assertEqual(ready["plan"]["reserved_area"], [[150, -40], [181, -24]])
         self.assertEqual(ready["site_allocation"], "chemical_science_production#0")
         self.c.step(self.obs)
         self.assertIn(("chemical_science_production#", "chemical_science_production#0"), kept)
+
+    def test_narrow_site_can_still_start_the_original_blue_block(self):
+        from factorio_agent.site.geometry import Rect
+
+        site = self.c.site = Mock()
+        site.allocate_candidates.side_effect = lambda kind, w, h, **kw: (
+            [SimpleNamespace(name=kw["name"] + "#0", rect=Rect(150, -40, 150 + w, -40 + h))] if h == 13 else []
+        )
+        ready = self.c.prepare(self.obs)
+        self.assertTrue(ready["ok"], ready)
+        self.assertEqual([call.args[2] for call in site.allocate_candidates.call_args_list], [16, 13])
+        self.assertNotIn("parallel_reservation", ready["core"])
+        self.assertEqual(ready["plan"]["reserved_area"], [[150, -40], [181, -27]])
 
     def test_pipe_beside_circuit_bank_reserves_separate_blue_return_and_engine_bypass(self):
         from factorio_agent.site.geometry import Rect

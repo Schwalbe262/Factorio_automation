@@ -261,7 +261,18 @@ RELAXATIONS: dict[str, tuple[Rung, ...]] = {
     # Plastic/sulfur cells: SiteService block, typed pipes (route_relax) and the plastic coal belt (waypoints).
     "chemical_production": (SITE_MORE_BLOCKS, ROUTE_RELAX_1, ROUTE_RELAX_2, ROUTE_WAYPOINTS),
     # Blue science: SiteService block and four belt routes (engine, red circuit, sulfur, lab).
-    "chemical_science": (SITE_MORE_BLOCKS, ROUTE_RELAX_1, ROUTE_RELAX_2, ROUTE_WAYPOINTS),
+    "chemical_science": (
+        SITE_MORE_BLOCKS,
+        Rung(
+            "site:compact_blue",
+            "site",
+            {"compact_blue_site": True},
+            note="try the four-slot blue block without reserving an opposite row",
+        ),
+        ROUTE_RELAX_1,
+        ROUTE_RELAX_2,
+        ROUTE_WAYPOINTS,
+    ),
 }
 
 

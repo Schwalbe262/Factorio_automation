@@ -103,7 +103,7 @@ def growth_slots(core) -> list[list[dict]]:
     return [list(group) for group in core.get("growth_slots") or ()]
 
 
-def chemical_science_core(catalog, x, y, count=2):
+def chemical_science_core(catalog, x, y, count=2, *, parallel=False):
     rated = chemical_science_rates(catalog, count)
     if any(type(v) not in (int, float) or not math.isfinite(v) or v % 1 != 0.5 for v in (x, y)):
         raise ValueError("half-tile chemical-science anchor required")
@@ -153,7 +153,9 @@ def chemical_science_core(catalog, x, y, count=2):
         machines=machines,
         anchor={"x": x, "y": y},
         rated=rated,
-        reserved_area=[[x - 4.5, y - 0.5], [x + 26.5, y + 12.5]],
+        # The opposite row reaches y-2 and its return belt runs along y-3.
+        reserved_area=[[x - 4.5, y - (3.5 if parallel else 0.5)], [x + 26.5, y + 12.5]],
+        **({"parallel_reservation": True} if parallel else {}),
         underground_pairs=[],
         output_access=[entity("transport-belt", x - i, y + 9, 12) for i in (4, 5)],
         extension_slots=[entity("assembling-machine-1", x + 3 + 6 * i, y + 6, recipe=PRODUCT) for i in range(count, 4)],
@@ -726,7 +728,7 @@ class ChemicalScience:
         try:
             rated = chemical_science_rates(self.catalog, self.count)
             board = lab["board"]
-            from . import block_sites
+            from . import block_sites, remedy
 
             # Planned world: district blocks from the master plan; the producer-relative rows only without one.
             bypass = (
@@ -735,8 +737,10 @@ class ChemicalScience:
                 else None
             )
 
+            parallel = self.site is not None and not remedy.option("compact_blue_site")
+
             def footprint(ax, ay):
-                layout = chemical_science_core(self.catalog, ax, ay, self.count)
+                layout = chemical_science_core(self.catalog, ax, ay, self.count, parallel=parallel)
                 if bypass:
                     # SiteService reserves room for separate input and lab belts on the west side.
                     layout["reserved_area"][0][0] -= 4
@@ -767,6 +771,9 @@ class ChemicalScience:
             if bypass and sited == []:
                 bypass = None
                 sited = block_sites.anchors(self.site, obs, OWNER, footprint)
+            if parallel and sited == []:
+                parallel = False
+                sited = block_sites.anchors(self.site, obs, OWNER, footprint)
             self._allocations = dict(sited or ())
             if sited is not None:
                 anchors = list(self._allocations)
@@ -779,7 +786,7 @@ class ChemicalScience:
                 x = math.ceil(max(red[1][0], engine[1][0])) + 6.5
                 y = math.floor(min(red[0][1], engine[0][1])) + 16.5
                 anchors = [(x + dx, y + dy) for dx, dy in ((0, 0), (0, 16), (0, -16), (32, 0), (32, 16), (32, -16))]
-            cores = [chemical_science_core(self.catalog, a, b, self.count) for a, b in anchors]
+            cores = [chemical_science_core(self.catalog, a, b, self.count, parallel=parallel) for a, b in anchors]
             for core in cores:
                 audit = audit_chemical_science_core(core, self.catalog)
                 if not audit["ok"]:
@@ -825,7 +832,6 @@ end;return {ok=true}""")
             return land
         failures, attempts = [], 0
         from contextlib import nullcontext
-        from . import remedy
         from .transport import waypoint_connection
 
         # Prefer sites on the same side as most of the ingredient outlets.
@@ -840,7 +846,7 @@ end;return {ok=true}""")
                 return budget.failure(failures=failures[-6:], route_attempts=attempts)
             core = cores[index - 1]
             outer_site = xy({"position": core["anchor"]}) in outer
-            future = chemical_science_core(self.catalog, *xy({"position": core["anchor"]}), 4)
+            future = chemical_science_core(self.catalog, *xy({"position": core["anchor"]}), 4, parallel=parallel)
             groups = []
             reserved = merge_entities(
                 core["entities"], future["entities"], lab["extension"]["entities"]
@@ -881,9 +887,12 @@ end;return {ok=true}""")
             if not target.get("ok"):
                 failures.append(_candidate_failure("power_target", target))
                 continue
-            power = connect_power_groups(
-                budget.game, adapter, obs, [target["group"]], merge_entities(es, future["entities"])
-            )
+            power_space = merge_entities(es, future["entities"])
+            if parallel:
+                power_space += [
+                    e for e in reserved if e["name"] == "pcb-reserved" and xy(e)[1] <= core["anchor"]["y"] + 1
+                ]
+            power = connect_power_groups(budget.game, adapter, obs, [target["group"]], power_space)
             if not power.get("ok"):
                 failures.append(_candidate_failure("power", power))
                 continue
@@ -1053,7 +1062,9 @@ end;return {ok=true}""")
             return {"ok": False, "reason": "blue_growth_nothing_to_add", "built": self.built_count()}
         try:
             anchor = s["core"]["anchor"]
-            core = chemical_science_core(self.catalog, anchor["x"], anchor["y"], count)
+            core = chemical_science_core(
+                self.catalog, anchor["x"], anchor["y"], count, parallel=s["core"].get("parallel_reservation", False)
+            )
             audit = audit_chemical_science_core(core, self.catalog)
         except (KeyError, TypeError, ValueError) as exc:
             return {"ok": False, "reason": "blue_growth_core_invalid", "detail": str(exc)}
