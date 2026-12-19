@@ -592,8 +592,20 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         ):
             return []
         engine = resolve(board, product, "engine-unit", owner=owner).get("source")
-        if not engine or sum(abs(v - t) for v, t in zip(xy(engine), anchor)) <= 320:
+        if not engine:
             return []
+        distance = sum(abs(v - t) for v, t in zip(xy(engine), anchor))
+        if distance <= 320:
+            from .transport import bus_band
+
+            band = bus_band(game.cfg.runtime_dir, obs["world_id"])
+            if distance <= 256 or not band or not (x < band[0] and xy(engine)[0] >= band[2]):
+                return []
+            # Keep the cell on the lubricant side and survey beyond the old
+            # district boundary, away from the bus and the refinery apron.
+            preferred = (x - 2 * w, y + 2 * h)
+            left, top = int(preferred[0] - 0.5), int(preferred[1] - 0.5)
+            site.refresh(Rect(left - 8, top - 6, left + w + 8, top + h + 8), obs["world_id"])
         assisted = True
     elif len(inputs) > 2:
         blue = (board or {}).get("blocks", {}).get("chemical_science_production", {}).get("reserved_area")

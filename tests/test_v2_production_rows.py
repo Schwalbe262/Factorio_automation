@@ -176,6 +176,38 @@ class FluidRowTests(unittest.TestCase):
             ],
         )
 
+    def test_remote_motor_survey_stays_on_lubricant_side_of_bus(self):
+        from factorio_agent.production_site import _fluid_blocks
+
+        design = dict(
+            inputs=[
+                dict(kind="item", item="engine-unit"),
+                dict(kind="item", item="electronic-circuit"),
+                dict(kind="fluid", item="lubricant"),
+            ],
+            fluid_source="electric-engine-unit-lubricant",
+            spec=dict(product="electric-engine-unit"),
+            reserved_area=[[0, 0], [14, 12]],
+        )
+        board = {"blocks": {"production_row_engine-unit": {}, "production_row_electronic-circuit__belt": {}}}
+        game = SimpleNamespace(backend="assisted", cfg=SimpleNamespace(runtime_dir="test"))
+        site = Mock()
+        source = dict(ok=True, source={"position": {"x": -100.5, "y": 220.5}})
+        engine = dict(source={"position": {"x": 25.5, "y": 58.5}})
+        with (
+            patch("factorio_agent.production_fluids.source", return_value=source),
+            patch(SITE + "resolve", return_value=engine),
+            patch("factorio_agent.transport.bus_band", return_value=(-60, 0, -30, 320)) as band,
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(-128.5, 244.5)]),
+        ):
+            args = game, {"world_id": "w"}, None, site, design
+            (block,) = _fluid_blocks(*args, board=board)
+            self.assertTrue(block.assisted_inputs)
+            self.assertLess(site.refresh.call_args.args[0].x1, -60)
+            band.return_value = None
+            self.assertEqual(_fluid_blocks(*args, board=board), [])
+            site.refresh.assert_called_once()
+
     def test_concrete_uses_brick_approach_only_with_a_published_secondary_intake(self):
         from factorio_agent.production_site import _fluid_blocks
 

@@ -854,7 +854,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         or (acid_feed and source["item"] == "sulfuric-acid")
     ):
         producers = {"advanced_petroleum"}
-        if acid_feed:
+        if acid_feed or lubricant_crossing:
             producers.update(
                 ("fluid_product_sulfuric-acid", "basic_petroleum", "water_distribution", "chemical_sulfur")
             )
