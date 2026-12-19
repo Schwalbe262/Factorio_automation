@@ -85,6 +85,33 @@ class ProductionScienceTests(unittest.TestCase):
         row["world_id"] = "other"
         self.assertIsNone(ps._green_supply(self.ex, self.obs))
 
+    def test_rail_trip_uses_fifty_stone_only_when_brick_reserve_remains(self):
+        from factorio_agent.construction_supply import validate_take_many
+
+        self.ex.bootstrap = Mock()
+        sources = [
+            (8, dict(name="transport-belt", position=dict(x=i + 0.5, y=3.5), unit_number=i + 7, kind="belt"))
+            for i in range(16)
+        ]
+        self.ex.bootstrap._trunk_fuel_sources.return_value = sources
+        action = ps._rail_stone(self.ex, self.obs, 50)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 50)
+        with self.assertRaises(ValueError):
+            validate_take_many(dict(action, count=49))
+        with self.assertRaises(ValueError):
+            validate_take_many(dict(action, item="iron-ore"))
+        self.assertEqual(ps._rail_stone(self.ex, self.obs, 39)["count"], 30)
+        self.ex.bootstrap._trunk_fuel_sources.return_value = sources[:5]
+        self.assertEqual(ps._rail_stone(self.ex, self.obs, 50)["count"], 20)
+        self.ex.bootstrap._trunk_fuel_sources.return_value = sources[:3]
+        self.assertIsNone(ps._rail_stone(self.ex, self.obs, 50))
+
+    def test_rail_shortage_stops_funding_already_buffered_intermediates(self):
+        machines = [dict(self.m, recipe=k) for k in (ps.MODULE, ps.FURNACE, ps.RAIL)]
+        stock = {ps.FURNACE: 4, ps.MODULE: 4}
+        self.assertEqual([m["recipe"] for m in ps._work_order(machines, stock)], [ps.RAIL])
+
     def test_two_crafts_of_rail_per_batch(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[dict(name=ps.RAIL, amount=30)])}
         self.obs["inventory"][ps.RAIL] = 95

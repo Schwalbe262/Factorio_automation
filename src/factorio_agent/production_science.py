@@ -21,7 +21,7 @@ STICK = "iron-stick"
 RAIL = "rail"
 # Two pack assemblers, backed by enough module machines for 12 packs/min.
 BANK = (STICK, RAIL, FURNACE, MODULE, MODULE, PACK, PACK)
-BATCH = {STICK: 25, RAIL: 30, FURNACE: 2, MODULE: 3, PACK: 2}
+BATCH = {STICK: 25, RAIL: 50, FURNACE: 2, MODULE: 3, PACK: 2}
 
 
 def prepare(game, builder, obs, board):
@@ -140,9 +140,28 @@ def _work_order(machines, held):
 
     for m in sorted(machines, key=order):
         product = m["recipe"]
-        if product in stock and stock[product] >= min(stock.values()) + 2:
+        if product in stock and stock[product] >= min(4, min(stock.values()) + 2):
             continue
         yield m
+
+
+def _rail_stone(ex, obs, count):
+    """One bulk trip from the proven stone lane, leaving two collection batches for bricks."""
+    from .construction_supply import MAX_ITEMS, COLLECT_BATCH
+
+    sources = ex.bootstrap._trunk_fuel_sources(obs, "stone")
+    available = sum(n for n, _ in sources) - 2 * COLLECT_BATCH
+    batch = min(count, available, MAX_ITEMS) // COLLECT_BATCH * COLLECT_BATCH
+    if batch < COLLECT_BATCH:
+        return None
+    return dict(
+        type="take_many",
+        item="stone",
+        count=batch,
+        world_id=obs["world_id"],
+        sources=[s for _, s in sources],
+        reason="supply the production science rail assembler from verified stone belts",
+    )
 
 
 def feed(ex, obs, machines, labs):
@@ -177,6 +196,10 @@ def feed(ex, obs, machines, labs):
                 return _transfer(obs, m, item, min(held[item], target), "crafter_input")
             if item not in BANK:
                 missing.setdefault(item, target)
+    if "stone" in missing:
+        action = _rail_stone(ex, obs, missing["stone"])
+        if action:
+            return action
     if "advanced-circuit" in missing:
         action = circuit_iron(ex, obs, requested=TECH)
         if action:

@@ -132,8 +132,10 @@ def validate_take_many(action):
             raise ValueError("take_many takes fuel only from mine trunk belts and coal chests")
         if action["item"] == "plastic-bar" and (row["kind"] != "belt" or action["count"] < COLLECT_BATCH):
             raise ValueError("plastic surplus requires a batch from ordinary belts")
-        if action["item"] in ("iron-ore", "stone") and (row["kind"] != "belt" or action["count"] != COLLECT_BATCH):
+        if action["item"] == "iron-ore" and (row["kind"] != "belt" or action["count"] != COLLECT_BATCH):
             raise ValueError("concrete ore requires one collection batch from ordinary mine belts")
+        if action["item"] == "stone" and (row["kind"] != "belt" or action["count"] % COLLECT_BATCH):
+            raise ValueError("stone requires whole collection batches from ordinary mine belts")
         position = row["position"]["x"], row["position"]["y"]
         if row["unit_number"] in units or position in positions:
             raise ValueError("take_many sources must have distinct unit identities and positions")
