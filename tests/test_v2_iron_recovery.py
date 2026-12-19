@@ -297,6 +297,23 @@ class MineRecovery(unittest.TestCase):
             self.obs["entities"].append(dict(drill, unit_number=30 + len(self.obs["entities"])))
         self.assertIsNone(self.step())
 
+    @patch.object(recovery, "effective_mining_plan")
+    @patch.object(recovery, "preflight", return_value=dict(ok=True))
+    def test_copper_requires_its_own_live_published_outlet_and_drills(self, check, active):
+        active.return_value = self.plan
+        self.plan["resource"] = self.plan["ports"][0]["item"] = "copper-ore"
+        self.assertIsNone(self.step())
+        self.board["blocks"] = {"copper-ore_mining": self.plan}
+        self.assertIsNone(self.step())
+        self.belt["mining_resource"] = self.drill["mining_resource"] = "copper-ore"
+        self.obs["entities"][0]["belt_inventory"] = {"iron-ore": 1}
+        self.assertIsNone(self.step())
+        self.obs["entities"][0]["belt_inventory"] = {}
+        self.assertEqual(self.step()["type"], "build")
+        self.obs["entities"].clear()
+        self.assertIsNone(self.step())
+        self.coverage.assert_called_once()
+
     def test_require_live_output_and_original_published_bank(self):
         self.obs["entities"][0]["direction"] = 8
         self.assertIsNone(self.step())

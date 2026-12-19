@@ -65,6 +65,7 @@ def _smelter_join(bank, board, port, live):
 
 def candidates(bank, board, obs, catalog):
     plan = bank.get("plan") or {}
+    ore = plan.get("resource")
     if (
         not bank.get("ready")
         or bank.get("pending_extension")
@@ -73,28 +74,33 @@ def candidates(bank, board, obs, catalog):
         or bank.get("world_id") != obs.get("world_id")
         or bank.get("catalog_fingerprint") != catalog.fingerprint
         or plan.get("layout_policy") != "pcb-paired-mining-v1"
-        or plan.get("resource") != "iron-ore"
+        or ore not in ("iron-ore", "copper-ore")
         or not any(
             block.get("entities") == plan["entities"] and block.get("ports") == plan["ports"]
             for name, block in board["blocks"].items()
-            if name.startswith("iron-ore_mining")
+            if name.startswith(ore + "_mining")
         )
     ):
         return
     live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
-    port = next((p for p in plan["ports"] if p["direction"] == "output" and p["item"] == "iron-ore"), None)
+    port = next((p for p in plan["ports"] if p["direction"] == "output" and p["item"] == ore), None)
     if not port:
         return
     outlet = live.get((BELT, xy(port)))
     if outlet and outlet.get("direction") != port["facing"]:
         return
-    if not outlet and not _smelter_join(bank, board, port, live):
+    if outlet and set(outlet.get("belt_inventory") or {}) - {ore}:
+        return
+    if not outlet and (ore != "iron-ore" or not _smelter_join(bank, board, port, live)):
         return
     belts = [e for e in plan["entities"] if e["name"] == BELT]
     poles = [e for e in plan["entities"] if e["name"] == POLE]
     bindings = {(xy(q), q["direction"]) for q in bank["native_drill_bindings"]}
     for side, drills in sorted(plan.get("producer_rows", {}).items()):
-        if not drills or any(d not in plan["entities"] or (xy(d), d["direction"]) not in bindings for d in drills):
+        if not drills or any(
+            d.get("mining_resource") != ore or d not in plan["entities"] or (xy(d), d["direction"]) not in bindings
+            for d in drills
+        ):
             continue
         local = [
             p

@@ -1468,7 +1468,9 @@ class StarterExecutors:
                 if repair:
                     return repair
         try:
-            if capability in ("research", "produce") and obs.get("research"):
+            if capability in ("research", "produce", "rocket_silo", "rocket_parts", "rocket_launch") and (
+                obs.get("research") or obs.get("technologies", {}).get("rocket-silo")
+            ):
                 from .iron_recovery import refuel, repair_feed, restore
 
                 repair = repair_feed(self, obs) or restore(self, obs) or refuel(self, obs)
