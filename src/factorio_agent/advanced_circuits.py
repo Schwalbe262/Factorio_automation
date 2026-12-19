@@ -1498,6 +1498,7 @@ class AdvancedCircuitProduction:
         if board["blocks"].get(OWNER) not in (None, self.state["plan"]):
             return {"status": "blocked", "reason": "advanced_circuit_reserved_plan_changed"}
         board["blocks"][OWNER] = grown["plan"]
+        self.state["growth_revision"] = dict(parent=_hash(self.state["plan"]), current=_hash(grown["plan"]))
         self.state.update(
             core=grown["core"], plan=grown["plan"], audit=grown["audit"], rated=grown["rated"], phase="build"
         )

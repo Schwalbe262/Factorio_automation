@@ -534,6 +534,63 @@ class BlueControllerTests(unittest.TestCase):
         lab["unit_number"] += 1
         self.assertEqual(self.c.step(self.obs)["reason"], "blue_original_lab_asset_missing_or_replaced")
 
+    def test_rebind_only_published_red_growth_with_same_proven_output(self):
+        from factorio_agent.advanced_circuits import OWNER, _hash
+
+        self.install()
+        item = "advanced-circuit"
+        red = self.components[item]
+        st = red.state
+        old = self.c.state["source_plan_revisions"][item]
+        st["plan"] = dict(st["plan"], extended=True)
+        st["growth_revision"] = dict(parent=old, current=_hash(st["plan"]))
+        self.assertEqual(self.c.step(self.obs)["reason"], "blue_bound_producer_plan_changed")
+        self.board["blocks"][OWNER] = st["plan"]
+        (self.root / "pcb-board.json").write_text(json.dumps(self.board))
+        st["phase"] = "build"
+        self.assertEqual(self.c.step(self.obs)["status"], "blocked")
+        st["phase"] = "verified"
+        red.proof.return_value = None
+        self.assertEqual(self.c.step(self.obs)["status"], "waiting")
+        self.assertEqual(self.c.state["source_plan_revisions"][item], old)
+        red.proof.return_value = dict(output=self.sources[item])
+        self.perim.ensure_coverage.return_value = dict(type="craft", recipe="firearm-magazine", count=10)
+        self.c.step(self.obs)
+        self.assertEqual(self.c.state["source_plan_revisions"][item], _hash(st["plan"]))
+        self.assertEqual(self.c.state["sources"][item], self.sources[item])
+
+    def test_only_feed_bound_iron_starved_circuits_during_red_expansion(self):
+        from factorio_agent.advanced_circuits import OWNER, _key
+        from factorio_agent.science_engine_supply import commission_red_iron
+
+        red = dict(
+            entity("assembling-machine-1", 1.5, 0.5, recipe="advanced-circuit"),
+            unit_number=10,
+            status_name="item_ingredient_shortage",
+            products_finished=1,
+            inventory={},
+            electric_network_connected=True,
+        )
+        green = dict(
+            red, unit_number=20, recipe="electronic-circuit", position=dict(x=5.5, y=0.5), inventory={"copper-cable": 4}
+        )
+        state = self.components["advanced-circuit"].state
+        state.update(phase="build", core=dict(red_machines=[{}, {}, {}]), bindings={_key(red): 10, _key(green): 20})
+        ex = SimpleNamespace(
+            advanced_circuits=self.components["advanced-circuit"],
+            catalog=SimpleNamespace(fingerprint="c"),
+            production_rows=SimpleNamespace(_board=lambda obs: dict(blocks={OWNER: state["plan"]})),
+            game=SimpleNamespace(backend="assisted"),
+        )
+        obs = dict(world_id="w", entities=[red, green], inventory={"iron-plate": 70})
+        act = commission_red_iron(ex, obs)
+        self.assertEqual((act["item"], act["count"], act["unit_number"]), ("iron-plate", 50, 20))
+        red["products_finished"] = 0
+        self.assertIsNone(commission_red_iron(ex, obs))
+        red["products_finished"] = 1
+        green["unit_number"] = 30
+        self.assertIsNone(commission_red_iron(ex, obs))
+
     def test_bound_producer_plan_and_source_unit_change_block_before_builder(self):
         self.install()
         plan = self.components["engine-unit"].state["plan"]

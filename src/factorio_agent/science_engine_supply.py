@@ -37,6 +37,48 @@ def batch_iron(ex, obs, e, reason):
     )
 
 
+def commission_red_iron(ex, obs):
+    """Help a newly added red assembler finish its first cycle on the existing green line."""
+    from .advanced_circuits import _key, OWNER
+
+    s = ex.advanced_circuits.state
+    if (
+        ex.game.backend != "assisted"
+        or s.get("phase") != "build"
+        or s.get("world_id") != obs["world_id"]
+        or s.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or len(s.get("core", {}).get("red_machines", [])) < 3
+        or (ex.production_rows._board(obs) or {}).get("blocks", {}).get(OWNER) != s["plan"]
+    ):
+        return None
+    machines = [
+        m
+        for m in obs["entities"]
+        if m.get("recipe") in ("electronic-circuit", "advanced-circuit")
+        and m.get("unit_number")
+        and s["bindings"].get(_key(m)) == m["unit_number"]
+        and m.get("electric_network_connected")
+    ]
+    red = [m for m in machines if m["recipe"] == "advanced-circuit"]
+    if not any(m.get("products_finished") for m in red) or not any(
+        m.get("status_name") == "item_ingredient_shortage" and m["inventory"].get("electronic-circuit", 0) < 2
+        for m in red
+    ):
+        return None
+    for m in machines:
+        if (
+            m["recipe"] == "electronic-circuit"
+            and m.get("status_name") == "item_ingredient_shortage"
+            and not m["inventory"].get("iron-plate")
+            and m["inventory"].get("copper-cable", 0) >= 3
+        ):
+            action = batch_iron(ex, obs, m, "restart green circuits for expanded advanced circuit production")
+            if action and action.get("type") == "insert":
+                action.update(unit_number=m["unit_number"], world_id=obs["world_id"])
+            return action
+    return None
+
+
 def circuit_iron(ex, obs, *, launch=False, requested=None):
     """Refill before the green assembler runs out during sustained silo or production research."""
     if not uses_pack(ex, obs, requested=requested) and not (launch and obs.get("technologies", {}).get("rocket-silo")):

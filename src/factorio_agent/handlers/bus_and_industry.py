@@ -144,7 +144,14 @@ def advanced_circuit_production_step(ex, obs, parameters):
 
     rate = (parameters or {}).get("rate_per_minute")
     ex.advanced_circuits.count = count_for_rate(ex.catalog, rate) if rate else 2
-    return ex.advanced_circuits.step(obs)
+    result = ex.advanced_circuits.step(obs)
+    if result.get("reason") == "waiting_for_normally_supplied_advanced_green_wire_production" and (
+        result.get("evidence") or {}
+    ).get("reason") in ("advanced_machine_recipe_products_or_power_missing", "advanced_output_empty"):
+        from ..science_engine_supply import commission_red_iron
+
+        return commission_red_iron(ex, obs) or result
+    return result
 
 
 def validate_advanced_circuit_production(parameters):

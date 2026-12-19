@@ -558,6 +558,51 @@ class ChemicalScience:
             "sulfur": self.chemical.state.get("products", {}).get("sulfur", {}).get("plan"),
         }
 
+    def _red_extension(self, obs, revisions):
+        """Only a proven in-place extension may keep the old blue belt contract."""
+        from .advanced_circuits import OWNER, advanced_circuit_core
+        from .block_sites import extended
+        from .core.deterministic_builder import _plan
+
+        item = "advanced-circuit"
+        previous = self.state["source_plan_revisions"]
+        if previous == revisions or {**previous, item: revisions[item]} != revisions:
+            return False
+        red = self.advanced.state
+        if not self._identity(obs, red) or red.get("phase") != "verified":
+            return False
+        plan = red["plan"]
+        try:
+            board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not self._identity(obs, board) or board["blocks"].get(OWNER) != plan:
+            return False
+        if "growth_revision" in red:
+            return red["growth_revision"] == dict(parent=previous[item], current=revisions[item])
+        # Older commissioned checkpoints lack the parent hash. Reverse only
+        # the exact appended core suffix and check the full prior plan hash.
+        core = red["core"]
+        if not core.get("anchor") or not core.get("red_machines"):
+            return False
+        for n in range(2, len(core["red_machines"])):
+            old = advanced_circuit_core(self.catalog, **core["anchor"], count=n)
+            added = extended(dict(plan=plan, core=old), core).get("added")
+            if not added or plan["entities"][-len(added) :] != added:
+                continue
+            entities = plan["entities"][: -len(added)]
+            pairs = [
+                p
+                for p in plan["underground_pairs"]
+                if p not in core["underground_pairs"] or p in old["underground_pairs"]
+            ]
+            prior = dict(
+                plan, entities=entities, underground_pairs=pairs, required_items=_plan(entities, [])["required_items"]
+            )
+            if _hash(prior) == previous[item]:
+                return True
+        return False
+
     def _sources(self, obs):
         sources = {}
         producers = [
@@ -1098,8 +1143,17 @@ end;return {ok=true}""")
                 block_sites.keep(self.site, obs, OWNER, ready["site_allocation"])
         if not self._identity(obs, self.state):
             return {"status": "blocked", "reason": "blue_science_world_or_catalog_changed"}
-        if {item: _hash(plan) for item, plan in self._source_plans().items()} != self.state["source_plan_revisions"]:
-            return {"status": "blocked", "reason": "blue_bound_producer_plan_changed"}
+        revisions = {item: _hash(plan) for item, plan in self._source_plans().items()}
+        if revisions != self.state["source_plan_revisions"]:
+            if not self._red_extension(obs, revisions):
+                return {"status": "blocked", "reason": "blue_bound_producer_plan_changed"}
+            sources = self._sources(obs)
+            if not sources.get("ok"):
+                return dict(status="waiting", reason="blue_extension_waits_for_fresh_supplies", evidence=sources)
+            if sources["sources"] != self.state["sources"] or sources["plan_revisions"] != revisions:
+                return dict(status="blocked", reason="blue_bound_ingredient_outlet_changed")
+            self.state["source_plan_revisions"] = revisions
+            self._save()
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
         for source in self.state["sources"].values():
             e = actual.get(("transport-belt", *xy(source)))
