@@ -14,4 +14,10 @@ def proof(ex, obs, result, parameters):
     return utility_science.proof(ex, obs)
 
 
+def passive_defense_turn(ex, obs, capability):
+    if capability == "utility_science":
+        return utility_science.ammo_wait_delivery(ex, obs)
+    return None
+
+
 register("utility_science", step=step, proof=proof, validate=_no_parameters)

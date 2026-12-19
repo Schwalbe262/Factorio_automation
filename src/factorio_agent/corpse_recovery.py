@@ -57,8 +57,8 @@ local function context()
  return owner,nil
 end
 local function select_corpse(owner)
- local matches={};local spawn=f.get_spawn_position(s)
- local rows=s.find_entities_filtered{position=spawn,radius=256,type="character-corpse",limit=65}
+ local matches={}
+ local rows=s.find_entities_filtered{type="character-corpse",limit=65}
  if #rows>=65 then return nil,"corpse_recovery_corpse_survey_truncated"end
  for _,e in pairs(rows)do if e.valid and e.character_corpse_player_index==owner.index
   and e.character_corpse_tick_of_death==args.death_tick then matches[#matches+1]=e end end

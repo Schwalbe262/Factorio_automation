@@ -1429,6 +1429,16 @@ class StarterExecutors:
                 defense_obs, maintain_armed=capability == "bootstrap_research"
             )
             if initial_defense:
+                if (
+                    obs.get("research") == "research-speed-6"
+                    and initial_defense.get("status") == "waiting"
+                    and not initial_defense.get("type")
+                    and initial_defense.get("reason")
+                    in ("waiting for normally assembled factory magazines", "engine crafting queue is busy")
+                ):
+                    from .handlers.utility import passive_defense_turn
+
+                    return passive_defense_turn(self, obs, capability) or initial_defense
                 return initial_defense
             from .power_layout import restore_starter_steam
             from .steam_restore import restore as restore_expansion

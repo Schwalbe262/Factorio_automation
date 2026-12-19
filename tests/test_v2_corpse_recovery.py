@@ -59,6 +59,7 @@ actor.get_main_inventory=function()return main end
 main.get_item_count=function(name)local n=0;for i=1,#main do if main[i].valid_for_read and main[i].name==name then n=n+main[i].count end end;return n end
 corpse={valid=true,position={x=153,y=-60},surface=s,character_corpse_player_index=1,character_corpse_tick_of_death=90,get_inventory=function(index)return corpse_inv end}
 s.find_entities_filtered=function(q)
+ if q.radius and corpse.position.x>q.radius then return{}end
  if q.force~=nil then corpse_force_filter_seen=true end
  if not corpse.valid then return{}end
  if duplicate then return{corpse,corpse}end
@@ -105,6 +106,11 @@ end""")
 
     def execute(self):
         return execute_corpse_recovery(self.game, "w", 10915, 90)
+
+    def test_recover_science_courier_beyond_spawn_survey(self):
+        self.lua.execute("corpse.position.x=420")
+        self.assertTrue(self.inspect()["ok"])
+        self.assertTrue(self.execute()["ok"])
 
     def test_inspect_selects_exact_player_death_without_force_filter_or_changes(self):
         report = self.inspect()

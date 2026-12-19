@@ -153,6 +153,52 @@ class UtilityScienceTests(TestCase):
         purple.return_value = dict(type="insert", inventory="lab_input")
         self.assertEqual(step(), purple.return_value)
 
+    @patch.object(us, "_labs")
+    def test_passive_ammo_wait_leaves_iron_and_services_bound_purple_output(self, labs):
+        labs.return_value = [dict(us.entity("lab", 1.5, 2.5), unit_number=10, inventory={us.PACK: 5})]
+        self.board.update(world_id="w", catalog_fingerprint="fp")
+        machines = [
+            dict(
+                us.entity("assembling-machine-2", 10.5 + 4 * i, 5.5, recipe=p),
+                unit_number=20 + i,
+                electric_network_connected=True,
+                inventory={},
+            )
+            for i, p in enumerate(us.purple.BANK)
+        ]
+        plan = dict(entities=[dict(q) for q in machines])
+        self.board["blocks"][us.purple.OWNER] = plan
+        _atomic_json(
+            self.root / "production-science.json",
+            dict(
+                world_id="w",
+                catalog_fingerprint="fp",
+                verified_tick=20,
+                plan=plan,
+                bindings={us._key(q): q["unit_number"] for q in machines},
+            ),
+        )
+        for p in us.purple.BANK:
+            self.ex.catalog.recipes[p] = dict(ingredients=[])
+        self.ex.catalog.recipes[us.purple.STICK]["ingredients"] = [dict(name="iron-plate", amount=1)]
+        self.obs.update(entities=machines, inventory={"iron-plate": 40, us.purple.PACK: 2})
+        machines[-1]["output_inventory"] = {us.purple.PACK: 3}
+        action = us.ammo_wait_delivery(self.ex, self.obs)
+        self.assertEqual([(q["type"], q["count"]) for q in action["moves"]], [("take", 3), ("insert", 5)])
+        self.assertEqual(self.obs["inventory"]["iron-plate"], 40)
+        machines[-1]["output_inventory"] = {}
+        self.ex.catalog.recipes[us.purple.MODULE]["ingredients"] = [dict(name="electronic-circuit", amount=5)]
+        self.ex.catalog.recipes[us.purple.STICK]["ingredients"] = []
+        with patch.object(us.purple, "_green_supply") as green:
+            for held, reserved, available in [(40, False, 0), (100, False, 50), (100, True, 0)]:
+                self.obs["inventory"]["iron-plate"] = held
+                self.ex.reserve_mine_iron = reserved
+                self.assertIs(us.ammo_wait_delivery(self.ex, self.obs), green.return_value)
+                self.assertEqual(green.call_args.args[1]["inventory"]["iron-plate"], available)
+                self.assertEqual(self.obs["inventory"]["iron-plate"], held)
+        machines[-1]["unit_number"] = 900
+        self.assertIsNone(us.ammo_wait_delivery(self.ex, self.obs))
+
     def test_native_completion_and_consumption_required(self):
         _atomic_json(
             self.root / "utility-science.json",

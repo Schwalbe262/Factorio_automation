@@ -315,6 +315,21 @@ class IdleActionTests(unittest.TestCase):
         ex.research_turn(obs, jobs, ["mine"])
         self.assertTrue(ex.reserve_mine_iron)
 
+    @patch("factorio_agent.utility_science.ammo_wait_delivery", return_value={"type": "science_round"})
+    def test_late_science_uses_only_passive_magazine_wait(self, delivery):
+        ex = self.executors
+        obs = self.obs(research="research-speed-6")
+        wait = dict(status="waiting", reason="waiting for normally assembled factory magazines")
+        with patch.object(ex, "_approved_initial_defense", return_value=wait) as defense:
+            self.assertEqual(ex.step("utility_science", obs, {}), delivery.return_value)
+            defense.return_value = dict(wait, reason="engine crafting queue is busy")
+            self.assertEqual(ex.step("utility_science", obs, {}), delivery.return_value)
+            self.assertEqual(ex.step("produce", obs, {}), defense.return_value)
+            for result in (dict(wait, status="blocked"), dict(wait, type="insert"), dict(wait, reason="repair")):
+                defense.return_value = result
+                self.assertEqual(ex.step("utility_science", obs, {}), result)
+            self.assertEqual(delivery.call_count, 2)
+
     def test_late_lab_and_mine_share_turns_across_slices_without_preempting_defense(self):
         ex = self.executors
         obs = self.obs(research="research-speed-6")

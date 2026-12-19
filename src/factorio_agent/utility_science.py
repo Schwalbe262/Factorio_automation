@@ -193,7 +193,28 @@ def feed(ex, obs, machines, labs):
     return dict(status="waiting", reason="utility_science_batch", evidence=dict(missing=missing))
 
 
-def purple_feed(ex, obs, board, labs):
+def ammo_wait_delivery(ex, obs):
+    """Service labs during passive defense waits, keeping a batch of iron for defenses."""
+    board = ex.production_rows._board(obs)
+    if (
+        not board
+        or ex.game.backend != "assisted"
+        or board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    labs = _labs(ex, obs)
+    waiting = [e for e in labs if e["inventory"].get(PACK, 0) > e["inventory"].get(purple.PACK, 0)]
+    if not waiting:
+        return yellow_delivery(obs, labs)
+    held = dict(obs["inventory"])
+    held["iron-plate"] = max(0, held.get("iron-plate", 0) - 50)
+    if getattr(ex, "reserve_mine_iron", False) is True:
+        held["iron-plate"] = 0
+    return purple_feed(ex, dict(obs, inventory=held), board, waiting, delivery_only=True)
+
+
+def purple_feed(ex, obs, board, labs, *, delivery_only=False):
     state = _read(ex.production_rows.root / "production-science.json")
     if (
         not state.get("verified_tick")
@@ -212,6 +233,18 @@ def purple_feed(ex, obs, board, labs):
         or state["bindings"].get(_key(m)) != m["unit_number"]
         for m, recipe in zip(machines, purple.BANK, strict=True)
     ):
+        return None
+    if delivery_only:
+        missing = {}
+        action = purple._bank_round(ex, obs, machines, labs, missing)
+        if action:
+            return action
+        if "advanced-circuit" in missing:
+            action = purple._processor_surplus(ex, obs)
+            if action:
+                return action
+        if "electronic-circuit" in missing:
+            return purple._green_supply(ex, dict(obs, production_science_iron=True))
         return None
     return purple.feed(ex, obs, machines, labs)
 
