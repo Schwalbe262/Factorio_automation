@@ -73,6 +73,15 @@ class OrbitalResearchTests(unittest.TestCase):
             ],
         )
 
+    def test_raise_undersized_landing_request_without_starting_unfunded_research(self):
+        self.now.update(stock=170, requested=170)
+        action = science.step(self.ex, self.obs)
+        self.assertEqual((action["type"], action["target"], action["unit"]), ("orbital_return", 200, 7))
+        self.now.update(requested=200)
+        self.assertEqual(science.step(self.ex, self.obs)["status"], "waiting")
+        self.now.update(requested=170, ready=False)
+        self.assertEqual(science.step(self.ex, self.obs)["status"], "waiting")
+
     def test_queue_funded_technology_then_feed_bound_labs_in_batches(self):
         self.assertIn("orbital_research", RESEARCH_CAPABILITIES)
         self.now["stock"] = 199

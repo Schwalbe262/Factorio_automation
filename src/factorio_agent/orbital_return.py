@@ -28,6 +28,35 @@ if record and (record.unit~=pad.unit_number or record.platform~=p.index)then ret
 REQUEST = (
     _COMMON
     + r"""
+if x.target then
+ local tech=f.technologies[x.technology]
+ if not record or not tech or not tech.enabled or tech.researched then return failure("return_technology_changed")end
+ local cost=0
+ for _,i in pairs(tech.research_unit_ingredients)do if i.name==pack.name then cost=i.amount*tech.research_unit_count end end
+ for _,t in pairs(tech.prerequisites)do if not t.researched then return failure("return_technology_locked")end end
+ if x.target~=cost or cost<=0 then return failure("return_cost_changed")end
+ local prior=record.requested or record.upper
+ if cost<=prior or lower>=cost then return success{status="waiting",reason="return_request_pending"}end
+ local sections=pad.get_logistic_sections()
+ if not sections then return failure("return_sections_missing")end
+ local found=nil
+ for i=1,sections.sections_count do
+  local z=sections.get_section(i)
+  if z.is_manual and z.active then
+   local slot=z.get_slot(1)
+   if slot and slot.value and slot.value.name==pack.name and slot.value.quality=="normal" and slot.min==prior then
+    if found or (record.section and record.section~=i)then return failure("return_section_changed")end
+    found=z
+   end
+  end
+ end
+ if not found then return failure("return_section_changed")end
+ found.set_slot(1,{value={type="item",name=pack.name,quality="normal",comparator="="},min=cost})
+ local slot=found.get_slot(1)
+ if not slot or not slot.value or slot.value.name~=pack.name or slot.min~=cost then return failure("return_slot_mismatch")end
+ record.section=found.index;record.requested=cost
+ return success{status="running",reason="return_request_raised",count=cost}
+end
 if record then return success{status="waiting",reason="return_request_pending"}end
 if upper<1 or lower~=0 then return failure("return_stock_changed")end
 local sections=pad.get_logistic_sections()
@@ -39,7 +68,7 @@ local slot=section.get_slot(index or 1)
 if not slot or not slot.value or slot.value.name~=pack.name or slot.min~=upper then
  sections.remove_section(section.index);return failure("return_slot_mismatch")
 end
-d.orbital_return={platform=p.index,unit=pad.unit_number,upper=upper,lower=lower}
+d.orbital_return={platform=p.index,unit=pad.unit_number,upper=upper,lower=lower,section=section.index}
 return success{status="running",reason="return_requested",count=upper}
 """
 )

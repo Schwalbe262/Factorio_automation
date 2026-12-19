@@ -27,7 +27,7 @@ if needed<=0 then return failure("orbital_research_recipe_changed")end
 local ready=true
 for _,p in pairs(t.prerequisites)do if not p.researched then ready=false end end
 local stock=pad.get_inventory(defines.inventory.cargo_landing_pad_main).get_item_count{name=x.pack,quality="normal"}
-return success{unit=r.unit,stock=stock,ready=ready,needed=needed,done=t.researched,tick=game.tick,
+return success{unit=r.unit,stock=stock,requested=r.requested or r.upper,ready=ready,needed=needed,done=t.researched,tick=game.tick,
  consumed=f.get_item_production_statistics(s).get_output_count(x.pack)}
 """
 
@@ -93,6 +93,21 @@ def step(ex, obs, *, tech=TECH, file=STATE):
         return dict(status="blocked", reason="orbital_research_pad_or_technology_changed")
     state = _read(root / file)
     if not state:
+        if (
+            now["ready"]
+            and not now["done"]
+            and now["stock"] < now["needed"]
+            and 0 < now.get("requested", 0) < now["needed"]
+        ):
+            return dict(
+                type="orbital_return",
+                unit=now["unit"],
+                position=now["position"],
+                platform_index=now["platform"],
+                technology=tech,
+                target=now["needed"],
+                reason="raise the existing landing pad request to the native research cost",
+            )
         if now["done"] or not now["ready"] or now["stock"] < now["needed"]:
             return dict(status="waiting", reason="orbital_research_requires_funded_technology")
         state = dict(now, tech=tech, world_id=obs["world_id"], catalog_fingerprint=ex.catalog.fingerprint)

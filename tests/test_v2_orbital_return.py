@@ -52,9 +52,10 @@ lowerStock=0
 calls=0
 local h={valid=true,get_inventory=function()return {get_item_count=function()return upperStock end}end}
 d={first_rocket_launch={platform={valid=true,index=2,hub=h}},orbital_science={platform=2,unit=33}}
-local section={set_slot=function(i,v)assert(i==1 and v.min==250 and v.value.name=="space-science-pack")
+local section={index=2,is_manual=true,active=true,set_slot=function(i,v)assert(i==1 and (v.min==250 or v.min==300) and v.value.name=="space-science-pack")
  calls=calls+1;request=v end,get_slot=function(i)assert(i==1);return request end}
-local sections={add_section=function()return section end}
+local sections={add_section=function()return section end,sections_count=2,
+ get_section=function(i)if i==2 then return section else return {} end end}
 landing={unit_number=4,force=f,get_logistic_sections=function()return sections end,
  get_inventory=function()return {get_item_count=function()return lowerStock end}end}
 s={find_entity=function()return landing end}
@@ -73,6 +74,21 @@ s={find_entity=function()return landing end}
         self.assertEqual(apply(pad.OBSERVE).status, "waiting")
         lua.execute("lowerStock=250")
         self.assertEqual(apply(pad.OBSERVE).received, 250)
+        lua.execute("""
+d.orbital_return.section=nil
+x.technology="next";x.target=500
+f.technologies={next={enabled=true,prerequisites={},research_unit_count=300,
+ research_unit_ingredients={{name="space-science-pack",amount=1}}}}
+""")
+        self.assertEqual(apply(pad.REQUEST).reason, "return_cost_changed")
+        lua.execute("x.target=300;request.min=123")
+        self.assertEqual(apply(pad.REQUEST).reason, "return_section_changed")
+        lua.execute("request.min=250")
+        self.assertEqual(apply(pad.REQUEST).reason, "return_request_raised")
+        self.assertEqual(apply(pad.REQUEST).reason, "return_request_pending")
+        self.assertEqual(lua.eval("calls"), 2)
+        self.assertEqual(lua.eval("d.orbital_return.upper"), 250)
+        self.assertEqual(lua.eval("d.orbital_return.requested"), 300)
         lua.execute("landing.unit_number=9")
         self.assertFalse(apply(pad.OBSERVE).ok)
 
