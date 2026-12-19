@@ -85,12 +85,67 @@ def prepare(game, builder, obs, board):
     return None
 
 
+def restart_iron(ex, obs, board):
+    """Bridge a district coal outage while leaving fuel for the power system."""
+    from .construction_supply import FUEL_BATCH, MAX_ITEMS
+
+    district = board["blocks"].get("smelting_district", {})
+    if (
+        obs.get("research") not in ("research-speed-5", "research-speed-6")
+        or board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or district.get("clearance_world_id") != obs["world_id"]
+        or obs["tick"] < getattr(ex, "next_iron_restart", 0)
+    ):
+        return None
+    positions = {_key(q) for q in district["entities"] if q["name"] == "stone-furnace"}
+    targets = [
+        e
+        for e in obs["entities"]
+        if e.get("recipe") == IRON
+        and e["name"] == "stone-furnace"
+        and e.get("unit_number")
+        and _key(e) in positions
+        and e.get("status_name") == "no_fuel"
+        and set(e.get("inventory") or {}) == {"iron-ore"}
+    ]
+    if len(targets) < 2:
+        return None
+    reserve = 2 * FUEL_BATCH
+    width = min(MAX_ITEMS, obs["inventory"].get("coal", 0) - reserve) // FUEL_BATCH
+    if width < 2:
+        return None
+    ex.next_iron_restart = obs["tick"] + 300
+    return dict(
+        type="science_round",
+        world_id=obs["world_id"],
+        district_fuel=True,
+        moves=[
+            dict(
+                type="insert",
+                name=e["name"],
+                unit_number=e["unit_number"],
+                position=e["position"],
+                inventory="fuel",
+                item="coal",
+                count=FUEL_BATCH,
+                world_id=obs["world_id"],
+            )
+            for e in targets[:width]
+        ],
+        reason="restart parallel iron smelters from carried coal",
+    )
+
+
 def support(ex, obs, board):
     """Build during ongoing research. A lack of expansion space must not stall the lab bank."""
     from .construction_supply import FUEL_BATCH, MAX_ITEMS
     from .core.deterministic_state import _atomic_json
     from .gas_link_build import _read
 
+    restart = restart_iron(ex, obs, board)
+    if restart:
+        return restart
     if not obs["enabled_recipes"].get(FURNACE) or obs["tick"] < getattr(ex, "next_science_steel", 0):
         return None
     root = ex.production_rows.root

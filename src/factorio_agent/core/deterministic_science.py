@@ -10,13 +10,20 @@ local recipes={
  ["productivity-module"]={["electronic-circuit"]=true,["advanced-circuit"]=true},
  ["production-science-pack"]={rail=true,["electric-furnace"]=true,["productivity-module"]=true}}
 local routes={}
+if x.district_fuel and (#x.moves>6 or inv.get_item_count({name="coal",quality="normal"})<16+8*#x.moves) then
+ return success{status="waiting",reason="district_fuel_reserve"} end
 for i,v in ipairs(x.moves) do
  local e=target(v.position,v.name)
  if not e or not v.unit_number or e.unit_number~=v.unit_number or e.force~=f or v.world_id~=x.world_id
-  or not e.is_connected_to_electric_network() or type(v.count)~="number" or v.count<1 or v.count>200
+  or (not x.district_fuel and not e.is_connected_to_electric_network()) or type(v.count)~="number" or v.count<1 or v.count>200
   or v.count%1~=0 then return failure("science_round_target_changed") end
  local take=v.type=="take"
- if e.name=="lab" then
+ if x.district_fuel then
+  local r=e.name=="stone-furnace" and e.get_recipe()
+  if not r or r.name~="iron-plate" or e.status~=defines.entity_status.no_fuel or v.type~="insert"
+   or v.inventory~="fuel" or v.item~="coal" or v.count~=8 then
+   return success{status="waiting",reason="district_fuel_changed"} end
+ elseif e.name=="lab" then
   if v.type~="insert" or v.inventory~="lab_input" or v.item~="production-science-pack" then
    return failure("science_round_lab_changed") end
  else

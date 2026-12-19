@@ -33,6 +33,34 @@ class ScienceSteel(unittest.TestCase):
             self.plan = ss.prepare(None, self.ex.builder, self.obs, self.board)
         self.ex.site.science_steel.return_value = self.plan
 
+    def test_restart_iron_only_in_published_district_and_keep_power_reserve(self):
+        rows = [
+            dict(
+                ss.entity("stone-furnace", i * 3, 0),
+                unit_number=100 + i,
+                recipe=ss.IRON,
+                status_name="no_fuel",
+                inventory={"iron-ore": 3},
+            )
+            for i in range(10)
+        ]
+        self.obs.update(research="research-speed-6", entities=rows)
+        self.board.update(world_id="w", catalog_fingerprint="fp")
+        self.board["blocks"]["smelting_district"] = dict(clearance_world_id="w", entities=rows[1:])
+        rows[1]["recipe"] = "copper-plate"
+        rows[2]["inventory"]["wood"] = 2
+        rows[3]["status_name"] = "working"
+        action = ss.restart_iron(self.ex, self.obs, self.board)
+        self.assertEqual([q["unit_number"] for q in action["moves"]], list(range(104, 110)))
+        self.assertEqual(sum(q["count"] for q in action["moves"]), 48)
+        self.assertIsNone(ss.restart_iron(self.ex, self.obs, self.board))
+        self.obs["tick"] += 300
+        self.obs["inventory"]["coal"] = 31
+        self.assertIsNone(ss.restart_iron(self.ex, self.obs, self.board))
+        self.obs["inventory"]["coal"] = 32
+        self.assertIsNone(ss.restart_iron(self.ex, self.obs, dict(self.board, world_id="old")))
+        self.assertEqual(len(ss.restart_iron(self.ex, self.obs, self.board)["moves"]), 2)
+
     def test_orientation_and_reservation(self):
         self.assertEqual(self.plan["required_items"][ss.FURNACE], 8)
         for i in range(0, 24, 3):
