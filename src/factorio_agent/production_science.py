@@ -524,6 +524,40 @@ def _plastic_surplus(ex, obs):
     return _collect_surplus(obs, belts, plastic, 50, "retain ten structure crafts and share spare plastic")
 
 
+def _reserve_blue_lane(ex, obs, blue):
+    from .parallel_science import producing_units
+    from .science_engine_supply import BLUE, uses_pack
+
+    if not uses_pack(ex, obs):
+        return False
+
+    def stock(item):
+        return obs["inventory"].get(item, 0) + sum(
+            (e.get("inventory") or {}).get(item, 0) + (e.get("belt_inventory") or {}).get(item, 0)
+            for e in obs["entities"]
+        )
+
+    # Leave moving circuits for the labs until a courier batch is available.
+    # When both colours are needed, allow purple to catch up as well.
+    packs = stock(BLUE)
+    if packs >= SCIENCE_COURIER_BATCH or (uses_pack(ex, obs, PACK) and stock(PACK) <= packs):
+        return False
+    units = set(blue.get("commissioning_proof", {}).get("science_units", [])) | producing_units(ex, obs)
+    for e in obs["entities"]:
+        inv = e.get("inventory") or {}
+        if (
+            e.get("recipe") == BLUE
+            and e.get("unit_number") in units
+            and e.get("electric_network_connected")
+            and inv.get("engine-unit", 0) >= 2
+            and inv.get("sulfur", 0)
+            and inv.get("advanced-circuit", 0) < 3
+            and not inv.get(BLUE)
+        ):
+            return True
+    return False
+
+
 def feed(ex, obs, machines, labs):
     from .science_engine_supply import circuit_iron
 
@@ -595,7 +629,8 @@ def feed(ex, obs, machines, labs):
                 surplus = _processor_surplus(ex, obs)
                 if surplus:
                     return surplus
-                red = collect_red(obs, blue, count - held.get(item, 0))
+                reserved = _reserve_blue_lane(ex, obs, blue)
+                red = None if reserved else collect_red(obs, blue, count - held.get(item, 0))
                 # Use the wait for a full craft to keep parallel red assemblers supplied.
                 if red and red["count"] + held.get(item, 0) >= 5:
                     return red
@@ -608,6 +643,8 @@ def feed(ex, obs, machines, labs):
                     return action
                 if red:
                     return red
+                if reserved:
+                    continue
         result = ex.bootstrap.ensure_item(obs, item, count)
         if result.get("type") in ("take", "take_many"):
             return result

@@ -205,6 +205,49 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.assertEqual(ps.feed(self.ex, self.obs, [machine], []), collect.return_value)
         feed.assert_called_once()
 
+    @patch("factorio_agent.science_engine_supply.circuit_iron", return_value=None)
+    @patch("factorio_agent.parallel_circuits.feed_green", return_value=None)
+    @patch("factorio_agent.oil_speed.collect_red", return_value=dict(count=5))
+    def test_reserve_circuits_only_for_ready_blue_shortage(self, collect, *_):
+        red = "advanced-circuit"
+        blue = "chemical-science-pack"
+        self.ex.blue = NS(
+            state=dict(
+                phase="verified", world_id="w", catalog_fingerprint="fp", commissioning_proof=dict(science_units=[12])
+            )
+        )
+        self.ex.catalog.recipes = {ps.MODULE: dict(ingredients=[dict(name=red, amount=5)])}
+        needs = [dict(name=blue)]
+        self.ex.catalog.technologies = {"research-speed-4": dict(ingredients=needs)}
+        machine = dict(self.m, recipe=ps.MODULE, output_inventory={})
+        line = dict(
+            self.m,
+            recipe=blue,
+            unit_number=12,
+            electric_network_connected=True,
+            inventory={"engine-unit": 2, "sulfur": 1, red: 2},
+        )
+        self.obs.update(research="research-speed-4", entities=[line])
+
+        def feed():
+            return ps.feed(self.ex, self.obs, [machine], [])
+
+        self.assertEqual(feed()["status"], "waiting")
+        collect.assert_not_called()
+        line["unit_number"] = 99
+        self.assertEqual(feed(), collect.return_value)
+        line["unit_number"] = 12
+        line["inventory"]["sulfur"] = 0
+        self.assertEqual(feed(), collect.return_value)
+        line["inventory"]["sulfur"] = 1
+        self.obs["inventory"][blue] = ps.SCIENCE_COURIER_BATCH
+        self.assertEqual(feed(), collect.return_value)
+        self.obs["inventory"][blue] = 0
+        needs.append(dict(name=ps.PACK))
+        self.assertEqual(feed(), collect.return_value)
+        self.obs["inventory"][ps.PACK] = 3
+        self.assertEqual(feed()["status"], "waiting")
+
     def test_rail_trip_uses_fifty_stone_only_when_brick_reserve_remains(self):
         from factorio_agent.construction_supply import validate_take_many
 
