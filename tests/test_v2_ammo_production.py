@@ -251,6 +251,18 @@ class AmmoProductionTests(unittest.TestCase):
         self.assertEqual(self.c._feed_planned_ammo(obs)["inventory"], "crafter_input")
         machine["status_name"] = "disabled_by_control_behavior"
         self.assertIsNone(self.c._feed_planned_ammo(obs))
+        machine.update(status_name="no_power", electric_network_connected=False, products_finished=0)
+        bridge = {"type": "build", "name": "small-electric-pole"}
+        with patch("factorio_agent.power_grid.reconnect_network", return_value=bridge) as reconnect:
+            other = dict(machine, unit_number=9, position={"x": 5, "y": 3})
+            self.assertIsNone(self.c._feed_planned_ammo(dict(obs, entities=[other])))
+            self.assertEqual(self.c._feed_planned_ammo(obs), bridge)
+            reconnect.assert_called_once_with(self.game, self.builder, obs, machine["name"], unit=8)
+            arm = dict(name="inserter", position={"x": 2, "y": 2}, status_name="no_power", unit_number=10)
+            row["line"]["entities"].append(arm)
+            self.assertEqual(self.c._feed_planned_ammo(dict(obs, entities=[arm])), bridge)
+            self.assertEqual(reconnect.call_args.kwargs["unit"], 10)
+        machine.update(electric_network_connected=True, products_finished=3)
         machine["status_name"] = "item_ingredient_shortage"
         row["world_id"] = "other"
         self.assertIsNone(self.c._feed_planned_ammo(obs))

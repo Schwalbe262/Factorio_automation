@@ -522,7 +522,19 @@ return {ok=true,tick=game.tick,assembler_unit=machine.unit_number,products_finis
         state = self.rows.state(item)
         if not self._identity(obs, state) or state.get("phase") != "verified" or state.get("item") != item:
             return None
+        from .power_grid import reconnect_network
+
         machines = {_key(e) for e in state["line"]["entities"] if e.get("recipe") == item}
+        # Magazine demand runs before ordinary grid upkeep. A rebuilt
+        # assembler or its chest loader can be on an isolated network.
+        arms = {_key(e) for e in state["line"]["entities"] if e["name"].endswith("inserter")}
+        for e in obs["entities"]:
+            if e.get("status_name") != "no_power" or not e.get("unit_number"):
+                continue
+            if _key(e) in arms or (e.get("recipe") == item and _key(e) in machines):
+                action = reconnect_network(self.game, self.builder, obs, e["name"], unit=e["unit_number"])
+                if action:
+                    return action
         for e in obs["entities"]:
             if (
                 e.get("recipe") != item
