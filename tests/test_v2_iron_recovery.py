@@ -148,6 +148,55 @@ class MineRecovery(unittest.TestCase):
         e["status_name"] = "item_ingredient_shortage"
         self.assertIsNone(recovery._reserve_iron(obs, wait))
 
+    def test_lost_outlet_requires_unbroken_plan_to_live_ore_trunk(self):
+        entry = entity(recovery.BELT, 2.5, 0.5, 4)
+        trunk = entity(recovery.BELT, 3.5, 0.5, 0)
+        self.plan["entities"].append(entry)
+        self.bank["consumer_connection"] = dict(
+            kind="same-item perpendicular side-load",
+            item="iron-ore",
+            entry_port=dict(item="iron-ore", direction="input", facing=4, position=entry["position"]),
+            target=dict(trunk, unit_number=41),
+        )
+        district = dict(entities=[trunk])
+        self.board["blocks"]["smelting_district"] = district
+        receiver = dict(trunk, unit_number=55, belt_inventory={"iron-ore": 1})
+        self.obs["entities"] = [receiver]
+
+        def rows():
+            return list(recovery.candidates(self.bank, self.board, self.obs, self.ex.catalog))
+
+        self.assertEqual(rows(), [("right", [self.belt, entry, self.drill])])
+        for inventory in ({}, {"coal": 1}, {"iron-ore": 1, "copper-ore": 1}):
+            receiver["belt_inventory"] = inventory
+            self.assertFalse(rows())
+        receiver["belt_inventory"] = {"iron-ore": 2}
+        receiver["direction"] = 8
+        self.assertFalse(rows())
+        receiver["direction"] = 0
+        self.obs["entities"].append(dict(self.belt, unit_number=14, direction=8))
+        self.assertFalse(rows())
+        self.obs["entities"].pop()
+        district["entities"].clear()
+        self.assertFalse(rows())
+        district["entities"].append(trunk)
+        self.plan["entities"].remove(entry)
+        self.assertFalse(rows())
+
+    @patch.object(recovery, "effective_mining_plan")
+    @patch.object(recovery, "preflight", return_value=dict(ok=True))
+    def test_repair_request_fits_one_drill_reserve_after_collector_recovery(self, check, active):
+        other = dict(entity(recovery.DRILL, 5.5, 2.5, 0), mining_resource="iron-ore")
+        self.plan["entities"].append(other)
+        self.plan["producer_rows"]["right"].append(other)
+        self.bank["native_drill_bindings"].append(dict(other, unit_number=21))
+        active.return_value = self.plan
+        for drill in (self.drill, other):
+            self.assertEqual(self.step()["type"], "build")
+            self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], [drill])
+            self.obs["entities"].append(dict(drill, unit_number=30 + len(self.obs["entities"])))
+        self.assertIsNone(self.step())
+
     def test_require_live_output_and_original_published_bank(self):
         self.obs["entities"][0]["direction"] = 8
         self.assertIsNone(self.step())

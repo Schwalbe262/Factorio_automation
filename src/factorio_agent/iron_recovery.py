@@ -1,4 +1,4 @@
-"""Restore one intactly routed row of a previously producing, damaged paired mine."""
+"""Restore a previously producing paired mine against a verified ore outlet."""
 
 import hashlib
 import json
@@ -6,11 +6,61 @@ import json
 from .core.deterministic_builder import _plan
 from .depleted_drill_retirement import effective_mining_plan
 from .planning import preflight
+from .routing import VECTORS
 from .transport import xy
 
 DRILL = "electric-mining-drill"
 BELT = "transport-belt"
 POLE = "small-electric-pole"
+
+
+def _smelter_join(bank, board, port, live):
+    """A vanished secondary outlet can be rebuilt up to an intact district belt."""
+    join = bank.get("consumer_connection") or {}
+    target = join.get("target") or {}
+    entry = join.get("entry_port") or {}
+    facing = port.get("facing")
+    if (
+        join.get("kind") != "same-item perpendicular side-load"
+        or join.get("item") != "iron-ore"
+        or entry.get("item") != "iron-ore"
+        or entry.get("direction") != "input"
+        or entry.get("facing") != facing
+        or facing not in VECTORS
+        or target.get("name") != BELT
+        or target.get("direction") not in ((facing + 4) % 16, (facing - 4) % 16)
+        or not target.get("position")
+        or not entry.get("position")
+    ):
+        return False
+    at = xy(target)
+    trunk = live.get((BELT, at))
+    district = board["blocks"].get("smelting_district", {})
+    if (
+        not trunk
+        or trunk.get("direction") != target["direction"]
+        or set(trunk.get("belt_inventory", {})) != {"iron-ore"}
+        or not any(
+            e["name"] == BELT and xy(e) == at and e.get("direction") == target["direction"]
+            for e in district.get("entities", [])
+        )
+    ):
+        return False
+    # Follow the published branch, never replace the live receiving belt.
+    belts = {xy(e): e["direction"] for e in bank["plan"]["entities"] if e["name"] == BELT}
+    point = xy(port)
+    if belts.get(point) != facing or at in belts:
+        return False
+    while point in belts:
+        direction = belts.pop(point)
+        if direction not in VECTORS:
+            return False
+        dx, dy = VECTORS[direction]
+        following = (point[0] + dx, point[1] + dy)
+        if point == xy(entry):
+            return following == at and direction == facing
+        point = following
+    return False
 
 
 def candidates(bank, board, obs, catalog):
@@ -33,7 +83,12 @@ def candidates(bank, board, obs, catalog):
         return
     live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
     port = next((p for p in plan["ports"] if p["direction"] == "output" and p["item"] == "iron-ore"), None)
-    if not port or live.get((BELT, xy(port)), {}).get("direction") != port["facing"]:
+    if not port:
+        return
+    outlet = live.get((BELT, xy(port)))
+    if outlet and outlet.get("direction") != port["facing"]:
+        return
+    if not outlet and not _smelter_join(bank, board, port, live):
         return
     belts = [e for e in plan["entities"] if e["name"] == BELT]
     poles = [e for e in plan["entities"] if e["name"] == POLE]
@@ -278,6 +333,8 @@ def restore(ex, obs):
             coverage = outposts.perimeter.ensure_coverage(obs, scope, [area])
             if coverage is not None:
                 if spill or coverage.get("reason") != "no_clear_accessible_complete_defense_coverage":
+                    if coverage.get("type"):
+                        ex.next_iron_repair = obs["tick"] + 60
                     return coverage if coverage.get("type") else None
                 action = _covered_pair(ex, obs, bank, strip)
                 if not action:
@@ -290,14 +347,27 @@ def restore(ex, obs):
                         max(abs(a - b) for a, b in zip(point, cell)) <= 0.5
                         for cell in ex.builder._occupied_by_plan([q])
                     ):
-                        return ex.builder._recover_ground_items(obs, q)
+                        pickup = ex.builder._recover_ground_items(obs, q)
+                        if pickup:
+                            ex.next_iron_repair = obs["tick"] + 60
+                        return pickup
                 return None
             else:
+                # The emergency reserve funds one drill. A second drill in the
+                # same craft request would leave those plates free for other jobs.
+                live = {(e["name"], xy(e)) for e in obs["entities"] if e.get("unit_number")}
+                missing = [q for q in strip if (q["name"], xy(q)) not in live]
+                if missing and all(q["name"] == DRILL for q in missing):
+                    strip = missing[:1]
                 action = ex.builder.ensure_plan(obs, _plan(strip, []))
             if not action.get("type"):
                 reserve = _reserve_iron(obs, action)
                 if reserve:
                     ex.next_iron_repair = obs["tick"]
                     return reserve
-            return action if action.get("type") else None
+            if action.get("type"):
+                # A productive bank must not inherit another bank's defense backoff.
+                ex.next_iron_repair = obs["tick"] + 60
+                return action
+            return None
     return None
