@@ -119,6 +119,40 @@ class UtilityScienceTests(TestCase):
         action = us.operate(self.ex, self.obs, {}, self.board, [])
         self.assertEqual(action["unit_number"], 30)
 
+    @patch("factorio_agent.science_steel.support", return_value=None)
+    @patch.object(us, "purple_feed", return_value=dict(type="take_many", item="iron-plate"))
+    @patch.object(us, "_labs")
+    def test_parallel_frame_pipeline_retains_module_circuits_and_yields_to_lab(self, labs, purple, steel):
+        self.obs.update(research=us.TECH, inventory={"electronic-circuit": 28})
+        labs.return_value = [dict(unit_number=1, inventory={us.PACK: 2})]
+        self.ex.catalog.recipes[us.FRAME] = dict(
+            ingredients=[dict(name="electronic-circuit", amount=3), dict(name=us.CELL, amount=2)]
+        )
+        m = dict(
+            us.entity("assembling-machine-2", 1.5, 2.5, recipe=us.FRAME),
+            unit_number=2,
+            inventory={us.CELL: 10},
+            status_name="item_ingredient_shortage",
+        )
+        m2 = dict(m, unit_number=3, position=dict(x=7.5, y=2.5), inventory={us.CELL: 4})
+        pack = dict(m, recipe=us.PACK, unit_number=4, inventory={})
+
+        def step():
+            return us.operate(self.ex, self.obs, {}, self.board, [m, m2, pack])
+
+        self.assertEqual(step()["count"], 9)
+        m["inventory"]["electronic-circuit"] = 9
+        self.obs["inventory"]["electronic-circuit"] = 19
+        self.assertEqual(step()["count"], 6)
+        self.obs["inventory"]["electronic-circuit"] = 12
+        self.assertEqual(step(), purple.return_value)
+        m["output_inventory"] = {us.FRAME: 2}
+        self.assertEqual(step()["type"], "take")
+        self.obs["inventory"][us.FRAME] = 2
+        self.assertEqual(step()["unit_number"], 4)
+        purple.return_value = dict(type="insert", inventory="lab_input")
+        self.assertEqual(step(), purple.return_value)
+
     def test_native_completion_and_consumption_required(self):
         _atomic_json(
             self.root / "utility-science.json",

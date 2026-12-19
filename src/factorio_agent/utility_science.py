@@ -216,6 +216,40 @@ def purple_feed(ex, obs, board, labs):
     return purple.feed(ex, obs, machines, labs)
 
 
+def parallel_frames(ex, obs, machines):
+    """Run the staged frame and pack assemblers during upstream purple supply trips."""
+    from .construction_supply import COLLECT_BATCH
+
+    held = obs["inventory"]
+    if (
+        held.get(PACK, 0) + sum(m.get("output_inventory", {}).get(PACK, 0) for m in machines)
+        >= 2 * purple.SCIENCE_COURIER_BATCH
+    ):
+        return None
+    for m in machines:
+        if m["recipe"] != PACK or m["inventory"].get(FRAME):
+            continue
+        if held.get(FRAME):
+            return transfer(obs, m, FRAME, min(held[FRAME], 5), "crafter_input")
+        for src in machines:
+            count = src.get("output_inventory", {}).get(FRAME, 0)
+            if src["recipe"] == FRAME and count:
+                return transfer(obs, src, FRAME, count, "crafter_output")
+    green = "electronic-circuit"
+    spare = held.get(green, 0) - COLLECT_BATCH
+    if spare <= 0:
+        return None
+    for m in machines:
+        if m["recipe"] != FRAME or m.get("status_name") != "item_ingredient_shortage":
+            continue
+        ingredients = ex.catalog.recipes[FRAME]["ingredients"]
+        runs = min(m["inventory"].get(i["name"], 0) // int(i["amount"]) for i in ingredients if i["name"] != green)
+        per = next(int(i["amount"]) for i in ingredients if i["name"] == green)
+        staged = m["inventory"].get(green, 0)
+        if runs and staged < per <= staged + spare:
+            return transfer(obs, m, green, min(spare, per * min(3, runs) - staged), "crafter_input")
+
+
 def operate(ex, obs, state, board, machines):
     from .science_steel import support
 
@@ -238,6 +272,10 @@ def operate(ex, obs, state, board, machines):
             return delivery
         if waiting:
             action = purple_feed(ex, obs, board, waiting)
+            if not action or not action.get("type") or action.get("type") == "take_many":
+                local = parallel_frames(ex, obs, machines)
+                if local:
+                    return local
             if action and action.get("type"):
                 return action
     return feed(ex, obs, machines, labs)
