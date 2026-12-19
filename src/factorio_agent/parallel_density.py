@@ -126,6 +126,71 @@ def _cap(ex, obs, chest, slots):
         return dict(type="bar", name=chest["name"], position=chest["position"], slots=slots)
 
 
+def supply_steel(ex, obs):
+    """Serve the small steel input across a bus that separates the two feeder belts."""
+    steel = "steel-plate"
+    if (
+        getattr(ex.game, "backend", None) != "assisted"
+        or obs.get("crafting_queue")
+        or not obs.get("technologies", {}).get("rocket-silo")
+        or obs["tick"] < getattr(ex, "next_density_supply", 0)
+    ):
+        return None
+    ex.next_density_supply = obs["tick"] + 180
+    rows = ex.production_rows
+    row = rows.state(ITEM)
+    if (
+        not row
+        or row.get("phase") not in ("build", "verified")
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or row.get("item") != ITEM
+        or row.get("plan", {}).get("assisted_inputs") != {steel: {"kind": "crafter_input"}}
+    ):
+        return None
+    board = rows._board(obs)
+    if not board or board["blocks"].get(OWNER) != row["plan"]:
+        return None
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    chest = row["line"]["tail"]["chest"]
+    if (chest["name"], xy(chest)) not in live:
+        return None
+    specs = list(row["line"]["entities"])
+    extension = board["blocks"].get(BLOCK, {})
+    if extension.get("layout_policy") == BLOCK and extension.get("clearance_world_id") == obs["world_id"]:
+        specs.extend(extension["entities"])
+    for q in specs:
+        if q.get("recipe") != ITEM:
+            continue
+        machine = live.get((q["name"], xy(q)), {})
+        inv = machine.get("inventory", {})
+        if (
+            machine.get("recipe") != ITEM
+            or not machine.get("electric_network_connected")
+            or machine.get("status_name") != "item_ingredient_shortage"
+            or inv.get(steel, 0) >= 2
+            or inv.get("plastic-bar", 0) < 5
+            or inv.get("copper-plate", 0) < 20
+        ):
+            continue
+        held = obs["inventory"].get(steel, 0)
+        if held < 20:
+            action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
+            if action and action.get("type") == "take_many" and action["count"] == 50:
+                return action
+            return None
+        return dict(
+            type="insert",
+            name=q["name"],
+            position=q["position"],
+            inventory="crafter_input",
+            item=steel,
+            count=20,
+            reason="supply steel across the bus to the structure row",
+        )
+    return None
+
+
 def grow(ex, obs):
     if not obs.get("enabled_recipes", {}).get(MACHINE) or obs["tick"] < getattr(ex, "next_density", 0):
         return None

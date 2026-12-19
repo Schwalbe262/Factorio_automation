@@ -850,6 +850,13 @@ class BandTests(unittest.TestCase):
                 world.free_rect.return_value.resources = False
                 sources["plastic-bar"]["source"]["position"] = view.world(110, -sign * 30)
                 self.assertEqual(choose(), fallback)
+                obs["technologies"] = {"rocket-silo": True}
+                with patch.object(production_site, "resolve", side_effect=lambda b, p, item, owner: sources[item]):
+                    split = production_site._structure_blocks(
+                        site, obs, board, "row", (16, 12), fallback, assisted=True
+                    )
+                self.assertTrue(split[0].split_feeds)
+                self.assertEqual(split[0].side, fallback[0].side)
 
     def test_routes_keep_out_of_the_bus_band(self):
         with TemporaryDirectory() as root:

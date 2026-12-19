@@ -237,14 +237,17 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
                 tapped = _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board)
             if not tapped["ok"]:
                 if (
-                    product == "space-platform-foundation"
+                    (
+                        product == "space-platform-foundation"
+                        or (product == "low-density-structure" and getattr(block, "split_feeds", False))
+                    )
                     and port["item"] == "steel-plate"
                     and getattr(game, "backend", None) == "assisted"
                     and obs.get("technologies", {}).get("rocket-silo")
                     and tapped.get("all_corridors_blocked")
                     and any(p["item"] == "copper-plate" and p["kind"] == "planned_bus_tap" for p in sources)
                 ):
-                    # Keep the copper bus and cable assemblers. Carry only the
+                    # Keep the copper bus and other belt feeds. Carry only the
                     # inaccessible steel from the backed-up production belt.
                     assisted[port["item"]] = {"kind": "crafter_input"}
                     sources.append({"item": port["item"], "kind": "assisted_stock", "block": found["block"]})
@@ -342,6 +345,23 @@ def _circuit_sites(obs, board, source, port, name):
         sites.append(tap)
     x, y = xy(port)
     facing = 8 if item == "advanced-circuit" and y >= area[1][1] else port["facing"]
+    if item == "plastic-bar":
+        # A branch facing back into the chemical plant cannot escape its
+        # reservation. Exclude these before applying the candidate limit.
+        from .routing import VECTORS
+
+        areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+
+        def clear(t):
+            a, b = xy(t["port"])
+            dx, dy = VECTORS[t["port"]["facing"]]
+            return not any(
+                left <= a + i * dx < right and top <= b + i * dy < bottom
+                for (left, top), (right, bottom) in areas
+                for i in (0, 1)
+            )
+
+        sites = [t for t in sites if clear(t)]
     ranked = sorted(
         sites,
         key=lambda t: (t["port"]["facing"] != facing, abs(x - xy(t["port"])[0]) + abs(y - xy(t["port"])[1])),
@@ -668,7 +688,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     return blocks
 
 
-def _structure_blocks(site, obs, board, owner, size, blocks):
+def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False):
     """Keep both dedicated feeders on their side of the bus. Only copper needs a bus tap."""
     import math
     from types import SimpleNamespace
@@ -692,13 +712,21 @@ def _structure_blocks(site, obs, board, owner, size, blocks):
             return blocks
         x, y = xy(feed["source"])
         sources.append(view.bus.local_tile(math.floor(x), math.floor(y)))
+    split = (
+        assisted
+        and obs.get("technologies", {}).get("rocket-silo")
+        and (min(v for _, v in sources) < -view.bus.half and max(v for _, v in sources) >= view.bus.half)
+    )
+    if split:
+        # Plastic demand exceeds steel demand. Keep the higher-volume feeds on belts.
+        sources = sources[1:]
     if all(offset < -view.bus.half for _, offset in sources):
         side, sign = "left", -1
     elif all(offset >= view.bus.half for _, offset in sources):
         side, sign = "right", 1
     else:
         return blocks
-    if any(b.side == side for b in blocks):
+    if not split and any(b.side == side for b in blocks):
         return sorted(blocks, key=lambda b: b.side != side)
     # Probe beyond the occupied production strip, near the short steel branch.
     # Route, power, reservations and native placement still pass through _place_one.
@@ -737,6 +765,7 @@ def _structure_blocks(site, obs, board, owner, size, blocks):
             SimpleNamespace(
                 name=None,
                 side=side,
+                split_feeds=bool(split),
                 along0=row,
                 along1=row + length,
                 rect=Rect(x, y, x + w, y + h),
@@ -768,7 +797,9 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     except Exception as exc:  # noqa: BLE001 - the allocator reports, never crashes the job
         return {"ok": False, "reason": "production_row_site_allocation_failed", "detail": str(exc)[:200]}
     if product == "low-density-structure" and not returns_to_bus:
-        blocks = _structure_blocks(site, obs, board, owner, size, blocks)
+        blocks = _structure_blocks(
+            site, obs, board, owner, size, blocks, assisted=getattr(game, "backend", None) == "assisted"
+        )
     build = builder_for(catalog, design)
     failures = []
     keepouts = foreign_keepouts(builder, obs, board, owner)

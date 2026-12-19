@@ -29,6 +29,44 @@ class DensityTests(unittest.TestCase):
         self.row = dict(phase="verified", world_id="w", catalog_fingerprint="c", line=self.line, plan=self.block)
         self.board = dict(blocks={pd.OWNER: self.block})
 
+    def test_steel_delivery_needs_current_split_row_and_both_belt_inputs(self):
+        rows = Mock()
+        rows.state.return_value = self.row
+        rows._board.return_value = self.board
+        ex = SimpleNamespace(
+            production_rows=rows,
+            bootstrap=Mock(),
+            game=SimpleNamespace(backend="assisted"),
+            catalog=SimpleNamespace(fingerprint="c"),
+        )
+        self.row.update(item=pd.ITEM, phase="build")
+        chest = entity("steel-chest", 5.5, 0.5)
+        self.line["tail"] = dict(chest=chest)
+        self.obs["entities"].append(dict(chest, unit_number=12))
+        self.obs.update(inventory={"steel-plate": 30}, technologies={"rocket-silo": True})
+        machine = self.obs["entities"][0]
+        machine.update(
+            electric_network_connected=True, status_name="item_ingredient_shortage", inventory={"copper-plate": 20}
+        )
+
+        def step():
+            self.obs["tick"] += 200
+            return pd.supply_steel(ex, self.obs)
+
+        self.assertIsNone(step())
+        self.block["assisted_inputs"] = {"steel-plate": {"kind": "crafter_input"}}
+        self.assertIsNone(step())
+        machine["inventory"]["plastic-bar"] = 5
+        self.assertEqual(step()["count"], 20)
+        self.assertIsNone(pd.supply_steel(ex, self.obs))
+        self.obs["inventory"].clear()
+        ex.bootstrap._take_output.return_value = dict(type="take_many", count=49)
+        self.assertIsNone(step())
+        ex.bootstrap._take_output.return_value["count"] = 50
+        self.assertEqual(step()["type"], "take_many")
+        self.board["blocks"].clear()
+        self.assertIsNone(step())
+
     def test_four_rotations_and_nonoverlap(self):
         for _ in range(4):
             for bridge in (False, True):
