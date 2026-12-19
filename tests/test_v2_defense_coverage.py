@@ -94,6 +94,15 @@ class DefenseCoverageTests(unittest.TestCase):
         }
         return c, obs
 
+    def test_adaptive_coverage_accepts_positive_native_identity_without_missing_field(self):
+        c, obs = self.controller()
+        c.state["adaptive_policy"] = {"active_posts": ["old"]}
+        c._policy_proof = Mock(return_value={"tick": 50})
+        result = c.prepare_coverage(obs, "mine-repair", [[[4, 4], [8, 8]]])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["new_posts"], [])
+        self.assertEqual(result["scope"]["covering_posts"], ["old"])
+
     def install(self, c, obs):
         prepared = c.prepare_coverage(obs, "stone-1", self.AREAS)
         self.assertTrue(prepared["ok"], prepared)

@@ -962,7 +962,9 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                     p
                     for p in self.state["posts"]
                     if p.get("commissioned")
-                    and not live.get(p["name"], {}).get("missing", True)
+                    and p["name"] in live
+                    and not live[p["name"]].get("missing")
+                    and p.get("unit_number")
                     and live[p["name"]].get("unit_number") == p.get("unit_number")
                     and live[p["name"]].get("full_magazines", -1) >= REFILL_BELOW
                 ]

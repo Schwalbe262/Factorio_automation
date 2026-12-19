@@ -46,6 +46,61 @@ class MineRecovery(unittest.TestCase):
         self.obs["tick"] += 180
         return recovery.restore(self.ex, self.obs)
 
+    def test_exhausted_missing_drill_does_not_veto_an_intact_feed(self):
+        dry = dict(entity(recovery.DRILL, 5.5, 2.5, 0), mining_resource="iron-ore")
+        pole = dict(entity(recovery.POLE, 7.5, 2.5, 0), mining_resource="iron-ore")
+        shared = dict(entity(recovery.POLE, 3.5, 2.5, 0), mining_resource="iron-ore")
+        strip = [self.belt, self.drill, shared, dry, pole]
+        check = dict(reason="block_terrain_or_immovable_obstruction", entity=recovery.DRILL, position=dry["position"])
+        query = self.ex.game.query
+        for survey in (
+            dict(ok=False),
+            dict(ok=True, empty=[False]),
+            dict(ok=True, empty=[False, False]),
+            dict(ok=True, empty=[True, True]),
+        ):
+            query.return_value = survey
+            self.assertIs(recovery._productive_strip(self.ex, self.obs, strip, check), strip)
+        query.return_value = dict(ok=True, empty=[False, True])
+        self.assertEqual(recovery._productive_strip(self.ex, self.obs, strip, check), strip[:3])
+
+    @patch.object(recovery, "preflight", return_value=dict(ok=True))
+    def test_partial_repair_requires_live_collector_and_its_own_defense(self, check):
+        self.drill["mining_footprint"] = [[0, 0], [4, 4]]
+        pole = dict(entity(recovery.POLE, 3.5, 2.5, 0), mining_resource="iron-ore")
+        strip = [self.belt, pole, self.drill]
+        self.coverage.return_value = {"status": "blocked"}
+        self.assertIsNone(recovery._covered_pair(self.ex, self.obs, self.bank, strip))
+        self.ex.builder.ensure_plan.assert_not_called()
+        self.coverage.return_value = None
+        self.assertEqual(recovery._covered_pair(self.ex, self.obs, self.bank, strip)["type"], "build")
+        self.obs["entities"].clear()
+        self.assertIsNone(recovery._covered_pair(self.ex, self.obs, self.bank, strip))
+
+    def test_reserve_only_idle_surplus_and_only_for_shortfall(self):
+        e = dict(
+            name="assembling-machine-2",
+            type="assembling-machine",
+            unit_number=10,
+            position=dict(x=2, y=6),
+            recipe="inserter",
+            inventory={"iron-plate": 10},
+            status_name="working",
+        )
+        obs = dict(world_id="w", inventory={}, entities=[e])
+        wait = dict(reason="waiting for drill-fed iron-plate production", evidence=dict(need=23))
+        self.assertIsNone(recovery._reserve_iron(obs, wait))
+        e["status_name"] = "full_output"
+        self.assertEqual(recovery._reserve_iron(obs, wait)["count"], 7)
+        obs["inventory"]["iron-plate"] = 21
+        self.assertEqual(recovery._reserve_iron(obs, wait)["count"], 2)
+        e["recipe"] = "firearm-magazine"
+        self.assertIsNone(recovery._reserve_iron(obs, wait))
+        e.update(type="furnace", name="stone-furnace", recipe="steel-plate", inventory={"iron-plate": 5})
+        self.assertEqual(recovery._reserve_iron(obs, wait)["count"], 2)
+        e["status_name"] = "item_ingredient_shortage"
+        self.assertIsNone(recovery._reserve_iron(obs, wait))
+
     def test_require_live_output_and_original_published_bank(self):
         self.obs["entities"][0]["direction"] = 8
         self.assertIsNone(self.step())

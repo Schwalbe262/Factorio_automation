@@ -965,6 +965,17 @@ local source=e.get_output_inventory()
 if x.inventory and defines.inventory[x.inventory] then source=e.get_inventory(defines.inventory[x.inventory]) end
 if not source then source=e.get_inventory(defines.inventory.chest) end
 if not source then return failure("no_output_inventory") end
+if x.mine_repair_source then
+ local steel=e.type=="furnace" and x.mine_repair_source=="steel-plate" and e.status==defines.entity_status.full_output
+ local assembly=e.type=="assembling-machine" and (x.mine_repair_source=="inserter"
+  or x.mine_repair_source=="electronic-circuit" or x.mine_repair_source=="transport-belt")
+ if x.world_id~=d.world_id or not x.unit_number or x.unit_number~=e.unit_number or e.force~=f
+  or not (assembly or steel) or x.item~="iron-plate" or x.inventory~="crafter_input"
+  or source.index~=defines.inventory.crafter_input or (e.get_recipe() or {}).name~=x.mine_repair_source
+  then return failure("mine_repair_source_changed") end
+ if (e.status~=defines.entity_status.full_output and e.status~=defines.entity_status.item_ingredient_shortage)
+  or source.get_item_count{name=x.item,quality="normal"}<n+3 then return success{status="waiting",moved=0} end
+end
 local removed=source.remove{name=x.item,count=n}
 if removed<=0 then return success{status="waiting",moved=0} end
 local inserted=inv.insert{name=x.item,count=removed}

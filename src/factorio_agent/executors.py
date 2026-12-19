@@ -1452,6 +1452,12 @@ class StarterExecutors:
             if repair:
                 return repair
         try:
+            if capability in ("research", "produce") and obs.get("research"):
+                from .iron_recovery import restore
+
+                repair = restore(self, obs)
+                if repair:
+                    return repair
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
                 from .orbital_cycle import upkeep
 

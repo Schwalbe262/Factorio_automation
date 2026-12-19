@@ -1,6 +1,7 @@
 """Restore one intactly routed row of a previously producing, damaged paired mine."""
 
 import hashlib
+import json
 
 from .core.deterministic_builder import _plan
 from .depleted_drill_retirement import effective_mining_plan
@@ -58,6 +59,113 @@ def candidates(bank, board, obs, catalog):
         yield side, strip
 
 
+def _productive_strip(ex, obs, strip, check):
+    """Skip only missing, exhausted drill sites. Keep the published route intact."""
+    if check.get("reason") != "block_terrain_or_immovable_obstruction" or check.get("entity") != DRILL:
+        return strip
+    installed = {xy(e) for e in obs["entities"] if e["name"] == DRILL}
+    lost = [q for q in strip if q["name"] == DRILL and xy(q) not in installed]
+    if not any(q["position"] == check.get("position") for q in lost):
+        return strip
+    positions = json.dumps([q["position"] for q in lost], separators=(",", ":"))
+    survey = ex.game.query(
+        "local spots=helpers.json_to_table(" + json.dumps(positions) + ") "
+        "local empty={} for i,p in ipairs(spots) do "
+        "empty[i]=s.count_entities_filtered{type='resource',area={{p.x-2.5,p.y-2.5},{p.x+2.5,p.y+2.5}}}==0 "
+        "end return {ok=true,empty=empty}"
+    )
+    empty = survey.get("empty")
+    if not survey.get("ok") or not isinstance(empty, list) or len(empty) != len(lost):
+        return strip
+    skip = [q for q, exhausted in zip(lost, empty) if exhausted is True]
+    drills = [q for q in strip if q["name"] == DRILL and q not in skip]
+    if not skip or not any(q in lost for q in drills):
+        return strip
+    return [
+        q
+        for q in strip
+        if q not in skip
+        and (
+            q["name"] != POLE
+            or not q.get("mining_resource")
+            or any(max(abs(a - b) for a, b in zip(xy(q), xy(d))) <= 2 for d in drills)
+        )
+    ]
+
+
+def _reserve_iron(obs, wait):
+    if wait.get("reason") != "waiting for drill-fed iron-plate production":
+        return None
+    need = min(23, (wait.get("evidence") or {}).get("need", 0)) - obs["inventory"].get("iron-plate", 0)
+    if need <= 0:
+        return None
+    for e in sorted(obs["entities"], key=lambda q: -(q.get("inventory") or {}).get("iron-plate", 0)):
+        assembly = (
+            e.get("type") == "assembling-machine"
+            and e.get("status_name") in ("full_output", "item_ingredient_shortage")
+            and e.get("recipe") in ("inserter", "transport-belt", "electronic-circuit")
+        )
+        steel = (
+            e.get("type") == "furnace" and e.get("recipe") == "steel-plate" and e.get("status_name") == "full_output"
+        )
+        if not e.get("unit_number") or not (assembly or steel):
+            continue
+        spare = (e.get("inventory") or {}).get("iron-plate", 0) - 3
+        if spare > 0:
+            return dict(
+                type="take",
+                name=e["name"],
+                position=e["position"],
+                unit_number=e["unit_number"],
+                world_id=obs["world_id"],
+                inventory="crafter_input",
+                item="iron-plate",
+                count=min(spare, need),
+                mine_repair_source=e["recipe"],
+                reason="reserve spare input plates for a destroyed iron drill",
+            )
+    return None
+
+
+def _covered_pair(ex, obs, bank, strip):
+    """Recover a drill and its local pole only on a fully intact collector route."""
+    live = {(e["name"], xy(e)) for e in obs["entities"] if e.get("unit_number")}
+    missing = [q for q in strip if (q["name"], xy(q)) not in live]
+    if any(q["name"] == BELT or not q.get("mining_resource") for q in missing):
+        return None
+    for drill in missing:
+        if drill["name"] != DRILL or not drill.get("mining_footprint"):
+            continue
+        (x1, y1), (x2, y2) = drill["mining_footprint"]
+        pair = [
+            p
+            for p in strip
+            if p["name"] == POLE
+            and x1 <= xy(p)[0] < x2
+            and y1 <= xy(p)[1] < y2
+            and max(abs(a - b) for a, b in zip(xy(p), xy(drill))) <= 2
+        ] + [drill]
+        if len(pair) != 2:
+            continue
+        cells = ex.builder._occupied_by_plan(pair)
+        if not cells:
+            continue
+        area = [
+            [min(x for x, y in cells) - 0.5, min(y for x, y in cells) - 0.5],
+            [max(x for x, y in cells) + 0.5, max(y for x, y in cells) + 0.5],
+        ]
+        scope = "mine-repair-" + hashlib.sha256(str([bank["defense_scope_id"], area]).encode()).hexdigest()[:20]
+        check = preflight(ex.game, ex.builder, obs, pair)
+        if not check.get("ok") or check.get("clear_obstacles"):
+            continue
+        coverage = ex.outposts.perimeter.ensure_coverage(obs, scope, [area])
+        if coverage is None:
+            return ex.builder.ensure_plan(obs, _plan(pair, []))
+        if coverage.get("type"):
+            return coverage
+    return None
+
+
 def restore(ex, obs):
     outposts = getattr(ex, "outposts", None)
     state = getattr(outposts, "state", None)
@@ -82,6 +190,10 @@ def restore(ex, obs):
             if any(q not in active["entities"] for q in strip):
                 continue
             check = preflight(ex.game, ex.builder, obs, strip)
+            reduced = _productive_strip(ex, obs, strip, check)
+            if reduced is not strip:
+                strip = reduced
+                check = preflight(ex.game, ex.builder, obs, strip)
             spill = (
                 check.get("entity") == "item-on-ground" and check.get("reason") == "block_protected_entity_obstruction"
             )
@@ -101,8 +213,13 @@ def restore(ex, obs):
             )
             coverage = outposts.perimeter.ensure_coverage(obs, scope, [area])
             if coverage is not None:
-                return coverage if coverage.get("type") else None
-            if spill:
+                if spill or coverage.get("reason") != "no_clear_accessible_complete_defense_coverage":
+                    return coverage if coverage.get("type") else None
+                action = _covered_pair(ex, obs, bank, strip)
+                if not action:
+                    ex.next_iron_repair = obs["tick"] + 1800
+                    continue
+            elif spill:
                 point = xy(check)
                 for q in strip:
                     if any(
@@ -111,6 +228,12 @@ def restore(ex, obs):
                     ):
                         return ex.builder._recover_ground_items(obs, q)
                 return None
-            action = ex.builder.ensure_plan(obs, _plan(strip, []))
+            else:
+                action = ex.builder.ensure_plan(obs, _plan(strip, []))
+            if not action.get("type"):
+                reserve = _reserve_iron(obs, action)
+                if reserve:
+                    ex.next_iron_repair = obs["tick"]
+                    return reserve
             return action if action.get("type") else None
     return None
