@@ -1466,7 +1466,12 @@ class StarterExecutors:
                     return turn
                 if obs.get("enabled_recipes", {}).get("processing-unit"):
                     from .parallel_cable import grow as grow_cable
+                    from .planned_bus import PlannedBus
 
+                    if isinstance(self.planned_bus, PlannedBus):
+                        repair = self.planned_bus.restore_feed(obs)
+                        if repair:
+                            return repair
                     wire = grow_cable(self, obs)
                     if wire:
                         return wire

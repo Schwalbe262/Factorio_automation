@@ -184,6 +184,43 @@ class Harness:
 
 
 class ControllerTests(unittest.TestCase):
+    def test_repair_only_registered_built_neutral_tap(self):
+        with TemporaryDirectory() as root:
+            h = Harness(root, PLANS[2])
+            state = h.bus.prepare(h.obs())
+            state["phase"] = "verified"
+            h.bus.state = state
+            belt = next(e for e in state["plan"]["entities"] if e["name"] == "transport-belt")
+            splitter = dict(belt, name="splitter", splitter_input_priority="none", splitter_output_priority="none")
+            tap = dict(
+                owner="row",
+                item="iron-plate",
+                name="row:iron-plate",
+                built=True,
+                splitter=splitter,
+                entities=[splitter],
+                remove=[belt["position"]],
+                underground_pairs=[],
+                port={},
+            )
+            state["taps"] = [tap]
+            entities = [dict(e, unit_number=i) for i, e in enumerate(state["plan"]["entities"], 1) if e != belt]
+            obs = dict(h.obs(), tick=100, entities=entities)
+            h.builder.ensure_plan.return_value = dict(type="build")
+            h.bus._publish(obs)
+            self.assertEqual(h.bus.restore_feed(obs)["type"], "build")
+            for change in (dict(name="other"), dict(built=False), dict(splitter=dict(splitter, direction=99))):
+                state["taps"] = [dict(tap, **change)]
+                obs["tick"] += 200
+                h.bus._publish(obs)
+                self.assertIsNone(h.bus.restore_feed(obs))
+            state["taps"] = [tap]
+            splitter["splitter_output_priority"] = "right"
+            obs["tick"] += 200
+            h.bus._publish(obs)
+            self.assertIsNone(h.bus.restore_feed(obs))
+            h.builder.ensure_plan.assert_called_once()
+
     def test_recover_commissioned_bus_belts_only_with_matching_live_splitters_and_publication(self):
         with TemporaryDirectory() as root:
             h = Harness(root, PLANS[2])

@@ -891,7 +891,7 @@ class PlannedBus:
         return None
 
     def restore_feed(self, obs):
-        """Replace lost belts only on a commissioned, still published bus."""
+        """Replace lost belts and commissioned neutral taps on a published bus."""
         state = self.state
         if (
             state.get("phase") != "verified"
@@ -919,7 +919,19 @@ class PlannedBus:
             if old:
                 if old.get("direction") != spec.get("direction", 0):
                     return None
-            elif spec["name"] in ("transport-belt", "underground-belt"):
+            elif spec["name"] in ("transport-belt", "underground-belt") or (
+                spec["name"] == "splitter"
+                and all(spec.get(key) == "none" for key in PRIORITY_KEYS)
+                and any(
+                    tap.get("built") is True
+                    and tap.get("owner")
+                    and tap.get("item")
+                    and tap.get("name") == f"{tap['owner']}:{tap['item']}"
+                    and tap.get("splitter") == spec
+                    and spec in tap["entities"]
+                    for tap in state.get("taps", [])
+                )
+            ):
                 missing = True
             else:
                 return None
