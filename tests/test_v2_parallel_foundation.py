@@ -20,6 +20,35 @@ def cell(dx, dy, fx, fy):
 
 
 class FoundationGrowth(TestCase):
+    def test_belt_fed_expansion_requires_loaded_original_and_spare_steel(self):
+        from factorio_agent.parallel_foundation import _extension_supply
+
+        ex = Mock()
+        line = cell(-1, 0, 0, 1)
+        steel = "steel-plate"
+        row = dict(line=line, sources=[dict(item=steel, block="steel_production", kind="route_tap")])
+        machine = dict(
+            line["entities"][0],
+            unit_number=1,
+            electric_network_connected=True,
+            products_finished=2,
+            inventory={steel: 20},
+        )
+        obs = dict(entities=[machine])
+        haul = dict(type="take_many", item=steel, count=50)
+        ex.bootstrap._take_output.return_value = haul
+        self.assertTrue(_extension_supply(ex, obs, row))
+        haul["count"] = 49
+        self.assertFalse(_extension_supply(ex, obs, row))
+        haul["count"] = 50
+        machine["inventory"][steel] = 19
+        self.assertFalse(_extension_supply(ex, obs, row))
+        machine["inventory"][steel] = 20
+        row["sources"] = []
+        self.assertFalse(_extension_supply(ex, obs, row))
+        row["plan"] = dict(assisted_inputs={steel: {}})
+        self.assertTrue(_extension_supply(ex, obs, row))
+
     @patch("factorio_agent.parallel_foundation.preflight", return_value=dict(ok=True, clear_obstacles=[]))
     def test_bound_cable_supplier_uses_paid_copper_only_for_missing_foundations(self, check):
         from factorio_agent.parallel_foundation import NAME, OWNER, cable_supply

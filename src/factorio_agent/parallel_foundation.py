@@ -127,11 +127,46 @@ def cable_supply(ex, obs, row, missing):
     return None
 
 
+def _extension_supply(ex, obs, row):
+    """A belt-fed original can share its cable machine if a second steel batch is available."""
+    steel = "steel-plate"
+    if steel in row.get("plan", {}).get("assisted_inputs", {}):
+        return True
+    if dict(item=steel, block="steel_production", kind="route_tap") not in row.get("sources", []):
+        return False
+    main = next((q for q in row["line"]["entities"] if q.get("recipe") == ITEM), None)
+    if not main or not any(
+        e.get("unit_number")
+        and e.get("recipe") == ITEM
+        and _key(e) == _key(main)
+        and e.get("electric_network_connected")
+        and e.get("products_finished", 0) > 0
+        and e.get("inventory", {}).get(steel, 0) >= 20
+        for e in obs["entities"]
+    ):
+        return False
+    haul = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
+    return bool(haul and haul.get("type") == "take_many" and haul.get("item") == steel and haul.get("count") == 50)
+
+
 def extend(ex, obs, row, missing):
     """Return a construction action or a bound additional steel consumer."""
+    # Restore the original first, even when there is too little demand for another cell.
+    for machine in obs["entities"]:
+        if (
+            machine.get("recipe") == ITEM
+            and machine.get("unit_number")
+            and machine.get("status_name") == "no_power"
+            and machine.get("electric_network_id")
+            and any(q.get("recipe") == ITEM and _key(q) == _key(machine) for q in row["line"]["entities"])
+            and row.get("plan")
+            and (ex.production_rows._board(obs) or {}).get("blocks", {}).get(OWNER) == row["plan"]
+        ):
+            bridge = ex.site.reconnect_machine(ex.builder, obs, machine)
+            if bridge:
+                return bridge, None
     if (
         row.get("phase") != "verified"
-        or "steel-plate" not in row.get("plan", {}).get("assisted_inputs", {})
         or not obs.get("enabled_recipes", {}).get(MACHINE)
         or getattr(ex.game, "backend", None) != "assisted"
     ):
@@ -144,6 +179,8 @@ def extend(ex, obs, row, missing):
     plan = board["blocks"].get(NAME)
     if not plan:
         if path.exists() or missing < 12 or obs["tick"] < getattr(ex, "next_extra_foundation", 0):
+            return None, None
+        if not _extension_supply(ex, obs, row):
             return None, None
         plan = ex.site.parallel_foundation(ex.builder, obs, board, row)
         if not plan:

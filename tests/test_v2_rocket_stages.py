@@ -65,6 +65,17 @@ class LaunchUpkeep(unittest.TestCase):
         )
         ex.production_rows.state.return_value = row
         obs = dict(world_id="w", inventory={steel: 56}, technologies={"rocket-silo": True}, entities=[chest, machine])
+        row["plan"] = dict(entities=[machine])
+        machine.update(status_name="no_power", electric_network_id=7, electric_network_connected=False)
+        ex.site.reconnect_machine.return_value = dict(type="build", name="small-electric-pole")
+        ex.production_rows._board.return_value = {"blocks": {}}
+        self.assertIsNone(_foundation_steel(ex, obs))
+        ex.site.reconnect_machine.assert_not_called()
+        ex.production_rows._board.return_value["blocks"]["production_row_" + item] = row["plan"]
+        self.assertEqual(_foundation_steel(ex, obs)["name"], "small-electric-pole")
+        ex.site.reconnect_machine.assert_called_once_with(ex.builder, obs, machine)
+        machine.update(status_name="item_ingredient_shortage", electric_network_connected=True)
+        del row["plan"]
         action = _foundation_steel(ex, obs)
         self.assertEqual((action["type"], action["count"]), ("insert", 36))
         row["phase"] = "build"

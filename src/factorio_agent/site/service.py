@@ -81,6 +81,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board)
 
+    def reconnect_machine(self, builder, obs, machine):
+        from ..power_grid import reconnect_network
+
+        return reconnect_network(self.game, builder, obs, machine["name"], unit=machine["unit_number"])
+
     def science_power_gap(self, builder, obs, machines):
         from ..science_restore import power_gap
 

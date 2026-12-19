@@ -109,6 +109,9 @@ class BackgroundConstructionTests(unittest.TestCase):
                 dict(ok=False),
                 dict(ok=True, entities=[dict(poles[0], position=dict(x=7, y=1))]),
             ]
+            lab["unit_number"] = 7
+            self.assertIsNone(reconnect_network(None, builder, obs, "lab", unit=8))
+            route.assert_not_called()
             self.assertEqual(reconnect_network(None, builder, obs, "lab"), dict(type="build"))
             self.assertEqual(route.call_count, 3)
             lab["electric_network_id"] = 1

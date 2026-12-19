@@ -130,13 +130,16 @@ def reconnect_radars(game, builder, obs):
     return reconnect_network(game, builder, obs, "radar")
 
 
-def reconnect_network(game, builder, obs, consumer):
+def reconnect_network(game, builder, obs, consumer, *, unit=None):
     """Bridge a disconnected island, leaving a loaded but generating grid alone."""
     networks = supplied_networks(obs) - {None}
     dark = {
         e["electric_network_id"]
         for e in obs.get("entities", [])
-        if e["name"] == consumer and e.get("status_name") == "no_power" and e.get("electric_network_id")
+        if e["name"] == consumer
+        and (unit is None or e.get("unit_number") == unit)
+        and e.get("status_name") == "no_power"
+        and e.get("electric_network_id")
     } - networks
     if not networks or not dark:
         return None
