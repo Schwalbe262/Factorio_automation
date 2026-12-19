@@ -144,6 +144,46 @@ class IronFuel(unittest.TestCase):
         self.assertEqual(recovery.refuel(self.ex, self.obs), supply.trunk_fuel.return_value)
         supply.trunk_fuel.assert_called_once_with(self.obs, "coal", 48)
 
+    @patch.object(recovery, "preflight")
+    def test_spill_near_edge_requires_native_overlap(self, check):
+        self.ex.game, self.ex.builder = Mock(), Mock()
+        pickup = self.ex.builder._recover_ground_items
+        pickup.return_value = None
+        check.return_value = dict(
+            reason="block_protected_entity_obstruction", entity="item-on-ground", position=dict(x=0.5078125, y=0)
+        )
+        belt = entity("transport-belt", 0, 0)
+        self.assertIsNone(recovery._repair_gap(self.ex, self.obs, [belt]))
+        pickup.assert_called_once_with(self.obs, belt)
+        pickup.return_value = dict(type="take")
+        splitter = dict(entity("splitter", 0, 0), direction=4)
+        check.return_value["position"] = dict(x=0, y=0.9)
+        self.assertIsNone(recovery._repair_gap(self.ex, self.obs, [belt]))
+        self.assertEqual(recovery._repair_gap(self.ex, self.obs, [splitter]), pickup.return_value)
+        splitter["direction"] = 0
+        self.assertIsNone(recovery._repair_gap(self.ex, self.obs, [splitter]))
+
+    @patch("factorio_agent.steam_restore._bus_coal")
+    def test_iron_can_use_verified_bus_with_retired_boiler_and_running_bank(self, take):
+        self.obs["inventory"].clear()
+        self.ex.game = SimpleNamespace(backend="assisted")
+        self.ex.bootstrap._unreserved_stock_observation.return_value = dict(self.obs, entities=[])
+        self.obs["entities"].extend(
+            [
+                dict(name="boiler", status_name="no_fuel"),
+                dict(name="boiler", status_name="working", inventory={"coal": 5}),
+            ]
+        )
+        board = dict(world_id="other", catalog_fingerprint="c")
+        self.ex.planned_bus._board = lambda: board
+        take.return_value = dict(type="take_many", count=50, item="coal")
+        self.assertIsNone(recovery.refuel(self.ex, self.obs))
+        board["world_id"] = "w"
+        self.assertEqual(recovery.refuel(self.ex, dict(self.obs, tick=500))["count"], 50)
+        self.obs["entities"][-1]["inventory"].clear()
+        self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, tick=800)))
+        take.assert_called_once()
+
     def test_fetch_only_unreserved_chests_with_spare_coal(self):
         self.obs["inventory"]["coal"] = 105
         stocks = [dict(entity("wooden-chest", i + 0.5, 2.5), unit_number=i, inventory={"coal": 100}) for i in (5, 6)]

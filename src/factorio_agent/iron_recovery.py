@@ -428,8 +428,17 @@ def _repair_gap(ex, obs, missing):
         return ex.builder.ensure_plan(obs, _plan(missing, []))
     if check.get("entity") == "item-on-ground" and check.get("reason") == "block_protected_entity_obstruction":
         point = xy(check)
-        tile = next((q for q in missing if max(abs(a - b) for a, b in zip(xy(q), point)) <= 0.5), None)
-        return tile and ex.builder._recover_ground_items(obs, tile)
+        # A loose stack can overlap the build box with its centre outside
+        # the tile. The builder rechecks the actual rotated collision box.
+        for q in missing:
+            dx, dy = (abs(a - b) for a, b in zip(xy(q), point))
+            w, h = (1, 0.5) if q["name"] == "splitter" else (0.5, 0.5)
+            if q.get("direction", 0) in (4, 12):
+                w, h = h, w
+            if dx <= w + 0.125 and dy <= h + 0.125:
+                pickup = ex.builder._recover_ground_items(obs, q)
+                if pickup:
+                    return pickup
     return None
 
 
@@ -485,13 +494,35 @@ def refuel(ex, obs):
         # visible only in the original observation. Leave a full fetch there
         # in addition to the boiler reserve carried by the actor.
         boilers = [e for e in obs["entities"] if e.get("name") == "boiler"]
-        if not boilers or any(e.get("status_name") == "no_fuel" for e in boilers):
-            return None
-        if ex.bootstrap.trunk_coal(obs) >= 2 * FUEL_FETCH:
+        if (
+            boilers
+            and all(e.get("status_name") != "no_fuel" for e in boilers)
+            and ex.bootstrap.trunk_coal(obs) >= 2 * FUEL_FETCH
+        ):
             action = ex.bootstrap.trunk_fuel(obs, "coal", FUEL_FETCH)
+        # A dry starter boiler can outlive its lane. Only borrow verified
+        # bus overflow while another fueled boiler is actually running.
+        if not action and any(
+            e.get("status_name") == "working" and (e.get("inventory") or {}).get("coal") for e in boilers
+        ):
+            action = _district_coal(ex, obs)
     if action:
         ex.next_iron_fuel = tick + 60
     return action
+
+
+def _district_coal(ex, obs):
+    from .steam_restore import _bus_coal
+
+    if getattr(getattr(ex, "game", None), "backend", None) != "assisted":
+        return None
+    board = ex.planned_bus._board() or {}
+    if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != ex.catalog.fingerprint:
+        return None
+    take = _bus_coal(ex, obs, board)
+    if take:
+        return dict(take, reason="restart ore-loaded iron furnaces from backed-up bus coal")
+    return None
 
 
 def post_launch_coal(ex, obs, capability):
