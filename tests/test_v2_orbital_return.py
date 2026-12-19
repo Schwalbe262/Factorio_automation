@@ -5,6 +5,34 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 
 class Landing(unittest.TestCase):
+    def test_landing_pad_wait_services_verified_processor_only_after_stock_check(self):
+        from unittest.mock import Mock, patch
+
+        ex = Mock()
+        ex.game.cfg.runtime_dir = "."
+        obs = dict(inventory={"concrete": 200})
+        wait = dict(status="waiting")
+        ex.bootstrap.ensure_item.return_value = wait
+        with (
+            patch.object(pad, "_read", return_value={"verified": True}),
+            patch.object(pad.pet, "_identity", return_value=True),
+            patch.object(pad, "_publish_pad", return_value=True),
+            patch.object(pad, "inspect", return_value=dict(status="build")),
+            patch("factorio_agent.electric_engine_supply.processing_iron") as supply,
+        ):
+            self.assertIs(pad.step(ex, obs), supply.return_value)
+            ex.bootstrap.ensure_item.assert_called_once_with(obs, "processing-unit", 10)
+            supply.assert_called_once_with(ex, obs)
+            supply.return_value = None
+            self.assertIs(pad.step(ex, obs), wait)
+            for action in (dict(type="take"), dict(status="blocked")):
+                ex.bootstrap.ensure_item.return_value = action
+                self.assertIs(pad.step(ex, obs), action)
+            obs["inventory"]["processing-unit"] = 10
+            ex.bootstrap.ensure_item.return_value = wait
+            self.assertIs(pad.step(ex, obs), wait)
+            self.assertEqual(supply.call_count, 2)
+
     def test_whole_footprint(self):
         spec = dict(name=pad.PAD, position=dict(x=2, y=3), direction=0)
         self.assertEqual(len(FactoryBuilder.__new__(FactoryBuilder)._occupied_by_plan([spec])), 64)

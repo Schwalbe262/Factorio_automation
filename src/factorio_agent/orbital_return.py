@@ -192,6 +192,10 @@ def step(ex, obs):
                 action = ex.bootstrap.ensure_item(obs, item, count)
                 if item == "concrete" and action.get("status") == "waiting":
                     return supplement(ex, obs) or action
+                if item == "processing-unit" and action.get("status") == "waiting" and not action.get("type"):
+                    from .electric_engine_supply import processing_iron
+
+                    return processing_iron(ex, obs) or action
                 return action
     action = ex.builder.ensure_plan(obs, state["plan"])
     if action.get("reason") == "reserved block placement is obstructed":

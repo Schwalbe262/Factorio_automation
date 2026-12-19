@@ -284,7 +284,7 @@ def research_step(ex, obs, parameters):
     from ..crude_link import build as link_crude
     from ..parallel_oil import grow as grow_oil
     from ..parallel_refinery import grow as grow_refinery
-    from ..lab_lane_recovery import retrofit, supply
+    from ..lab_lane_recovery import recover_wait, retrofit, supply
     from ..oil_speed import upgrade
     from ..science_speed import accelerate
     from ..science_engine_supply import connect_science_copper, science_gears, supplement
@@ -356,15 +356,7 @@ def research_step(ex, obs, parameters):
             if priority:
                 return priority
     result = ex.normal_research.step(obs, parameters, plan=plan)
-    if result.get("status") == "waiting" and str(result.get("reason", "")).endswith(": lab_lane_mixed"):
-        from ..lab_lane_recovery import proposal
-
-        if obs["tick"] >= getattr(ex, "next_lab_recovery", 0):
-            recovery = proposal(ex, obs)
-            if recovery:
-                ex.next_lab_recovery = obs["tick"] + 600
-                return recovery
-    return result
+    return recover_wait(ex, obs, result)
 
 
 def research_proof(ex, obs, result, parameters):

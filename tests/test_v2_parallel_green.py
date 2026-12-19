@@ -9,6 +9,26 @@ from factorio_agent.transport import VECTORS, xy
 
 
 class GreenExtension(TestCase):
+    def test_research_uses_buffered_parts_even_when_the_green_gate_reports_plate_starvation(self):
+        from factorio_agent.handlers import research
+
+        ex = SimpleNamespace(normal_research=Mock(), production_rows=None)
+        obs = dict(tick=190, entities=[])
+        wait = dict(
+            status="waiting",
+            evidence=dict(pack=PACK, gate="plates_wait", proof_failure=dict(reason="labs_without_green_packs")),
+        )
+        ex.normal_research.step.return_value = wait
+        with (
+            patch.object(research, "shared_upkeep", return_value=(None, None)),
+            patch("factorio_agent.parallel_green.grow") as grow,
+        ):
+            self.assertIs(research.research_step(ex, obs, {}), grow.return_value)
+            grow.assert_called_once_with(ex, obs, start=True)
+            wait["evidence"]["proof_failure"]["reason"] = "changed_unit"
+            self.assertIs(research.research_step(ex, obs, {}), wait)
+            grow.assert_called_once()
+
     def setUp(self):
         self.machine = entity("assembling-machine-1", 0.5, 0.5, recipe=PACK)
         self.arm = entity("inserter", 2.5, 0.5, 12)

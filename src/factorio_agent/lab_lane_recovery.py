@@ -7,6 +7,26 @@ ITEM = "chemical-science-pack"
 ACTION = "recover_mixed_lab_packs"
 
 
+def recover_wait(ex, obs, result):
+    evidence = result.get("evidence") or {}
+    if (
+        result.get("status") == "waiting"
+        and evidence.get("pack") == "logistic-science-pack"
+        and (evidence.get("proof_failure") or {}).get("reason")
+        in ("labs_without_green_packs", "no_green_on_the_lab_lane")
+    ):
+        from .parallel_green import grow
+
+        return grow(ex, obs, start=True) or result
+    if result.get("status") == "waiting" and str(result.get("reason", "")).endswith(": lab_lane_mixed"):
+        if obs["tick"] >= getattr(ex, "next_lab_recovery", 0):
+            recovery = proposal(ex, obs)
+            if recovery:
+                ex.next_lab_recovery = obs["tick"] + 600
+                return recovery
+    return result
+
+
 def supply(ex, obs):
     """Return carried blue packs to empty commissioned labs during actual blue research."""
     from .industry import SCIENCE_COURIER_BATCH
