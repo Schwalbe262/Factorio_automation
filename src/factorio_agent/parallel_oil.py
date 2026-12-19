@@ -5,7 +5,7 @@ from pathlib import Path
 from . import petroleum as pet
 from .board import entity
 from .crude_link import OIL, _route
-from .gas_link_build import _read, _bind, _publish
+from .gas_link_build import _read, _bind, _publish, _isolated
 from .oil_gathering import oil_core, power_connection, merge_entities
 from .planning import preflight
 from .transport import VECTORS, xy
@@ -22,7 +22,10 @@ for _,p in ipairs(a)do
   end
  end
 end
-return {ok=true,wells=v}
+local span=0
+for _,b in pairs(prototypes.entity["pipe-to-ground"].fluidbox_prototypes)do
+ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then span=c.max_underground_distance end end end
+return {ok=true,wells=v,span=span}
 """
 VERIFY = """
 local a=helpers.json_to_table(PAYLOAD)
@@ -48,7 +51,8 @@ for _,q in ipairs(a.nodes)do
   local e=s.find_entity(q.name,q.position)
   if not e or e.unit_number~=q.unit or e.force~=f then return {ok=false}end
   if q.name=="pumpjack" and (e.direction~=q.direction or not e.is_connected_to_electric_network())then return {ok=false}end
-  if a.complete and q.name=="pipe" and (not e.has_fluid_segment(1) or e.get_fluid_segment_id(1)~=id)then return {ok=false}end
+  if q.name=="pipe-to-ground" and e.direction~=q.direction then return {ok=false}end
+  if a.complete and q.name~="pumpjack" and (not e.has_fluid_segment(1) or e.get_fluid_segment_id(1)~=id)then return {ok=false}end
   if a.complete and q.name=="pumpjack" then
    local linked=false
    for _,peer in pairs(e.get_fluid_box_neighbours(1)or{})do
@@ -66,7 +70,7 @@ for _,q in ipairs(a.nodes)do
  end
 end
 for _,q in ipairs(a.nodes)do
- if q.name=="pipe" then
+ if q.name=="pipe" or q.name=="pipe-to-ground" then
   local x,y=q.position.x,q.position.y
   for _,e in pairs(s.find_entities_filtered{area={{x-1.1,y-1.1},{x+1.1,y+1.1}}})do
    if next(e.prototype.fluidbox_prototypes or {}) and not allowed[e.unit_number] then
@@ -82,9 +86,45 @@ return {ok=true}
 
 def valid(game, state, bound):
     specs = state["plan"]["entities"]
-    nodes = [dict(e, unit=bound.get(pet._key(e))) for e in specs if e["name"] in ("pipe", "pumpjack")]
+    nodes = [dict(e, unit=bound.get(pet._key(e))) for e in specs if e["name"] in ("pipe", "pipe-to-ground", "pumpjack")]
     args = dict(nodes=nodes, tap=state["taps"][0], complete=len(specs) == len(bound))
     return game.query(VERIFY.replace("PAYLOAD", pet._payload(args))).get("ok")
+
+
+def _crossings(start, end, blocked, areas, span):
+    """Approach a header from either side with one straight underground pair."""
+    for d, (dx, dy) in VECTORS.items():
+        length = int((end[0] - start[0]) * dx + (end[1] - start[1]) * dy)
+        if not 4 <= length <= span + 2:
+            continue
+        for sign in (-1, 1):
+            last = (end[0] + sign * dy, end[1] - sign * dx)
+            corner = (last[0] - length * dx, last[1] - length * dy)
+            width = int(abs(corner[0] - start[0]) + abs(corner[1] - start[1]))
+            if width > 12:
+                continue
+            run = [(corner[0] + i * dx, corner[1] + i * dy) for i in range(length + 1)]
+            # Bury the middle of the straight run. Both turns stay on the surface.
+            route = pet.compile_pipe_crossings(
+                dict(ok=True, segments=[entity("pipe", *p, d) for p in run], metrics=dict(distance=length)),
+                set(run[2:-2]),
+                span,
+            )
+            if not route.get("ok"):
+                continue
+            lead = [
+                entity(
+                    "pipe", start[0] + i * (corner[0] - start[0]) / width, start[1] + i * (corner[1] - start[1]) / width
+                )
+                for i in range(width)
+            ]
+            pipes = lead + route["entities"]
+            if any(
+                xy(q) in blocked or any(a <= xy(q)[0] < c and b <= xy(q)[1] < h for (a, b), (c, h) in areas)
+                for q in pipes
+            ):
+                continue
+            yield pipes, route["underground_pairs"]
 
 
 def prepare(game, builder, obs, catalog, root):
@@ -122,10 +162,12 @@ def prepare(game, builder, obs, catalog, root):
                 anchor = dict(
                     position=pump["position"], unit=pump["unit_number"], direction=core["pumpjack"]["direction"]
                 )
-                taps.append(dict(pipe=p["position"], unit=u, pump=anchor))
+                taps.append(dict(pipe=p["position"], unit=u, pump=anchor, owner=name.replace("-", "_")))
     if not taps:
         return None
-    wells = game.query(SURVEY.replace("PAYLOAD", pet._payload([t["pipe"] for t in taps[::3]]))).get("wells", [])
+    survey = game.query(SURVEY.replace("PAYLOAD", pet._payload([t["pipe"] for t in taps[::3]])))
+    wells = survey.get("wells", [])
+    span = survey.get("span", 0) if obs.get("enabled_recipes", {}).get("pipe-to-ground") else 0
     blocked = set()
     areas = []
     for b in board["blocks"].values():
@@ -138,6 +180,8 @@ def prepare(game, builder, obs, catalog, root):
     def reserved(p):
         return any(a <= p[0] < c and b <= p[1] < d for (a, b), (c, d) in areas)
 
+    routes = []
+    crossings = []
     seen = set()
     attempts = 0
     for well in sorted(wells, key=lambda w: -w["amount"]):
@@ -154,42 +198,53 @@ def prepare(game, builder, obs, catalog, root):
             for tap in taps:
                 end = xy(dict(position=tap["pipe"]))
                 points = _route(start, end, blocked | cells, areas)
+                owner = board["blocks"].get(tap["owner"], {})
+                if span and any(q["name"] == "pipe" and xy(q) == end for q in owner.get("entities", [])):
+                    # Enter the existing well's own clearance to tee into its published header.
+                    owner_area = owner.get("reserved_area")
+                    other_areas = [area for area in areas if area is not owner_area]
+                    for pipes, pairs in _crossings(start, end, blocked | cells, other_areas, span):
+                        crossings.append((well, pump, tap, pipes, pairs))
                 if not points:
                     continue
                 pipes = [entity("pipe", x, y) for x, y in [start] + points]
-                for dx, dy in VECTORS.values():
-                    x, y = xy(well)
-                    point = (x + 2 * dx, y + 2 * dy)
-                    if point in blocked or reserved(point) or point in [start] + points:
-                        continue
-                    attempts += 1
-                    if attempts > 12:
-                        return None
-                    pole = entity("small-electric-pole", *point)
-                    power = power_connection(game, builder, obs, pole["position"], pipes + [pump])
-                    if not power.get("ok"):
-                        continue
-                    es = merge_entities(power["entities"], [pole] + pipes + [pump])
-                    check = preflight(game, builder, obs, es)
-                    if not check.get("ok"):
-                        continue
-                    plan = pet._plan(
-                        es,
-                        [],
-                        clearance_world_id=obs["world_id"],
-                        clear_obstacles=check.get("clear_obstacles", []),
-                        layout_policy=NAME,
-                    )
-                    state = dict(
-                        world_id=obs["world_id"],
-                        catalog_fingerprint=catalog.fingerprint,
-                        plan=plan,
-                        taps=[tap],
-                        bindings={},
-                    )
-                    if valid(game, state, {}):
-                        return state
-                    break
+                routes.append((well, pump, tap, pipes, []))
+    for well, pump, tap, pipes, pairs in routes + crossings:
+        for dx, dy in VECTORS.values():
+            x, y = xy(well)
+            point = (x + 2 * dx, y + 2 * dy)
+            if point in blocked or reserved(point) or point in {xy(p) for p in pipes}:
+                continue
+            attempts += 1
+            if attempts > 12:
+                return None
+            pole = entity("small-electric-pole", *point)
+            power = power_connection(game, builder, obs, pole["position"], pipes + [pump])
+            if not power.get("ok"):
+                continue
+            es = merge_entities(power["entities"], [pole] + pipes + [pump])
+            check = preflight(game, builder, obs, es)
+            if not check.get("ok"):
+                continue
+            plan = pet._plan(
+                es,
+                [],
+                clearance_world_id=obs["world_id"],
+                clear_obstacles=check.get("clear_obstacles", []),
+                layout_policy=NAME,
+                underground_pairs=pairs,
+            )
+            state = dict(
+                world_id=obs["world_id"],
+                catalog_fingerprint=catalog.fingerprint,
+                plan=plan,
+                taps=[tap],
+                bindings={},
+                span=span,
+            )
+            if _isolated(obs, state) and valid(game, state, {}):
+                return state
+            break
     return None
 
 
@@ -223,7 +278,12 @@ def grow(ex, obs):
         ex.next_parallel_oil = obs["tick"] + 3600
         return None
     bound = _bind(obs, state, OIL)
-    if bound is None or not valid(ex.game, state, bound) or not _publish(root, obs, ex.catalog, state, NAME):
+    if (
+        bound is None
+        or (state["plan"].get("underground_pairs") and not _isolated(obs, state))
+        or not valid(ex.game, state, bound)
+        or not _publish(root, obs, ex.catalog, state, NAME)
+    ):
         return None
     plan = state["plan"]
     state["bindings"] = bound
