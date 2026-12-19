@@ -334,7 +334,7 @@ class FluidProducts:
         path = self.path.parent / name
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
-    def _sources(self, obs, product, *, water_key=None):
+    def _sources(self, obs, product, *, water_key=None, second_heavy=False):
         registry = self._read("fluid-sources.json")
         if not _identity(obs, registry, self.catalog):
             return dict(ok=False, reason="fluid_product_registry_missing_or_changed")
@@ -344,6 +344,8 @@ class FluidProducts:
         for fluid, key in self.source_keys[product].items():
             if fluid == "water" and water_key:
                 key = water_key
+            if fluid == "heavy-oil" and second_heavy:
+                key = "heavy-oil-2"
             source = saved.get(fluid) or registry.get("sources", {}).get(key)
             if source is None and product == "lubricant" and key == "lubricant-heavy-oil":
                 source = registry.get("sources", {}).get("heavy-oil")
@@ -569,6 +571,24 @@ class FluidProducts:
     def prepare(self, obs, parameters):
         validate_fluid_product(parameters)
         product = parameters["product"]
+        budget = PlanningBudget(self.game)
+        result = self._prepare(obs, product, budget)
+        if (
+            product == "lubricant"
+            and result.get("reason")
+            in ("no_complete_resource_clear_fluid_product_site", "fluid_product_no_site_allocation")
+            and self.source_keys[product] == SOURCE_KEYS[product]
+            and hasattr(self.site, "world")
+            and not budget.expired()
+        ):
+            # A paid manifold can have one outlet boxed in by its own supply
+            # pipe. Check the spare outlet before committing any handoff.
+            alternate = self._prepare(obs, product, budget, second_heavy=True)
+            if alternate.get("ok"):
+                return alternate
+        return result
+
+    def _prepare(self, obs, product, budget, *, second_heavy=False):
         if not obs.get("ok", True) or not isinstance(obs.get("world_id"), str) or not obs["world_id"]:
             return dict(ok=False, reason="fluid_product_valid_world_observation_required")
         recipes = [product, "chemical-plant", "pipe", "pipe-to-ground", "small-electric-pole"] + (
@@ -586,7 +606,7 @@ class FluidProducts:
         if self.state and not _identity(obs, self.state, self.catalog):
             return dict(ok=False, reason="fluid_products_world_or_catalog_changed")
         try:
-            sources = self._sources(obs, product)
+            sources = self._sources(obs, product, second_heavy=second_heavy)
             if not sources.get("ok"):
                 return sources
             from . import block_sites
@@ -649,13 +669,15 @@ class FluidProducts:
             if product == "lubricant" and sited is not None and (sited or hasattr(self.site, "world")):
                 limit = sources["snapshots"]["heavy-oil"]["limit"]
                 reachable = [(x, y) for (x, y), _ in sited if max(abs(x - sx), abs(y - sy)) <= limit]
-                if not reachable or all(reserved(build(x, y)["reserved_area"]) for x, y in reachable):
+                if second_heavy or not reachable or all(reserved(build(x, y)["reserved_area"]) for x, y in reachable):
                     from types import SimpleNamespace
 
                     # A single heavy-oil input needs no bus tap. Leave space for
                     # the refinery and a service aisle before the consumer.
                     width, height, _, _ = block_sites.footprint(build)
                     preferred = (sx + round(width / 3), sy + round(4.5 * height))
+                    if second_heavy:
+                        preferred = (sx - 2 * width, sy + 2 * height)
                     nearby = []
                     for centre in (preferred, (sx - width, sy), (sx + width, sy), (sx, sy - 2 * height)):
                         for point in block_sites.fluid_sites(self.site, obs, build, centre):
@@ -674,7 +696,6 @@ class FluidProducts:
                 if not anchors:
                     return dict(ok=False, reason="fluid_product_no_site_allocation", candidate_failures=[])
             iron_rate = fluid_product_rates(self.catalog, product)["inputs_per_minute"].get("iron-plate", 0)
-            budget = PlanningBudget(self.game)
             failures = []
             tap_failure = None
             for x, y in anchors:

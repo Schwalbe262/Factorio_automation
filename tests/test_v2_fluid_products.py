@@ -236,6 +236,36 @@ class FluidProductControllerTests(unittest.TestCase):
         self.assertFalse(self.controller.path.exists())
         self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, before)
 
+    def test_second_heavy_outlet_needs_free_handoff_and_remains_bound(self):
+        from factorio_agent import block_sites
+
+        spare = dict(self.source, unit_number=101, facing=0, position=dict(x=-26.5, y=-5.5))
+        self.registry["sources"].update({"lubricant-heavy-oil": self.source, "heavy-oil-2": spare})
+        self.controller.site = Mock()
+        self.registry["handoffs"] = {"other": {"heavy-oil": dict(source=spare)}}
+        self.write("fluid-sources.json", self.registry)
+        with (
+            patch.object(block_sites, "blocks", return_value=[]),
+            patch.object(block_sites, "fluid_sites", return_value=[]),
+        ):
+            self.assertEqual(self.prepare()["reason"], "fluid_product_no_site_allocation")
+            self.assertFalse(self.controller._sources(self.obs, "lubricant", second_heavy=True)["ok"])
+        self.registry["handoffs"].clear()
+        self.write("fluid-sources.json", self.registry)
+        with (
+            patch.object(block_sites, "blocks", return_value=[]),
+            patch.object(block_sites, "fluid_sites", side_effect=[[]] * 4 + [[(-48.5, 18.5)]] * 4),
+        ):
+            ready = self.prepare()
+        self.assertTrue(ready["ok"], ready)
+        self.assertEqual(ready["sources"]["heavy-oil"], spare)
+        self.assertIsNone(ready["site_allocation"])
+        self.controller.state = dict(world_id="w", catalog_fingerprint="c", products={"lubricant": ready})
+        self.assertEqual(self.controller._sources(self.obs, "lubricant")["sources"]["heavy-oil"], spare)
+        del self.registry["sources"]["heavy-oil-2"]
+        self.write("fluid-sources.json", self.registry)
+        self.assertFalse(self.controller._sources(self.obs, "lubricant")["ok"])
+
     def test_a_site_service_supplies_the_cell_anchor(self):
         from types import SimpleNamespace
 
