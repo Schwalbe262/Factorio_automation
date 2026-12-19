@@ -552,8 +552,19 @@ def feed(ex, obs, machines, labs):
 SURVEY = """
 local t=f.technologies["research-speed-5"]
 if not t or not t.enabled then return failure("production_research_missing") end
-for _,v in pairs(t.prerequisites) do if not v.researched then return failure("production_research_locked") end end
-return success{tick=game.tick,done=t.researched,consumed=f.get_item_production_statistics(s).get_output_count("production-science-pack")}
+local pending={}
+local function ready(tech)
+ for _,v in pairs(tech.prerequisites) do
+  if not v.researched then
+   if not v.enabled or not string.match(v.name,"^research%-speed%-[1-4]$") or not ready(v) then return false end
+   pending[#pending+1]=v.name
+  end
+ end
+ return true
+end
+if not ready(t) then return failure("production_research_locked") end
+return success{tick=game.tick,done=t.researched,pending=pending,
+ consumed=f.get_item_production_statistics(s).get_output_count("production-science-pack")}
 """
 
 
@@ -588,6 +599,14 @@ def run_bank(ex, obs, owner, bank, survey, site, run):
         now = ex.game.query(survey)
         if not now.get("ok") or now["done"] or plan:
             return dict(status="blocked", reason="production_science_baseline_missing")
+        # Accept the native queue first. Reserve and build the bank while
+        # those earlier lab-speed tiers consume ground science.
+        if now.get("pending"):
+            queue = queue_action(
+                obs, now["pending"], reason="research earlier lab speed tiers during science construction"
+            )
+            if queue:
+                return queue
         plan = site(ex.builder, obs, board)
         if not plan:
             return dict(status="blocked", reason="production_science_no_connected_site")
@@ -650,6 +669,14 @@ def operate(ex, obs, state, board, machines):
             return dict(
                 status="succeeded", reason="research speed 5 completed with production science", evidence=evidence
             )
+        if not obs.get("technologies", {}).get("research-speed-4"):
+            now = ex.game.query(SURVEY)
+            if not now.get("ok"):
+                return dict(status="blocked", reason=now.get("reason", "production_research_locked"))
+            if now.get("pending"):
+                return queue_action(obs, now["pending"], reason="finish earlier lab speed tiers") or feed(
+                    ex, obs, machines, labs
+                )
         queue = queue_action(obs, [TECH], reason="increase lab research speed with production science")
         if queue:
             return queue

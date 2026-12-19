@@ -33,6 +33,62 @@ class ProductionScienceTests(unittest.TestCase):
         )
         self.path = self.ex.production_rows.root / "production-science.json"
 
+    def test_survey_accepts_only_enabled_speed_chain(self):
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("requires Lua")
+        lua = LuaRuntime()
+        lua.execute("""
+function success(t)t.ok=true return t end
+function failure(r)return {ok=false,reason=r} end
+local function tech(n,prerequisites)
+ return {name=n,prerequisites=prerequisites,enabled=true,researched=false}
+end
+three=tech("research-speed-3",{})
+four=tech("research-speed-4",{three})
+purple=tech("production-science-pack",{})
+five=tech("research-speed-5",{four,purple})
+game={tick=1}
+f={technologies={["research-speed-5"]=five},get_item_production_statistics=function()
+ return {get_output_count=function(n)return 17 end} end}
+""")
+        self.assertFalse(lua.execute(ps.SURVEY).ok)
+        lua.execute("purple.researched=true")
+        survey = lua.execute(ps.SURVEY)
+        self.assertEqual(list(survey.pending.values()), ["research-speed-3", "research-speed-4"])
+        self.assertEqual(survey.consumed, 17)
+        lua.execute("three.enabled=false")
+        self.assertFalse(lua.execute(ps.SURVEY).ok)
+
+    def test_queue_missing_speed_before_construction_and_build_while_it_runs(self):
+        earlier = "research-speed-4"
+        self.ex.game.query.return_value = dict(ok=True, done=False, pending=[earlier], consumed=0)
+        self.assertEqual(ps.step(self.ex, self.obs)["technologies"], [earlier])
+        self.assertFalse(self.path.exists())
+        self.ex.site.production_science.assert_not_called()
+        self.obs["research"] = earlier
+        self.ex.site.production_science.return_value = dict(ok=True, entities=[], interface_units={})
+        self.ex.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(ps.step(self.ex, self.obs)["type"], "build")
+        self.assertTrue(self.path.exists())
+
+    @patch.object(ps, "feed", return_value={"status": "waiting"})
+    @patch.object(ps, "proof", return_value=None)
+    @patch.object(ps, "_labs", return_value=[{}])
+    def test_verified_row_keeps_feeding_until_speed_prerequisite_finishes(self, labs, proof, feed):
+        earlier = "research-speed-4"
+        self.ex.game.query.return_value = dict(ok=True, done=False, pending=[earlier])
+
+        def step():
+            return ps.operate(self.ex, self.obs, dict(verified_tick=80), {}, [])
+
+        self.assertEqual(step()["technologies"], [earlier])
+        self.obs["research"] = earlier
+        self.assertEqual(step(), feed.return_value)
+        self.obs["technologies"] = {earlier: True}
+        self.assertEqual(step()["technologies"], [ps.TECH])
+
     def test_native_evidence_and_rollback(self):
         self.assertIn(ps.OWNER, RESEARCH_CAPABILITIES)
         _atomic_json(self.path, dict(world_id="w", catalog_fingerprint="fp", consumed=10, verified_tick=80))
