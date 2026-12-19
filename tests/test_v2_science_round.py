@@ -109,7 +109,7 @@ d={world_id="w"}; f={};inv=inventory(0,100);src=inventory(5,10);dest=inventory(0
 defines={inventory={crafter_output=1,lab_input=2}}
 function target(p,n)
  return {name=n,unit_number=p,force=f,is_connected_to_electric_network=function()return true end,
- get_recipe=function()return {name="production-science-pack"} end,get_inventory=function(i)return i==1 and src or dest end}
+ get_recipe=function()return {name=recipe or "production-science-pack"} end,get_inventory=function(i)return i==1 and src or dest end}
 end
 x={world_id="w",moves={
  {world_id="w",name="assembling-machine-2",position=1,unit_number=1,type="take",inventory="crafter_output",
@@ -129,3 +129,14 @@ x={world_id="w",moves={
         self.assertEqual(act().moved, 7)
         self.assertEqual(lua.execute("return src.n,inv.n,dest.n"), (0, 3, 2))
         self.assertEqual(act().status, "waiting")
+        lua.execute("""recipe="utility-science-pack";src.n=5;dest.n=0
+x.moves[1].expected_recipe=recipe;x.moves[1].item=recipe;x.moves[2].item=recipe""")
+        self.assertEqual(act().moved, 7)
+        lua.execute('''recipe="battery";src.n=4;dest.n=0;x.moves[1].name="chemical-plant"
+x.moves[1].expected_recipe=recipe;x.moves[1].item=recipe;x.moves[2].item="battery"''')
+        self.assertFalse(act().ok)
+        self.assertEqual(lua.eval("src.n"), 4)
+        lua.execute('x.moves[2].item="utility-science-pack";x.moves[1].item="iron-plate"')
+        self.assertFalse(act().ok)
+        lua.execute('x.moves[1].item="battery"')
+        self.assertTrue(act().ok)

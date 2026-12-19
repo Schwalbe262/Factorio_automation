@@ -63,6 +63,7 @@ class UtilityScienceTests(TestCase):
     @patch("factorio_agent.electric_engine_supply.supply", return_value=None)
     def test_frame_wait_restarts_verified_motor_circuit_supply(self, supply, surplus, green):
         item = "electric-engine-unit"
+        self.ex.catalog.recipes[item] = dict(ingredients=[dict(name="electronic-circuit", amount=2)])
         self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=item, amount=1)])
         self.ex.bootstrap = Mock()
         self.ex.bootstrap.ensure_item.return_value = dict(status="waiting")
@@ -83,12 +84,17 @@ class UtilityScienceTests(TestCase):
         self.ex.production_rows.state = Mock(return_value=row)
         machines = [dict(recipe=us.FRAME, inventory={})]
         self.assertEqual(us.feed(self.ex, self.obs, machines, []), green.return_value)
+        motor["inventory"]["electronic-circuit"] = 1
+        self.assertEqual(us.feed(self.ex, self.obs, machines, []), green.return_value)
+        motor["inventory"]["electronic-circuit"] = 2
+        self.assertEqual(us.feed(self.ex, self.obs, machines, [])["status"], "waiting")
+        motor["inventory"].clear()
         row["world_id"] = "old"
         self.assertEqual(us.feed(self.ex, self.obs, machines, [])["status"], "waiting")
-        green.assert_called_once()
+        self.assertEqual(green.call_count, 2)
         self.ex.bootstrap.ensure_item.return_value = dict(type="take", item=item)
         self.assertEqual(us.feed(self.ex, self.obs, machines, [])["item"], item)
-        self.assertEqual(supply.call_count, 2)
+        self.assertEqual(supply.call_count, 4)
 
     def test_meter_plates_not_fluids_and_use_bound_lab(self):
         self.ex.catalog.recipes[us.CELL] = dict(
@@ -198,6 +204,39 @@ class UtilityScienceTests(TestCase):
                 self.assertEqual(self.obs["inventory"]["iron-plate"], held)
         machines[-1]["unit_number"] = 900
         self.assertIsNone(us.ammo_wait_delivery(self.ex, self.obs))
+
+    def test_parallel_bank_shares_new_outputs_and_stages_both_frames_once(self):
+        green = "electronic-circuit"
+        self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=green, amount=3), dict(name=us.CELL, amount=2)])
+        self.ex.catalog.recipes[us.PACK] = dict(
+            ingredients=[dict(name=us.FRAME, amount=1), dict(name="processing-unit", amount=2)]
+        )
+        machines = [
+            dict(
+                us.entity("chemical-plant" if i == 0 else "assembling-machine-2", i * 5 + 0.5, 1.5, recipe=item),
+                unit_number=i + 1,
+                inventory={},
+            )
+            for i, item in enumerate(us.BANK)
+        ]
+        machines[0]["output_inventory"] = {us.CELL: 4}
+        machines[1]["output_inventory"] = {us.FRAME: 1}
+        machines[3]["output_inventory"] = {us.PACK: 3}
+        machines[4]["inventory"] = {"processing-unit": 2}
+        self.obs["inventory"] = {green: 16, us.PACK: 2}
+        waiting = dict(us.entity("lab", 5.5, 8.5), unit_number=7, inventory={us.PACK: 3})
+        paired = dict(waiting, unit_number=8, inventory={us.purple.PACK: 5})
+        action = us.utility_round(self.ex, self.obs, machines, [waiting, paired])
+        moves = action["moves"]
+        self.assertEqual([(q["item"], q["count"]) for q in moves[:3]], [(us.CELL, 4), (us.FRAME, 1), (us.PACK, 3)])
+        self.assertEqual(
+            [(q["unit_number"], q["item"], q["count"]) for q in moves[3:]],
+            [(8, us.PACK, 5), (5, us.FRAME, 1), (2, green, 3), (2, us.CELL, 2), (3, green, 3), (3, us.CELL, 2)],
+        )
+        self.assertEqual(self.obs["inventory"], {green: 16, us.PACK: 2})
+        self.obs["inventory"][green] = 15
+        moves = us.utility_round(self.ex, self.obs, machines, [waiting, paired])["moves"]
+        self.assertEqual(sum(q["count"] for q in moves if q["item"] == green), 3)
 
     def test_native_completion_and_consumption_required(self):
         _atomic_json(

@@ -103,17 +103,18 @@ def transfer(obs, machine, item, n, slot):
     return dict(purple._transfer(obs, machine, item, n, slot), utility_science=True, reason="supply research speed 6")
 
 
+def _lab_priority(lab):
+    stock = lab["inventory"]
+    return (-stock.get(purple.PACK, 0), stock.get(PACK, 0), lab["unit_number"])
+
+
 def yellow_delivery(obs, labs):
     """Complete a matched lab load before filling an empty lab."""
     batch = purple.SCIENCE_COURIER_BATCH
     if obs["inventory"].get(PACK, 0) < batch:
         return None
 
-    def priority(lab):
-        stock = lab["inventory"]
-        return (-stock.get(purple.PACK, 0), stock.get(PACK, 0), lab["unit_number"])
-
-    for lab in sorted(labs, key=priority):
+    for lab in sorted(labs, key=_lab_priority):
         if lab["inventory"].get(PACK, 0) < batch:
             return transfer(obs, lab, PACK, batch, "lab_input")
 
@@ -179,12 +180,17 @@ def feed(ex, obs, machines, labs):
                 and held.get("electronic-circuit", 0) < COLLECT_BATCH
             ):
                 motors = {_key(q) for q in row["plan"]["entities"] if q.get("recipe") == item}
+                required = next(
+                    int(i["amount"])
+                    for i in ex.catalog.recipes[item]["ingredients"]
+                    if i["name"] == "electronic-circuit"
+                )
                 if any(
                     q.get("recipe") == item
                     and _key(q) in motors
                     and q.get("electric_network_connected")
                     and q.get("status_name") == "item_ingredient_shortage"
-                    and not q["inventory"].get("electronic-circuit")
+                    and q["inventory"].get("electronic-circuit", 0) < required
                     for q in obs["entities"]
                 ):
                     action = purple._processor_surplus(ex, obs, green=True) or purple._green_supply(ex, obs)
@@ -249,6 +255,65 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
     return purple.feed(ex, obs, machines, labs)
 
 
+def utility_round(ex, obs, machines, labs):
+    """Collect paid outputs and stage complete crafts across the bound parallel bank."""
+    from .construction_supply import COLLECT_BATCH
+
+    held = dict(obs["inventory"])
+    moves = []
+    batch = purple.SCIENCE_COURIER_BATCH
+    for m in machines:
+        item = m["recipe"]
+        n = m.get("output_inventory", {}).get(item, 0)
+        limit = 20 if item == CELL else 2 * batch
+        if n and held.get(item, 0) < limit and (n >= batch or m.get("status_name") != "working"):
+            moves.append(transfer(obs, m, item, n, "crafter_output"))
+            held[item] = held.get(item, 0) + n
+
+    for lab in sorted(labs, key=_lab_priority):
+        # Reserve 14 of the native round's 32 slots for two frame and two pack recipes.
+        if held.get(PACK, 0) < batch or len(moves) >= 18:
+            break
+        if lab["inventory"].get(PACK, 0) < batch:
+            moves.append(transfer(obs, lab, PACK, batch, "lab_input"))
+            held[PACK] -= batch
+
+    if any(l["inventory"].get(PACK, 0) > l["inventory"].get(purple.PACK, 0) for l in labs):
+        green = "electronic-circuit"
+        held[green] = max(0, held.get(green, 0) - COLLECT_BATCH)
+    # Allocate one craft per assembler before topping up either. Combine the
+    # allocations so each input slot is visited at most once per trip.
+    for product in (PACK, FRAME):
+        if held.get(product, 0) >= 2 * batch:
+            continue
+        inputs = {i["name"]: int(i["amount"]) for i in ex.catalog.recipes[product]["ingredients"]}
+        targets = [(m, {}) for m in machines if m["recipe"] == product]
+        for runs in range(1, 4):
+
+            def gaps(pair):
+                m, allocated = pair
+                return {k: max(0, n * runs - m["inventory"].get(k, 0) - allocated.get(k, 0)) for k, n in inputs.items()}
+
+            for m, allocated in sorted(targets, key=lambda pair: sum(gaps(pair).values())):
+                need = gaps((m, allocated))
+                if all(held.get(k, 0) >= n for k, n in need.items()):
+                    for k, n in need.items():
+                        if n:
+                            allocated[k] = allocated.get(k, 0) + n
+                            held[k] -= n
+        for m, allocated in targets:
+            moves.extend(transfer(obs, m, k, n, "crafter_input") for k, n in allocated.items())
+    if len(moves) == 1:
+        return moves[0]
+    if moves:
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=moves,
+            reason="supply parallel utility science batches",
+        )
+
+
 def parallel_frames(ex, obs, machines):
     """Run the staged frame and pack assemblers during upstream purple supply trips."""
     from .construction_supply import COLLECT_BATCH
@@ -295,6 +360,10 @@ def operate(ex, obs, state, board, machines):
             queue = queue_action(obs, [TECH], reason="increase lab speed with utility science")
             if queue:
                 return queue
+    if obs.get("research") == TECH and ex.game.backend == "assisted" and tuple(m["recipe"] for m in machines) == BANK:
+        action = utility_round(ex, obs, machines, labs)
+        if action:
+            return action
     action = support(ex, obs, board)
     if action:
         return action
