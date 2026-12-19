@@ -398,6 +398,15 @@ class LayoutTests(unittest.TestCase):
             ):
                 self.assertFalse(plan(*bad)["ok"])
             self.assertFalse(plan(tail, approach, row=65)["ok"])
+            self.assertTrue(plan(tail, approach)["ok"])
+            other = max(view.lanes.values(), key=lambda candidate: candidate.offset)
+            self.assertGreater(other.offset, lane.offset)
+            station = dict(name="other", kind="planned_tap", built=True, lane=other.index, along=64, side="right")
+            for changes in ({"side": "left"}, {"built": False}, {"kind": "planned_feed"}, {"lane": lane.index}):
+                view.stations = [dict(station, **changes)]
+                self.assertFalse(plan(tail, approach)["ok"])
+            view.stations = [station]
+            self.assertFalse(view.window_free(63))
             tap = plan(tail, approach)
             self.assertTrue(tap["ok"], tap)
             self.assertEqual(tap["remove"], [at(63)])

@@ -157,6 +157,21 @@ class BusView:
     def window_free(self, along: int, own: str | None = None) -> bool:
         return all(abs(along - s["along"]) >= WINDOW_ROWS + WINDOW_GAP for s in self.stations if s.get("name") != own)
 
+    def tail_crossing_free(self, along: int, lane) -> bool:
+        """A trunk dive can pass beside a tap branching away on a different lane."""
+        for station in self.stations:
+            if abs(along - station["along"]) >= WINDOW_ROWS + WINDOW_GAP:
+                continue
+            other = self.lanes.get(station.get("lane"))
+            if station.get("kind") != "planned_tap" or not station.get("built") or other is None:
+                return False
+            if station.get("side") == "right" and lane.offset < other.offset:
+                continue
+            if station.get("side") == "left" and lane.offset > other.offset:
+                continue
+            return False
+        return True
+
     def add(self, tap: dict) -> None:
         for position in tap["remove"]:
             self.tiles.pop(_tile(position), None)
@@ -234,7 +249,7 @@ def _extension(view: BusView, lane, target: int, foreign, span: int) -> dict:
     if replace_tail:
         # A pole immediately beyond the last trunk tile leaves no room for
         # an entrance. Use the stocked, unit-guarded tap cutover for that tile.
-        if start < 2 or not view.window_free(start - 1):
+        if start < 2 or not view.tail_crossing_free(start - 1, lane):
             return result
         spot = _tile(view.world(start - 2, lane.offset))
         approach = view.tiles.get(spot)
