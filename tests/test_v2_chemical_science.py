@@ -338,6 +338,22 @@ class BlueControllerTests(unittest.TestCase):
         self.c.step(self.obs)
         self.assertIn(("chemical_science_production#", "chemical_science_production#0"), kept)
 
+    def test_vertical_bus_surveys_the_producer_side_with_room_for_a_second_row(self):
+        from factorio_agent import block_sites
+
+        self.c.site = Mock()
+        with (
+            patch.object(block_sites, "anchors", return_value=[((-50.5, -40.5), "west")]),
+            patch.object(block_sites, "fluid_sites", side_effect=[[(210.5, -40.5)], [(220.5, -40.5)]]) as survey,
+            patch("factorio_agent.transport.bus_band", return_value=(0, -300, 28, 0)),
+        ):
+            ready = self.c.prepare(self.obs)
+        self.assertTrue(ready["ok"], ready.get("reason"))
+        self.assertEqual(ready["core"]["anchor"], {"x": 210.5, "y": -40.5})
+        self.assertIsNone(ready["site_allocation"])
+        self.assertTrue(ready["core"]["parallel_reservation"])
+        self.assertIn(self.board["blocks"]["green"]["reserved_area"], survey.call_args.kwargs["reserved"])
+
     def test_narrow_site_can_still_start_the_original_blue_block(self):
         from factorio_agent.site.geometry import Rect
 

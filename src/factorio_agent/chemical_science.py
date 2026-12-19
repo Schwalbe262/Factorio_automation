@@ -768,6 +768,28 @@ class ChemicalScience:
                     near = block_sites.fluid_sites(self.site, obs, footprint, (rx, ry - 65))[:2]
                 outer = set(near)
                 sited = [(point, None) for point in near] + list(sited or [])
+            # With all inputs across the bus from every district candidate,
+            # survey near their outlets so only the lab return needs a detour.
+            if self.site is not None and band and band[3] - band[1] > band[2] - band[0]:
+                left, _, right, _ = band
+                xs = [xy(p)[0] for p in sources["sources"].values()]
+                east = min(xs) >= right
+                west = max(xs) < left
+                if (east or west) and not any((p[0] >= right if east else p[0] < left) for p, _ in sited):
+                    reserved = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+                    reserved += [
+                        r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")
+                    ]
+                    width, _, dx, _ = block_sites.footprint(footprint)
+                    near = []
+                    for item in ("advanced-circuit", "sulfur"):
+                        x, y = xy(sources["sources"][item])
+                        preferred = (x + 8 if east else x - width - 8, y)
+                        local = block_sites.fluid_sites(self.site, obs, footprint, preferred, reserved=reserved)
+                        near.extend(
+                            [p for p in local if (p[0] - dx >= right if east else p[0] - dx + width <= left)][:2]
+                        )
+                    sited = [(p, None) for p in dict.fromkeys(near)] + list(sited)
             if bypass and sited == []:
                 bypass = None
                 sited = block_sites.anchors(self.site, obs, OWNER, footprint)
@@ -1148,10 +1170,10 @@ end;return {ok=true}""")
                 }
             self.state = ready
             self._save()
-            if ready.get("site_allocation"):
+            if self.site is not None:
                 from . import block_sites
 
-                block_sites.keep(self.site, obs, OWNER, ready["site_allocation"])
+                block_sites.keep(self.site, obs, OWNER, ready.get("site_allocation"))
         if not self._identity(obs, self.state):
             return {"status": "blocked", "reason": "blue_science_world_or_catalog_changed"}
         revisions = {item: _hash(plan) for item, plan in self._source_plans().items()}
