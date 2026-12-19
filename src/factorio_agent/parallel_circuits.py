@@ -151,7 +151,7 @@ def grow(ex, obs, *, wire=False, tail=False):
     return commission(ex, obs, plan, path, state, RED, 2, cooldown, on_verified=lambda: grow(ex, obs, wire=True))
 
 
-def feed_green(ex, obs):
+def feed_green(ex, obs, *, replenish=None):
     """Use buffered processor inputs to exceed the dedicated green assembler's rate."""
     from .circuit_split import UNIT, _commissioned_feed
     from .construction_supply import COLLECT_BATCH, MAX_SOURCES
@@ -206,7 +206,7 @@ def feed_green(ex, obs):
             world_id=obs["world_id"],
             inventory="crafter_input",
             item=green,
-            count=COLLECT_BATCH,
+            count=min(held, 2 * COLLECT_BATCH) if replenish else COLLECT_BATCH,
             reason="feed parallel red assemblers past the dedicated green capacity",
         )
     tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
@@ -220,10 +220,9 @@ def feed_green(ex, obs):
     ]
     count = 3 * COLLECT_BATCH - held
     belts.sort(key=lambda e: -e["belt_inventory"][green])
-    if (
-        sum(e["belt_inventory"][green] for e in belts) < 200 + count
-        or sum(e["belt_inventory"][green] for e in belts[:MAX_SOURCES]) < count
-    ):
+    if sum(e["belt_inventory"][green] for e in belts) < 200 + count:
+        return replenish() if replenish else None
+    if sum(e["belt_inventory"][green] for e in belts[:MAX_SOURCES]) < count:
         return None
     return dict(
         type="take_many",

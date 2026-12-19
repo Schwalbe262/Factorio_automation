@@ -82,8 +82,23 @@ class ProductionScienceTests(unittest.TestCase):
         self.obs["entities"].extend(belts)
         action = ps._green_supply(self.ex, self.obs)
         self.assertEqual((action["type"], action["item"], action["count"]), ("take_many", green, 27))
+        self.assertEqual(ps._green_supply(self.ex, self.obs, refill_only=True)["item"], "iron-plate")
         row["world_id"] = "other"
         self.assertIsNone(ps._green_supply(self.ex, self.obs))
+
+    @patch("factorio_agent.parallel_circuits.feed_green")
+    @patch("factorio_agent.oil_speed.collect_red")
+    def test_parallel_feed_during_red_shortage_yields_to_a_complete_craft(self, collect, feed):
+        red = "advanced-circuit"
+        self.ex.blue = NS(state=dict(phase="verified", world_id="w", catalog_fingerprint="fp"))
+        self.ex.catalog.recipes = {ps.MODULE: dict(ingredients=[dict(name=red, amount=5)])}
+        machine = dict(self.m, recipe=ps.MODULE, output_inventory={})
+        collect.return_value = dict(count=2)
+        feed.return_value = dict(item="electronic-circuit")
+        self.assertEqual(ps.feed(self.ex, self.obs, [machine], []), feed.return_value)
+        self.obs["inventory"][red] = 3
+        self.assertEqual(ps.feed(self.ex, self.obs, [machine], []), collect.return_value)
+        feed.assert_called_once()
 
     def test_rail_trip_uses_fifty_stone_only_when_brick_reserve_remains(self):
         from factorio_agent.construction_supply import validate_take_many

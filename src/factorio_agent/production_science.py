@@ -86,7 +86,7 @@ def _transfer(obs, machine, item, count, inventory):
     )
 
 
-def _green_supply(ex, obs):
+def _green_supply(ex, obs, *, refill_only=False):
     """Keep the commissioned circuit row supplied and collect a batch at its output."""
     from .electric_engine_supply import CIRCUIT, _collect_surplus, feed_circuit_machine
     from .science_engine_supply import batch_iron
@@ -116,9 +116,11 @@ def _green_supply(ex, obs):
         and e.get("direction") == spec.get("direction")
         and set(e.get("belt_inventory") or {}) == {CIRCUIT}
     ]
-    return _collect_surplus(
-        obs, belts, CIRCUIT, 5, "collect circuits for productivity modules"
-    ) or feed_circuit_machine(
+    if not refill_only:
+        action = _collect_surplus(obs, belts, CIRCUIT, 5, "collect circuits for productivity modules")
+        if action:
+            return action
+    return feed_circuit_machine(
         row, find, lambda machine: batch_iron(ex, obs, machine, "supply iron for production science circuits")
     )
 
@@ -211,6 +213,7 @@ def feed(ex, obs, machines, labs):
     for item, count in missing.items():
         if item == "advanced-circuit":
             from .oil_speed import collect_red
+            from .parallel_circuits import feed_green
 
             blue = ex.blue.state or {}
             if (
@@ -218,9 +221,15 @@ def feed(ex, obs, machines, labs):
                 and blue.get("phase") == "verified"
                 and blue.get("catalog_fingerprint") == ex.catalog.fingerprint
             ):
-                action = collect_red(obs, blue, count - held.get(item, 0))
+                red = collect_red(obs, blue, count - held.get(item, 0))
+                # Use the wait for a full craft to keep parallel red assemblers supplied.
+                if red and red["count"] + held.get(item, 0) >= 5:
+                    return red
+                action = feed_green(ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True))
                 if action:
                     return action
+                if red:
+                    return red
         result = ex.bootstrap.ensure_item(obs, item, count)
         if result.get("type") in ("take", "take_many"):
             return result

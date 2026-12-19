@@ -143,10 +143,18 @@ class ParallelCircuits(unittest.TestCase):
         self.assertEqual(take["count"], 30)
         self.obs["entities"].pop()
         self.assertIsNone(pc.feed_green(self.ex, self.obs))
+
+        def refill():
+            return dict(type="insert", item="iron-plate")
+
+        self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["item"], "iron-plate")
+        self.obs["inventory"][green] = 30
+        self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)
         self.obs["inventory"][green] = 10
         self.assertEqual(pc.feed_green(self.ex, self.obs)["unit_number"], 90)
         live["unit_number"] = 91
         self.assertIsNone(pc.feed_green(self.ex, self.obs))
+        self.assertIsNone(pc.feed_green(self.ex, self.obs, replenish=refill))
 
     def test_restart_and_proof_require_both_outputs_and_live_pair(self):
         self.ex.builder.ensure_plan.return_value = dict(type="build")
