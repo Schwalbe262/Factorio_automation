@@ -200,6 +200,53 @@ class ProductionScienceTests(unittest.TestCase):
             self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(7, n - 5), (9, 5)])
         iron.assert_not_called()
 
+    def test_spare_plastic_requires_stocked_row_and_live_red_bindings(self):
+        from factorio_agent.construction_supply import validate_take_many
+
+        plastic = "plastic-bar"
+        product = "low-density-structure"
+        reds = [
+            dict(
+                ps.entity("assembling-machine-1", i * 4 + 0.5, 0.5, recipe="advanced-circuit"),
+                unit_number=i + 1,
+                status_name="item_ingredient_shortage",
+                electric_network_connected=True,
+                inventory={"electronic-circuit": 4, "copper-cable": 8},
+            )
+            for i in range(4)
+        ]
+        belts = [
+            dict(ps.entity("transport-belt", 20.5, i + 0.5, 8), unit_number=100 + i, belt_inventory={plastic: 8})
+            for i in range(10)
+        ]
+        output = dict(name="steel-chest", position=dict(x=26.5, y=1.5), direction="output", item=product)
+        chest = dict(output, unit_number=66, inventory={product: 100})
+        plan = dict(entities=belts, ports=[output])
+        blocks = {"production_row_" + product: plan, "advanced_circuit_production": dict(entities=reds)}
+        meta = dict(phase="verified", world_id="w", catalog_fingerprint="fp")
+        row = dict(meta, plan=plan, line=dict(output=output))
+        self.ex.production_rows.state = lambda name: row
+        self.ex.production_rows._board = lambda obs: dict(blocks=blocks)
+        self.ex.advanced_circuits = NS(state=dict(meta, bindings={ps._key(e): e["unit_number"] for e in reds}))
+        self.obs.update(entities=[chest, *belts, *reds], inventory={})
+
+        def step():
+            return ps._plastic_surplus(self.ex, self.obs)
+
+        action = step()
+        validate_take_many(action)
+        self.assertEqual(action["count"], 30)
+        belts[0]["belt_inventory"]["steel-plate"] = 1
+        self.assertEqual(step()["count"], 22)
+        chest["inventory"][product] = 49
+        self.assertIsNone(step())
+        self.obs["inventory"][plastic] = 30
+        self.assertEqual([m["count"] for m in step()["moves"]], [6] * 4)
+        reds[0]["unit_number"] = 70
+        self.assertEqual([m["unit_number"] for m in step()["moves"]], [2, 3, 4])
+        self.ex.advanced_circuits.state["world_id"] = "old"
+        self.assertIsNone(step())
+
     def test_finish_partial_furnace_before_funding_surplus_modules(self):
         red = "advanced-circuit"
         self.ex.catalog.recipes = {n: dict(ingredients=[dict(name=red, amount=5)]) for n in (ps.FURNACE, ps.MODULE)}

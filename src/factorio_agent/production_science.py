@@ -303,6 +303,85 @@ def _bank_round(ex, obs, machines, labs, missing=None):
         )
 
 
+def _plastic_surplus(ex, obs):
+    """Share excess plastic only from a commissioned, well-stocked structure row."""
+    from .construction_supply import COLLECT_BATCH
+    from .electric_engine_supply import _collect_surplus
+
+    state = getattr(getattr(ex, "advanced_circuits", None), "state", None) or {}
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    rows = ex.production_rows
+    blocks = (rows._board(obs) or {}).get("blocks", {})
+    red = "advanced-circuit"
+    plastic = "plastic-bar"
+    specs = {
+        _key(q) for q in blocks.get("advanced_circuit_production", {}).get("entities", []) if q.get("recipe") == red
+    }
+    targets = [
+        e
+        for e in obs["entities"]
+        if e.get("recipe") == red
+        and e.get("unit_number")
+        and e.get("electric_network_connected")
+        and e.get("status_name") == "item_ingredient_shortage"
+        and _key(e) in specs
+        and state["bindings"].get(_key(e)) == e["unit_number"]
+        and e["inventory"].get(plastic, 0) < 2
+        and e["inventory"].get("electronic-circuit", 0) >= 2
+        and e["inventory"].get("copper-cable", 0) >= 4
+    ]
+    if len(targets) < 2:
+        return None
+    held = obs["inventory"].get(plastic, 0)
+    if held >= COLLECT_BATCH:
+        width = min(len(targets), held // 4)
+        count = min(10, held // width // 2 * 2)
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=[_transfer(obs, m, plastic, count, "crafter_input") for m in targets[:width]],
+            reason="share plastic across starved red circuit assemblers",
+        )
+    product = "low-density-structure"
+    row = rows.state(product) or {}
+    plan = blocks.get("production_row_" + product)
+    output = row.get("line", {}).get("output") or {}
+    if (
+        not plan
+        or row.get("phase") != "verified"
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or row.get("plan") != plan
+        or output.get("item") != product
+        or output.get("direction") != "output"
+        or output not in plan.get("ports", [])
+    ):
+        return None
+    if not any(
+        e.get("unit_number")
+        and e["name"] == output["name"]
+        and xy(e) == xy(output)
+        and e.get("inventory", {}).get(product, 0) >= 50
+        for e in obs["entities"]
+    ):
+        return None
+    tiles = {xy(e): e.get("direction", 0) for e in plan["entities"] if e["name"] == "transport-belt"}
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and tiles.get(xy(e)) == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {plastic}
+    ]
+    return _collect_surplus(obs, belts, plastic, 50, "retain ten structure crafts and share spare plastic")
+
+
 def feed(ex, obs, machines, labs):
     from .science_engine_supply import circuit_iron
 
@@ -320,6 +399,9 @@ def feed(ex, obs, machines, labs):
             return action
         if "advanced-circuit" in missing:
             action = _processor_surplus(ex, obs)
+            if action:
+                return action
+            action = _plastic_surplus(ex, obs)
             if action:
                 return action
     if active:

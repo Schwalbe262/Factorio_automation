@@ -29,7 +29,10 @@ for i,v in ipairs(x.moves) do
  else
   local r=(e.name=="assembling-machine-2" or e.name=="assembling-machine-1") and e.get_recipe()
   if not r or r.name~=v.expected_recipe then return failure("science_round_recipe_changed") end
-  if r.name=="electronic-circuit" then
+  if r.name=="advanced-circuit" then
+   if v.type~="insert" or v.inventory~="crafter_input" or v.item~="plastic-bar" or v.count>10 then
+    return failure("science_round_plastic_changed") end
+  elseif r.name=="electronic-circuit" then
    if v.type~="insert" or v.inventory~="crafter_input" or v.item~="iron-plate" then
     return failure("science_round_circuit_changed") end
   elseif e.name~="assembling-machine-2" or not recipes[r.name] or
