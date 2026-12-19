@@ -197,7 +197,7 @@ class DistrictReservationTests(unittest.TestCase):
             growth = growth_tiles(GEOMETRY, result["banks"])
             self.assertTrue(growth)
             self.assertFalse(occupied(result["plan"]["entities"]) & growth, seed)
-            self.assertEqual(len(result["plan"]["growth_entities"]), 2 * 2 * BANK_SLOTS * 7 - 6 * 7, seed)
+            self.assertEqual(len(result["plan"]["growth_entities"]), (2 * 2 * BANK_SLOTS - 8) * 7, seed)
             # Split feed heads (flow-model choice): their undergrounds are plan pairs (underground_proof).
             self.assertEqual(result["bandwidth"]["head"], "split", seed)
             head_pairs = [p for b in result["banks"] for p in b["underground_pairs"]]
@@ -282,6 +282,23 @@ def prepare(root, master, blocks=None):
 
 
 class CapacityGrowthTests(unittest.TestCase):
+    def test_both_initial_banks_cover_the_paired_mines_without_moving_future_ports(self):
+        rates = {
+            s.parameters["resource"]: s.parameters["rate_per_minute"]
+            for s in pg.ROADMAP
+            if s.capability == "mining_outpost" and s.parameters["resource"] in ("iron-ore", "copper-ore")
+        }
+        for seed, master in PLANS.items():
+            with self.subTest(seed=seed), TemporaryDirectory() as directory:
+                result, _ = prepare(Path(directory), master)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["nominal_input_rates"], rates)
+                capacities = bank_capacities(CATALOG, result["banks"])
+                for bank in result["banks"]:
+                    self.assertEqual(bank["per_side_count"], 2)
+                    self.assertGreaterEqual(capacities[bank["resource"]], rates[bank["resource"]])
+                    self.assertEqual(grown_bank(bank, BANK_SLOTS)["ports"], bank["ports"])
+
     def district(self, root):
         result, _calls = prepare(root, PLANS[1])
         self.assertTrue(result["ok"], result)

@@ -872,6 +872,23 @@ class MultiJobTests(Fixture):
             self.assertTrue(self.s._return_mine_slot(self.s._snapshot()))
             self.assertEqual(self.cli.jobs[key]["status"], "waiting")
 
+    def test_queued_furnaces_become_urgent_only_when_a_consumer_waits_for_the_same_plate(self):
+        key = self._congested()
+        furnace = self.s.work.data["nodes"][1]
+        furnace["priority"] = -599
+        self.cli.jobs["c1"]["reason"] = "waiting for drill-fed copper-plate production"
+        self.assertNotIn(furnace["job_key"], self.s._dispatch(self.s._snapshot()))
+        self.assertEqual(self.cli.jobs[key]["status"], "waiting")
+        self.cli.jobs["c1"]["reason"] = "waiting for drill-fed iron-plate production"
+        self.cli.jobs[key]["pending_action"] = {"type": "build"}
+        self.assertNotIn(furnace["job_key"], self.s._dispatch(self.s._snapshot()))
+        self.cli.jobs[key].pop("pending_action")
+        active = self.s._dispatch(self.s._snapshot())
+        self.assertIn(furnace["job_key"], active)
+        self.assertNotIn(key, active)
+        self.assertEqual(len(active), 4)
+        self.assertEqual(furnace["priority"], -599)
+
     def test_shared_slot_or_unknown_mine_never_pauses(self):
         key = self._congested()
         self.cli.jobs[key]["pending_action"] = {"type": "mine"}

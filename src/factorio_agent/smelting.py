@@ -28,6 +28,9 @@ from .smelting_site import (
 )
 
 FURNACE_NAMES = frozenset({"stone-furnace", "steel-furnace", "electric-furnace"})
+# Both starter ore banks use a paired electric drill feed. Size the two
+# rows for that feed before routing, leaving the remaining slots for growth.
+INITIAL_ORE_RATES = {"iron-ore": 60, "copper-ore": 60}
 
 
 def smelting_site_anchors(sources):
@@ -848,11 +851,11 @@ class SmeltingDistrict:
         counts = {
             r: math.ceil(
                 rate
-                * self.catalog.recipes[product]["energy"]
+                * self.catalog.recipes[r.removesuffix("-ore") + "-plate"]["energy"]
                 / 60
                 / self.catalog.entities["stone-furnace"]["crafting_speed"]
             )
-            for r, product, rate in (("iron-ore", "iron-plate", 60), ("copper-ore", "copper-plate", 30))
+            for r, rate in INITIAL_ORE_RATES.items()
         }
         master = self._master_plan(obs)
         # The master plan's smelting zone comes first; free-land and legacy
@@ -1093,7 +1096,7 @@ return {ok=true,legal=legal}
                 "plan": plan,
                 "banks": site["banks"],
                 "routes": [{"metrics": r["route_metrics"], "pairs": r["underground_pairs"]} for r in routes],
-                "nominal_input_rates": {"iron-ore": 60, "copper-ore": 30},
+                "nominal_input_rates": dict(INITIAL_ORE_RATES),
                 "coal_splitter_policy": "ordinary balanced outputs; existing power feed remains separate",
                 "bandwidth": {
                     **district_head_choice(),

@@ -2036,18 +2036,27 @@ class Supervisor:
 
     def _give_furnaces_slot(self, context, used, busy):
         """Only a waiting slack expansion can yield, and only if it frees a whole outpost slot."""
-        from .throughput_growth import CRITICAL_PRIORITY, NODE_PREFIX, SLACK_PRIORITY
+        from .throughput_growth import CRITICAL_PRIORITY, NODE_PREFIX, SLACK_PRIORITY, bottleneck_blocks_critical_path
 
         if len(used) != MAX_ACTIVE_JOBS or self._stop_requested():
             return None
         jobs = context[1]["jobs"]
+
+        def urgent(q):
+            if q["priority"] == CRITICAL_PRIORITY:
+                return True
+            # A mine and its furnace expansion can be queued before the
+            # consumers run dry. Recheck demand when the furnace stage opens.
+            plate = {"iron-ore": "iron-plate", "copper-ore": "copper-plate"}.get(q["parameters"].get("resource"))
+            return q["priority"] == SLACK_PRIORITY and plate and bottleneck_blocks_critical_path(plate, jobs.values())
+
         target = next(
             (
                 q
                 for q in self.work.ready_nodes()
                 if q["id"].startswith(NODE_PREFIX)
                 and q["capability"] == "smelting_capacity"
-                and q["priority"] == CRITICAL_PRIORITY
+                and urgent(q)
                 and _lane(q) not in busy
                 and not q.get("submitted")
             ),

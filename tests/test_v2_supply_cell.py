@@ -554,7 +554,7 @@ class DemandTests(unittest.TestCase):
         from factorio_agent.board import startup_science_cell
         from factorio_agent.smelting_site import district_candidate
 
-        district = district_candidate(8, 8, {"iron-ore": 4, "copper-ore": 2})
+        district = district_candidate(8, 8, {"iron-ore": 4, "copper-ore": 4})
         offline = {
             "smelting_district": Counter(e["name"] for e in district["entities"]),
             "bootstrap_research": startup_science_cell(0.5, 0.5)["required_items"],

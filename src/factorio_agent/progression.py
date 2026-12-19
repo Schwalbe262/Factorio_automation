@@ -134,14 +134,14 @@ MINING_OUTPOST_BUILDS = {
     "transport-belt": 10,  # 4 collector + about 6 exit belts (estimate; plans: 6..13)
 }
 # smelting_district: two paired banks (smelting.paired_furnace_bank), 2+2 iron and
-# 1+1 copper furnaces, 2 inserters and 1 pole per furnace, 175 fixed belts (full
+# 2+2 copper furnaces, 2 inserters and 1 pole per furnace, 181 fixed belts (full
 # output belts, split feed heads, coal branches), 5 splitters and 4 head undergrounds
 # (smelting_site.district_candidate with the split feed head, feed_head.split_feed_head).
 SMELTING_DISTRICT_BUILDS = {
-    "stone-furnace": 6,
-    "inserter": 12,
-    "small-electric-pole": 22,  # 6 fixed + grid links; saved plans on two maps: 19 and 24
-    "transport-belt": 355,  # 175 fixed + routes; saved plans (shared head): 368 and 319
+    "stone-furnace": 8,
+    "inserter": 16,
+    "small-electric-pole": 24,  # 8 fixed + estimated grid links
+    "transport-belt": 361,  # 181 fixed + estimated routes
     "splitter": 5,
     "underground-belt": 12,  # 4 in the heads + crossings; saved plans: 8 and 6 crossings
 }
