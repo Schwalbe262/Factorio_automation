@@ -392,4 +392,10 @@ def step(ex, obs):
         queue = queue_action(obs, [TECH], reason="increase lab research speed with production science")
         if queue:
             return queue
+    if state.get("verified_tick") and obs.get("research") == TECH:
+        from .science_steel import support
+
+        action = support(ex, obs, board)
+        if action:
+            return action
     return feed(ex, obs, machines, labs)

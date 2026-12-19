@@ -833,6 +833,12 @@ return success{status="succeeded",unit_number=e.unit_number}
             body += """
 local e=target(x.position,x.name)
 if not e then return failure("target_missing") end
+if x.science_steel then
+ if not d or d.world_id~=x.world_id or not x.unit_number or e.unit_number~=x.unit_number or e.force~=f
+  or e.name~="steel-furnace" or x.type~="insert" or x.item~="coal" or x.inventory~="fuel"
+  or not e.get_fuel_inventory() or e.get_fuel_inventory().index~=defines.inventory.fuel
+ then return failure("science_steel_target_changed") end
+end
 if x.production_science then
  if not d or x.world_id~=d.world_id or not x.unit_number or e.unit_number~=x.unit_number
   or e.force~=f or not e.is_connected_to_electric_network() then return failure("production_science_target_changed") end

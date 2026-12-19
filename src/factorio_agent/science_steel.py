@@ -1,0 +1,184 @@
+"""Additional steel smelting on a backed-up, published sulfuric acid iron feed."""
+
+from .advanced_circuits import _key
+from .board import entity
+from .core.deterministic_builder import _plan
+from .planning import preflight
+from .transport import VECTORS, xy
+
+OWNER = "science_steel"
+SOURCE = "fluid_product_sulfuric-acid"
+FURNACE = "steel-furnace"
+IRON = "iron-plate"
+STEEL = "steel-plate"
+POLE = "small-electric-pole"
+BELT = "transport-belt"
+COUNT = 8
+
+
+def _lane(obs, board):
+    feed = board["blocks"].get(SOURCE) or {}
+    if feed.get("clearance_world_id") != obs["world_id"]:
+        return {}
+    tiles = {xy(q): q["direction"] for q in feed["entities"] if q["name"] == BELT}
+    return {
+        xy(e): e
+        for e in obs["entities"]
+        if e["name"] == BELT
+        and e.get("unit_number")
+        and e.get("direction") in VECTORS
+        and tiles.get(xy(e)) == e["direction"]
+        and set(e.get("belt_inventory") or {}) == {IRON}
+    }
+
+
+def prepare(game, builder, obs, board):
+    lane = _lane(obs, board)
+    if sum(e["belt_inventory"][IRON] for e in lane.values()) < 400:
+        return None
+    poles = [e for e in obs["entities"] if e["name"] == POLE and e.get("unit_number") and e.get("electric_network_id")]
+    blocked = {xy(e) for e in obs["entities"]}
+    zones = []
+    for b in board["blocks"].values():
+        blocked.update(builder._occupied_by_plan(b.get("entities", [])))
+        if b.get("reserved_area"):
+            zones.append(b["reserved_area"])
+    zones.extend(q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area"))
+    for (x, y), first in sorted(lane.items()):
+        direction = first["direction"]
+        for sign in (1, -1):
+            dx, dy = (sign * n for n in VECTORS[direction])
+            run = [lane.get((x + i * dx, y + i * dy)) for i in range(3 * COUNT)]
+            if not all(e and e["direction"] == direction for e in run):
+                continue
+            for side in ((direction + 4) % 16, (direction - 4) % 16):
+                nx, ny = VECTORS[side]
+                px, py = x + nx, y + ny
+                anchor = next((p for p in poles if (xy(p)[0] - px) ** 2 + (xy(p)[1] - py) ** 2 <= 7**2), None)
+                if not anchor:
+                    continue
+                rows = []
+                witnesses = {_key(anchor): anchor["unit_number"]}
+                for i in range(0, len(run), 3):
+                    a, b = xy(run[i + 1])
+                    witnesses[_key(run[i + 1])] = run[i + 1]["unit_number"]
+                    rows.extend(
+                        [
+                            entity(POLE, a + nx - dx, b + ny - dy),
+                            entity(FURNACE, int(a + 2.5 * nx + 0.5 * dx), int(b + 2.5 * ny + 0.5 * dy)),
+                            entity("inserter", a + nx, b + ny, (side + 8) % 16),
+                        ]
+                    )
+                cells = builder._occupied_by_plan(rows)
+                if blocked & cells or any(l <= i < r and t <= j < b for (l, t), (r, b) in zones for i, j in cells):
+                    continue
+                check = preflight(game, builder, obs, rows)
+                if check.get("ok"):
+                    return _plan(
+                        rows,
+                        [],
+                        layout_policy=OWNER,
+                        interface_units=witnesses,
+                        clearance_world_id=obs["world_id"],
+                        clear_obstacles=check["clear_obstacles"],
+                    )
+    return None
+
+
+def support(ex, obs, board):
+    """Build during ongoing research. A lack of expansion space must not stall the lab bank."""
+    from .construction_supply import FUEL_BATCH, MAX_ITEMS
+    from .core.deterministic_state import _atomic_json
+    from .gas_link_build import _read
+
+    if not obs["enabled_recipes"].get(FURNACE) or obs["tick"] < getattr(ex, "next_science_steel", 0):
+        return None
+    root = ex.production_rows.root
+    path = root / "science-steel.json"
+    state = _read(path)
+    published = board["blocks"].get(OWNER)
+    if not state:
+        ex.next_science_steel = obs["tick"] + 1800
+        if published or not (plan := ex.site.science_steel(ex.builder, obs, board)):
+            return None
+        state = dict(
+            world_id=obs["world_id"],
+            catalog_fingerprint=ex.catalog.fingerprint,
+            tick=obs["tick"],
+            plan=plan,
+            bindings={},
+        )
+        _atomic_json(path, state)
+    plan = state["plan"]
+    if (
+        state["world_id"] != obs["world_id"]
+        or state["catalog_fingerprint"] != ex.catalog.fingerprint
+        or state["tick"] > obs["tick"]
+        or (published is not None and published != plan)
+    ):
+        return None
+    if published is None:
+        if state["bindings"] or ex.site.science_steel(ex.builder, obs, board) != plan:
+            return None
+        board["blocks"][OWNER] = plan
+        _atomic_json(root / "pcb-board.json", board)
+    ex.next_science_steel = obs["tick"] + 120
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    if any(
+        live.get(k, {}).get("unit_number") != v for k, v in {**plan["interface_units"], **state["bindings"]}.items()
+    ):
+        return None
+    lane = _lane(obs, board)
+    if sum(e["belt_inventory"][IRON] for e in lane.values()) < 200:
+        return None
+    built = [live[_key(q)] for q in plan["entities"] if _key(q) in live]
+    if len(built) > len(state["bindings"]):
+        state["bindings"] = {_key(e): e["unit_number"] for e in built}
+        _atomic_json(path, state)
+    if len(built) != len(plan["entities"]):
+        result = ex.builder.ensure_plan(obs, plan)
+        return result if result.get("type") else None
+    if any(
+        e["name"] == "inserter" and (e["direction"] != q["direction"] or not e.get("electric_network_connected"))
+        for e, q in zip(built, plan["entities"])
+    ):
+        return None
+    furnaces = [e for e in built if e["name"] == FURNACE]
+    if not state.get("verified_tick") and all(e.get("products_finished", 0) > 0 for e in furnaces):
+        state["verified_tick"] = obs["tick"]
+        _atomic_json(path, state)
+    held = obs["inventory"]
+    for e in furnaces:
+        if e["inventory"].get("coal", 0) > 1:
+            continue
+        if held.get("coal", 0) < FUEL_BATCH:
+            action = ex.bootstrap.ensure_item(obs, "coal", FUEL_BATCH * COUNT)
+            if action.get("type") in ("take", "take_many"):
+                return action
+            break
+        return dict(
+            type="insert",
+            name=FURNACE,
+            unit_number=e["unit_number"],
+            position=e["position"],
+            inventory="fuel",
+            item="coal",
+            count=FUEL_BATCH,
+            world_id=obs["world_id"],
+            science_steel=True,
+            reason="fuel additional science steel furnace",
+        )
+    ready = [e for e in furnaces if e.get("output_inventory", {}).get(STEEL)]
+    total = sum(e["output_inventory"][STEEL] for e in ready)
+    if total >= 20 and held.get(STEEL, 0) < 20:
+        return dict(
+            type="take_many",
+            world_id=obs["world_id"],
+            item=STEEL,
+            count=min(MAX_ITEMS, total),
+            sources=[
+                dict(kind="output", name=FURNACE, unit_number=e["unit_number"], position=e["position"]) for e in ready
+            ],
+            reason="collect additional steel for rails and furnaces",
+        )
+    return None

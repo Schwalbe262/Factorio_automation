@@ -76,6 +76,11 @@ class SiteService:
         self.world_id = None
         self.surveys = 0
 
+    def science_steel(self, builder, obs, board):
+        from ..science_steel import prepare
+
+        return prepare(self.game, builder, obs, board)
+
     def production_science(self, builder, obs, board):
         from ..production_science import prepare
 
