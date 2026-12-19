@@ -432,19 +432,33 @@ class FluidProductControllerTests(unittest.TestCase):
             self.assertEqual(anchor, (304.5, 34.5))
             self.assertEqual(allocation.side, "right")
             self.assertLess(allocation.along1, frame.length)
+            self.assertFalse(allocation.shore_detour)
+            frame.local_tile = lambda x, y: (-174, -189) if x != 85 else (-144, -306)
+            _, [(anchor, allocation)] = plan()
+            self.assertTrue(allocation.upstream)
+            self.assertTrue(allocation.shore_detour)
+            self.assertEqual((allocation.along0, allocation.along1), (1, 50))
+            self.assertEqual(anchor[0], -174.5)
             ports["acid-intake"]["world_id"] = "other"
             self.write("fluid-sources.json", self.registry)
             self.assertIsNone(plan())
 
     def test_acid_iron_comes_from_a_planned_bus_tap_on_a_planned_world(self):
+        from factorio_agent import block_sites
         from factorio_agent import planned_bus as pb
         from factorio_agent.transport import xy
 
         harness = self.acid_on_planned_bus()
         self.obs["entities"] = harness.entities  # the observed trunk belts the tap replaces
         self.controller._iron_source = Mock(side_effect=AssertionError("development-map bus read"))
-        ready = self.prepare_acid()
+        with patch.object(block_sites, "bus_taps", wraps=block_sites.bus_taps) as taps:
+            ready = self.prepare_acid()
         self.assertTrue(ready["ok"], ready)
+        keepouts = ready["core"]["output_access"] + ready["core"]["expansion_keepouts"]
+        self.assertTrue(keepouts)
+        for reserved in keepouts:
+            self.assertIn(reserved, taps.call_args.kwargs["entities"])
+            self.assertNotIn(reserved, ready["plan"]["entities"])
         self.assertEqual(ready["iron_supply"], "planned_bus_tap")
         self.assertNotIn("iron-plate", ready["sources"])
         (tap,) = ready["taps"]

@@ -511,12 +511,23 @@ class FluidProducts:
             shore, _ = frame.local_tile(*map(math.floor, xy(sources["sources"]["water"])))
             step = max(1, limit // 10)
             centre = along + max(-step, min(step, shore - along))
+            # When both headers precede the bus, stay beside the gas outlet
+            # and leave the first trunk stations available for the iron feed.
+            before_bus = max(along, shore) < 0
+            if before_bus:
+                centre = along - 1
             edge = frame.half if side == "right" else -frame.half - 1
             preferred = frame.local_point(centre + 0.5, (lateral + edge) // 2 + 0.5)
             anchors = block_sites.fluid_sites(self.site, obs, build, preferred)
-            end = min(frame.length - 1, max(1, centre + 35))
+            end = min(frame.length - 1, 50 if before_bus else max(1, centre + 35))
             allocation = SimpleNamespace(
-                name=None, side=side, along0=max(1, end - 69), along1=end, upstream=False, local_intake=True
+                name=None,
+                side=side,
+                along0=max(1, end - 69),
+                along1=end,
+                upstream=before_bus,
+                local_intake=True,
+                shore_detour=before_bus,
             )
             return sources, [(a, allocation) for a in anchors]
         # With a local fill both pipes approach from upstream. Use the other
@@ -718,6 +729,8 @@ class FluidProducts:
                     options = {"remote_acid": True} if remote else {}
                     if remote and getattr(blocks.get((x, y)), "local_intake", False):
                         options["remote_water"] = True
+                        if fluid == "water" and getattr(blocks[(x, y)], "shore_detour", False):
+                            options["shore_detour"] = True
                     if refinery_feed:
                         options["refinery_feed"] = True
                     if prior:
@@ -764,6 +777,7 @@ class FluidProducts:
                         continue
                     es = merge_entities(es, belt["entities"])
                 elif bus is not None:
+                    keepouts = core["output_access"] + core["expansion_keepouts"]
                     tapped = block_sites.bus_taps(
                         budget.game,
                         self.builder,
@@ -772,7 +786,7 @@ class FluidProducts:
                         blocks.get((x, y)),
                         owner=owner,
                         ports=[core["iron_port"]],
-                        entities=es,
+                        entities=es + keepouts,
                         demand={"iron-plate": iron_rate},
                     )
                     if not tapped.get("ok"):
@@ -780,7 +794,7 @@ class FluidProducts:
                         failures.append(dict(tapped, anchor={"x": x, "y": y}))
                         continue
                     taps, ignored = tapped["taps"], tuple(tapped["ignored_units"])
-                    es = tapped["entities"]
+                    es = [e for e in tapped["entities"] if e not in keepouts]
                     belt = {"underground_pairs": [q for r in tapped["routes"] for q in r.get("underground_pairs", [])]}
                 power = connect_power_groups(
                     budget.game, self.builder, obs, [core], es + core["output_access"] + core["expansion_keepouts"]
