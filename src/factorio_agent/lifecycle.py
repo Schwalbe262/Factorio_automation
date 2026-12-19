@@ -569,6 +569,8 @@ class Lifecycle:
             # Showing an owned window needs no actor reconnect or simulation writer lock.
             if self._owned(root, "server") and (client := self._owned(root, "client")):
                 shown = set_client_visibility(runtime.configuration(root), visible=True)
+                if shown.get("reason") in ("client_disconnected", "client_window_not_responding"):
+                    return dict(shown, runtime=str(root), client_pid=client["pid"], visible=False)
                 if shown.get("status") != "ready":
                     raise RuntimeError("owned GUI could not be shown: " + str(shown.get("reason")))
                 return dict(status="ready", runtime=str(root), client_pid=client["pid"], visible=True)

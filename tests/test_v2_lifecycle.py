@@ -301,6 +301,10 @@ class LifecycleTests(unittest.TestCase):
         ):
             self.assertEqual(self.control.gui()["client_pid"], 11)
             show.assert_called_once()
+            show.return_value = {"status": "running", "reason": "client_disconnected"}
+            result = self.control.gui()
+            self.assertFalse(result["visible"])
+            self.assertEqual(result["reason"], "client_disconnected")
             show.return_value = {"status": "running", "reason": "client_window_not_ready"}
             with self.assertRaisesRegex(RuntimeError, "client_window_not_ready"):
                 self.control.gui()

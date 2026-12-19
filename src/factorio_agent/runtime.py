@@ -494,10 +494,43 @@ return {{ok=true,unit=d.actor.unit_number}}
     return receipt.get("ok") is True and receipt.get("unit") == unit
 
 
+_view_delay = {}
+
+
+def _defer_hidden_reconnect(root):
+    """Give a dropped interactive client first use of the shared graphics startup lock."""
+    from .core.deterministic_character import _identity, _view_requested, client_log_tail, dropped_log, hung_client
+
+    try:
+        pointer = json.loads((root.parent.parent / "active-runtime.json").read_text(encoding="utf-8"))
+        active = Path(pointer["runtime"]).resolve()
+        if active == root.resolve() or active.parent != root.parent.resolve():
+            return False
+        folder = active / "agent-client"
+        state = json.loads((folder / "client-process.json").read_text(encoding="utf-8"))
+        if not _view_requested(folder, state) or _identity(state["pid"]) != state["creation_time"]:
+            return False
+        # A sibling can receive its drop notification a few seconds before
+        # the visible client. Wait one window check before starting graphics.
+        now = time.monotonic()
+        key = (str(active), state["pid"], state["creation_time"])
+        delay = now - _view_delay.setdefault(key, now)
+        if delay < 4:
+            return True
+        # Never starve the fleet if the active controller cannot recover.
+        if delay >= 20:
+            return False
+        return dropped_log(client_log_tail(folder, state)) or bool(hung_client(active))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return False
+
+
 def reconnect_dropped_player(root: Path, world: str, inspected: dict) -> bool:
     """Stagger graphics startup across worlds. A busy sibling leaves this client intact."""
     try:
         with RunLock(root.parent / "client-reconnect.lock"):
+            if _defer_hidden_reconnect(root):
+                return False
             return _reconnect_owned_player(root, world, inspected)
     except RunAlreadyOwnedError:
         return False
@@ -509,6 +542,8 @@ def _reconnect_owned_player(root: Path, world: str, inspected: dict) -> bool:
     from factorio_agent.core.deterministic_character import (
         _identity,
         _view_requested,
+        client_log_tail,
+        dropped_log,
         set_client_visibility,
         stop_crafting_client,
     )
@@ -526,12 +561,9 @@ def _reconnect_owned_player(root: Path, world: str, inspected: dict) -> bool:
     client = root / "agent-client"
     try:
         record = json.loads((client / "client-process.json").read_text(encoding="utf-8"))
-        log = client / "data" / "factorio-current.log"
-        if log.stat().st_mtime < record["started_at"]:
+        tail = client_log_tail(client, record)
+        if not tail:
             return False
-        with log.open("rb") as stream:
-            stream.seek(max(0, log.stat().st_size - 2048))
-            tail = stream.read()
         # Retry this exact startup failure only while the original generated
         # config lacks the sound section. prepare_client upgrades it once.
         if b"Audio is disabled" in tail and tail.rstrip().endswith(
@@ -548,13 +580,7 @@ def _reconnect_owned_player(root: Path, world: str, inspected: dict) -> bool:
     except (OSError, KeyError, ValueError, TypeError):
         return False
     if (
-        (
-            not startup_failure
-            and (
-                b"You have been dropped from the game." not in tail
-                or b"to(WaitingForUserToSaveOrQuitAfterServerLeft)" not in tail
-            )
-        )
+        (not startup_failure and not dropped_log(tail))
         or not record.get("pid")
         or not record.get("creation_time")
         or _identity(record["pid"]) != record["creation_time"]

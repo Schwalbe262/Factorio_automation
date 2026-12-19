@@ -152,6 +152,27 @@ def _view_requested(root: Path, state: dict[str, Any]) -> bool:
     )
 
 
+def dropped_log(tail):
+    """A disconnect dialog can still respond to window messages."""
+    dropped = max(
+        tail.rfind(b"You have been dropped from the game."),
+        tail.rfind(
+            b"You have been disconnected as your computer or network wasn't fast enough to keep up with the server."
+        ),
+    )
+    waiting = tail.rfind(b"to(WaitingForUserToSaveOrQuitAfterServerLeft)")
+    return tail.rfind(b"to(InGame)") < dropped < waiting
+
+
+def client_log_tail(root, state):
+    log = root / "data" / "factorio-current.log"
+    if log.stat().st_mtime < state["started_at"]:
+        return b""
+    with log.open("rb") as stream:
+        stream.seek(max(0, log.stat().st_size - 8192))
+        return stream.read()
+
+
 def _wait_chain(tid):
     """Windows wct.h. Keep object types and wait durations, never object names."""
 
@@ -284,6 +305,11 @@ def set_client_visibility(cfg: Any, *, visible: bool = True, activate: bool = Tr
         return {"status": "blocked", "reason": "owned_client_not_running"}
     _atomic_json(root / "client-view.json", {"pid": pid, "creation_time": created, "visible": visible})
     if visible:
+        try:
+            if dropped_log(client_log_tail(root, state)):
+                return {"status": "running", "reason": "client_disconnected", "pid": pid}
+        except (OSError, KeyError, TypeError):
+            pass
         shown = _show_client_windows(pid, created, activate=activate)
         if shown == -1:
             return {"status": "blocked", "reason": "client_window_not_responding", "pid": pid}

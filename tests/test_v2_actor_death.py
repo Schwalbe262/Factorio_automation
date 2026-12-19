@@ -449,6 +449,43 @@ class SupervisorDeathTests(unittest.TestCase):
         supervisor._event.assert_any_call("client_window_unresponsive", **stuck)
         supervisor._event.assert_any_call("client_window_stall_ended", pid=12, seconds=9)
 
+    def test_simultaneous_drop_yields_graphics_startup_to_viewed_world_with_deadline(self):
+        from factorio_agent import runtime
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            active = base / "v2" / "gui"
+            hidden = active.parent / "proof"
+            client = active / "agent-client"
+            (client / "data").mkdir(parents=True)
+            (base / "active-runtime.json").write_text(json.dumps(dict(runtime=str(active))))
+            record = dict(pid=11, creation_time=22, started_at=1, visible=True)
+            for name in ("client-view.json", "client-process.json"):
+                (client / name).write_text(json.dumps(record))
+            log = client / "data" / "factorio-current.log"
+            drop = "You have been dropped from the game. to(WaitingForUserToSaveOrQuitAfterServerLeft)"
+            log.write_text(drop)
+            with (
+                patch("factorio_agent.core.deterministic_character._identity", return_value=22) as identity,
+                patch("factorio_agent.core.deterministic_character.hung_client", return_value=None) as hung,
+                patch("factorio_agent.runtime._reconnect_owned_player", return_value=True) as reconnect,
+                patch("factorio_agent.runtime.time.monotonic", return_value=100) as clock,
+            ):
+                self.assertFalse(runtime.reconnect_dropped_player(hidden, "w", {}))
+                reconnect.assert_not_called()
+                clock.return_value = 105
+                self.assertFalse(runtime.reconnect_dropped_player(hidden, "w", {}))
+                self.assertTrue(runtime.reconnect_dropped_player(active, "w", {}))
+                identity.return_value = 23
+                self.assertFalse(runtime._defer_hidden_reconnect(hidden))
+                identity.return_value = 22
+                log.write_text(drop + " to(InGame)")
+                self.assertFalse(runtime._defer_hidden_reconnect(hidden))
+                hung.return_value = dict(pid=11)
+                self.assertTrue(runtime._defer_hidden_reconnect(hidden))
+                clock.return_value = 121
+                self.assertTrue(runtime.reconnect_dropped_player(hidden, "w", {}))
+
     def test_another_world_reconnecting_leaves_the_owned_window_intact(self):
         from factorio_agent.runtime import RunLock, reconnect_dropped_player
 
@@ -494,6 +531,10 @@ class SupervisorDeathTests(unittest.TestCase):
             start.assert_called_once_with(root)
             show.assert_not_called()
             (folder / "client-view.json").write_text(json.dumps(dict(pid=20, creation_time=4, visible=True)))
+            log.write_text(
+                "You have been disconnected as your computer or network wasn't fast enough to keep up with the server."
+                " to(WaitingForUserToSaveOrQuitAfterServerLeft)"
+            )
             identity.side_effect = [4, 4, None]
             self.assertTrue(reconnect_dropped_player(root, "w", status))
             show.assert_called_once_with(game.cfg, visible=True, activate=False)
