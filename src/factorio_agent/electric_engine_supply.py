@@ -529,6 +529,15 @@ def processing_iron(ex, obs):
     ]
     if not machines:
         return None
+    if (
+        len(machines) >= 2
+        and rows.game.backend == "assisted"
+        and all(m.get("products_finished") and m["inventory"].get(CIRCUIT, 0) >= 20 for m in machines)
+    ):
+        from .parallel_circuits import feed_green
+
+        if action := feed_green(ex, obs, silo=True):
+            return action
     if any(
         m.get("status_name") == "item_ingredient_shortage" and m["inventory"].get(CIRCUIT, 0) < 20 for m in machines
     ):

@@ -195,7 +195,48 @@ def _backed_up_feed(rows, obs, blocks, processor):
     return line
 
 
-def feed_green(ex, obs, *, replenish=None, building=None):
+def _silo_reserve(rows, obs, blocks, processor):
+    """Fund the remaining silo motors and two minutes of processor production."""
+    from math import ceil
+    from .production_rows import BLOCK_PREFIX
+
+    motor = "electric-engine-unit"
+    row = rows.state(motor) or {}
+    output = row.get("line", {}).get("output") or {}
+    if (
+        processor.get("phase") != "verified"
+        or not processor.get("bar_set")
+        or row.get("phase") != "verified"
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or not row.get("plan")
+        or blocks.get(BLOCK_PREFIX + motor) != row["plan"]
+        or output.get("item") != motor
+        or output.get("direction") != "output"
+        or output not in row["plan"].get("ports", [])
+    ):
+        return None
+    chest = next(
+        (e for e in obs["entities"] if e.get("unit_number") and e["name"] == output["name"] and xy(e) == xy(output)),
+        None,
+    )
+    if not chest:
+        return None
+
+    def cost(recipe, item):
+        return sum(i["amount"] for i in rows.catalog.recipes[recipe]["ingredients"] if i["name"] == item)
+
+    rate = processor["line"]["main"]["rated_per_minute"]
+    motors = cost("rocket-silo", motor)
+    per_motor = cost(motor, "electronic-circuit")
+    per_unit = cost("processing-unit", "electronic-circuit")
+    if min(rate, motors, per_motor, per_unit) <= 0:
+        return None
+    missing = max(0, motors - chest["inventory"].get(motor, 0))
+    return ceil(2 * rate) * per_unit + missing * per_motor
+
+
+def feed_green(ex, obs, *, replenish=None, building=None, silo=False):
     """Use buffered processor inputs to exceed the dedicated green assembler's rate."""
     from .circuit_split import UNIT, _commissioned_feed, processor_crafts_to_reserve
     from .construction_supply import COLLECT_BATCH, MAX_SOURCES
@@ -204,7 +245,14 @@ def feed_green(ex, obs, *, replenish=None, building=None):
     from .rocket_feed import launch_verified
     from .advanced_circuits import _key
 
-    if not obs.get("research") or (building is None and not launch_verified(obs)):
+    if silo:
+        if (
+            building is not None
+            or (obs.get("launch") or {}).get("rockets_launched") != 0
+            or not (obs.get("research") == "rocket-silo" or obs.get("technologies", {}).get("rocket-silo"))
+        ):
+            return None
+    elif not obs.get("research") or (building is None and not launch_verified(obs)):
         return None
     green = "electronic-circuit"
     rows = ex.production_rows
@@ -255,19 +303,29 @@ def feed_green(ex, obs, *, replenish=None, building=None):
         and tiles.get(xy(e)) == e.get("direction", 0)
         and set(e.get("belt_inventory") or {}) == {green}
     ]
-    if building is not None:
+    if building is not None or silo:
         from .electric_engine_supply import _collect_surplus
 
-        reserve = sum(i["amount"] for i in rows.catalog.recipes[UNIT]["ingredients"] if i["name"] == green)
-        if reserve <= 0 or sum(e["belt_inventory"][green] for e in belts) < reserve:
+        reserve = (
+            _silo_reserve(rows, obs, blocks, feed[0])
+            if silo
+            else sum(i["amount"] for i in rows.catalog.recipes[UNIT]["ingredients"] if i["name"] == green)
+        )
+        if not reserve or reserve <= 0 or sum(e["belt_inventory"][green] for e in belts) < reserve:
             return None
         if held < COLLECT_BATCH:
             return _collect_surplus(
-                obs, belts, green, reserve, "share backed-up circuits during processor construction"
+                obs,
+                belts,
+                green,
+                reserve,
+                "share processor surplus above silo motor reserve"
+                if silo
+                else "share backed-up circuits during processor construction",
             )
     if held >= COLLECT_BATCH:
         target = min(targets, key=lambda e: (e["inventory"].get(green, 0), e["unit_number"]))
-        batches = 3 if building is not None else 2 if replenish else 1
+        batches = 3 if building is not None or silo else 2 if replenish else 1
         return dict(
             type="insert",
             name=target["name"],

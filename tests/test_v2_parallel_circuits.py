@@ -198,6 +198,66 @@ class ParallelCircuits(unittest.TestCase):
         self.assertIsNone(pc.feed_green(self.ex, self.obs))
         self.assertIsNone(pc.feed_green(self.ex, self.obs, replenish=refill))
 
+    @patch("factorio_agent.circuit_split._commissioned_feed")
+    def test_first_launch_surplus_protects_two_minutes_and_missing_motors(self, feed):
+        from factorio_agent.construction_supply import validate_take_many
+        from factorio_agent.production_rows import BLOCK_PREFIX
+
+        green, pu, motor = "electronic-circuit", "processing-unit", "electric-engine-unit"
+        rows = self.ex.production_rows
+        rows.catalog = SimpleNamespace(
+            fingerprint="f",
+            recipes={
+                recipe: dict(ingredients=[dict(name=name, amount=amount)])
+                for recipe, name, amount in (("rocket-silo", motor, 200), (motor, green, 2), (pu, green, 20))
+            },
+        )
+        output = dict(name="steel-chest", item=motor, direction="output", position=dict(x=15.5, y=5.5))
+        chest = dict(output, unit_number=77, inventory={motor: 188})
+        stock = dict(self.red, plan=dict(ports=[output]), line=dict(output=output))
+        rows.state.return_value = stock
+        belts = [
+            dict(pc.entity("transport-belt", i + 40.5, 1.5, 4), unit_number=i + 100, belt_inventory={green: 8})
+            for i in range(50)
+        ]
+        plan = dict(entities=belts)
+        processor = dict(phase="verified", bar_set=True, plan=plan, line=dict(main=dict(rated_per_minute=9)))
+        feed.return_value = (processor, {})
+        self.board["blocks"].update(
+            {
+                BLOCK_PREFIX + pu: plan,
+                BLOCK_PREFIX + motor: stock["plan"],
+                pc.NAME: dict(self.plan, clearance_world_id="w"),
+            }
+        )
+        machine = next(e for e in self.plan["entities"] if e.get("recipe") == pc.RED)
+        target = dict(
+            machine, unit_number=90, electric_network_connected=True, inventory={"plastic-bar": 2, "copper-cable": 4}
+        )
+        (self.root / "parallel-circuits.json").write_text(json.dumps(dict(self.red, bindings={_key(target): 90})))
+        self.obs.update(
+            research="rocket-silo", launch=dict(rockets_launched=0), inventory={}, entities=[chest, target, *belts]
+        )
+
+        def step():
+            return pc.feed_green(self.ex, self.obs, silo=True)
+
+        action = step()
+        validate_take_many(action)
+        self.assertEqual(action["count"], 16)
+        chest["inventory"][motor] = 184
+        self.assertIsNone(step())
+        self.obs["inventory"][green] = 16
+        self.assertEqual(step()["count"], 16)
+        chest["inventory"][motor] = 179
+        self.assertIsNone(step())
+        chest["inventory"][motor] = 200
+        stock["world_id"] = "foreign"
+        self.assertIsNone(step())
+        stock["world_id"] = "w"
+        self.obs["launch"]["rockets_launched"] = 1
+        self.assertIsNone(step())
+
     def test_processor_construction_shares_only_backed_up_green_above_first_craft(self):
         from factorio_agent.electric_engine_supply import science_circuits
         from factorio_agent.construction_supply import validate_take_many
