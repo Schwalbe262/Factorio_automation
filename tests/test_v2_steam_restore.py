@@ -54,6 +54,46 @@ class SteamRestore(TestCase):
         trunk["lane"] = 3
         self.assertFalse(_coal_trunk(bus, lane))
 
+    def test_half_lane_requires_four_loads_left_in_one_registered_mine(self):
+        from factorio_agent.steam_restore import _half_lane_coal
+        from factorio_agent.construction_supply import validate_take_many
+
+        meta = dict(world_id="w", catalog_fingerprint="c")
+        belts = [dict(name="transport-belt", position=dict(x=i + 0.5, y=2.5), direction=4) for i in range(63)]
+        bank = dict(**meta, ok=True, ready=True, plan=dict(resource="coal", entities=belts))
+        self.ex.outposts.state = dict(**meta, banks=[bank])
+        self.obs["entities"].extend(
+            dict(q, unit_number=10 + i, belt_inventory={"coal": 4}) for i, q in enumerate(belts)
+        )
+        board = dict(**meta, blocks={"coal_mining_2": dict(entities=belts)})
+
+        def fetch():
+            return _half_lane_coal(self.ex, self.obs, board)
+
+        take = fetch()
+        validate_take_many(take)
+        self.assertEqual((take["count"], len(take["sources"])), (50, 16))
+        for change in (
+            dict(world_id="other"),
+            dict(catalog_fingerprint="bad"),
+            dict(ready=False),
+            dict(material_supply_id="factory"),
+        ):
+            self.ex.outposts.state["banks"] = [dict(bank, **change)]
+            self.assertIsNone(fetch())
+        self.ex.outposts.state["banks"] = [bank]
+        last = self.obs["entities"][-1]
+        for change in (
+            dict(direction=0),
+            dict(belt_inventory={"stone": 4, "coal": 4}),
+            dict(belt_inventory={"coal": 3}),
+        ):
+            self.obs["entities"][-1] = dict(last, **change)
+            self.assertIsNone(fetch())
+        self.obs["entities"][-1] = last
+        board["blocks"].clear()
+        self.assertIsNone(fetch())
+
     def test_dry_mine_uses_only_verified_pure_backed_up_bus_coal(self):
         from factorio_agent.steam_restore import restart
         from factorio_agent.construction_supply import validate_take_many

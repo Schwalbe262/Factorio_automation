@@ -88,6 +88,60 @@ def candidates(steam, obs, fingerprint, blocks, ghosts):
                 yield spec, ghost["unit_number"], anchors
 
 
+def _half_lane_coal(ex, obs, board):
+    """Fetch one load from a proven single-sided coal bank, leaving four full loads."""
+    from .construction_supply import MAX_ITEMS, MAX_SOURCES
+
+    state = getattr(getattr(ex, "outposts", None), "state", None)
+    if not isinstance(state, dict):
+        return None
+
+    def current(s):
+        return s.get("world_id") == obs["world_id"] and s.get("catalog_fingerprint") == ex.catalog.fingerprint
+
+    if not current(state) or not current(board):
+        return None
+    published = [
+        b.get("entities")
+        for k, b in board["blocks"].items()
+        if k == "coal_mining" or (k.startswith("coal_mining_") and k.removeprefix("coal_mining_").isdigit())
+    ]
+    for bank in state.get("banks", []):
+        plan = bank.get("plan") or {}
+        if (
+            not current(bank)
+            or not bank.get("ok")
+            or not bank.get("ready")
+            or bank.get("material_supply_id")
+            or plan.get("resource") != "coal"
+            or not plan.get("entities")
+            or plan["entities"] not in published
+        ):
+            continue
+        tiles = {xy(q): q.get("direction", 0) for q in plan["entities"] if q["name"] == "transport-belt"}
+        sources = {}
+        for e in obs["entities"]:
+            if (
+                e["name"] == "transport-belt"
+                and e.get("unit_number")
+                and e.get("belt_inventory") == {"coal": 4}
+                and tiles.get(xy(e)) == e.get("direction", 0)
+            ):
+                sources[e["unit_number"]] = dict(
+                    kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
+                )
+        if len(sources) * 4 >= 5 * MAX_ITEMS:
+            return dict(
+                type="take_many",
+                world_id=obs["world_id"],
+                item="coal",
+                count=MAX_ITEMS,
+                sources=list(sources.values())[:MAX_SOURCES],
+                reason="recover steam from single-sided mine overflow",
+            )
+    return None
+
+
 def _bus_coal(ex, obs, board):
     """Use full tiles on the verified coal lane when the mine trunk has run dry."""
     from .construction_supply import MAX_ITEMS, MAX_SOURCES
@@ -296,7 +350,7 @@ def restart(ex, obs):
                 if take and take.get("type") in ("take", "take_many"):
                     return take
                 if not held:
-                    return _bus_coal(ex, obs, board)
+                    return _bus_coal(ex, obs, board) or _half_lane_coal(ex, obs, board)
             return dict(
                 type="insert",
                 name="boiler",

@@ -184,6 +184,14 @@ class IronFuel(unittest.TestCase):
         self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, tick=800)))
         take.assert_called_once()
 
+    @patch.object(recovery, "restore")
+    def test_keep_coal_repairs_active_through_both_late_sciences(self, restore):
+        for capability in ("production_science", "utility_science"):
+            self.assertIsNone(recovery.post_launch_coal(self.ex, self.obs, capability))
+            obs = dict(self.obs, launch={"rockets_launched": 5})
+            self.assertIs(recovery.post_launch_coal(self.ex, obs, capability), restore.return_value)
+            restore.assert_called_with(self.ex, obs, coal_only=True)
+
     def test_fetch_only_unreserved_chests_with_spare_coal(self):
         self.obs["inventory"]["coal"] = 105
         stocks = [dict(entity("wooden-chest", i + 0.5, 2.5), unit_number=i, inventory={"coal": 100}) for i in (5, 6)]
@@ -417,7 +425,7 @@ class MineRecovery(unittest.TestCase):
                 ok=False,
                 entity="item-on-ground",
                 reason="block_protected_entity_obstruction",
-                position=self.belt["position"],
+                position=dict(self.belt["position"], x=self.belt["position"]["x"] + 0.5078125),
             ),
             dict(ok=True),
         ]

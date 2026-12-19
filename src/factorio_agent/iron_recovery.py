@@ -512,22 +512,24 @@ def refuel(ex, obs):
 
 
 def _district_coal(ex, obs):
-    from .steam_restore import _bus_coal
+    from .steam_restore import _bus_coal, _half_lane_coal
 
     if getattr(getattr(ex, "game", None), "backend", None) != "assisted":
         return None
     board = ex.planned_bus._board() or {}
     if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != ex.catalog.fingerprint:
         return None
-    take = _bus_coal(ex, obs, board)
+    take = _bus_coal(ex, obs, board) or _half_lane_coal(ex, obs, board)
     if take:
-        return dict(take, reason="restart ore-loaded iron furnaces from backed-up bus coal")
+        return dict(take, reason="restart ore-loaded iron furnaces from verified coal overflow")
     return None
 
 
 def post_launch_coal(ex, obs, capability):
     """Recover the boiler feed before ammo waits can stall resupply."""
-    if capability == "orbital_resupply" and (obs.get("launch") or {}).get("rockets_launched"):
+    if capability in ("orbital_resupply", "production_science", "utility_science") and (obs.get("launch") or {}).get(
+        "rockets_launched"
+    ):
         return restore(ex, obs, coal_only=True)
     return None
 
@@ -593,13 +595,13 @@ def restore(ex, obs, *, coal_only=False):
                 point = xy(check)
                 for q in strip:
                     if any(
-                        max(abs(a - b) for a, b in zip(point, cell)) <= 0.5
+                        max(abs(a - b) for a, b in zip(point, cell)) <= 0.625
                         for cell in ex.builder._occupied_by_plan([q])
                     ):
                         pickup = ex.builder._recover_ground_items(obs, q)
                         if pickup:
                             ex.next_iron_repair = obs["tick"] + 60
-                        return pickup
+                            return pickup
                 return None
             else:
                 if coal_only and bank["plan"].get("underground_pairs"):
