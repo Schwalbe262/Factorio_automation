@@ -792,16 +792,19 @@ return success{status="succeeded"}
 """
         elif kind == "build":
             body += """
-if x.steam_ghost then
+if x.science_ghost and (not x.previous_unit or
+ (x.name~="small-electric-pole" and x.name~="assembling-machine-2")) then return failure("invalid_science_rebuild") end
+local loss_ghost=x.steam_ghost or x.science_ghost
+if loss_ghost then
  local matched=false
  for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
-  if g.unit_number==x.steam_ghost and g.ghost_name==x.name and g.quality.name=="normal"
+  if g.unit_number==loss_ghost and g.ghost_name==x.name and g.quality.name=="normal"
    and g.position.x==x.position.x and g.position.y==x.position.y
    and (g.direction==(x.direction or 0) or (x.name=="steam-engine" and g.direction%8==(x.direction or 0)%8))
    and (x.name~="underground-belt" or g.belt_to_ground_type==x.belt_to_ground_type)
    and d and d.world_id==x.world_id then matched=true end
  end
- if not matched then return success{status="waiting",reason="steam_ghost_changed"} end
+ if not matched then return success{status="waiting",reason=x.science_ghost and "science_ghost_changed" or "steam_ghost_changed"} end
 end
 local existing=target(x.position,x.name)
 if existing then
@@ -842,6 +845,10 @@ if not s.can_place_entity{name=x.name,position=x.position,direction=x.direction 
 if inv.remove{name=item,count=1}~=1 then return failure("missing_item:"..item) end
 local e=s.create_entity{name=x.name,position=x.position,direction=x.direction or 0,force=f,type=x.belt_to_ground_type,raise_built=true,player=a.player}
 if not e then inv.insert{name=item,count=1};return failure("build_failed") end
+if x.science_ghost then
+ d.science_replacements=d.science_replacements or {}
+ d.science_replacements[tostring(x.previous_unit)]=e.unit_number
+end
 return success{status="succeeded",unit_number=e.unit_number}
 """
         elif kind in {"insert", "take"}:

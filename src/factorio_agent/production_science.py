@@ -415,10 +415,12 @@ def run_bank(ex, obs, owner, bank, survey, site, run):
         board["blocks"][owner] = plan
         _atomic_json(root / "pcb-board.json", board)
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
-    if any(
-        live.get(k, {}).get("unit_number") != v for k, v in {**plan["interface_units"], **state["bindings"]}.items()
-    ):
-        return dict(status="blocked", reason="production_science_unit_changed")
+    expected = {**plan["interface_units"], **state.get("replaced_poles", {}), **state["bindings"]}
+    changed = {k: v for k, v in expected.items() if live.get(k, {}).get("unit_number") != v}
+    if changed:
+        from .science_restore import restore
+
+        return restore(ex, obs, path, state, changed, live)
     machines = [live[_key(q)] for q in plan["entities"] if _key(q) in live]
     if len(machines) > len(state["bindings"]):
         state["bindings"] = {_key(e): e["unit_number"] for e in machines}
