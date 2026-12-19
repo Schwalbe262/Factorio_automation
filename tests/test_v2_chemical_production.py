@@ -1255,6 +1255,34 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
         self.lua.execute("e.position.y=-25.5")
         self.assertEqual(len(self.survey()["hard"]), 1)
 
+    def test_late_row_belt_over_sulfur_water_requires_published_verified_row_and_live_unit(self):
+        self.lua.execute('e.quality={name="normal"}')
+        self.plan.update(layout_policy="permanent-typed-chemistry-v1", preserved_fluid_crossings=[])
+        with tempfile.TemporaryDirectory() as root:
+            self.game.cfg = SimpleNamespace(runtime_dir=root)
+            block = {"entities": [entity("transport-belt", 93.5, -25.5)]}
+            board = dict(
+                world_id="w",
+                catalog_fingerprint="c",
+                blocks={"chemical_sulfur": self.plan, "production_row_feed": block},
+            )
+            Path(root, "pcb-board.json").write_text(json.dumps(board))
+            row = dict(key="feed", plan=block, phase="verified", catalog_fingerprint="c", world_id="w")
+
+            def guard(**changes):
+                Path(root, "production-row-feed.json").write_text(json.dumps(dict(row, **changes)))
+                return fluid_crossing_proof(self.game, self.obs, self.plan)["ok"]
+
+            self.assertTrue(guard())
+            self.assertFalse(guard(world_id="other"))
+            self.assertFalse(guard(phase="build"))
+            self.assertFalse(guard(plan={}))
+            self.assertFalse(guard(catalog_fingerprint="other"))
+            self.lua.execute("e.direction=4")
+            self.assertFalse(guard())
+            self.lua.execute("e.direction=0;e.unit_number=6440")
+            self.assertFalse(guard())
+
     def test_own_iron_belt_over_acid_tunnel_requires_exact_binding_and_native_direction(self):
         self.lua.execute('e.quality={name="normal"}')
         self.plan.update(

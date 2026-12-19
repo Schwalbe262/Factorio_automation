@@ -543,6 +543,47 @@ return {ok=true,preserved_assets=#args.assets,fluid_pairs=#args.pairs}
 )
 
 
+def _commissioned_row_crossings(game, obs, plan, cells, actual):
+    """An external surface feed may have been built after the sulfur water tunnel."""
+    if plan.get("layout_policy") != "permanent-typed-chemistry-v1":
+        return []
+    preserved = {xy(q) for q in plan.get("preserved_fluid_crossings", [])}
+    pending = {p: actual[("transport-belt", *p)] for p in cells - preserved if ("transport-belt", *p) in actual}
+    if not pending:
+        return []
+    from .production_rows import BLOCK_PREFIX, STATE_PREFIX
+
+    root = Path(game.cfg.runtime_dir)
+    board = json.loads((root / "pcb-board.json").read_text(encoding="utf-8"))
+    if board["world_id"] != obs["world_id"] or board["blocks"].get("chemical_sulfur") != plan:
+        return []
+    accepted = []
+    for name, block in board["blocks"].items():
+        if not name.startswith(BLOCK_PREFIX):
+            continue
+        matches = [e for e in block.get("entities", []) if e["name"] == "transport-belt" and xy(e) in pending]
+        if not matches:
+            continue
+        key = name[len(BLOCK_PREFIX) :]
+        if not key or not all(c.isalnum() or c in "-_" for c in key):
+            continue
+        row = json.loads((root / f"{STATE_PREFIX}{key}.json").read_text(encoding="utf-8"))
+        if (
+            row.get("key") != key
+            or row.get("phase") != "verified"
+            or row.get("world_id") != obs["world_id"]
+            or row.get("catalog_fingerprint") != board["catalog_fingerprint"]
+            or row.get("plan") != block
+        ):
+            continue
+        for spec in matches:
+            live = pending[xy(spec)]
+            unit = live.get("unit_number")
+            if type(unit) is int and unit > 0 and live.get("direction") == spec["direction"]:
+                accepted.append(dict(position=spec["position"], direction=spec["direction"], unit_number=unit))
+    return accepted
+
+
 def fluid_crossing_proof(game, obs, plan, *, owned_bindings=None):
     """Fresh immutable crossings; legacy plans make no new preservation claim."""
     pairs = plan.get("fluid_underground_pairs", [])
@@ -615,6 +656,10 @@ def fluid_crossing_proof(game, obs, plan, *, owned_bindings=None):
             return {"ok": False, "reason": "chemical_preserved_fluid_crossing_missing_or_changed", "asset": q}
     if not cells:
         return {"ok": False, "reason": "chemical_fluid_crossing_witness_outside_tunnel"}
+    try:
+        owned_belts.extend(_commissioned_row_crossings(game, obs, plan, cells, actual))
+    except (AttributeError, OSError, KeyError, TypeError, ValueError):
+        return {"ok": False, "reason": "chemical_crossing_row_authority_unavailable"}
     try:
         zones = mining_reservations(game, obs["world_id"])
     except (OSError, ValueError, KeyError, TypeError):
