@@ -306,6 +306,35 @@ class ControllerTests(unittest.TestCase):
         with patch.object(self.p, "_keepouts", return_value=({(6.5, 4.5)}, [])):
             self.assertFalse(self.p._geometry(self.obs, self.board, [], core, ignore="r")["ok"])
 
+    def test_later_surface_belt_may_pass_beside_only_the_original_bound_pole(self):
+        from factorio_agent.radar_coverage import _key
+
+        core = radar_core(self.cat, 4.5, 4.5)
+        pole = entity("small-electric-pole", 20.5, 20.5)
+        live = dict(pole, unit_number=73)
+        self.obs["entities"].append(live)
+        bindings = {_key(core["radar"]): 12}
+        self.p.state = {"radars": [dict(block="r", core=core, bindings=bindings)]}
+        block = dict(reserved_area=[[40, 40], [45, 45]], entities=[entity("transport-belt", 21.5, 20.5)])
+        self.board["blocks"]["future"] = block
+
+        def valid():
+            return self.p._geometry(self.obs, self.board, [], core, [pole], ignore="r")["ok"]
+
+        self.assertFalse(valid())
+        bindings[_key(pole)] = 73
+        self.assertTrue(valid())
+        live["unit_number"] = 74
+        self.assertFalse(valid())
+        live["unit_number"] = 73
+        block["entities"] = [entity("transport-belt", 20.5, 20.5)]
+        self.assertFalse(valid())
+        block["entities"] = [entity("pipe", 21.5, 20.5)]
+        self.assertFalse(valid())
+        block["entities"] = [entity("transport-belt", 21.5, 20.5)]
+        block["ports"] = [dict(position={"x": 19.5, "y": 20.5}, facing=4, direction="output")]
+        self.assertFalse(valid())
+
     def test_registered_future_transport_and_fixed_apron_are_hard_for_new_radar(self):
         core = radar_core(self.cat, 4.5, 4.5)
         self.board["blocks"]["future"] = {"ports": [dict(position={"x": 4.5, "y": 4.5}, facing=4, direction="output")]}

@@ -230,8 +230,11 @@ def _prospective_mining_source(game, builder, obs, source, reserved):
     return {"ok": True, "entities": core}
 
 
-def unbuilt_external_keepouts(builder, obs, blocks, *, released_block=None, crossable_belts=None):
+def unbuilt_external_keepouts(builder, obs, blocks, *, released_block=None, crossable_belts=None, belt_margin=True):
     """Reserve prospective external hardware and tunnels until native assets exist.
+
+    For checking an existing pole only, belt_margin=False drops the extra
+    adjacent tiles of surface belts. Their footprints and all tunnels remain hard.
 
     With a ``crossable_belts`` list, another block's planned surface ``transport-belt`` (outside
     its reserved area) is appended there instead of making its tile and neighbours hard: the
@@ -267,6 +270,8 @@ def unbuilt_external_keepouts(builder, obs, blocks, *, released_block=None, cros
             missing = [e for e in missing if (e["name"], *xy(e)) not in keys]
         cells = builder._occupied_by_plan(missing)
         for e in missing:
+            if not belt_margin and e["name"] == "transport-belt":
+                continue
             if e["name"] in ("transport-belt", "underground-belt", "pipe", "pipe-to-ground"):
                 x, y = xy(e)
                 cells.update((x + dx, y + dy) for dx, dy in VECTORS.values())

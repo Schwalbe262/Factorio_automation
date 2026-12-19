@@ -483,9 +483,9 @@ class RadarCoverage:
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return {"ok": False, "reason": "radar_coverage_context_invalid", "detail": str(exc)}
 
-    def _keepouts(self, obs, board, sources, *, ignore=None):
+    def _keepouts(self, obs, board, sources, *, ignore=None, belt_margin=True):
         blocks = {k: v for k, v in board["blocks"].items() if k != ignore}
-        cells = unbuilt_external_keepouts(self.builder, obs, blocks)
+        cells = unbuilt_external_keepouts(self.builder, obs, blocks, belt_margin=belt_margin)
         areas = [q["reserved_area"] for q in blocks.values() if q.get("reserved_area")]
         bus = board.get("shared_main_bus", {})
         areas += [q["area"] for q in bus.get("reservations", []) if q.get("area")]
@@ -524,20 +524,40 @@ class RadarCoverage:
             return {"ok": False, "reason": "radar_coverage_reserved_area_conflict"}
         # A later route may use the outer margin of a commissioned, bound radar.
         # Keep the radar footprint plus one access tile clear and recheck native access.
-        if ignore and any(
-            row["block"] == ignore and row["core"] == core and row.get("bindings", {}).get(_key(core["radar"]))
-            for row in self.state.get("radars", [])
-        ):
+        bound = next(
+            (
+                row.get("bindings", {})
+                for row in self.state.get("radars", [])
+                if ignore and row["block"] == ignore and row["core"] == core
+            ),
+            {},
+        )
+        if bound.get(_key(core["radar"])):
             area = [[area[0][0] + 1, area[0][1] + 1], [area[1][0] - 1, area[1][1] - 1]]
         if any(
             area[0][0] < x + 0.49 and x - 0.49 < area[1][0] and area[0][1] < y + 0.49 and y - 0.49 < area[1][1]
             for x, y in cells
         ):
             return {"ok": False, "reason": "radar_coverage_future_transport_or_fixed_exit_conflict"}
+        exact = None
         for e in entities:
             occupied = self.builder._occupied_by_plan([e])
             if occupied & cells:
-                return {"ok": False, "reason": "radar_coverage_power_crosses_future_transport_or_exit"}
+                # A later belt may run beside a commissioned pole. New poles
+                # still need the full clearance used during route planning.
+                if exact is None:
+                    exact, _ = self._keepouts(obs, board, sources, ignore=ignore, belt_margin=False)
+                    actual = {(q["name"], *xy(q)): q for q in obs["entities"]}
+                live = actual.get((e["name"], *xy(e)), {})
+                if (
+                    occupied & exact
+                    or e["name"] not in ("small-electric-pole", "medium-electric-pole")
+                    or not bound.get(_key(core["radar"]))
+                    or not bound.get(_key(e))
+                    or live.get("unit_number") != bound[_key(e)]
+                    or live.get("direction") != e.get("direction", 0)
+                ):
+                    return {"ok": False, "reason": "radar_coverage_power_crosses_future_transport_or_exit"}
             if any(self._crosses_area(occupied, a) for a in areas):
                 return {"ok": False, "reason": "radar_coverage_power_crosses_producer_reservation"}
         return {"ok": True}
