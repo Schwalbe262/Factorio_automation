@@ -93,6 +93,26 @@ class ProductionScienceTests(unittest.TestCase):
             (action["inventory"], action["count"], action["expected_recipe"]), ("crafter_input", 60, ps.PACK)
         )
 
+    def test_finish_partial_furnace_before_funding_surplus_modules(self):
+        red = "advanced-circuit"
+        self.ex.catalog.recipes = {n: dict(ingredients=[dict(name=red, amount=5)]) for n in (ps.FURNACE, ps.MODULE)}
+        furnace = dict(self.m, recipe=ps.FURNACE, inventory={red: 2}, products_finished=10, output_inventory={})
+        module = dict(self.m, recipe=ps.MODULE, unit_number=8, products_finished=1, output_inventory={})
+        self.obs["inventory"] = {ps.MODULE: 9, red: 3}
+        action = ps.feed(self.ex, self.obs, [module, furnace], [])
+        self.assertEqual((action["unit_number"], action["count"]), (7, 3))
+        self.obs["inventory"][red] = 20
+        self.assertEqual(ps.feed(self.ex, self.obs, [module, furnace], [])["count"], 8)
+
+    def test_staged_stock_and_running_crafts_also_count_toward_balance(self):
+        module = dict(self.m, recipe=ps.MODULE, status_name="working")
+        furnace = dict(self.m, recipe=ps.FURNACE)
+        pack = dict(self.m, inventory={ps.MODULE: 1})
+        machines = [module, furnace, pack]
+        self.assertEqual(list(ps._work_order(machines, {})), [pack, furnace])
+        self.assertEqual(list(ps._work_order(machines, {ps.FURNACE: 5})), [pack, module])
+        self.assertEqual(list(ps._work_order(machines, {ps.FURNACE: 1})), [pack, furnace, module])
+
     def test_published_plan_is_bound_to_original_grid(self):
         _atomic_json(self.path, dict(world_id="w", catalog_fingerprint="fp", tick=1, bindings={}, plan={}))
         self.assertEqual(ps.step(self.ex, self.obs)["status"], "blocked")

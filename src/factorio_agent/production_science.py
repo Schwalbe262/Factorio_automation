@@ -123,6 +123,28 @@ def _green_supply(ex, obs):
     )
 
 
+def _work_order(machines, held):
+    """Match furnaces and modules one-for-one, counting material already staged in assemblers."""
+    stock = {item: held.get(item, 0) + sum(m["inventory"].get(item, 0) for m in machines) for item in (FURNACE, MODULE)}
+    for m in machines:
+        if m["recipe"] in stock and m.get("status_name") == "working":
+            stock[m["recipe"]] += 1
+
+    def order(m):
+        product = m["recipe"]
+        return (
+            0 if product == PACK else 1 if product in stock else 2,
+            stock.get(product, 0),
+            m.get("products_finished", 0),
+        )
+
+    for m in sorted(machines, key=order):
+        product = m["recipe"]
+        if product in stock and stock[product] >= min(stock.values()) + 2:
+            continue
+        yield m
+
+
 def feed(ex, obs, machines, labs):
     from .science_engine_supply import circuit_iron
 
@@ -140,17 +162,18 @@ def feed(ex, obs, machines, labs):
         if output and held.get(item, 0) < (100 if item in (RAIL, STICK) else 10):
             return _transfer(obs, m, item, output, "crafter_output")
     missing = {}
-    for m in sorted(machines, key=lambda e: e.get("products_finished", 0)):
+    for m in _work_order(machines, held):
         product = m["recipe"]
         if held.get(product, 0) >= (100 if product in (RAIL, STICK) else 10):
             continue
         for i in ex.catalog.recipes[product]["ingredients"]:
             item = i["name"]
             amount = int(i["amount"])
-            if m["inventory"].get(item, 0) >= amount:
+            staged = m["inventory"].get(item, 0)
+            if staged >= amount:
                 continue
-            target = amount * BATCH[product]
-            if held.get(item, 0) >= amount:
+            target = amount * BATCH[product] - staged
+            if held.get(item, 0) >= amount - staged:
                 return _transfer(obs, m, item, min(held[item], target), "crafter_input")
             if item not in BANK:
                 missing.setdefault(item, target)
