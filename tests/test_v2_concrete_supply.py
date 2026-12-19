@@ -94,6 +94,27 @@ class ConcreteSupplyTests(TestCase):
             self.machine["products_finished"] = 1
             self.assertIs(step(), result)
 
+    def test_silo_after_unlock_feeds_concrete_without_active_research(self):
+        from factorio_agent.handlers.rocket import _supply_wait
+
+        self.obs.pop("research")
+        wait = dict(status="waiting", reason="rocket_silo_waits_for_concrete", evidence=dict(item="concrete", need=100))
+
+        def step():
+            return _supply_wait(self.ex, self.obs, wait, "rocket_silo")
+
+        self.assertIs(step(), wait)
+        self.obs["technologies"] = {"rocket-silo": True}
+        self.assertIsNone(supplement(self.ex, self.obs))
+        self.assertEqual(step()["type"], "take_many")
+        self.obs["inventory"].update({"iron-ore": 10, "concrete": 900})
+        self.assertEqual(step()["item"], "iron-ore")
+        self.chest["inventory"]["concrete"] = 100
+        self.assertIs(step(), wait)
+        self.chest["inventory"].clear()
+        wait["evidence"]["item"] = "steel-plate"
+        self.assertIs(step(), wait)
+
     def test_collection_reserves_two_batches_and_excludes_dedicated_mines(self):
         action = supplement(self.ex, self.obs)
         self.assertEqual((action["type"], action["count"], len(action["sources"])), ("take_many", 10, 5))

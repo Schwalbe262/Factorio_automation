@@ -85,6 +85,25 @@ def _ingredients(recipe: dict) -> dict[str, float]:
     }
 
 
+def silo_material(ex, obs, result):
+    """Keep paid construction inputs moving after silo research releases its turn."""
+    if result.get("reason") == "rocket_silo_waits_for_pipe":
+        return silo_pipe_iron(ex, obs, result) or result
+    evidence = result.get("evidence") or {}
+    if (
+        result.get("status") == "waiting"
+        and result.get("reason") == "rocket_silo_waits_for_concrete"
+        and evidence.get("item") == "concrete"
+        and type(evidence.get("need")) is int
+        and evidence["need"] > 0
+        and obs.get("technologies", {}).get("rocket-silo")
+    ):
+        from .concrete_supply import supplement
+
+        return supplement(ex, obs, silo_need=evidence["need"]) or result
+    return None
+
+
 def silo_pipe_iron(ex, obs, result):
     """Restart only the verified stock row when its iron lane runs dry."""
     from .science_engine_supply import batch_iron

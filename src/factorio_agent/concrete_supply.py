@@ -6,7 +6,7 @@ from .transport import xy
 ORE = "iron-ore"
 
 
-def supplement(ex, obs, *, commissioning=False):
+def supplement(ex, obs, *, commissioning=False, silo_need=None):
     rows = getattr(ex, "production_rows", None)
     if not rows or getattr(getattr(rows, "game", None), "backend", None) != "assisted":
         return None
@@ -24,13 +24,13 @@ def supplement(ex, obs, *, commissioning=False):
         return live.get((spec["name"], *xy(spec))) or {}
 
     chest = find(state["line"]["tail"]["chest"])
-    if not chest or (chest.get("inventory") or {}).get("concrete", 0) >= 1000:
+    if not chest or (chest.get("inventory") or {}).get("concrete", 0) >= (1000 if silo_need is None else silo_need):
         return None
     target = next((find(e) for e in state["plan"]["entities"] if e.get("recipe") == "concrete"), {})
     buffers = state["plan"].get("assisted_inputs")
     if buffers:
         return _buffered(ex, obs, state, find, target, buffers)
-    if not commissioning and not obs.get("research"):
+    if not commissioning and silo_need is None and not obs.get("research"):
         return None
     if not any(t.get("built") and t.get("item") == ORE for t in state.get("route_taps", [])):
         return None

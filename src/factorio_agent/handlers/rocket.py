@@ -116,10 +116,11 @@ def _stage_step(ex, obs, parameters, capability, controller):
 def _supply_wait(ex, obs, result, capability):
     """Keep the second rocket and its paid payload supplied during production waits."""
     orbital = capability in ("orbital_delivery", "orbital_workshop")
-    if capability == "rocket_silo" and result.get("reason") == "rocket_silo_waits_for_pipe":
-        from ..rocket_stages import silo_pipe_iron
+    if capability == "rocket_silo":
+        from ..rocket_stages import silo_material
 
-        return silo_pipe_iron(ex, obs, result) or result
+        if material := silo_material(ex, obs, result):
+            return material
     key = "workshop" if capability == "orbital_workshop" else "delivery"
     if orbital and ((obs.get("launch") or {}).get(key) or {}).get("ordered"):
         return result
