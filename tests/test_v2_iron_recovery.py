@@ -33,6 +33,48 @@ class IronFuel(unittest.TestCase):
         reserve.start()
         self.addCleanup(reserve.stop)
 
+    @patch.object(recovery, "preflight")
+    def test_district_repair_obeys_current_board_and_spill_scope(self, check):
+        a, b = [entity("transport-belt", i, 0) for i in (1, 2)]
+        self.obs["entities"].append(dict(a, unit_number=3))
+        plan = dict(ok=True, entities=[a, b])
+        self.ex.smelting.state["plan"] = plan
+        board = dict(world_id="w", catalog_fingerprint="c", blocks=dict(smelting_district=dict(plan)))
+        self.ex.planned_bus._board = Mock(return_value=board)
+        self.ex.game, self.ex.builder = Mock(), Mock()
+
+        def step():
+            self.obs["tick"] += 200
+            return recovery.repair_feed(self.ex, self.obs)
+
+        board["blocks"]["smelting_district"]["entities"] = [a]
+        self.assertIsNone(step())
+        board["blocks"]["smelting_district"]["entities"] = [a, b]
+        self.obs["entities"][-1]["direction"] = 8
+        self.assertIsNone(step())
+        self.obs["entities"][-1]["direction"] = a.get("direction", 0)
+        check.assert_not_called()
+        check.return_value = dict(
+            reason="block_protected_entity_obstruction", entity="item-on-ground", position=a["position"]
+        )
+        self.assertIsNone(step())
+        self.ex.builder._recover_ground_items.assert_not_called()
+        check.return_value["position"] = b["position"]
+        self.ex.builder._recover_ground_items.return_value = dict(type="take")
+        self.assertEqual(step()["type"], "take")
+        self.ex.builder._recover_ground_items.assert_called_once_with(self.obs, b)
+        check.return_value = dict(ok=True)
+        self.ex.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(step()["type"], "build")
+        self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], [b])
+        self.assertIsNone(recovery.repair_feed(self.ex, self.obs))
+        remote = entity("transport-belt", 50, 0)
+        plan["entities"].append(remote)
+        board["blocks"]["smelting_district"]["entities"] = plan["entities"]
+        check.side_effect = [dict(ok=False, entity="medium-biter"), dict(ok=True)]
+        self.assertEqual(step()["type"], "build")
+        self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], [remote])
+
     def test_restart_only_a_verified_starved_bank(self):
         self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, world_id="other")))
         self.ex.planned_bus.state["phase"] = "commission"

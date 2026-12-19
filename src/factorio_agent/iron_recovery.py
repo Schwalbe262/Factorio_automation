@@ -221,12 +221,7 @@ def _covered_pair(ex, obs, bank, strip):
     return None
 
 
-def refuel(ex, obs):
-    """Bridge a starved iron bank from surplus stock after automatic feed proof."""
-    from .carried_surplus import allowance
-    from .construction_supply import FUEL_BATCH, FUEL_FETCH
-
-    tick = obs.get("tick", 0)
+def _verified_district(ex, obs):
     bus = getattr(getattr(ex, "planned_bus", None), "state", None)
     district = getattr(getattr(ex, "smelting", None), "state", None)
     if (
@@ -235,12 +230,85 @@ def refuel(ex, obs):
         or not isinstance(district, dict)
         or bus.get("phase") != "verified"
         or not district.get("automatic_feed_baseline")
-        or tick < getattr(ex, "next_iron_fuel", 0)
         or any(
             s.get("world_id") != obs["world_id"] or s.get("catalog_fingerprint") != ex.catalog.fingerprint
             for s in (bus, district)
         )
     ):
+        return None
+    return district
+
+
+def repair_feed(ex, obs):
+    """Restore surface belts still owned by the published district."""
+    tick = obs.get("tick", 0)
+    if tick < getattr(ex, "next_feed_check", 0):
+        return None
+    district = _verified_district(ex, obs)
+    if not district or not district.get("plan", {}).get("ok"):
+        return None
+    ex.next_feed_check = tick + 180
+    entities = district["plan"]["entities"]
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number") and e["name"] == BELT}
+    missing = []
+    for q in entities:
+        if q["name"] != BELT:
+            continue
+        belt = live.get(xy(q))
+        if not belt:
+            missing.append(q)
+        elif belt.get("direction", 0) != q.get("direction", 0):
+            return None
+    if not missing:
+        return None
+    board = ex.planned_bus._board()
+    published = board.get("blocks", {}).get("smelting_district", {})
+    if (
+        board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not published.get("ok")
+        or published.get("entities") != entities
+    ):
+        return None
+    # An attack on one route must not veto repairs across the district.
+    remaining = {xy(q): q for q in missing}
+    while remaining:
+        todo = [next(iter(remaining))]
+        gap = []
+        while todo:
+            x, y = todo.pop()
+            q = remaining.pop((x, y), None)
+            if q:
+                gap.append(q)
+                todo.extend(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
+        action = _repair_gap(ex, obs, gap)
+        if action and action.get("type"):
+            ex.next_feed_check = tick + 30
+            return action
+    return None
+
+
+def _repair_gap(ex, obs, missing):
+    check = preflight(ex.game, ex.builder, obs, missing)
+    if check.get("clear_obstacles"):
+        return None
+    if check.get("ok"):
+        return ex.builder.ensure_plan(obs, _plan(missing, []))
+    if check.get("entity") == "item-on-ground" and check.get("reason") == "block_protected_entity_obstruction":
+        point = xy(check)
+        tile = next((q for q in missing if max(abs(a - b) for a, b in zip(xy(q), point)) <= 0.5), None)
+        return tile and ex.builder._recover_ground_items(obs, tile)
+    return None
+
+
+def refuel(ex, obs):
+    """Bridge a starved iron bank from surplus stock after automatic feed proof."""
+    from .carried_surplus import allowance
+    from .construction_supply import FUEL_BATCH, FUEL_FETCH
+
+    tick = obs.get("tick", 0)
+    district = _verified_district(ex, obs)
+    if not district or tick < getattr(ex, "next_iron_fuel", 0):
         return None
     ex.next_iron_fuel = tick + 180
     positions = {

@@ -906,9 +906,9 @@ class StarterExecutors:
                 "waiting for normally assembled factory magazines",
             ):
                 # Defense consumes the very iron whose furnaces are stopped.
-                from .iron_recovery import refuel
+                from .iron_recovery import refuel, repair_feed
 
-                return refuel(self, obs) or result
+                return refuel(self, obs) or repair_feed(self, obs) or result
         return result
 
     def _same_world_jobs(self, obs):
@@ -1461,9 +1461,9 @@ class StarterExecutors:
                 return repair
         try:
             if capability in ("research", "produce") and obs.get("research"):
-                from .iron_recovery import refuel, restore
+                from .iron_recovery import refuel, repair_feed, restore
 
-                repair = restore(self, obs) or refuel(self, obs)
+                repair = repair_feed(self, obs) or restore(self, obs) or refuel(self, obs)
                 if repair:
                     return repair
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
