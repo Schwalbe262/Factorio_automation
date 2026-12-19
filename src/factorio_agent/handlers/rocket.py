@@ -50,7 +50,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
     missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
     if missing <= 0:
         return None
-    from ..parallel_foundation import extend
+    from ..parallel_foundation import cable_supply, extend
 
     action, extra = extend(ex, obs, row, missing)
     if action:
@@ -83,7 +83,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
             inventory="crafter_input",
             reason="supply steel for the launch foundation row",
         )
-    return None
+    return cable_supply(ex, obs, row, missing)
 
 
 def _stage_step(ex, obs, parameters, capability, controller):

@@ -81,6 +81,52 @@ def prepare(game, builder, obs, board, row):
     return None
 
 
+def cable_supply(ex, obs, row, missing):
+    """Keep the shared wire machine running when copper backs up before the tap."""
+    copper = "copper-plate"
+    if missing <= 0 or row.get("phase") != "verified" or ex.game.backend != "assisted":
+        return None
+    blocks = (ex.production_rows._board(obs) or {}).get("blocks", {})
+    plan = blocks.get(NAME) or {}
+    if plan.get("layout_policy") != NAME or blocks.get(OWNER) != row.get("plan"):
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    bindings = plan["interface_units"]
+    if any(live.get(k, {}).get("unit_number") != unit for k, unit in bindings.items()):
+        return None
+    for spec in row["line"]["entities"]:
+        if spec.get("recipe") != "copper-cable" or _key(spec) not in bindings:
+            continue
+        cable = live[_key(spec)]
+        if (
+            cable.get("recipe") != spec["recipe"]
+            or not cable.get("electric_network_connected")
+            or cable.get("status_name") != "item_ingredient_shortage"
+            or cable["inventory"].get(copper)
+        ):
+            continue
+        held = obs["inventory"].get(copper, 0)
+        target = min(50, missing * 10)
+        if held < 10:
+            action = ex.bootstrap._take_output(obs, copper, target)
+            if action and action.get("type") == "take_many" and action["count"] >= 10:
+                return action
+            return None
+        return dict(
+            type="insert",
+            name=cable["name"],
+            position=cable["position"],
+            unit_number=cable["unit_number"],
+            world_id=obs["world_id"],
+            expected_recipe=spec["recipe"],
+            inventory="crafter_input",
+            item=copper,
+            count=min(held, target),
+            reason="feed shared foundation cable assembler",
+        )
+    return None
+
+
 def extend(ex, obs, row, missing):
     """Return a construction action or a bound additional steel consumer."""
     if (

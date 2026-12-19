@@ -1,5 +1,5 @@
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from factorio_agent.board import entity
 from factorio_agent.core.deterministic_builder import FactoryBuilder
@@ -20,6 +20,37 @@ def cell(dx, dy, fx, fy):
 
 
 class FoundationGrowth(TestCase):
+    @patch("factorio_agent.parallel_foundation.preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_bound_cable_supplier_uses_paid_copper_only_for_missing_foundations(self, check):
+        from factorio_agent.parallel_foundation import NAME, OWNER, cable_supply
+
+        line = cell(-1, 0, 0, 1)
+        obs = dict(
+            world_id="w",
+            inventory={},
+            entities=[dict(v, products_finished=2, unit_number=i + 1) for i, v in enumerate(line["entities"])],
+        )
+        board = dict(blocks={})
+        row = dict(phase="verified", line=line, plan=dict(entities=line["entities"]))
+        board["blocks"][NAME] = prepare(None, FactoryBuilder.__new__(FactoryBuilder), obs, board, row)
+        board["blocks"][OWNER] = row["plan"]
+        ex = Mock()
+        ex.game.backend = "assisted"
+        ex.production_rows._board.return_value = board
+        ex.bootstrap._take_output.return_value = dict(type="take_many", item="copper-plate", count=50)
+        cable = obs["entities"][1]
+        cable.update(electric_network_connected=True, inventory={}, status_name="item_ingredient_shortage")
+        self.assertEqual(cable_supply(ex, obs, row, 15)["type"], "take_many")
+        ex.bootstrap._take_output.assert_called_once_with(obs, "copper-plate", 50)
+        obs["inventory"]["copper-plate"] = 60
+        action = cable_supply(ex, obs, row, 2)
+        self.assertEqual((action["count"], action["unit_number"], action["expected_recipe"]), (20, 2, "copper-cable"))
+        self.assertIsNone(cable_supply(ex, obs, row, 0))
+        cable["status_name"] = "working"
+        self.assertIsNone(cable_supply(ex, obs, row, 15))
+        cable.update(status_name="item_ingredient_shortage", unit_number=55)
+        self.assertIsNone(cable_supply(ex, obs, row, 15))
+
     def test_arm_reach_across_rotations_and_mirrors(self):
         for dx, dy in VECTORS.values():
             for fx, fy in ((dy, -dx), (-dy, dx)):
