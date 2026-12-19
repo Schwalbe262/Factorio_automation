@@ -191,6 +191,24 @@ class World:
 
 
 class GreenSitePlanTests(unittest.TestCase):
+    def test_split_start_matches_connected_supply_and_declares_the_installed_draw(self):
+        for rate, limit, built in ((11, 6, 3), (30, 2, 2), (30, 7, 6), (30, 1, 1)):
+            with self.subTest(rate=rate, limit=limit), TemporaryDirectory() as directory:
+                world = World(Path(directory), None)
+                with patch.object(world.green, "supply_sized_count", return_value={"ok": True, "count": limit}):
+                    plan = world.prepare(rate=rate)
+                self.assertTrue(plan["ok"], plan.get("reason"))
+                self.assertEqual(plan["nominal_machine_rate"], 5 * built)
+                self.assertEqual(len(plan["core"]["growth_slots"]), 6 - built)
+                self.assertEqual(
+                    sum(e.get("recipe") == "logistic-science-pack" for e in plan["plan"]["entities"]), built
+                )
+                for item, per_machine in (("iron-plate", 27.5), ("copper-plate", 7.5)):
+                    self.assertEqual(plan["rated_demand"]["raw_items_per_minute"][item], per_machine * built)
+                    self.assertEqual(
+                        sum(t["demand_per_minute"] for t in plan["taps"] if t["item"] == item), per_machine * built
+                    )
+
     def test_green_cluster_fits_a_district_block_with_plates_on_the_bus_edge(self):
         with TemporaryDirectory() as directory:
             site = site_service(Path(directory), None)

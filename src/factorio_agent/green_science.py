@@ -84,7 +84,9 @@ def ceiling(descriptor) -> float:
     return max(float(descriptor["rate_now"]), float(growth.get("max_rate_in_place") or 0.0))
 
 
-def planned_green_layouts(site, world_id, catalog, lab_port, *, rate, tick=None, root=None, horizon=None):
+def planned_green_layouts(
+    site, world_id, catalog, lab_port, *, rate, tick=None, root=None, horizon=None, split_start=1
+):
     """Green cores of every audited candidate (``green_layout``: the cluster, the split row), best first.
 
     Each candidate is probed on one allocation: ``layout_selection.score`` with the plate ports'
@@ -117,7 +119,8 @@ def planned_green_layouts(site, world_id, catalog, lab_port, *, rate, tick=None,
         descriptor = dict(gl.describe(catalog, gl.GreenGenome("cluster"), probe, rate), id=record["variant"])
         candidates.append(("cluster", _Genome(record["genome"]), descriptor))
     try:
-        split = gl.split_block(catalog)
+        split_start = min(split_start, gl.FRAME)
+        split = gl.split_block(catalog, built=split_start)
         findings = gl.audit_split(catalog, split)
     except ValueError as exc:
         split, findings = None, [str(exc)[:120]]
@@ -129,7 +132,7 @@ def planned_green_layouts(site, world_id, catalog, lab_port, *, rate, tick=None,
         cores = (
             planned_green_clusters(site, world_id, catalog, lab_port, count=1)
             if form == "cluster"
-            else planned_green_split(site, world_id, catalog, count=1)
+            else planned_green_split(site, world_id, catalog, count=1, built=split_start)
         )
         settle_green(site, world_id, None)
         if not cores:
@@ -168,7 +171,7 @@ def planned_green_layouts(site, world_id, catalog, lab_port, *, rate, tick=None,
         if option["form"] == "cluster":
             cores = planned_green_clusters(site, world_id, catalog, lab_port)
         else:
-            cores = planned_green_split(site, world_id, catalog)
+            cores = planned_green_split(site, world_id, catalog, built=split_start)
         record = selection.record(
             options, option, config=config, pool_size=pool, tick=tick, horizon=need, excluded=excluded or None
         )
@@ -194,17 +197,17 @@ def settle_green(site, world_id, keep):
     settle(site, world_id, SPLIT_NAME, keep)
 
 
-def planned_green_split(site, world_id, catalog, *, count=None):
+def planned_green_split(site, world_id, catalog, *, count=None, built=1):
     """Allocator blocks for the split green row (``green_layout.split_block``): plate ports to the bus edge."""
     from .green_layout import split_block
     from .site.placement import DEFAULT_COUNT
 
-    probe = split_block(catalog)
+    probe = split_block(catalog, built=built)
     (x0, y0), (x1, y1) = probe["reserved_area"]
     size = (int(x1 - x0), int(y1 - y0))
 
     def build(bx, by):
-        return split_block(catalog, origin=(bx, by))
+        return split_block(catalog, origin=(bx, by), built=built)
 
     def inputs(plan):
         return [p for p in plan["ports"] if p["direction"] == "input"]
@@ -379,8 +382,8 @@ class LogisticScience:
         sized = self.supply_sized_count(count, each, bus=bus)
         if not sized.get("ok"):
             return sized
-        # Start small (one pack machine fed by one machine per intermediate); a
-        # higher rate is a later block, decided by blocks.cluster.grow_decision.
+        # The compact cluster has one pack machine. A split row can commission
+        # several slots immediately within the connected plate budget.
         count = 1 if planned else sized["count"]
         demand = raw_demand(self.catalog, "logistic-science-pack", count * each)
         for recipe, equivalent in demand["machine_equivalents"].items():
@@ -492,6 +495,7 @@ class LogisticScience:
                 tick=obs.get("tick"),
                 root=self.path.parent,
                 horizon=self.lab_demand(obs),
+                split_start=min(sized["count"], math.ceil(parameters["rate_per_minute"] / each)),
             )
             if not cores:
                 return self.no_allocation(obs["world_id"])
@@ -524,6 +528,8 @@ class LogisticScience:
             inputs = [p for p in core["ports"] if p["direction"] == "input"]
             connections = core["connections"] + [(sources[p["item"]], p) for p in inputs if bus is None]
             if bus is not None:
+                count = sum(e.get("recipe") == "logistic-science-pack" for e in core["entities"])
+                demand = raw_demand(self.catalog, "logistic-science-pack", count * each)
                 tapped = self._taps(obs, bus, core, inputs, es, span, demand["raw_items_per_minute"])
                 if not tapped["ok"]:
                     failures.append(tapped)
