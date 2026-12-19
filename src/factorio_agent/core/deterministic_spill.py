@@ -19,20 +19,32 @@ if copper then
    then return failure("copper_pair_changed") end
  end
 end
+if x.science_mix then
+ if copper or x.name~="transport-belt" or #x.science_mix~=2 then return failure("invalid_science_gap") end
+ for _,spec in ipairs(x.science_mix) do
+  local e=target(spec.position,x.name)
+  if not e or not spec.unit_number or e.unit_number~=spec.unit_number or e.direction~=x.direction or e.force~=f
+   then return failure("science_gap_changed") end
+ end
+end
 local p=x.position
 local ground={}
-local count=0
+local counts={}
 for _,row in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}}})do
  if row.type=="item-entity" then
   if math.floor(row.position.x)==math.floor(p.x) and math.floor(row.position.y)==math.floor(p.y) then
    local st=row.stack
-   if not st.valid_for_read or st.name~=cargo or st.quality.name~="normal" then return failure("unexpected_cable_spill") end
-   count=count+st.count
+   if not st.valid_for_read or st.quality.name~="normal" or
+    (x.science_mix and st.name~="copper-plate" and st.name~="iron-gear-wheel") or
+    (not x.science_mix and st.name~=cargo) then return failure("unexpected_cable_spill") end
+   counts[st.name]=(counts[st.name] or 0)+st.count
    ground[#ground+1]=row
   end
  elseif row.type~="corpse" then return failure("cable_site_obstructed") end
 end
-if inv.get_insertable_count(cargo)<count then return success{status="waiting",reason="spill_inventory_full"} end
+for name,n in pairs(counts) do
+ if inv.get_insertable_count(name)<n then return success{status="waiting",reason="spill_inventory_full"} end
+end
 for _,row in ipairs(ground) do
  local n=row.stack.count
  local moved=inv.insert(row.stack)

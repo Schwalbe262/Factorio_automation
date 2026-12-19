@@ -66,6 +66,23 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
     preload = (obs.get("research") == "rocket-silo" or production) and sum(n < 2 for n in levels) >= 2
     if not any(n < 2 for n in levels):
         return None
+    action = wire_copper(ex, obs, machines)
+    if action:
+        return action
+    for e in machines:
+        inv = e["inventory"]
+        if (
+            e["recipe"] != "electronic-circuit"
+            or inv.get("iron-plate", 0) > (20 if preload else 0)
+            or inv.get("electronic-circuit")
+            or inv.get("copper-cable", 0) < 3
+        ):
+            continue
+        return batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
+    return None
+
+
+def wire_copper(ex, obs, machines):
     # All bound wire machines can run dry together even on a factory
     # with copper stock elsewhere. Restart one before spending more iron.
     wire = [e for e in machines if e["recipe"] == "copper-cable"]
@@ -92,16 +109,6 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
                 inventory="crafter_input",
                 reason="restart wire supply for bound circuit assemblers",
             )
-    for e in machines:
-        inv = e["inventory"]
-        if (
-            e["recipe"] != "electronic-circuit"
-            or inv.get("iron-plate", 0) > (20 if preload else 0)
-            or inv.get("electronic-circuit")
-            or inv.get("copper-cable", 0) < 3
-        ):
-            continue
-        return batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
     return None
 
 

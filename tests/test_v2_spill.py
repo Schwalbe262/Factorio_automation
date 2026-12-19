@@ -108,6 +108,20 @@ rows={cable(-1.8)}
         lua.execute("rows[1].stack.name='copper-plate'")
         self.assertEqual(run().status, "build")
         self.assertEqual(lua.eval("held"), 2)
+        lua.execute("""
+item="transport-belt";x.name=item;x.belt_to_ground_type=nil;x.copper_peer=nil
+x.science_mix={{position=1,unit_number=5},{position=2,unit_number=6}}
+function target(p,n)return {force=f,direction=12,unit_number=p+4} end
+rows={cable(-1.8),cable(-1.2)}
+rows[1].stack.name="copper-plate"
+""")
+        self.assertFalse(run().ok)
+        self.assertEqual(lua.eval("held"), 2)
+        lua.execute('rows[2].stack.name="iron-gear-wheel";x.science_mix[1].unit_number=3')
+        self.assertFalse(run().ok)
+        lua.execute("x.science_mix[1].unit_number=5")
+        self.assertEqual(run().status, "build")
+        self.assertEqual(lua.eval("held"), 6)
 
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_preserve_stack_until_pickup_and_stop_on_changed_site(self):

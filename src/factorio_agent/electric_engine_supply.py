@@ -454,6 +454,24 @@ def processing_iron(ex, obs):
         repair = restore_circuit_line(rows, obs, src)
         if repair:
             return repair
+        if (
+            src.get("plan")
+            and (rows._board(obs) or {}).get("blocks", {}).get("production_row_" + CIRCUIT + "__belt") == src["plan"]
+        ):
+            from .science_engine_supply import wire_copper
+
+            bound = [
+                e
+                for q in src["line"]["entities"]
+                if q.get("recipe") in (CIRCUIT, "copper-cable")
+                and q in src["plan"]["entities"]
+                and (e := find(q)).get("recipe") == q["recipe"]
+                and e.get("electric_network_connected")
+                and e.get("products_finished", 0) > 0
+            ]
+            copper = wire_copper(ex, obs, bound)
+            if copper:
+                return copper
     for machine in machines:
         if (
             obs.get("technologies", {}).get("rocket-silo")

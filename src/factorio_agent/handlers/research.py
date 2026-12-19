@@ -280,6 +280,7 @@ def silo_supply_turn(ex, obs):
 
 def research_step(ex, obs, parameters):
     from ..copper_collector import repair as repair_copper
+    from ..science_belt_repair import repair as repair_science
     from ..crude_link import build as link_crude
     from ..parallel_oil import grow as grow_oil
     from ..parallel_refinery import grow as grow_refinery
@@ -292,6 +293,7 @@ def research_step(ex, obs, parameters):
         retrofit(ex, obs)
         or supply(ex, obs)
         or repair_copper(ex, obs, (parameters or {}).get("technology"))
+        or repair_science(ex, obs)
         or connect_science_copper(ex, obs)
         or link_crude(ex, obs)
         or grow_oil(ex, obs)
