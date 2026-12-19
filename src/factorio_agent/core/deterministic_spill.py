@@ -3,6 +3,10 @@
 CABLE_PICKUP = r"""
 local copper=x.copper_peer
 local cargo=copper and "copper-plate" or "copper-cable"
+if x.steam_ghost then
+ if copper or x.science_mix or x.name~="transport-belt" then return failure("invalid_steam_gap") end
+ cargo="coal"
+end
 if not d or x.world_id~=d.world_id or item~=x.name or
  (x.name~="transport-belt" and not (copper and x.name=="underground-belt" and x.belt_to_ground_type=="output"))
  then return failure("invalid_cable_site") end
@@ -40,7 +44,8 @@ for _,row in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y
    counts[st.name]=(counts[st.name] or 0)+st.count
    ground[#ground+1]=row
   end
- elseif row.type~="corpse" then return failure("cable_site_obstructed") end
+ elseif row.type~="corpse" and not (x.steam_ghost and row.type=="entity-ghost" and row.unit_number==x.steam_ghost)
+  then return failure("cable_site_obstructed") end
 end
 for name,n in pairs(counts) do
  if inv.get_insertable_count(name)<n then return success{status="waiting",reason="spill_inventory_full"} end

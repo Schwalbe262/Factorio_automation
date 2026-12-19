@@ -1418,8 +1418,9 @@ class StarterExecutors:
             if initial_defense:
                 return initial_defense
             from .power_layout import restore_starter_steam
+            from .steam_restore import restore as restore_expansion
 
-            repair = restore_starter_steam(self, obs)
+            repair = restore_starter_steam(self, obs) or restore_expansion(self, obs)
             if repair:
                 return repair
         try:

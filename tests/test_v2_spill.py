@@ -122,6 +122,17 @@ rows[1].stack.name="copper-plate"
         lua.execute("x.science_mix[1].unit_number=5")
         self.assertEqual(run().status, "build")
         self.assertEqual(lua.eval("held"), 6)
+        lua.execute("""
+x.science_mix=nil;x.steam_ghost=77
+rows={cable(-1.8),{type="entity-ghost",unit_number=77}}
+""")
+        self.assertFalse(run().ok)
+        lua.execute('rows[1].stack.name="coal";rows[2].unit_number=78')
+        self.assertFalse(run().ok)
+        self.assertEqual(lua.eval("held"), 6)
+        lua.execute("rows[2].unit_number=77")
+        self.assertEqual(run().status, "build")
+        self.assertEqual(lua.eval("held"), 8)
 
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_preserve_stack_until_pickup_and_stop_on_changed_site(self):

@@ -1,0 +1,68 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from factorio_agent.steam_restore import restore
+
+
+class SteamRestore(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ex = ex = Mock()
+        ex.game.backend = "assisted"
+        ex.catalog.fingerprint = "c"
+        ex.steam_loss_check = 0
+        ex.steam_expansion.path = Path(tmp.name) / "steam-expansion.json"
+        self.spec = dict(name="transport-belt", position=dict(x=1.5, y=0.5), direction=4)
+        meta = dict(world_id="w", catalog_fingerprint="c")
+        block = dict(entities=[self.spec])
+        self.state = dict(
+            **meta,
+            ok=True,
+            plan=block,
+            samples=[dict(tick=1), dict(tick=1801, ok=True, engines=[dict(unit_number=1), dict(unit_number=2)])],
+        )
+        ex.steam_expansion._stage_states.return_value = [self.state]
+        board = dict(**meta, blocks=dict(steam_expansion_4=block))
+        (Path(tmp.name) / "pcb-board.json").write_text(json.dumps(board))
+        self.obs = dict(
+            world_id="w",
+            tick=2000,
+            entities=[dict(name="steam-engine", unit_number=n) for n in (1, 2)]
+            + [dict(self.spec, name="entity-ghost", unit_number=3)],
+        )
+        ex.game.query.return_value = dict(ok=True, matched=True)
+        ex.builder.ensure_plan.return_value = dict(self.spec, type="build", item="transport-belt")
+
+    @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=True))
+    def test_paid_replacement_of_matching_ghost(self, check):
+        action = restore(self.ex, self.obs)
+        self.assertEqual((action["steam_ghost"], action["world_id"], action["item"]), (3, "w", "transport-belt"))
+        self.assertEqual(check.call_args.kwargs["ignored_units"], [3])
+        self.assertIsNone(restore(self.ex, self.obs))
+
+    @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=False))
+    def test_mismatch_and_ore_never_build(self, check):
+        self.ex.game.query.return_value = dict(matched=False)
+        self.assertIsNone(restore(self.ex, self.obs))
+        check.assert_not_called()
+        self.obs["tick"] += 300
+        self.ex.game.query.return_value = dict(matched=True)
+        self.assertIsNone(restore(self.ex, self.obs))
+        check.assert_called_once()
+        self.ex.builder.ensure_plan.assert_not_called()
+
+    def test_refuse_rollback_changed_plan_or_lost_pair(self):
+        self.obs["tick"] = 1800
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.obs["tick"] = 2200
+        self.spec["direction"] = 12
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.spec["direction"] = 4
+        self.obs["tick"] = 2600
+        self.obs["entities"].pop(0)
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.ex.game.query.assert_not_called()

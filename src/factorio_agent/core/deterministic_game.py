@@ -792,6 +792,15 @@ return success{status="succeeded"}
 """
         elif kind == "build":
             body += """
+if x.steam_ghost then
+ local matched=false
+ for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
+  if g.unit_number==x.steam_ghost and g.ghost_name==x.name and g.quality.name=="normal"
+   and g.position.x==x.position.x and g.position.y==x.position.y and g.direction==(x.direction or 0)
+   and d and d.world_id==x.world_id then matched=true end
+ end
+ if not matched then return success{status="waiting",reason="steam_ghost_changed"} end
+end
 local existing=target(x.position,x.name)
 if existing then
  if x.belt_to_ground_type and (existing.force~=f or existing.surface~=s
@@ -814,7 +823,11 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
 """
             if self.backend == "character":
                 body += 'if ((x.position.x-a.position.x)^2+(x.position.y-a.position.y)^2)^0.5>a.build_distance then return failure("out_of_reach") end; '
-            elif action.get("cable_spill") or action.get("science_mix"):
+            elif (
+                action.get("cable_spill")
+                or action.get("science_mix")
+                or (action.get("steam_ghost") and action["name"] == "transport-belt")
+            ):
                 from .deterministic_spill import CABLE_PICKUP
 
                 body += CABLE_PICKUP
