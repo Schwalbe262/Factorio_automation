@@ -271,7 +271,7 @@ def _moving_circuits(action, specs, find, upstream):
                 not belt.get("unit_number")
                 or direction not in VECTORS
                 or belt.get("direction", 0) != direction
-                or set(belt.get("belt_inventory") or {}) - {CIRCUIT}
+                or set(belt.get("belt_inventory") or {}) - {action["item"]}
             ):
                 break
             sources[pos] = dict(
@@ -372,7 +372,10 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False, silo=False):
             if (
                 current(pu)
                 and pu.get("item") == "processing-unit"
-                and (pu.get("phase") == "verified" or (orbital and _running_processor_extension(rows, obs, pu, find)))
+                and (
+                    pu.get("phase") == "verified"
+                    or ((orbital or silo) and _running_processor_extension(rows, obs, pu, find))
+                )
                 and {"item": CIRCUIT, "block": "production_row_electronic-circuit__belt", "kind": "board_port"}
                 in pu.get("sources", [])
             ):
@@ -707,6 +710,10 @@ def commission_processor(ex, obs):
             delivery = _red_surplus(ex, obs, pu, machine)
             if delivery or not pu.get("bar_set") or not machine.get("electric_network_connected"):
                 return delivery
+            if pu.get("extended") and obs.get("technologies", {}).get("rocket-silo"):
+                local = _start_extension(ex, obs, pu, live, spec)
+                if local:
+                    return local
             # A busy science row may never back up enough to start this row.
             # Only the completed build waiting on the first red input may
             # share the registered splitter before its first output proof.
@@ -714,6 +721,56 @@ def commission_processor(ex, obs):
 
             return share(rows, obs, first_craft=True)
     return None
+
+
+def _start_extension(ex, obs, pu, live, target):
+    """Move one batch along the processor row when the first assembler takes every red."""
+    from .advanced_circuits import _key
+
+    item = "advanced-circuit"
+    plan = pu["plan"].get("entities", [])
+    if (
+        target not in plan
+        or dict(item=item, block="advanced_circuit_production", kind="route_tap") not in pu["sources"]
+    ):
+        return None
+    if not any(
+        q.get("recipe") == "processing-unit"
+        and q in plan
+        and (e := live.get((q["name"], *xy(q))))
+        and e.get("recipe") == "processing-unit"
+        and e.get("electric_network_connected")
+        and e.get("products_finished", 0) > 0
+        for q in pu["line"]["entities"]
+    ):
+        return None
+    blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or item not in blue.get("sources", {})
+        or not blue.get("bindings")
+    ):
+        return None
+    route = {
+        xy(q): e
+        for q in plan
+        if q["name"] == "transport-belt"
+        and (e := live.get((q["name"], *xy(q))))
+        and e.get("direction", 0) == q.get("direction", 0)
+        and _key(e) not in blue["bindings"]
+        and not set(e.get("belt_inventory") or {}) - {item}
+    }
+    belts = [e for e in route.values() if e.get("belt_inventory")]
+    take = _collect_surplus(
+        obs, belts, item, COLLECT_BATCH, "commission the extra processor from its own red circuit feed"
+    )
+    if take:
+        take["count"] = COLLECT_BATCH
+        if all(e["belt_inventory"][item] == 1 for e in belts):
+            return _moving_circuits(take, route.values(), lambda q: q, set())
+    return take
 
 
 def _red_surplus(ex, obs, pu, machine):

@@ -62,6 +62,18 @@ def proof(ex, obs):
         return dict(evidence, launch_baseline=trip["baseline"], iron_loaded=COUNT)
 
 
+def lab_delivery(ex, obs, capability):
+    """Use passive defense waits for existing lab stock, never another launch or research change."""
+    if capability != "orbital_resupply" or obs.get("research") != TECH or not _sent(_flight(ex, obs)):
+        return None
+    action = research.step(ex, obs, tech=TECH, file=FILE)
+    if action.get("type") == "balance_space_packs" or (
+        action.get("type") in ("take", "insert") and action.get("item") == research.PACK
+    ):
+        return action
+    return None
+
+
 def step(ex, obs):
     trip = _flight(ex, obs)
     if not trip:

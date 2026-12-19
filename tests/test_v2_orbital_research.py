@@ -8,6 +8,23 @@ from factorio_agent.jobs import RESEARCH_CAPABILITIES
 
 
 class OrbitalResearchTests(unittest.TestCase):
+    def test_ammo_wait_only_allows_delivery_for_current_funded_owner(self):
+        from unittest.mock import patch
+        from factorio_agent import orbital_resupply as rr
+
+        trip = dict(loaded=True, ordered=True, baseline=3, previous=2, launches=4)
+        self.obs["research"] = rr.TECH
+        owner = "orbital_resupply"
+        with patch.object(rr, "_flight", return_value=trip), patch.object(science, "step") as step:
+            step.return_value = dict(type="take", item=science.PACK)
+            self.assertIsNone(rr.lab_delivery(self.ex, self.obs, "mining_outpost"))
+            self.assertIs(rr.lab_delivery(self.ex, self.obs, owner), step.return_value)
+            step.return_value = dict(type="research_queue")
+            self.assertIsNone(rr.lab_delivery(self.ex, self.obs, owner))
+            step.return_value = dict(type="insert", item=science.PACK)
+            trip["launches"] = 3
+            self.assertIsNone(rr.lab_delivery(self.ex, self.obs, owner))
+
     def test_resupply_buys_one_stack_and_never_reorders_in_transit(self):
         from factorio_agent import orbital_resupply as rr
 

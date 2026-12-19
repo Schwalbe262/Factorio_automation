@@ -280,6 +280,12 @@ class ElectricSupply(unittest.TestCase):
         result = _moving_circuits(action, line, lambda e: e, {xy(line[1])})
         self.assertEqual(len(result["sources"]), 1)
 
+        action["item"] = "advanced-circuit"
+        line[0]["belt_inventory"] = {action["item"]: 1}
+        line[2]["belt_inventory"] = {CIRCUIT: 1}
+        result = _moving_circuits(action, line, lambda e: e, set())
+        self.assertEqual([q["unit_number"] for q in result["sources"]], [1, 2])
+
     def test_downstream_circuits_only_when_launch_processing_units_are_stocked(self):
         producer = self.states[CIRCUIT + "__belt"]["line"]
         belts, producer["entities"] = producer["entities"], []
@@ -327,9 +333,14 @@ class ElectricSupply(unittest.TestCase):
         self.assertIsNone(supply(self.rows, self.obs, orbital=True))
         board["production_row_processing-unit"] = pu["plan"]
         self.assertIsNone(supply(self.rows, self.obs, orbital=True))
+        self.obs["inventory"]["processing-unit"] = 100
+        self.assertIsNone(supply(self.rows, self.obs, silo=True))
         self.obs["entities"].append(
             dict(machine, unit_number=88, products_finished=12, electric_network_connected=True)
         )
+        self.assertEqual(supply(self.rows, self.obs, silo=True)["count"], 20)
+        self.obs["inventory"]["processing-unit"] = 5
+        self.assertIsNone(supply(self.rows, self.obs, silo=True))
         self.assertEqual(supply(self.rows, self.obs, orbital=True)["count"], 30)
         self.assertIsNone(supply(self.rows, self.obs))
         self.obs["inventory"]["processing-unit"] = 4
@@ -535,6 +546,26 @@ class ElectricSupply(unittest.TestCase):
             self.obs["entities"] = [dict(target, electric_network_connected=False)]
             self.assertIsNone(commission_processor(ex, self.obs))
             self.assertEqual(share.call_count, 1)
+        old = dict(target, position=dict(x=11.5, y=15.5), unit_number=111, products_finished=5)
+        belts = [entity("transport-belt", i + 0.5, 32.5) for i in range(20)]
+        pu.update(extended=1)
+        pu["plan"]["entities"] = [target, old, *belts]
+        pu["line"]["entities"].append(old)
+        self.obs["technologies"] = {"rocket-silo": True}
+        blue["bindings"] = {"other": 1}
+        self.obs["entities"] = [target, old] + [
+            dict(q, unit_number=300 + i, belt_inventory={"advanced-circuit": 1}) for i, q in enumerate(belts)
+        ]
+        with patch("factorio_agent.circuit_split.share", return_value=None):
+            action = commission_processor(ex, self.obs)
+            validate_take_many(action)
+            self.assertEqual((action["item"], action["count"]), ("advanced-circuit", 10))
+            old["products_finished"] = 0
+            self.assertIsNone(commission_processor(ex, self.obs))
+            old["products_finished"] = 5
+            self.obs["entities"][-1]["direction"] = 8
+            self.assertIsNone(commission_processor(ex, self.obs))
+        pu["line"]["entities"].pop()
         for change in (dict(products_finished=1), dict(fluids={}), dict(inventory={}), dict(recipe="other")):
             self.obs["entities"] = [dict(target, **change)]
             self.assertIsNone(commission_processor(ex, self.obs))
