@@ -89,6 +89,56 @@ class ElectricSupply(unittest.TestCase):
             board["blocks"].clear()
             self.assertIsNone(repair())
 
+    def test_orphan_copper_inlet_restores_downstream_first(self):
+        from unittest.mock import Mock, patch
+        from factorio_agent.electric_engine_supply import restore_circuit_line
+
+        key = CIRCUIT + "__belt"
+        owner = "production_row_" + key
+        a, b = [
+            dict(entity("underground-belt", x, 4.5, 4), belt_to_ground_type=role)
+            for x, role in [(0.5, "input"), (2.5, "output")]
+        ]
+        first, last, end = [entity("transport-belt", x, 4.5, 4) for x in (3.5, 4.5, 5.5)]
+        pair = dict(input=[0.5, 4.5], output=[2.5, 4.5], span=2, direction=4)
+        plan = dict(entities=[a, b, first, last, end], underground_pairs=[pair])
+        link = dict(item="copper-plate", owner=owner, source=first["position"], destination=end["position"])
+        state = self.states[key]
+        state.update(key=key, plan=plan, connections=[link], line=dict(entities=[end], reserved_area=[[3, 3], [6, 6]]))
+        self.rows._board = lambda o: dict(blocks={owner: plan})
+        self.rows.builder = Mock()
+        self.rows.root = "unused"
+        peer = dict(
+            a,
+            unit_number=75,
+            underground_pair_verified=False,
+            max_underground_distance=5,
+            belt_inventory={"copper-plate": 4},
+        )
+        self.obs.update(
+            entities=[peer, dict(end, unit_number=76)], inventory={"transport-belt": 2, "underground-belt": 1}
+        )
+
+        def repair():
+            return restore_circuit_line(self.rows, self.obs, state)
+
+        with (
+            patch("factorio_agent.planned_tap.released_tiles", return_value={}) as released,
+            patch("factorio_agent.planning.preflight", return_value=dict(ok=True, clear_obstacles=[])),
+        ):
+            self.assertEqual(repair()["position"], last["position"])
+            released.return_value = {(3.5, 4.5): {}}
+            self.assertIsNone(repair())
+            released.return_value = {}
+            self.obs["entities"].extend([dict(last, unit_number=77), dict(first, unit_number=78)])
+            action = repair()
+            self.assertEqual((action["belt_to_ground_type"], action["copper_peer"]["unit_number"]), ("output", 75))
+            peer["underground_neighbour"] = {"unit_number": 81}
+            self.assertIsNone(repair())
+            peer.pop("underground_neighbour")
+            peer["belt_inventory"] = {"iron-plate": 1}
+            self.assertIsNone(repair())
+
     def test_paid_batches_and_reserve(self):
         take = supply(self.rows, self.obs)
         self.assertEqual((take["type"], take["item"], take["count"]), ("take", ENGINE, 30))

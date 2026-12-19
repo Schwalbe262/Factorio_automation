@@ -92,6 +92,22 @@ inv={get_insertable_count=function()return 50 end,insert=function(st)held=held+s
         self.assertEqual(run().status, "build")
         self.assertEqual(lua.eval("held"), 4)
         self.assertTrue(lua.eval("rows[1].removed and rows[2].removed and not rows[3].removed"))
+        lua.execute("""
+held=0;f={}
+x.copper_peer={position={x=0.5,y=0.5},unit_number=99,span=2,direction=12}
+item="underground-belt";x.name=item;x.direction=12;x.belt_to_ground_type="output"
+peer={unit_number=99,force=f,position=x.copper_peer.position,direction=12,belt_to_ground_type="input",
+ prototype={max_underground_distance=5},underground_belt_neighbour={}}
+function target(p,n)return peer end
+rows={cable(-1.8)}
+""")
+        self.assertFalse(run().ok)
+        lua.execute("peer.underground_belt_neighbour=nil")
+        self.assertFalse(run().ok)
+        self.assertEqual(lua.eval("held"), 0)
+        lua.execute("rows[1].stack.name='copper-plate'")
+        self.assertEqual(run().status, "build")
+        self.assertEqual(lua.eval("held"), 2)
 
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_preserve_stack_until_pickup_and_stop_on_changed_site(self):

@@ -63,8 +63,75 @@ def _running_processor_extension(rows, obs, pu, find):
     )
 
 
+def _copper_inlet(src, live, owner):
+    """Follow only the published copper connection downstream from a loaded, orphaned input."""
+    link = next(
+        (v for v in src.get("connections", []) if v.get("item") == "copper-plate" and v.get("owner") == owner), None
+    )
+    if not link:
+        return None
+    start, end = (xy({"position": link[k]}) for k in ("source", "destination"))
+    plan = src["plan"]
+    route = {xy(q): q for q in plan["entities"] if q["name"] in ("transport-belt", "underground-belt")}
+    for pair in plan.get("underground_pairs", []):
+        direction = pair["direction"]
+        dx, dy = VECTORS[direction]
+        i, j = tuple(pair["input"]), tuple(pair["output"])
+        if (j[0] + dx, j[1] + dy) != start:
+            continue
+        peer = live.get(i, {})
+        if (
+            j in live
+            or peer.get("name") != "underground-belt"
+            or peer.get("belt_to_ground_type") != "input"
+            or peer.get("direction") != direction
+            or peer.get("underground_neighbour")
+            or peer.get("underground_pair_verified") is not False
+            or set(peer.get("belt_inventory") or {}) != {"copper-plate"}
+            or (i[0] + dx * pair["span"], i[1] + dy * pair["span"]) != j
+            or not 2 <= pair["span"] <= peer.get("max_underground_distance", 0)
+        ):
+            return None
+        for p, role in ((i, "input"), (j, "output")):
+            q = route.get(p, {})
+            if (
+                q.get("name") != "underground-belt"
+                or q.get("belt_to_ground_type") != role
+                or q.get("direction") != direction
+            ):
+                return None
+        path = []
+        seen = set()
+        pos = start
+        while pos != end:
+            q = route.get(pos, {})
+            if pos in seen or q.get("name") != "transport-belt" or q.get("direction") not in VECTORS:
+                return None
+            seen.add(pos)
+            e = live.get(pos)
+            if not e:
+                path.append(q)
+            elif (
+                e["name"] != "transport-belt"
+                or e.get("direction") != q["direction"]
+                or set(e.get("belt_inventory") or {}) - {"copper-plate"}
+            ):
+                return None
+            vx, vy = VECTORS[q["direction"]]
+            pos = (pos[0] + vx, pos[1] + vy)
+        if live.get(end, {}).get("name") != "transport-belt" or live[end].get("direction") != route.get(end, {}).get(
+            "direction"
+        ):
+            return None
+        # Close the downstream gaps before reconnecting the pressurized underground segment.
+        return list(reversed(path)) + [route[j]], dict(
+            position=peer["position"], unit_number=peer["unit_number"], direction=direction, span=pair["span"]
+        )
+    return None
+
+
 def restore_circuit_line(rows, obs, src):
-    """Restore lost internal cable transport, never the routed trunk or a replaced tap."""
+    """Restore internal belts or a witnessed copper inlet, excluding released cells."""
     from .core.deterministic_builder import _plan
     from .petroleum import _payload
     from .planned_tap import released_tiles
@@ -98,14 +165,44 @@ def restore_circuit_line(rows, obs, src):
                 return None
         elif q in src["plan"]["entities"]:
             missing.append(q)
+    inlet = None
     if not missing:
-        return None
+        inlet = _copper_inlet(src, live, owner)
+        if not inlet:
+            return None
+        missing = inlet[0]
     cells = {xy(q) for q in missing}
     if cells.intersection(released_tiles(rows.root, obs["world_id"], include_pending=True)):
         return None
     for name, block in board["blocks"].items():
         if name != owner and cells.intersection(rows.builder._occupied_by_plan(block.get("entities", []))):
             return None
+    if inlet:
+        q = missing[0]
+        check = preflight(rows.game, rows.builder, obs, [q])
+        if check.get("clear_obstacles") or not (
+            check.get("ok")
+            or (check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground")
+        ):
+            return None
+        item = q["name"]
+        if not obs["inventory"].get(item):
+            result = rows.builder.bootstrap.ensure_item(obs, item, sum(v["name"] == item for v in missing))
+            return result if result.get("type") else None
+        from .core.deterministic_underground import underground_fields
+
+        return dict(
+            type="build",
+            name=item,
+            item=item,
+            position=q["position"],
+            direction=q["direction"],
+            **underground_fields(q),
+            world_id=obs["world_id"],
+            cable_spill=True,
+            copper_peer=inlet[1],
+            reason="restore copper feed downstream before reconnecting the underground input",
+        )
     check = preflight(rows.game, rows.builder, obs, missing)
     if check.get("ok") and not check.get("clear_obstacles"):
         action = rows.builder.ensure_plan(obs, _plan(missing, []))
@@ -351,6 +448,12 @@ def processing_iron(ex, obs):
     ]
     if not machines:
         return None
+    if any(
+        m.get("status_name") == "item_ingredient_shortage" and m["inventory"].get(CIRCUIT, 0) < 20 for m in machines
+    ):
+        repair = restore_circuit_line(rows, obs, src)
+        if repair:
+            return repair
     for machine in machines:
         if (
             obs.get("technologies", {}).get("rocket-silo")

@@ -1,7 +1,24 @@
 """Pickup guard for paid assembler or boiler placement under a live inserter."""
 
 CABLE_PICKUP = r"""
-if not d or x.world_id~=d.world_id or x.name~="transport-belt" or item~=x.name then return failure("invalid_cable_site") end
+local copper=x.copper_peer
+local cargo=copper and "copper-plate" or "copper-cable"
+if not d or x.world_id~=d.world_id or item~=x.name or
+ (x.name~="transport-belt" and not (copper and x.name=="underground-belt" and x.belt_to_ground_type=="output"))
+ then return failure("invalid_cable_site") end
+if copper then
+ local peer=target(copper.position,"underground-belt")
+ if not peer or peer.force~=f or not copper.unit_number or peer.unit_number~=copper.unit_number
+  or peer.belt_to_ground_type~="input" or peer.direction~=copper.direction or peer.underground_belt_neighbour
+  then return failure("copper_inlet_changed") end
+ if x.name=="underground-belt" then
+  local dx=peer.direction==4 and 1 or peer.direction==12 and -1 or 0
+  local dy=peer.direction==8 and 1 or peer.direction==0 and -1 or 0
+  if peer.direction~=x.direction or copper.span<2 or copper.span>peer.prototype.max_underground_distance
+   or peer.position.x+dx*copper.span~=x.position.x or peer.position.y+dy*copper.span~=x.position.y
+   then return failure("copper_pair_changed") end
+ end
+end
 local p=x.position
 local ground={}
 local count=0
@@ -9,13 +26,13 @@ for _,row in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y
  if row.type=="item-entity" then
   if math.floor(row.position.x)==math.floor(p.x) and math.floor(row.position.y)==math.floor(p.y) then
    local st=row.stack
-   if not st.valid_for_read or st.name~="copper-cable" or st.quality.name~="normal" then return failure("unexpected_cable_spill") end
+   if not st.valid_for_read or st.name~=cargo or st.quality.name~="normal" then return failure("unexpected_cable_spill") end
    count=count+st.count
    ground[#ground+1]=row
   end
  elseif row.type~="corpse" then return failure("cable_site_obstructed") end
 end
-if inv.get_insertable_count("copper-cable")<count then return success{status="waiting",reason="spill_inventory_full"} end
+if inv.get_insertable_count(cargo)<count then return success{status="waiting",reason="spill_inventory_full"} end
 for _,row in ipairs(ground) do
  local n=row.stack.count
  local moved=inv.insert(row.stack)
