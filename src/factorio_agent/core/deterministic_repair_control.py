@@ -79,6 +79,11 @@ local function finish_repair(request)
  if spent<0 or result.packs_consumed<0 or game.tick<job.started_tick then
   return failure("native_repair_receipt_invalidated") end
  if repaired>0 and spent<=0 then return failure("native_repair_receipt_uncorrelated") end
+ if repaired==0 and e and job.reason=="native_repair_target_obstructed" then
+  d.repair_deferred=d.repair_deferred or {}
+  for unit,q in pairs(d.repair_deferred)do if game.tick>=q.retry_tick then d.repair_deferred[unit]=nil end end
+  d.repair_deferred[e.unit_number]={health=e.health,retry_tick=game.tick+3600}
+ elseif repaired>0 and d.repair_deferred then d.repair_deferred[job.entity_unit]=nil end
  return success(result)
 end
 """
@@ -142,10 +147,19 @@ elseif cursor.name~="repair-pack" or cursor.quality.name~=job.quality or not cur
 elseif a.selected~=job.last_selected and a.selected~=job.previous_selected then job.reason="native_repair_selection_changed"
 else
  a.walking_state={walking=false};a.mining_state={mining=false}
- a.update_selected_entity(e.position);job.last_selected=a.selected
+ local aim=e.position
+ a.update_selected_entity(aim)
+ if a.selected~=e and e.name=="gun-turret" then
+  for _,delta in ipairs({{-.6,0},{.6,0},{0,-.6},{0,.6},{-.6,-.6},{.6,-.6},{-.6,.6},{.6,.6}})do
+   aim={x=e.position.x+delta[1],y=e.position.y+delta[2]}
+   a.update_selected_entity(aim)
+   if a.selected==e then break end
+  end
+ end
+ job.last_selected=a.selected
  if a.selected~=e then job.reason="native_repair_target_obstructed"
  else
-  a.repair_state={repairing=true,position=e.position}
+  a.repair_state={repairing=true,position=aim}
   return success{status="running",reason="native_repair_input",tick=game.tick}
  end
 end

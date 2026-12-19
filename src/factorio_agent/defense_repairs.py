@@ -33,7 +33,9 @@ if not d or d.world_id~=x.world or not a or not a.valid or a.unit_number~=x.acto
  or a.force~=f or a.surface~=s then return {ok=false,reason="defense_repair_actor_changed"}end
 for _,q in ipairs(x.posts)do
  local e=target(q.position,q.name or "gun-turret")
+ local deferred=d.repair_deferred and d.repair_deferred[q.unit_number]
  if e and e.valid and e.unit_number==q.unit_number and e.force==f and e.surface==s
+  and (not deferred or game.tick>=deferred.retry_tick or e.health<deferred.health)
   and e.position.x==q.position.x and e.position.y==q.position.y and e.health>0 and e.health<e.max_health then
   local p=s.find_non_colliding_position("character",e.position,3,.5)
   local quiet=p and s.count_entities_filtered{position=e.position,radius=16,force="enemy",type="unit"}==0

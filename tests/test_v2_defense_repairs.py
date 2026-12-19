@@ -113,6 +113,38 @@ x={world="w",actor=11,posts={{position={x=10,y=20},unit_number=42}}}
             with self.subTest(change=change):
                 self.assertIsNone(self.run_site(change)["target"])
 
+    def test_obstructed_post_yields_until_retry_or_further_damage(self):
+        pause = "d.repair_deferred={[42]={health=128,retry_tick=3700}};"
+        self.assertIsNone(self.run_site(pause)["target"])
+        self.assertIsNotNone(self.run_site(pause + "game.tick=3700")["target"])
+        self.assertIsNotNone(self.run_site(pause + "e.health=127")["target"])
+        self.assertIsNotNone(self.run_site(pause.replace("[42]", "[43]"))["target"])
+
+    def test_obstructed_center_aims_at_exact_turret_or_defers_after_cleanup(self):
+        from factorio_agent.core.deterministic_repair_control import PULSE_REPAIR_LUA, FINISH_REPAIR_LUA
+
+        fixture = runpy.run_path(str(Path(__file__).with_name("test_v2_repair_control_live.py")))["FIXTURE_LUA"]
+        for obstructed in (False, True):
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.globals().helpers = lua.table_from(
+                {"json_to_table": lambda _: lua.table_from({"pending": True, "durability": 300})}
+            )
+            select = 'e.name="gun-turret";d.native_repair.name=e.name;a.update_selected_entity=function(p) a.selected=unrelated;'
+            if not obstructed:
+                select += "if p.x<e.position.x then a.selected=e end;"
+            script = select + "end; local function pulse() " + PULSE_REPAIR_LUA + " end; local result=pulse();"
+            script += "if a.repair_state.repairing then return {aim=a.repair_state.position.x} end;"
+            script += (
+                "local function finish() "
+                + FINISH_REPAIR_LUA
+                + " end; local receipt=finish();return {retry=d.repair_deferred[44].retry_tick,spent=receipt.durability_used}"
+            )
+            result = lua.execute(fixture.replace("OPTIONS", "'{}'").replace("BODY", script))["result"]
+            if obstructed:
+                self.assertEqual((result["retry"], result["spent"]), (3620, 0))
+            else:
+                self.assertAlmostEqual(result["aim"], 2.9)
+
     def test_approach_uses_move_guard_at_actual_destination(self):
         result = self.run_site("""
 a.can_reach_entity=function()return false end
