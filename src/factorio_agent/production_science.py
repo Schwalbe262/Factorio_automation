@@ -384,8 +384,66 @@ def _bank_round(ex, obs, machines, labs, missing=None):
         )
 
 
+def _plastic_outlet(ex, obs, blocks, red):
+    """Draw a batch from a backed-up chemical output still bound to the red row."""
+    from .construction_supply import COLLECT_BATCH
+    from .electric_engine_supply import _collect_surplus
+
+    item = "plastic-bar"
+    source = red.get("plastic_source") or {}
+    chem = getattr(getattr(ex, "chemicals", None), "state", {}) or {}
+    state = chem.get("products", {}).get(item) or {}
+    plan = blocks.get("chemical_" + item)
+    if (
+        not plan
+        or state.get("plan") != plan
+        or state.get("phase") != "verified"
+        or state.get("product") != item
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or source.get("item") != item
+        or source.get("world_id") != obs["world_id"]
+        or source.get("name") != "transport-belt"
+        or source.get("direction") != "output"
+        or not source.get("unit_number")
+        or red["bindings"].get(_key(source)) != source["unit_number"]
+        or not any(
+            p.get("item") == item
+            and p.get("direction") == "output"
+            and xy(p) == xy(source)
+            and p.get("facing") == source.get("facing")
+            for p in plan.get("ports", [])
+        )
+    ):
+        return None
+    bindings = state.get("bindings", {})
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number") and bindings.get(_key(e)) == e["unit_number"]}
+    if not any(
+        q.get("recipe") == item
+        and (e := live.get(_key(q)))
+        and e.get("recipe") == item
+        and e.get("status_name") == "full_output"
+        and e.get("products_finished", 0) > 0
+        for q in plan["entities"]
+    ):
+        return None
+    belts = {
+        _key(q): e
+        for q in plan["entities"]
+        if q["name"] == "transport-belt"
+        and (e := live.get(_key(q)))
+        and e.get("direction", 0) == q.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {item}
+    }
+    if belts.get(_key(source), {}).get("unit_number") != source["unit_number"]:
+        return None
+    return _collect_surplus(
+        obs, list(belts.values()), item, COLLECT_BATCH, "feed the red row from its backed-up plastic outlet"
+    )
+
+
 def _plastic_surplus(ex, obs):
-    """Share excess plastic only from a commissioned, well-stocked structure row."""
+    """Use the bound plastic outlet or spare stock from a commissioned structure row."""
     from .construction_supply import COLLECT_BATCH
     from .electric_engine_supply import _collect_surplus
 
@@ -428,6 +486,9 @@ def _plastic_surplus(ex, obs):
             moves=[_transfer(obs, m, plastic, count, "crafter_input") for m in targets[:width]],
             reason="share plastic across starved red circuit assemblers",
         )
+    outlet = _plastic_outlet(ex, obs, blocks, state)
+    if outlet:
+        return outlet
     product = "low-density-structure"
     row = rows.state(product) or {}
     plan = blocks.get("production_row_" + product)
@@ -538,6 +599,10 @@ def feed(ex, obs, machines, labs):
                 # Use the wait for a full craft to keep parallel red assemblers supplied.
                 if red and red["count"] + held.get(item, 0) >= 5:
                     return red
+                if not paired:
+                    plastic = _plastic_surplus(ex, obs)
+                    if plastic:
+                        return plastic
                 action = feed_green(ex, obs, replenish=lambda: _green_supply(ex, obs, refill_only=True))
                 if action:
                     return action

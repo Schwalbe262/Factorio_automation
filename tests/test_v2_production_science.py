@@ -299,6 +299,52 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.assertIsNone(ps._finish_furnaces(self.ex, self.obs, bank))
         take.assert_called_once()
 
+    def test_plastic_outlet_needs_live_dual_binding_and_backed_up_plant(self):
+        from factorio_agent.construction_supply import validate_take_many
+
+        item = "plastic-bar"
+        plant = dict(
+            ps.entity("chemical-plant", 1.5, 0.5, recipe=item),
+            unit_number=88,
+            products_finished=10,
+            status_name="full_output",
+        )
+        belts = [
+            dict(ps.entity("transport-belt", i + 0.5, 4.5, 4), unit_number=i + 10, belt_inventory={item: 4})
+            for i in range(8)
+        ]
+        self.obs["entities"] = [plant, *belts]
+        port = dict(position=belts[-1]["position"], direction="output", item=item, facing=4)
+        source = dict(port, unit_number=17, name="transport-belt", world_id="w")
+        key = ps._key(source)
+        red = dict(plastic_source=source, bindings={key: 17})
+        plan = dict(entities=[plant, *belts], ports=[port])
+        state = dict(
+            plan=plan,
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="fp",
+            product=item,
+            bindings={ps._key(e): e["unit_number"] for e in self.obs["entities"]},
+        )
+        self.ex.chemicals = NS(state=dict(products={item: state}))
+
+        def fetch():
+            return ps._plastic_outlet(self.ex, self.obs, {"chemical_" + item: plan}, red)
+
+        action = fetch()
+        validate_take_many(action)
+        self.assertEqual(action["count"], 22)
+        for target, field, value in (
+            (plant, "status_name", "working"),
+            (state, "world_id", "other"),
+            (red["bindings"], key, 99),
+            (state["bindings"], key, 99),
+            (belts[-1], "belt_inventory", {item: 4, "stone": 1}),
+        ):
+            with patch.dict(target, {field: value}):
+                self.assertIsNone(fetch())
+
     def test_spare_plastic_requires_stocked_row_and_live_red_bindings(self):
         from factorio_agent.construction_supply import validate_take_many
 
