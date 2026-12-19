@@ -2124,6 +2124,9 @@ class Supervisor:
         candidates = [q for q in self.work.ready_nodes() if _lane(q) not in busy and fits(q)]
         if not candidates or self._stop_requested():
             return active
+        from .progression import science_admission_priority
+
+        candidates.sort(key=lambda q: -science_admission_priority(q, context[0]))
         tick = self._fresh_tick(actor)
         for node in candidates:
             if self._stop_requested():

@@ -55,7 +55,7 @@ PRODUCE_MAX_RATE = 600.0
 PRODUCE_MIN_RATE = 1.0
 # Growth of the staged red science block (``science_growth_nodes``).
 SCIENCE_GROWTH_CAPABILITY = "science_growth"
-# Below every roadmap step: growth fills a free job slot, it never delays the roadmap.
+# Default for speculative growth. Science admission can move a confirmed bottleneck forward.
 SCIENCE_GROWTH_PRIORITY = TOP_PRIORITY - 500
 # Threat-sized defense posts (``defense_growth_nodes``): a free slot, never the critical path.
 DEFENSE_GROWTH_CAPABILITY = "defense_growth"
@@ -937,6 +937,36 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
         # The district proposed in this same pass: no plate capacity beside it (capacity_nodes).
         proposed = _without_plate_capacity(proposed)
     return proposed
+
+
+def science_admission_priority(node, observation):
+    """Rank a ready expansion again at dispatch, without persisting a transient shortage."""
+    priority = node["priority"]
+    if (
+        priority != SCIENCE_GROWTH_PRIORITY
+        or node["capability"] != SCIENCE_GROWTH_CAPABILITY
+        or not node["id"].startswith(NODE_PREFIX + "science_growth_")
+        or not observation.get("research")
+    ):
+        return priority
+    params = node["parameters"]
+    pack = params.get("pack")
+    row = (observation.get("pack_growth") or {}).get(pack) if pack else observation.get("science_growth")
+    if not row or not row.get("grow") or row.get("target_machines") != params.get("machines"):
+        return priority
+    if not pack and row.get("target_labs") != params.get("labs"):
+        return priority
+    evidence = row.get("evidence") or {}
+    machines = evidence.get("machine_status") or []
+    labs = evidence.get("lab_status") or []
+    if not labs or not machines or any(e.get("status_name") == "low_power" for e in observation.get("entities") or ()):
+        return priority
+    if params["machines"] > row.get("machines", params["machines"]):
+        if "missing_science_packs" in labs and all(s == "working" for s in machines):
+            return URGENT_DEFENSE_PRIORITY - 1
+    elif not pack and params["labs"] > row.get("labs", params["labs"]) and all(s == "working" for s in labs):
+        return URGENT_DEFENSE_PRIORITY - 1
+    return priority
 
 
 def science_growth_nodes(jobs, queue_nodes, observation, capabilities) -> list[dict]:

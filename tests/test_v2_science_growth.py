@@ -702,6 +702,42 @@ class AutopilotTests(unittest.TestCase):
         ]
         self.assertEqual(pg.science_growth_nodes(stalled, [], self.obs(), self.capabilities), [])
 
+    def test_only_a_current_powered_bottleneck_jumps_the_roadmap(self):
+        for pack in (None, "logistic-science-pack"):
+            row = dict(
+                grow=True,
+                machines=2,
+                target_machines=4,
+                labs=2,
+                target_labs=2,
+                evidence=dict(machine_status=["working"] * 2, lab_status=["missing_science_packs"]),
+            )
+            obs = {"research": "logistics"}
+            if pack:
+                obs["pack_growth"] = {pack: row}
+            else:
+                obs["science_growth"] = row
+            (node,) = pg.science_growth_nodes(self.done, [], obs, self.capabilities)
+            priority = pg.science_admission_priority(node, obs)
+            self.assertLess(pg.TOP_PRIORITY, priority)
+            self.assertLess(priority, pg.URGENT_DEFENSE_PRIORITY)
+            self.assertLess(priority, pg.CAPACITY_PRIORITY)
+            for change in (dict(research=None), dict(entities=[dict(status_name="low_power")])):
+                self.assertEqual(pg.science_admission_priority(node, dict(obs, **change)), node["priority"])
+            row["evidence"]["machine_status"][0] = "no_ingredients"
+            self.assertEqual(pg.science_admission_priority(node, obs), node["priority"])
+            row["evidence"]["machine_status"][0] = "working"
+            row["target_machines"] = 3
+            self.assertEqual(pg.science_admission_priority(node, obs), node["priority"])
+
+    def test_busy_labs_can_expand_before_the_next_roadmap_step(self):
+        obs = dict(self.obs(), research="logistics")
+        obs["science_growth"].update(
+            labs=2, machines=2, evidence=dict(machine_status=["full_output"] * 2, lab_status=["working"] * 2)
+        )
+        (node,) = pg.science_growth_nodes(self.done, [], obs, self.capabilities)
+        self.assertGreater(pg.science_admission_priority(node, obs), pg.TOP_PRIORITY)
+
 
 class PublishedRoutesTests(unittest.TestCase):
     """Two capabilities planned back to back before either is built (seed 283895142, iron onto copper)."""
