@@ -1,0 +1,184 @@
+"""Extend a paid low-density structure feed beyond its original stock tail."""
+
+import json
+
+from .advanced_circuits import _key
+from .board import entity
+from .core.deterministic_builder import _plan
+from .core.deterministic_state import _atomic_json
+from .parallel_science import MACHINE, commission
+from .planning import preflight
+from .production_rows import BAR_LUA
+from .transport import VECTORS, xy
+
+ITEM = "low-density-structure"
+OWNER = "production_row_" + ITEM
+BLOCK = "parallel_density"
+CHEST = "wooden-chest"
+BELT = "transport-belt"
+
+
+def layout(line, count, *, bridge=False):
+    main = line["main"]["entities"]
+    machines = [q for q in main if q.get("recipe") == ITEM]
+    if len(machines) != 1 or count not in (1, 2, 3):
+        return None
+    machine = machines[0]
+    x, y = xy(machine)
+    by_pos = {xy(q): q for q in main}
+    for along, (dx, dy) in VECTORS.items():
+        for pickup, (px, py) in VECTORS.items():
+            if dx * px + dy * py:
+                continue
+
+            def place(name, i, j, d=0, **extra):
+                return entity(name, x + i * dx + j * px, y + i * dy + j * py, d, **extra)
+
+            feeds = [place(BELT, 2, j, along) for j in (3, 4)]
+            if not all(
+                by_pos.get(xy(q), {}).get("name") == BELT and by_pos[xy(q)]["direction"] == along for q in feeds
+            ):
+                continue
+            arms = [by_pos.get(xy(place("fast-inserter", i, 2)), {}) for i in (-1, 1)]
+            if [q.get("name") for q in arms] != ["fast-inserter", "long-handed-inserter"] or any(
+                q.get("direction") != pickup for q in arms
+            ):
+                continue
+            offset = 4 if bridge else 0
+            entities = [place("small-electric-pole", 3 + offset, 0)]
+            pairs = []
+            if bridge:
+                for j in (3, 4):
+                    entities.append(place(BELT, 3, j, along))
+                    entities.append(dict(place("underground-belt", 4, j, along), belt_to_ground_type="input"))
+                    entities.append(dict(place("underground-belt", 7, j, along), belt_to_ground_type="output"))
+                    pairs.append(dict(input=list(xy(entities[-2])), output=list(xy(entities[-1])), direction=along))
+            ports = []
+            for slot in range(count):
+                centre = 5 + slot * 4 + offset
+                for i in range(centre - 2 + int(bridge and slot == 0), centre + 2):
+                    entities.extend(place(BELT, i, j, along) for j in (3, 4))
+                chest = place(CHEST, centre, -3)
+                entities.extend(
+                    [
+                        place("small-electric-pole", centre + 2, 0),
+                        place(MACHINE, centre, 0, recipe=ITEM),
+                        chest,
+                        place("fast-inserter", centre, -2, pickup),
+                        place("fast-inserter", centre - 1, 2, pickup),
+                        place("long-handed-inserter", centre + 1, 2, pickup),
+                    ]
+                )
+                ports.append(dict(direction="output", item=ITEM, kind="item", name=CHEST, position=chest["position"]))
+            return _plan(
+                entities, ports, layout_policy=BLOCK, interfaces=[machine, *feeds], count=count, underground_pairs=pairs
+            )
+    return None
+
+
+def _pins(plan, live):
+    units = {}
+    for q in plan["interfaces"]:
+        e = live.get(_key(q))
+        if not e or (q["name"] == BELT and e.get("direction") != q["direction"]):
+            return None
+        if q.get("recipe") and e.get("recipe") != ITEM:
+            return None
+        units[_key(q)] = e["unit_number"]
+    return units
+
+
+def prepare(game, builder, obs, board, row):
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    areas = [b["reserved_area"] for name, b in board["blocks"].items() if name != OWNER and b.get("reserved_area")]
+    areas.extend(q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area"))
+    for count, bridge in ((n, b) for n in (3, 2, 1) for b in (False, True)):
+        plan = layout(row["line"], count, bridge=bridge)
+        if not plan:
+            return None
+        pins = _pins(plan, live)
+        if not pins:
+            return None
+        cells = builder._occupied_by_plan(plan["entities"])
+        if any(xy(e) in cells for e in obs["entities"]) or any(
+            l <= x < r and t <= y < b for (l, t), (r, b) in areas for x, y in cells
+        ):
+            continue
+        if any(cells & builder._occupied_by_plan(b.get("entities", [])) for b in board["blocks"].values()):
+            continue
+        check = preflight(game, builder, obs, plan["entities"])
+        if check.get("ok"):
+            return dict(
+                plan, interface_units=pins, clearance_world_id=obs["world_id"], clear_obstacles=check["clear_obstacles"]
+            )
+    return None
+
+
+def _cap(ex, obs, chest, slots):
+    payload = json.dumps(json.dumps(dict(name=chest["name"], position=chest["position"])))
+    report = ex.game.query(BAR_LUA.replace("PAYLOAD", payload))
+    if report.get("ok") and report.get("slots") != slots:
+        return dict(type="bar", name=chest["name"], position=chest["position"], slots=slots)
+
+
+def grow(ex, obs):
+    if not obs.get("enabled_recipes", {}).get(MACHINE) or obs["tick"] < getattr(ex, "next_density", 0):
+        return None
+    ex.next_density = obs["tick"] + 120
+    rows = ex.production_rows
+    row = rows.state(ITEM) or {}
+    if (
+        row.get("phase") != "verified"
+        or row.get("world_id") != obs["world_id"]
+        or row.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or row.get("refit")
+    ):
+        return None
+    board = rows._board(obs)
+    if not board or board["blocks"].get(OWNER) != row["plan"]:
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    original = rows._construction_plan(obs, row["plan"])
+    actual = {(e["name"], xy(e)) for e in live.values()}
+    if any((q["name"], xy(q)) not in actual for q in original["entities"]):
+        result = ex.builder.ensure_plan(obs, original)
+        if result.get("status") != "succeeded":
+            return result if result.get("type") else None
+    if action := rows._bar(obs, row):
+        return action if action.get("type") else None
+    plan = board["blocks"].get(BLOCK)
+    if not plan:
+        plan = ex.site.parallel_density(ex.builder, obs, board, row)
+        if not plan:
+            ex.next_density = obs["tick"] + 3600
+            return None
+        board["blocks"][BLOCK] = plan
+        _atomic_json(rows.root / "pcb-board.json", board)
+    if (
+        plan.get("layout_policy") != BLOCK
+        or plan.get("clearance_world_id") != obs["world_id"]
+        or not plan.get("interface_units")
+        or plan["interface_units"] != _pins(plan, live)
+    ):
+        return None
+    path = rows.root / "parallel-density.json"
+    state = (
+        json.loads(path.read_text(encoding="utf8"))
+        if path.exists()
+        else dict(world_id=obs["world_id"], catalog_fingerprint=ex.catalog.fingerprint, bindings={})
+    )
+    if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != ex.catalog.fingerprint:
+        return None
+    if "underground_pairs" not in plan:
+        # Already published during commissioning. Require the exact original bridge geometry.
+        expected = layout(row["line"], plan["count"], bridge=True)
+        if not expected or expected["entities"] != plan["entities"]:
+            return None
+        plan = dict(plan, underground_pairs=expected["underground_pairs"])
+    if any(live.get(k, {}).get("unit_number") != v for k, v in state["bindings"].items()):
+        return None
+    for q in plan["entities"]:
+        if q["name"] == CHEST and _key(q) in live:
+            if action := _cap(ex, obs, q, 1):
+                return action
+    return commission(ex, obs, plan, path, state, ITEM, plan["count"], "next_density")

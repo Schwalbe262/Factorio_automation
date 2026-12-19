@@ -127,6 +127,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, state, mirror=True)
 
+    def parallel_density(self, builder, obs, board, row):
+        from ..parallel_density import prepare
+
+        return prepare(self.game, builder, obs, board, row)
+
     def parallel_foundation(self, builder, obs, board, row):
         from ..parallel_foundation import prepare
 

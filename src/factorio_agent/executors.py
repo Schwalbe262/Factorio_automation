@@ -1464,6 +1464,12 @@ class StarterExecutors:
                 turn = upkeep(self, obs)
                 if turn:
                     return turn
+                if obs["launch"].get("rockets_launched", 0) > 0:
+                    from .parallel_density import grow
+
+                    expansion = grow(self, obs)
+                    if expansion:
+                        return expansion
             result = handler_for(capability).step(self, obs, parameters)
             if not is_research and obs.get("research") and obs.get("launch"):
                 from .science_engine_supply import native_science_turn
