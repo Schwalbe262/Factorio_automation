@@ -257,6 +257,29 @@ def _finish_furnaces(ex, obs, machines):
     return None
 
 
+def parallel_lab_batch(obs, labs, item, available):
+    """Spread a full courier batch over idle labs with their other packs ready."""
+    batch = SCIENCE_COURIER_BATCH
+    if obs.get("research") != "research-speed-6" or available < batch:
+        return []
+    yellow = "utility-science-pack"
+    other = yellow if item == PACK else PACK
+    base = ("automation-science-pack", "logistic-science-pack", "chemical-science-pack")
+    ready = {
+        lab["unit_number"]: lab
+        for lab in labs
+        if lab.get("electric_network_connected")
+        and lab.get("status_name") == "missing_science_packs"
+        and not lab["inventory"].get(item)
+        and all(lab["inventory"].get(k) for k in base)
+    }
+    # Yellow opens a group, purple finishes it. Always prefer a queued counterpart.
+    targets = sorted(ready.values(), key=lambda m: (not m["inventory"].get(other), m["unit_number"]))
+    if len(targets) < batch or (item == PACK and not targets[batch - 1]["inventory"].get(other)):
+        return []
+    return targets[:batch]
+
+
 def _bank_round(ex, obs, machines, labs, missing=None):
     """Plan one courier round against the same bound bank, debiting each stack once."""
     supply = _finish_furnaces(ex, obs, machines)
@@ -280,10 +303,15 @@ def _bank_round(ex, obs, machines, labs, missing=None):
         ):
             move(m, item, n, "crafter_output")
 
-    for lab in sorted(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"])):
-        if held.get(PACK, 0) < SCIENCE_COURIER_BATCH or lab["inventory"].get(PACK, 0) >= SCIENCE_COURIER_BATCH:
-            break
-        move(lab, PACK, SCIENCE_COURIER_BATCH, "lab_input")
+    group = parallel_lab_batch(obs, labs, PACK, held.get(PACK, 0))
+    if group:
+        for lab in group:
+            move(lab, PACK, 1, "lab_input")
+    else:
+        for lab in sorted(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"])):
+            if held.get(PACK, 0) < SCIENCE_COURIER_BATCH or lab["inventory"].get(PACK, 0) >= SCIENCE_COURIER_BATCH:
+                break
+            move(lab, PACK, SCIENCE_COURIER_BATCH, "lab_input")
 
     # Prefer a pack assembler that can finish with this load. Otherwise two
     # partially filled machines can each wait for the other's component.

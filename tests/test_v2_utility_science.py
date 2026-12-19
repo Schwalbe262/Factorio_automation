@@ -223,6 +223,40 @@ class UtilityScienceTests(TestCase):
         self.assertIsNone(us.ammo_wait_delivery(self.ex, self.obs))
         self.assertEqual(step.call_count, 2)
 
+    def test_one_courier_batch_starts_five_matching_idle_labs(self):
+        stock = {name + "-science-pack": 2 for name in ("automation", "logistic", "chemical")}
+        labs = [
+            dict(
+                us.entity("lab", 3.5 * n, 2.5),
+                unit_number=n,
+                status_name="missing_science_packs",
+                inventory=dict(stock),
+                electric_network_connected=True,
+            )
+            for n in range(1, 10)
+        ]
+        labs[0]["inventory"].pop("chemical-science-pack")
+        labs[1]["electric_network_connected"] = False
+        labs[2]["status_name"] = "working"
+        self.obs.update(research=us.TECH, inventory={us.PACK: 5, us.purple.PACK: 5})
+        self.ex.catalog.recipes = {p: dict(ingredients=[]) for p in (us.PACK, us.FRAME)}
+        direct = us.yellow_delivery(self.obs, labs)
+        yellow = us.utility_round(self.ex, self.obs, [], list(reversed(labs)))
+        self.assertEqual(direct["moves"], yellow["moves"])
+        for q in yellow["moves"]:
+            labs[q["unit_number"] - 1]["inventory"][us.PACK] = q["count"]
+        purple = us.purple._bank_round(self.ex, self.obs, [], labs)
+        for action in (yellow, purple):
+            self.assertEqual(action["type"], "science_round")
+            self.assertEqual([m["unit_number"] for m in action["moves"]], [4, 5, 6, 7, 8])
+            self.assertEqual(sum(m["count"] for m in action["moves"]), 5)
+        self.assertEqual(self.obs["inventory"][us.PACK], 5)
+        self.assertFalse(us.purple.parallel_lab_batch(self.obs, labs, us.purple.PACK, 4))
+        labs[3]["inventory"].pop(us.PACK)
+        self.assertFalse(us.purple.parallel_lab_batch(self.obs, labs, us.purple.PACK, 5))
+        labs[-1]["inventory"][us.purple.PACK] = 1
+        self.assertEqual(us.yellow_delivery(self.obs, labs)["unit_number"], 9)
+
     def test_parallel_bank_shares_new_outputs_and_stages_both_frames_once(self):
         green = "electronic-circuit"
         self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=green, amount=3), dict(name=us.CELL, amount=2)])

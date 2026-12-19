@@ -114,6 +114,14 @@ def yellow_delivery(obs, labs):
     if obs["inventory"].get(PACK, 0) < batch:
         return None
 
+    group = purple.parallel_lab_batch(obs, labs, PACK, obs["inventory"][PACK])
+    if group:
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=[transfer(obs, lab, PACK, 1, "lab_input") for lab in group],
+            reason="distribute a full utility batch across ready labs",
+        )
     for lab in sorted(labs, key=_lab_priority):
         if lab["inventory"].get(PACK, 0) < batch:
             return transfer(obs, lab, PACK, batch, "lab_input")
@@ -302,13 +310,18 @@ def utility_round(ex, obs, machines, labs):
             moves.append(transfer(obs, m, item, n, "crafter_output"))
             held[item] = held.get(item, 0) + n
 
-    for lab in sorted(labs, key=_lab_priority):
-        # Reserve 14 of the native round's 32 slots for two frame and two pack recipes.
-        if held.get(PACK, 0) < batch or len(moves) >= 18:
-            break
-        if lab["inventory"].get(PACK, 0) < batch:
-            moves.append(transfer(obs, lab, PACK, batch, "lab_input"))
-            held[PACK] -= batch
+    group = purple.parallel_lab_batch(obs, labs, PACK, held.get(PACK, 0))
+    if group:
+        moves.extend(transfer(obs, lab, PACK, 1, "lab_input") for lab in group)
+        held[PACK] -= batch
+    else:
+        for lab in sorted(labs, key=_lab_priority):
+            # Reserve 14 of the native round's 32 slots for two frame and two pack recipes.
+            if held.get(PACK, 0) < batch or len(moves) >= 18:
+                break
+            if lab["inventory"].get(PACK, 0) < batch:
+                moves.append(transfer(obs, lab, PACK, batch, "lab_input"))
+                held[PACK] -= batch
 
     if any(l["inventory"].get(PACK, 0) > l["inventory"].get(purple.PACK, 0) for l in labs):
         green = "electronic-circuit"
