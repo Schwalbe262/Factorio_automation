@@ -1393,6 +1393,11 @@ class StarterExecutors:
         cleanup = pending_repair(obs)
         if cleanup:
             return cleanup
+        from .orbital_cycle import control
+
+        adjustment, freight_offer = control(self, obs)
+        if adjustment:
+            return adjustment
         from .iron_recovery import post_launch_coal
         from .steam_restore import restart
 
@@ -1487,11 +1492,12 @@ class StarterExecutors:
                     if refill:
                         return refill
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
-                from .orbital_cycle import upkeep
+                from .orbital_cycle import freight
                 from .parallel_density import supply_steel
                 from .pumped_well import grow as grow_well
 
-                turn = upkeep(self, obs) or supply_steel(self, obs) or grow_well(self, obs)
+                delivery = freight(self, obs, freight_offer) if freight_offer else None
+                turn = delivery or supply_steel(self, obs) or grow_well(self, obs)
                 if turn:
                     return turn
                 if obs.get("enabled_recipes", {}).get("processing-unit"):

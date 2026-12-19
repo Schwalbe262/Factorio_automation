@@ -60,9 +60,11 @@ elseif recipe~=b.recipe and crusher.crafting_progress==0 and not feed.held_stack
 local previous=d.orbital_resupply
 local trip=d.orbital_freight
 local iron=stock("iron-plate")
-local delivered=trip and trip.ordered and f.rockets_launched>trip.baseline and science.products_finished>=trip.products+50
+local delivered=trip and trip.ordered and trip.platform_index==platform.index
+ and f.rockets_launched>trip.baseline and science.products_finished>=trip.products+50
+local used_initial=z.products and science.products_finished>=z.products+100
 local supply=previous and previous.ordered and previous.platform_index==platform.index
- and f.rockets_launched>previous.baseline and f.technologies["productivity-module-2"].researched
+ and f.rockets_launched>previous.baseline and (used_initial or f.technologies["productivity-module-2"].researched)
  and free>8 and iron<20 and stock("space-science-pack")<200 and (not trip or not trip.ordered or delivered)
 """
 
@@ -111,14 +113,15 @@ if not supply or x.launches~=f.rockets_launched or x.platform_index~=platform.in
 )
 
 
-def upkeep(ex, obs):
+def control(ex, obs):
+    """Return an immediate filter action or a freight offer for this turn only."""
     tick = obs.get("tick")
     if not launch_verified(obs) or not isinstance(tick, int) or tick < getattr(ex, "next_orbital_turn", 0):
-        return None
+        return None, None
     ex.next_orbital_turn = tick + 300
     state = ex.game.query(SURVEY)
     if not state.get("ok") or state.get("platform_index") != obs["launch"].get("platform_index"):
-        return None
+        return None, None
     if state.get("operation"):
         return dict(
             type="orbital_cycle",
@@ -127,9 +130,12 @@ def upkeep(ex, obs):
             wanted=state["wanted"],
             intake=state["intake"],
             reason="balance asteroid intake and crushing against hub stocks",
-        )
-    if not state.get("supply"):
-        return None
+        ), None
+    return None, state if state.get("supply") else None
+
+
+def freight(ex, obs, state):
+    tick = obs["tick"]
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != obs["launch"].get("silo_unit_number"):
         return None

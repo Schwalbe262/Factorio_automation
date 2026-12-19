@@ -90,6 +90,29 @@ function target()return {unit_number=9,force=f,rocket_silo_status=1,get_inventor
         self.lua.execute("store.count_empty_stacks=function()return 6 end")
         self.assertFalse(self.survey().supply)
 
+    def test_verified_output_reopens_freight_while_ground_research_waits(self):
+        self.lua.execute('f.technologies["productivity-module-2"].researched=false; d.orbital_science.products=1')
+        self.assertFalse(self.survey().supply)
+        self.lua.execute("machine.products_finished=101")
+        self.assertTrue(self.survey().supply)
+        self.lua.execute('items["space-science-pack"]=200')
+        self.assertFalse(self.survey().supply)
+
+    def test_repeated_demand_reversals_without_operator(self):
+        for i in range(6):
+            oxide = i % 2 == 0
+            self.lua.execute("items.ice,items.carbon=" + ("10,120" if oxide else "120,10"))
+            self.lua.execute("raw.count_empty_stacks=function()return 3 end")
+            for _ in range(4):
+                if not self.survey().operation:
+                    break
+                self.assertTrue(self.lua.execute(cycle.ADJUST).ok)
+            self.assertIsNone(self.survey().operation)
+            kind = "oxide" if oxide else "carbonic"
+            self.assertEqual(self.lua.globals().recipe, kind + "-asteroid-crushing")
+            self.assertEqual(self.lua.globals().pick, kind + "-asteroid-chunk")
+            self.assertEqual(self.lua.globals().gather.name, self.lua.globals().pick)
+
     def test_action_and_throttle(self):
         ex = SimpleNamespace(game=Mock())
         ex.game.query.return_value = dict(self.survey())
@@ -104,8 +127,10 @@ function target()return {unit_number=9,force=f,rocket_silo_status=1,get_inventor
                 platform_index=1,
             ),
         )
-        self.assertEqual(cycle.upkeep(ex, obs)["type"], "orbital_cycle")
-        self.assertIsNone(cycle.upkeep(ex, obs))
+        from factorio_agent.executors import StarterExecutors
+
+        self.assertEqual(StarterExecutors.step(ex, "orbital_resupply", obs)["type"], "orbital_cycle")
+        self.assertEqual(cycle.control(ex, obs), (None, None))
         ex.game.query.assert_called_once()
 
     def test_two_bus_batches_then_load_before_other_plate_consumers(self):
@@ -127,5 +152,7 @@ function target()return {unit_number=9,force=f,rocket_silo_status=1,get_inventor
         )
         for count, kind in [(0, "take_many"), (50, "take_many"), (100, "orbital_freight")]:
             obs = dict(tick=100 + count, launch=launch, inventory={"iron-plate": count})
-            self.assertEqual(cycle.upkeep(ex, obs)["type"], kind)
-        self.assertIsNone(cycle.upkeep(ex, obs))
+            adjustment, offer = cycle.control(ex, obs)
+            self.assertIsNone(adjustment)
+            self.assertEqual(cycle.freight(ex, obs, offer)["type"], kind)
+        self.assertEqual(cycle.control(ex, obs), (None, None))

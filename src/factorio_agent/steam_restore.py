@@ -167,6 +167,84 @@ def _coal_trunk(bus, lane):
     return {}
 
 
+def _water_bridge(ex, obs, specs):
+    """Rejoin short gaps between surviving water pipes of the same proven stage."""
+    pipes = {xy(q): q for q in specs if q["name"] == "pipe"}
+    live = {xy(e): e for e in obs["entities"] if e["name"] == "pipe" and e.get("position")}
+    missing = pipes.keys() - live.keys()
+
+    def adjacent(p):
+        x, y = p
+        return {(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)}
+
+    for pos in pipes:
+        if pos not in missing:
+            continue
+        gap = {pos}
+        missing.remove(pos)
+        frontier = [pos]
+        around = set()
+        while frontier:
+            neighbors = adjacent(frontier.pop())
+            around.update(neighbors)
+            for pt in neighbors & missing:
+                missing.remove(pt)
+                gap.add(pt)
+                frontier.append(pt)
+        ends = (around - gap) & pipes.keys() & live.keys()
+        if (
+            len(gap) > 8
+            or len(ends) < 2
+            or any(not live[p].get("unit_number") or set(live[p].get("fluids") or {}) != {"water"} for p in ends)
+        ):
+            continue
+        wet = {p for p in ends if live[p]["fluids"]["water"] > 0}
+        if not wet:
+            continue
+        target = next(p for p in pipes if p in gap and adjacent(p) & wet)
+        probe = dict(
+            ends=[dict(position=p, unit=live[p]["unit_number"]) for p in sorted(ends)],
+            area=sorted(around | gap),
+        )
+        witness = ex.game.query(
+            "local x=helpers.json_to_table("
+            + json.dumps(json.dumps(probe))
+            + """)
+local allowed,wet={},false
+local l,t,r,b=math.huge,math.huge,-math.huge,-math.huge
+for _,v in ipairs(x.ends) do
+ local e=s.find_entity("pipe",v.position)
+ if not e or e.unit_number~=v.unit or e.force~=f or not e.has_fluid_segment(1) then return success{matched=false} end
+ local fluids=e.get_fluid_contents()
+ for name in pairs(fluids) do if name~="water" then return success{matched=false} end end
+ if fluids.water==nil then return success{matched=false} end
+ wet=wet or fluids.water>0
+ allowed[v.unit]=true
+ local box=e.get_fluid_segment_extent_bounding_box(1)
+ l,t=math.min(l,box.left_top.x),math.min(t,box.left_top.y)
+ r,b=math.max(r,box.right_bottom.x),math.max(b,box.right_bottom.y)
+end
+for _,p in ipairs(x.area) do
+ local a,b=p[1],p[2]
+ for _,e in pairs(s.find_entities_filtered{area={{a-.45,b-.45},{a+.45,b+.45}}}) do
+  if not allowed[e.unit_number] and next(e.prototype.fluidbox_prototypes or {}) then return success{matched=false} end
+ end
+end
+return success{matched=wet and math.max(r-l,b-t)<=prototypes.utility_constants.default_pipeline_extent}
+"""
+        )
+        if not witness.get("ok") or not witness.get("matched"):
+            continue
+        plan = [pipes[target]]
+        check = preflight(ex.game, ex.builder, obs, plan)
+        if not check.get("ok") or check.get("clear_obstacles"):
+            continue
+        action = ex.builder.ensure_plan(obs, _plan(plan, []))
+        if action and action.get("type") in ("take", "take_many", "craft", "build"):
+            return action
+    return None
+
+
 def restart(ex, obs):
     """Restart a dry expansion before waiting on an electrically powered defense line."""
     steam = getattr(ex, "steam_expansion", None)
@@ -181,15 +259,31 @@ def restart(ex, obs):
         and not e.get("inventory")
         and (e.get("fluids") or {}).get("water", 0) > 0
     }
-    if not dry:
+    starved = {
+        xy(e): e
+        for e in obs.get("entities", ())
+        if e["name"] == "boiler" and e.get("unit_number") and (e.get("fluids") or {}).get("water") == 0
+    }
+    if not dry and not starved:
         return None
     board = ex.production_rows._board(obs) or {}
     if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != ex.catalog.fingerprint:
         return None
     engines = {e["unit_number"] for e in obs["entities"] if e["name"] == "steam-engine" and e.get("unit_number")}
+    idle = {
+        e.get("unit_number")
+        for e in obs["entities"]
+        if e["name"] == "steam-engine" and e.get("status_name") == "no_input_fluid"
+    }
     for specs, pair in _commissioned(steam, obs, ex.catalog.fingerprint, board["blocks"]):
         if not pair <= engines:
             continue
+        if pair <= idle and any(
+            q["name"] == "boiler" and xy(q) in starved and _aligned(q, starved[xy(q)]) for q in specs
+        ):
+            action = _water_bridge(ex, obs, specs)
+            if action:
+                return action
         for spec in specs:
             if spec["name"] != "boiler":
                 continue

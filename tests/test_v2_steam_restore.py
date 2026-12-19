@@ -90,6 +90,41 @@ class SteamRestore(TestCase):
             self.assertIsNone(restart(self.ex, self.obs))
             self.obs["entities"][-1] = last
 
+    @patch("factorio_agent.steam_restore.preflight", return_value=dict(ok=True))
+    def test_reconnect_only_witnessed_water_between_proven_idle_engines(self, check):
+        from factorio_agent.steam_restore import restart
+
+        self.spec.update(name="boiler")
+        self.obs["entities"][:2] = [dict(e, status_name="no_input_fluid") for e in self.obs["entities"][:2]]
+        self.obs["entities"].append(dict(self.spec, unit_number=7, fluids={"water": 0}))
+        pipes = [dict(name="pipe", position=dict(x=x + 0.5, y=y + 0.5)) for x, y in [(0, 1), (0, 2), (0, 3), (1, 3)]]
+        self.state["plan"]["entities"].extend(pipes)
+        self.ex.production_rows._board.return_value = dict(
+            world_id="w", catalog_fingerprint="c", blocks={"steam_expansion": self.state["plan"]}
+        )
+        self.ex.builder.ensure_plan.return_value = dict(pipes[1], type="build")
+        wet = dict(pipes[0], unit_number=8, fluids={"water": 100})
+        other = dict(pipes[-1], unit_number=9, fluids={"water": 0})
+        self.obs["entities"].append(wet)
+        self.assertIsNone(restart(self.ex, self.obs))
+        self.obs["entities"].append(other)
+        self.assertEqual(restart(self.ex, self.obs)["position"], pipes[1]["position"])
+        self.assertEqual(check.call_args.args[-1], [pipes[1]])
+        self.ex.game.query.return_value = dict(ok=True, matched=False)
+        self.assertIsNone(restart(self.ex, self.obs))
+        self.ex.game.query.return_value = dict(ok=True, matched=True)
+        check.return_value = dict(ok=True, clear_obstacles=[1])
+        self.assertIsNone(restart(self.ex, self.obs))
+        check.return_value = dict(ok=True)
+        other["fluids"] = {"steam": 0}
+        self.assertIsNone(restart(self.ex, self.obs))
+        other["fluids"] = {"water": 0}
+        wet["fluids"] = {"water": 0}
+        self.assertIsNone(restart(self.ex, self.obs))
+        wet["fluids"] = {"water": 100}
+        self.obs["entities"][0]["status_name"] = "working"
+        self.assertIsNone(restart(self.ex, self.obs))
+
     def test_restart_precedes_powered_ammo_wait_only_for_proven_wet_stage(self):
         from factorio_agent.steam_restore import restart
 
