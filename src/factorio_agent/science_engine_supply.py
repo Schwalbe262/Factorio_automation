@@ -83,21 +83,28 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
 
 
 def wire_copper(ex, obs, machines):
-    # All bound wire machines can run dry together even on a factory
-    # with copper stock elsewhere. Restart one before spending more iron.
+    # Keep the second wire assembler running when several circuit machines
+    # already have iron but the first wire assembler cannot feed them all.
     wire = [e for e in machines if e["recipe"] == "copper-cable"]
-    if (
-        wire
-        and all(e.get("status_name") == "item_ingredient_shortage" and not e["inventory"] for e in wire)
-        and any(e["recipe"] == "electronic-circuit" and e["inventory"].get("copper-cable", 0) < 3 for e in machines)
-    ):
+    empty = [e for e in wire if e.get("status_name") == "item_ingredient_shortage" and not e["inventory"]]
+    short = [e for e in machines if e["recipe"] == "electronic-circuit" and e["inventory"].get("copper-cable", 0) < 3]
+    parallel = (
+        sum(
+            e["inventory"].get("iron-plate", 0) > 0 and e.get("status_name") == "item_ingredient_shortage"
+            for e in short
+        )
+        >= 2
+        and any(e.get("status_name") == "working" for e in wire)
+        and not any(e.get("status_name") == "full_output" for e in wire)
+    )
+    if empty and short and (len(empty) == len(wire) or parallel):
         held = obs["inventory"].get("copper-plate", 0)
         if held < 20:
             action = ex.bootstrap.ensure_item(obs, "copper-plate", 50)
             if action.get("type") in ("take", "take_many"):
                 return action
         else:
-            target = min(wire, key=lambda e: e.get("products_finished", 0))
+            target = min(empty, key=lambda e: e.get("products_finished", 0))
             return dict(
                 type="insert",
                 name=target["name"],

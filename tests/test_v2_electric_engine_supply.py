@@ -353,6 +353,32 @@ class ElectricSupply(unittest.TestCase):
         red["bindings"].clear()
         self.assertIsNone(science_circuits(ex, self.obs))
 
+    def test_start_second_wire_machine_only_with_parallel_demand(self):
+        from factorio_agent.science_engine_supply import wire_copper
+
+        wire = dict(recipe="copper-cable", status_name="working", inventory={"copper-plate": 12}, products_finished=8)
+        spare = dict(
+            wire,
+            name="assembling-machine-2",
+            unit_number=55,
+            position=dict(x=2.5, y=3.5),
+            status_name="item_ingredient_shortage",
+            inventory={},
+            products_finished=20,
+        )
+        green = dict(recipe=CIRCUIT, status_name="item_ingredient_shortage", inventory={"iron-plate": 4})
+        self.obs["inventory"]["copper-plate"] = 72
+        machines = [wire, spare, green]
+        self.assertIsNone(wire_copper(None, self.obs, machines))
+        machines.append(dict(green, inventory={"iron-plate": 2, "copper-cable": 1}))
+        action = wire_copper(None, self.obs, machines)
+        self.assertEqual((action["type"], action["unit_number"], action["count"]), ("insert", 55, 50))
+        wire["status_name"] = "full_output"
+        self.assertIsNone(wire_copper(None, self.obs, machines))
+        wire["status_name"] = "working"
+        green["inventory"].clear()
+        self.assertIsNone(wire_copper(None, self.obs, machines))
+
     def test_processing_restock_uses_its_own_proven_circuit_source_and_yields_to_mine(self):
         from factorio_agent.electric_engine_supply import processing_iron
 
