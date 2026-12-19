@@ -155,6 +155,14 @@ class ParallelScienceTests(unittest.TestCase):
         self.assertIsNone(row.grow(ex, self.obs))
         ex.site.parallel_science.assert_called_once()
 
+    @patch.object(row, "grow", side_effect=[None, {"type": "build"}])
+    def test_only_research_job_can_extend_a_constrained_blue_row(self, science):
+        ex = SimpleNamespace()
+        self.assertEqual(row.expand(ex, {}, feed_pipe=None), {"type": "build"})
+        self.assertEqual(science.call_count, 2)
+        self.assertEqual(science.call_args_list[0].kwargs, {})
+        self.assertEqual(science.call_args_list[1].kwargs, {"tail": True})
+
     @patch("factorio_agent.gas_link_build.build", return_value={"type": "pipe"})
     @patch.object(row, "grow", return_value={"type": "science"})
     def test_alternate_while_leaving_refill_turn(self, science, pipe):

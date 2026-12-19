@@ -328,6 +328,9 @@ def expand(ex, obs, *, feed_pipe):
             or grow_labs(ex, obs)
             or grow_engines(ex, obs)
             or grow(ex, obs)
+            # A research-only world has no other job to commission the end slot
+            # when the full second row cannot clear neighbouring reservations.
+            or grow(ex, obs, tail=True)
             or build(ex, obs, feed_pipe=feed_pipe)
         )
     action = build(ex, obs, feed_pipe=feed_pipe)
