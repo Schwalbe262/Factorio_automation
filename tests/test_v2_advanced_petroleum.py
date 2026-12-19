@@ -255,7 +255,7 @@ class AdvancedControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 2)
 
-    def _whole_prepare(self, inverted=False, remote=False):
+    def _whole_prepare(self, inverted=False, remote=False, wide=False):
         c = self.controller
         self.write(
             "pcb-board.json",
@@ -282,6 +282,8 @@ class AdvancedControllerTests(unittest.TestCase):
         }
         if inverted:
             src["water"]["position"]["y"] = 166.5 if remote else 9.5
+        if wide:
+            src["water"]["position"]["x"] -= 284
         c._sources = Mock(
             return_value=dict(
                 ok=True,
@@ -303,6 +305,9 @@ class AdvancedControllerTests(unittest.TestCase):
         self.perimeter.prepare_coverage = Mock(return_value={"ok": True})
 
         def route(game, builder, obs, source, dest, core, prior, **options):
+            if wide:
+                self.assertTrue(options["remote_water"])
+                self.assertEqual(options["shore_detour"], source["item"] == "water")
             if remote and source["item"] == "water":
                 self.assertTrue(options["remote_water"])
             if inverted and source["item"] == "crude-oil":
@@ -339,6 +344,16 @@ class AdvancedControllerTests(unittest.TestCase):
             patch("factorio_agent.block_sites.fluid_sites", return_value=[(80.5, -39.5)]),
         ):
             _, _, prepared = self._whole_prepare(inverted=True, remote=True)
+        self.assertTrue(prepared["ok"], prepared)
+
+    def test_full_district_splits_widely_separated_sources(self):
+        self.controller.site = Mock(world="w")
+        with (
+            patch("factorio_agent.block_sites.anchors", return_value=[]),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(80.5, -39.5)]) as sites,
+        ):
+            _, _, prepared = self._whole_prepare(wide=True)
+        self.assertEqual(sites.call_args_list[0].args[-1], (-109.5, 5.5))
         self.assertTrue(prepared["ok"], prepared)
 
     def test_inverted_sources_plan_water_before_crude(self):

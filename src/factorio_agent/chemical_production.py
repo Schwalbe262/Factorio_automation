@@ -745,6 +745,7 @@ def plan_typed_fluid_connection(
     lubricant_crossing=False,
     acid_feed=False,
     remote_water=False,
+    shore_detour=False,
     plastic=None,
 ):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
@@ -773,6 +774,10 @@ def plan_typed_fluid_connection(
     narrow_water = source["item"] == "water" and (width + 2 * margin) * (height + 2 * margin) > 40000
     if remote_acid or acid_feed or remote_water or narrow_water:
         margin = 12
+    if shore_detour and remote_water and source["item"] == "water":
+        # A west-facing intake may need to round a lake before heading east.
+        if (width + 80) * (height + 80) <= 40000:
+            margin = 40
     bounds = {
         "min_x": min(a["x"], b["x"]) - margin,
         "max_x": max(a["x"], b["x"]) + (40 if acid_feed else margin),

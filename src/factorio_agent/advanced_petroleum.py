@@ -562,12 +562,14 @@ class AdvancedPetroleum:
         self._allocations = {anchor: name for anchor, name in sited or ()}
         points = list(self._allocations) if sited is not None else [(bx + dx, by + dy) for dx, dy in LEGACY_OFFSETS]
         remote_supply = False
+        midpoint = False
         if sited is not None and hasattr(self.site, "world"):
             crude = sources["sources"]["crude-oil"]["position"]
             water = sources["sources"]["water"]["position"]
             distance = max(abs(crude[k] - water[k]) for k in ("x", "y"))
             remote_supply = distance > 128
-            if not remote_supply or (not points and distance <= 192):
+            midpoint = not points and 192 < distance <= 320
+            if not remote_supply or (not points and distance <= 192) or midpoint:
 
                 def build(x, y):
                     return advanced_refinery_core(self.catalog, x, y)
@@ -582,6 +584,9 @@ class AdvancedPetroleum:
                 # Both inputs are on the west edge. Leave a width for the pipe approaches.
                 width = block_sites.footprint(build)[0]
                 near = (crude["x"] + width + width // 2, crude["y"])
+                if midpoint:
+                    # Split long approaches before surveying native land and checking both pipeline extents.
+                    near = tuple(math.floor((crude[k] + water[k]) / 2) + 0.5 for k in ("x", "y"))
                 local = sorted(block_sites.fluid_sites(self.site, obs, build, near), key=cost)
                 local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"])))
                 points = list(dict.fromkeys(local + points))
@@ -635,6 +640,8 @@ class AdvancedPetroleum:
             order = ("water", "crude-oil") if inverted else ("crude-oil", "water")
             for fluid in order:
                 options = {"remote_water": True} if remote_supply and inverted and fluid == "water" else {}
+                if midpoint:
+                    options.update(remote_water=True, shore_detour=fluid == "water")
                 if inverted and routes:
                     from .joint_fluid_routing import trusted_prior
 
