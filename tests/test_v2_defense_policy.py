@@ -531,6 +531,18 @@ class AdaptivePerimeterTests(unittest.TestCase):
         self.assertIsNone(self.c.proof(self.obs))
         self.c._save.assert_not_called()
 
+    def test_repeated_background_losses_yield_to_pending_mine_guard(self):
+        self.c.step(self.obs)
+        post = next(p for p in self.c.state["posts"] if p["name"] == "future_lab")
+        post["lost_unit_numbers"] = [21, 22, 23]
+        self.c._replacement_site = Mock(return_value=True)
+        self.obs["inventory"]["gun-turret"] = 1
+        self.c.state["coverage_scopes"] = {"mine-repair-bank": dict(commissioned=False, areas=[[[2, 2], [3, 3]]])}
+        self.assertNotEqual(self.c.step(self.obs, background=True).get("type"), "build")
+        self.assertEqual(self.c.step(self.obs, required_posts={"future_lab"})["type"], "build")
+        self.c.state["coverage_scopes"]["mine-repair-bank"]["commissioned"] = True
+        self.assertEqual(self.c.step(self.obs, background=True)["type"], "build")
+
     def test_only_explicit_sweep_can_replace_lost_staging_post(self):
         self.c.step(self.obs)
         post = next(p for p in self.c.state["posts"] if p["name"] == "future_lab")

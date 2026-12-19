@@ -37,6 +37,42 @@ class SteamRestore(TestCase):
         ex.game.query.return_value = dict(ok=True, matched=True)
         ex.builder.ensure_plan.return_value = dict(self.spec, type="build", item="transport-belt")
 
+    def test_dry_mine_uses_only_verified_pure_backed_up_bus_coal(self):
+        from factorio_agent.steam_restore import restart
+        from factorio_agent.construction_supply import validate_take_many
+
+        self.spec.update(name="boiler")
+        self.obs.update(inventory={})
+        self.obs["entities"].append(
+            dict(self.spec, unit_number=7, status_name="no_fuel", inventory={}, fluids={"water": 200})
+        )
+        belts = [dict(name="transport-belt", position=dict(x=i + 0.5, y=3.5), direction=4) for i in range(13)]
+        self.obs["entities"].extend(
+            dict(q, unit_number=i + 10, belt_inventory={"coal": 8}) for i, q in enumerate(belts)
+        )
+        plan = dict(entities=belts)
+        self.ex.production_rows._board.return_value = dict(
+            world_id="w", catalog_fingerprint="c", blocks={"steam_expansion": self.state["plan"], "bus_lane:coal": plan}
+        )
+        path = self.ex.steam_expansion.path.parent / "bus-lane-coal.json"
+        lane = dict(world_id="w", catalog_fingerprint="c", phase="verified", item="coal", ok=True, plan=plan)
+        self.ex.bootstrap.ensure_item.return_value = dict(type="mine")
+        path.write_text(json.dumps(dict(lane, world_id="other")))
+        self.assertIsNone(restart(self.ex, self.obs))
+        path.write_text(json.dumps(lane))
+        action = restart(self.ex, self.obs)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 50)
+        for change in (
+            dict(direction=8),
+            dict(belt_inventory={"coal": 7}),
+            dict(belt_inventory={"coal": 4, "stone": 4}),
+        ):
+            last = self.obs["entities"][-1]
+            self.obs["entities"][-1] = dict(last, **change)
+            self.assertIsNone(restart(self.ex, self.obs))
+            self.obs["entities"][-1] = last
+
     def test_restart_precedes_powered_ammo_wait_only_for_proven_wet_stage(self):
         from factorio_agent.steam_restore import restart
 

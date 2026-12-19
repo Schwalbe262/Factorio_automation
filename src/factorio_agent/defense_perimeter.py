@@ -748,6 +748,13 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             selected = policy and spec["name"] in policy["active_posts"]
             urgent = spec["name"] in intercept
             if policy and not selected and not urgent and spec["name"] not in (required_posts or ()):
+                # Leave the next paid turret for a pending mine guard instead
+                # of repeatedly replacing the same nonurgent outlying post.
+                if len(set(spec.get("lost_unit_numbers", []))) >= 3 and any(
+                    key.startswith("mine-repair-") and not scope.get("commissioned")
+                    for key, scope in self.state.get("coverage_scopes", {}).items()
+                ):
+                    continue
                 if not background or not self._replacement_site(obs, spec):
                     continue
             goal = policy["risk"]["ammo_target"] if selected else AMMO_TARGET

@@ -88,6 +88,49 @@ def candidates(steam, obs, fingerprint, blocks, ghosts):
                 yield spec, ghost["unit_number"], anchors
 
 
+def _bus_coal(ex, obs, board):
+    """Use full tiles on the verified coal lane when the mine trunk has run dry."""
+    from .construction_supply import MAX_ITEMS, MAX_SOURCES
+
+    path = ex.steam_expansion.path.parent / "bus-lane-coal.json"
+    if not path.exists():
+        return None
+    lane = json.loads(path.read_text(encoding="utf-8"))
+    plan = board["blocks"].get("bus_lane:coal")
+    if (
+        not plan
+        or not lane.get("ok")
+        or lane.get("phase") != "verified"
+        or lane.get("item") != "coal"
+        or lane.get("world_id") != obs["world_id"]
+        or lane.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or lane.get("plan") != plan
+    ):
+        return None
+    tiles = {xy(q): q.get("direction", 0) for q in plan["entities"] if q["name"] == "transport-belt"}
+    sources = {}
+    for e in obs["entities"]:
+        if (
+            e["name"] == "transport-belt"
+            and e.get("unit_number")
+            and e.get("belt_inventory") == {"coal": 8}
+            and tiles.get(xy(e)) == e.get("direction", 0)
+        ):
+            sources[e["unit_number"]] = dict(
+                kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
+            )
+    if len(sources) * 8 < 2 * MAX_ITEMS:
+        return None
+    return dict(
+        type="take_many",
+        world_id=obs["world_id"],
+        item="coal",
+        count=MAX_ITEMS,
+        sources=list(sources.values())[:MAX_SOURCES],
+        reason="restart wet boilers from backed-up bus coal",
+    )
+
+
 def restart(ex, obs):
     """Restart a dry expansion before waiting on an electrically powered defense line."""
     steam = getattr(ex, "steam_expansion", None)
@@ -123,7 +166,7 @@ def restart(ex, obs):
                 if take and take.get("type") in ("take", "take_many"):
                     return take
                 if not held:
-                    return None
+                    return _bus_coal(ex, obs, board)
             return dict(
                 type="insert",
                 name="boiler",
