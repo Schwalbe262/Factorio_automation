@@ -1,5 +1,32 @@
 """Pickup guard for paid assembler or boiler placement under a live inserter."""
 
+CABLE_PICKUP = r"""
+if not d or x.world_id~=d.world_id or x.name~="transport-belt" or item~=x.name then return failure("invalid_cable_site") end
+local p=x.position
+local ground={}
+local count=0
+for _,row in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}}})do
+ if row.type=="item-entity" then
+  if math.floor(row.position.x)==math.floor(p.x) and math.floor(row.position.y)==math.floor(p.y) then
+   local st=row.stack
+   if not st.valid_for_read or st.name~="copper-cable" or st.quality.name~="normal" then return failure("unexpected_cable_spill") end
+   count=count+st.count
+   ground[#ground+1]=row
+  end
+ elseif row.type~="corpse" then return failure("cable_site_obstructed") end
+end
+if inv.get_insertable_count("copper-cable")<count then return success{status="waiting",reason="spill_inventory_full"} end
+for _,row in ipairs(ground) do
+ local n=row.stack.count
+ local moved=inv.insert(row.stack)
+ if moved==n then row.destroy()
+ else
+  if moved>0 then row.stack.count=n-moved end
+  return success{status="waiting",reason="spill_pickup_partial"}
+ end
+end
+"""
+
 PICKUP = r"""
 local spill=x.pickup_spill
 local boiler=proto.type=="boiler" and x.name=="boiler" and (spill.item=="coal" or spill.item=="wood")

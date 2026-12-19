@@ -37,6 +37,58 @@ class ElectricSupply(unittest.TestCase):
             + [dict(e, unit_number=i + 1, belt_inventory={CIRCUIT: 4}) for i, e in enumerate(belts)],
         )
 
+    def test_paid_circuit_repair_only_on_published_free_internal_cells(self):
+        from unittest.mock import Mock, patch
+        from factorio_agent.electric_engine_supply import restore_circuit_line
+
+        key = CIRCUIT + "__belt"
+        state = self.states[key]
+        arm = entity("fast-inserter", 2.5, 12.5, 4)
+        belt = entity("transport-belt", 3.5, 12.5, 8)
+        trunk = entity("transport-belt", 44.5, 44.5, 8)
+        state.update(
+            key=key,
+            line=dict(entities=[arm, belt], reserved_area=[[2, 12], [4, 13]]),
+            plan=dict(entities=[arm, belt, trunk]),
+        )
+        self.rows.root = "."
+        board = {"blocks": {"production_row_" + key: state["plan"]}}
+        self.rows._board = lambda obs: board
+        self.rows.builder = Mock()
+        self.rows.builder.ensure_plan.return_value = {"type": "build"}
+        self.rows.game.query = Mock(return_value=dict(ok=True, count=1))
+
+        def repair():
+            return restore_circuit_line(self.rows, self.obs, state)
+
+        with (
+            patch("factorio_agent.planned_tap.released_tiles", return_value={}) as released,
+            patch("factorio_agent.planning.preflight") as check,
+        ):
+            check.return_value = dict(ok=True, clear_obstacles=[])
+            self.assertEqual(repair(), {"type": "build"})
+            self.assertEqual(self.rows.builder.ensure_plan.call_args.args[1]["entities"], [arm, belt])
+            check.return_value = dict(
+                ok=False,
+                reason="block_protected_entity_obstruction",
+                entity="item-on-ground",
+                position=belt["position"],
+            )
+            self.obs["inventory"]["transport-belt"] = 1
+            build = repair()
+            self.assertEqual((build["type"], build["item"], build["cable_spill"]), ("build", "transport-belt", True))
+            self.rows.game.query.return_value = dict(ok=False)
+            self.assertIsNone(repair())
+            check.return_value = dict(ok=True, clear_obstacles=[])
+            released.return_value = {(3.5, 12.5): {}}
+            self.assertIsNone(repair())
+            released.return_value = {}
+            self.obs["entities"].append(dict(belt, unit_number=68, direction=4))
+            self.assertIsNone(repair())
+            self.obs["entities"].pop()
+            board["blocks"].clear()
+            self.assertIsNone(repair())
+
     def test_paid_batches_and_reserve(self):
         take = supply(self.rows, self.obs)
         self.assertEqual((take["type"], take["item"], take["count"]), ("take", ENGINE, 30))

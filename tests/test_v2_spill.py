@@ -59,6 +59,41 @@ class Spill(unittest.TestCase):
         self.assertEqual(choose()["type"], "take")
 
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
+    def test_cable_pickup_checks_whole_tile_before_any_transfer(self):
+        from factorio_agent.core.deterministic_spill import CABLE_PICKUP
+
+        lua = LuaRuntime()
+        lua.execute("""
+function failure(q)return {ok=false,reason=q}end
+function success(q)q.ok=true;return q end
+d={world_id="w"}
+item="transport-belt"
+x={world_id="w",position={x=-1.5,y=0.5},name=item}
+held=0
+function cable(px)
+ local r={type="item-entity",position={x=px,y=0.5},stack={name="copper-cable",quality={name="normal"},count=2,valid_for_read=true}}
+ r.destroy=function()r.removed=true end
+ return r
+end
+rows={cable(-1.8),cable(-1.1),cable(-0.99)}
+s={find_entities_filtered=function(q)return rows end}
+inv={get_insertable_count=function()return 50 end,insert=function(st)held=held+st.count;return st.count end}
+""")
+
+        def run():
+            return lua.execute(_one_line(CABLE_PICKUP + "return success{status='build'}"))
+
+        lua.execute("rows[4]={type='resource'}")
+        self.assertFalse(run().ok)
+        lua.execute("rows[4]=nil;rows[2].stack.name='iron-plate'")
+        self.assertFalse(run().ok)
+        self.assertEqual(lua.eval("held"), 0)
+        lua.execute("rows[2].stack.name='copper-cable'")
+        self.assertEqual(run().status, "build")
+        self.assertEqual(lua.eval("held"), 4)
+        self.assertTrue(lua.eval("rows[1].removed and rows[2].removed and not rows[3].removed"))
+
+    @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_preserve_stack_until_pickup_and_stop_on_changed_site(self):
         lua = LuaRuntime()
         lua.execute("""

@@ -63,6 +63,89 @@ def _running_processor_extension(rows, obs, pu, find):
     )
 
 
+def restore_circuit_line(rows, obs, src):
+    """Restore lost internal cable transport, never the routed trunk or a replaced tap."""
+    from .core.deterministic_builder import _plan
+    from .petroleum import _payload
+    from .planned_tap import released_tiles
+    from .planning import preflight
+
+    key = CIRCUIT + "__belt"
+    if (
+        src.get("key") != key
+        or src.get("phase") != "verified"
+        or src.get("item") != CIRCUIT
+        or src.get("world_id") != obs["world_id"]
+        or src.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or not src.get("plan")
+        or not src.get("line", {}).get("reserved_area")
+    ):
+        return None
+    owner = "production_row_" + key
+    board = rows._board(obs) or {}
+    if board.get("blocks", {}).get(owner) != src["plan"]:
+        return None
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
+    (left, top), (right, bottom) = src["line"]["reserved_area"]
+    missing = []
+    for q in src["line"]["entities"]:
+        x, y = xy(q)
+        if q["name"] not in ("fast-inserter", "transport-belt") or not (left <= x < right and top <= y < bottom):
+            continue
+        e = live.get((x, y))
+        if e:
+            if e["name"] != q["name"] or e.get("direction") != q.get("direction"):
+                return None
+        elif q in src["plan"]["entities"]:
+            missing.append(q)
+    if not missing:
+        return None
+    cells = {xy(q) for q in missing}
+    if cells.intersection(released_tiles(rows.root, obs["world_id"], include_pending=True)):
+        return None
+    for name, block in board["blocks"].items():
+        if name != owner and cells.intersection(rows.builder._occupied_by_plan(block.get("entities", []))):
+            return None
+    check = preflight(rows.game, rows.builder, obs, missing)
+    if check.get("ok") and not check.get("clear_obstacles"):
+        action = rows.builder.ensure_plan(obs, _plan(missing, []))
+        return action if action.get("type") else None
+    if check.get("reason") != "block_protected_entity_obstruction" or check.get("entity") != "item-on-ground":
+        return None
+    p = check["position"]
+    if not any(abs(x - p["x"]) <= 0.5 and abs(y - p["y"]) <= 0.5 for x, y in cells):
+        return None
+    result = rows.game.query(
+        """
+local p=helpers.json_to_table(PAYLOAD)
+local e=target(p,"item-on-ground")
+if not e or e.type~="item-entity" or e.position.x~=p.x or e.position.y~=p.y then return failure("cable_debris_changed")end
+local st=e.stack
+if not st or not st.valid_for_read or st.name~="copper-cable" or st.quality.name~="normal" then return failure("cable_debris_unexpected")end
+return success{count=st.count}
+""".replace("PAYLOAD", _payload(p))
+    )
+    if result.get("ok") and result.get("count", 0) > 0:
+        target = next((q for q in missing if abs(xy(q)[0] - p["x"]) < 0.5 and abs(xy(q)[1] - p["y"]) < 0.5), None)
+        if not target or target["name"] != "transport-belt":
+            return None
+        if not obs["inventory"].get("transport-belt"):
+            return rows.builder.bootstrap.ensure_item(
+                obs, "transport-belt", sum(q["name"] == "transport-belt" for q in missing)
+            )
+        return dict(
+            type="build",
+            name=target["name"],
+            item=target["name"],
+            direction=target["direction"],
+            position=target["position"],
+            world_id=obs["world_id"],
+            cable_spill=True,
+            reason="recover loose cable and restore the belt before the inserter drops again",
+        )
+    return None
+
+
 def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
     if state is None:
         state = rows.state(PRODUCT)
@@ -126,6 +209,9 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
                     reason="collect stock engines for the lubricant-side row",
                 )
         else:
+            repair = restore_circuit_line(rows, obs, src)
+            if repair:
+                return repair
             belts = []
             seen = set()
             specs = list(src["line"]["entities"])

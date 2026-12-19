@@ -814,6 +814,10 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
 """
             if self.backend == "character":
                 body += 'if ((x.position.x-a.position.x)^2+(x.position.y-a.position.y)^2)^0.5>a.build_distance then return failure("out_of_reach") end; '
+            elif action.get("cable_spill"):
+                from .deterministic_spill import CABLE_PICKUP
+
+                body += CABLE_PICKUP
             elif action.get("pickup_spill"):
                 from .deterministic_spill import PICKUP
 
