@@ -1035,6 +1035,12 @@ return success{status="running"}
             from .deterministic_collector import BUILD
 
             body += BUILD
+        elif kind == "balance_space_packs":
+            from ..orbital_research import BALANCE
+
+            if self.backend != "assisted":
+                raise ValueError("balancing lab inventory requires the assisted backend")
+            body += BALANCE
         elif kind == "orbital_return":
             from ..orbital_return import REQUEST
 

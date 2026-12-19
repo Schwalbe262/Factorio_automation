@@ -102,6 +102,53 @@ class OrbitalResearchTests(unittest.TestCase):
         self.now.update(unit=7, tick=9)
         self.assertEqual(science.step(self.ex, self.obs)["status"], "blocked")
 
+    def test_space_packs_go_to_ready_lab_and_can_move_when_pad_runs_out(self):
+        self.ex.game.backend = "assisted"
+        self.ex.catalog.technologies = {
+            science.TECH: dict(ingredients=[dict(name="chemical-science-pack"), dict(name=science.PACK)])
+        }
+        self.obs.update(research=science.TECH, research_queue=[science.TECH], inventory={science.PACK: 5})
+        _, donor, receiver = self.obs["entities"]
+        receiver["inventory"]["chemical-science-pack"] = 2
+        donor["status_name"] = receiver["status_name"] = "missing_science_packs"
+        self.assertEqual(science.step(self.ex, self.obs)["unit_number"], 5)
+        self.obs["inventory"].clear()
+        self.now["stock"] = 0
+        donor["inventory"][science.PACK] = 8
+        action = science.step(self.ex, self.obs)
+        self.assertEqual(action["type"], "balance_space_packs")
+        self.assertEqual((action["source"]["unit_number"], action["destination"]["unit_number"]), (4, 5))
+        donor["inventory"][science.PACK] = 5
+        self.assertEqual(science.step(self.ex, self.obs)["status"], "waiting")
+
+    def test_native_transfer_rechecks_lab_before_moving_a_stack(self):
+        from test_v2_rocket_stages import LuaRuntime, _one_line
+
+        if not LuaRuntime:
+            self.skipTest("Lua runtime required")
+        lua = LuaRuntime()
+        lua.execute("""
+function success(q)return q end
+function failure(reason)return {reason=reason} end
+d={world_id="w",orbital_return={unit=7}}
+x={world_id="w",pad=7,technology="t",count=5,source={position=1,unit_number=1},destination={position=2,unit_number=2}}
+defines={inventory={lab_input=1},entity_status={missing_science_packs=2}}
+f={current_research={name="t",research_unit_ingredients={{name="space-science-pack",amount=1},{name="blue",amount=1}}}}
+stack={name="space-science-pack",valid_for_read=true,quality={name="normal"},count=8}
+src={stack,get_item_count=function(i)if i.name=="blue" then return 0 end return stack.count end}
+blue=0
+dst={{transfer_stack=function(s,n)s.count=s.count-n end},
+ get_item_count=function(i)if i.name=="blue" then return blue end return 0 end}
+function target(p,n)return {unit_number=p,force=f,status=2,is_connected_to_electric_network=function()return true end,
+ get_inventory=function()if p==1 then return src else return dst end end} end
+""")
+        self.assertEqual(lua.execute(_one_line(science.BALANCE)).status, "waiting")
+        self.assertEqual(lua.eval("stack.count"), 8)
+        lua.execute("blue=1")
+        self.assertEqual(lua.execute(_one_line(science.BALANCE)).moved, 5)
+        self.assertEqual(lua.eval("stack.count"), 3)
+        self.assertEqual(lua.execute(_one_line(science.BALANCE)).status, "waiting")
+
     def test_real_consumption_and_completed_technology_are_both_required(self):
         science.step(self.ex, self.obs)
         self.now.update(done=True, tick=11)

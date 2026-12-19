@@ -14,6 +14,47 @@ TECH = "speed-module-2"
 PACK = "space-science-pack"
 STATE = "orbital-research.json"
 
+BALANCE = r"""
+local t=f.current_research
+if not d or d.world_id~=x.world_id or not d.orbital_return or d.orbital_return.unit~=x.pad
+ or not t or t.name~=x.technology or x.count~=BATCH then return failure("orbital_lab_context_changed")end
+local function lab(q)
+ local e=target(q.position,"lab")
+ if not e or e.unit_number~=q.unit_number or e.force~=f or not e.is_connected_to_electric_network()
+  or e.status~=defines.entity_status.missing_science_packs then return nil end
+ return e.get_inventory(defines.inventory.lab_input)
+end
+local src=lab(x.source)
+local dst=lab(x.destination)
+if not src or not dst or src==dst then return success{status="waiting",reason="orbital_lab_changed"}end
+local pack="space-science-pack"
+local needs=false
+local short=false
+for _,i in pairs(t.research_unit_ingredients)do
+ local item={name=i.name,quality="normal"}
+ if i.name==pack then
+  needs=true
+  if dst.get_item_count(item)>0 or src.get_item_count(item)<=x.count then
+   return success{status="waiting",reason="orbital_lab_stock_changed"}end
+ else
+  if dst.get_item_count(item)<i.amount then return success{status="waiting",reason="orbital_lab_stock_changed"}end
+  if src.get_item_count(item)<i.amount then short=true end
+ end
+end
+if not needs or not short then return success{status="waiting",reason="orbital_lab_stock_changed"}end
+for i=1,#src do
+ local stack=src[i]
+ if stack.valid_for_read and stack.name==pack and stack.quality.name=="normal" and stack.count>x.count then
+  for j=1,#dst do
+   local before=stack.count
+   dst[j].transfer_stack(stack,x.count)
+   if stack.count<before then return success{status="succeeded",moved=before-stack.count}end
+  end
+ end
+end
+return success{status="waiting",reason="orbital_lab_transfer_unavailable"}
+""".replace("BATCH", str(SCIENCE_COURIER_BATCH))
+
 SURVEY = """
 local x=helpers.json_to_table(PAYLOAD)
 local pad=s.find_entity("cargo-landing-pad",x.position)
@@ -137,7 +178,13 @@ def step(ex, obs, *, tech=TECH, file=STATE):
     def stock(e):
         return e.get("inventory", {}).get(PACK, 0)
 
-    lab = min(labs, key=lambda e: (stock(e), e["unit_number"]))
+    ingredients = (getattr(ex.catalog, "technologies", {}) or {}).get(tech, {}).get("ingredients", [])
+
+    def ready(e):
+        return all(e["inventory"].get(i["name"], 0) >= i.get("amount", 1) for i in ingredients if i["name"] != PACK)
+
+    hungry = [e for e in labs if stock(e) < SCIENCE_COURIER_BATCH]
+    lab = min(hungry or labs, key=lambda e: (not ready(e), stock(e), e["unit_number"]))
     if stock(lab) < SCIENCE_COURIER_BATCH:
         held = obs.get("inventory", {}).get(PACK, 0)
         if held >= SCIENCE_COURIER_BATCH:
@@ -165,6 +212,29 @@ def step(ex, obs, *, tech=TECH, file=STATE):
                 count=batches * SCIENCE_COURIER_BATCH,
                 reason="collect returned space science from the landing pad",
             )
+        if (
+            getattr(ex.game, "backend", None) == "assisted"
+            and obs.get("research") == tech
+            and not stock(lab)
+            and ready(lab)
+            and lab.get("status_name") == "missing_science_packs"
+        ):
+            donor = max(
+                (e for e in labs if e.get("status_name") == "missing_science_packs" and not ready(e)),
+                key=stock,
+                default=None,
+            )
+            if donor and stock(donor) > SCIENCE_COURIER_BATCH:
+                return dict(
+                    type="balance_space_packs",
+                    source=dict(position=donor["position"], unit_number=donor["unit_number"]),
+                    destination=dict(position=lab["position"], unit_number=lab["unit_number"]),
+                    world_id=obs["world_id"],
+                    pad=now["unit"],
+                    technology=tech,
+                    count=SCIENCE_COURIER_BATCH,
+                    reason="move returned space packs to a lab with the other ingredients",
+                )
     from .science_speed import accelerate
 
     return accelerate(ex, obs) or dict(status="waiting", reason="orbital_research_waiting_for_native_lab_progress")
