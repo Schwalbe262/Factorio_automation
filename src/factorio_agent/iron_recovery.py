@@ -166,6 +166,70 @@ def _covered_pair(ex, obs, bank, strip):
     return None
 
 
+def refuel(ex, obs):
+    """Bridge a starved iron bank from spare chest stock after automatic feed proof."""
+    from .carried_surplus import allowance
+    from .construction_supply import FUEL_BATCH, FUEL_FETCH
+
+    tick = obs.get("tick", 0)
+    bus = getattr(getattr(ex, "planned_bus", None), "state", None)
+    district = getattr(getattr(ex, "smelting", None), "state", None)
+    if (
+        not obs.get("world_id")
+        or not isinstance(bus, dict)
+        or not isinstance(district, dict)
+        or bus.get("phase") != "verified"
+        or not district.get("automatic_feed_baseline")
+        or tick < getattr(ex, "next_iron_fuel", 0)
+        or any(
+            s.get("world_id") != obs["world_id"] or s.get("catalog_fingerprint") != ex.catalog.fingerprint
+            for s in (bus, district)
+        )
+    ):
+        return None
+    ex.next_iron_fuel = tick + 180
+    positions = {
+        xy(q)
+        for bank in district.get("banks", [])
+        if bank.get("resource") == "iron-ore"
+        for row in bank.get("producer_rows", {}).values()
+        for q in row
+        if q["name"] in ("stone-furnace", "steel-furnace")
+    }
+    cold = [
+        e
+        for e in obs.get("entities", [])
+        if e.get("name") in ("stone-furnace", "steel-furnace")
+        and e.get("unit_number")
+        and e.get("status_name") == "no_fuel"
+        and e.get("recipe") == "iron-plate"
+        and e.get("inventory", {}).get("iron-ore")
+        and xy(e) in positions
+    ]
+    if len(cold) < 2:
+        return None
+    batch = 2 * FUEL_BATCH
+    if obs.get("inventory", {}).get("coal", 0) >= allowance("coal", ex.catalog) + batch:
+        target = cold[0]
+        ex.next_iron_fuel = tick + 60
+        return dict(
+            type="insert",
+            name=target["name"],
+            position=target["position"],
+            item="coal",
+            inventory="fuel",
+            count=batch,
+            reason="restart ore-loaded iron bank from surplus coal",
+        )
+    stock = ex.bootstrap._unreserved_stock_observation(obs, "coal")
+    # Leave a full fetch in every starter chest for boiler and burner upkeep.
+    chests = [e for e in stock["entities"] if e.get("inventory", {}).get("coal", 0) >= 2 * FUEL_FETCH]
+    action = ex.bootstrap.chest_fuel(dict(stock, entities=chests), "coal", FUEL_FETCH)
+    if action:
+        ex.next_iron_fuel = tick + 60
+    return action
+
+
 def restore(ex, obs):
     outposts = getattr(ex, "outposts", None)
     state = getattr(outposts, "state", None)

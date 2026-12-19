@@ -7,6 +7,53 @@ from factorio_agent.board import entity
 from factorio_agent.core.deterministic_builder import FactoryBuilder
 
 
+class IronFuel(unittest.TestCase):
+    def setUp(self):
+        from factorio_agent.construction_supply import V2Bootstrap
+
+        ident = dict(world_id="w", catalog_fingerprint="c")
+        row = [entity("stone-furnace", i * 3, 0) for i in (1, 2)]
+        bank = dict(resource="iron-ore", producer_rows=dict(left=row))
+        self.ex = SimpleNamespace(
+            catalog=SimpleNamespace(fingerprint="c"),
+            planned_bus=SimpleNamespace(state=dict(ident, phase="verified")),
+            smelting=SimpleNamespace(state=dict(ident, automatic_feed_baseline={"tick": 1}, banks=[bank])),
+            bootstrap=Mock(chest_fuel=V2Bootstrap.chest_fuel.__get__(Mock())),
+        )
+        self.obs = dict(
+            world_id="w",
+            tick=100,
+            inventory={"coal": 130},
+            entities=[
+                dict(q, unit_number=i, recipe="iron-plate", inventory={"iron-ore": 2}, status_name="no_fuel")
+                for i, q in enumerate(row, 1)
+            ],
+        )
+        reserve = patch("factorio_agent.carried_surplus.allowance", return_value=98)
+        reserve.start()
+        self.addCleanup(reserve.stop)
+
+    def test_restart_only_a_verified_starved_bank(self):
+        self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, world_id="other")))
+        self.ex.planned_bus.state["phase"] = "commission"
+        self.assertIsNone(recovery.refuel(self.ex, self.obs))
+        self.ex.planned_bus.state["phase"] = "verified"
+        action = recovery.refuel(self.ex, self.obs)
+        self.assertEqual((action["type"], action["inventory"], action["count"]), ("insert", "fuel", 16))
+        self.assertIsNone(recovery.refuel(self.ex, self.obs))
+        self.obs["entities"][0]["status_name"] = "working"
+        self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, tick=500)))
+
+    def test_fetch_only_unreserved_chests_with_spare_coal(self):
+        self.obs["inventory"]["coal"] = 105
+        stocks = [dict(entity("wooden-chest", i + 0.5, 2.5), unit_number=i, inventory={"coal": 100}) for i in (5, 6)]
+        self.ex.bootstrap._unreserved_stock_observation.return_value = dict(self.obs, entities=stocks)
+        action = recovery.refuel(self.ex, self.obs)
+        self.assertEqual((action["type"], action["count"]), ("take_many", 48))
+        stocks[0]["inventory"]["coal"] = 95
+        self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, tick=500)))
+
+
 class MineRecovery(unittest.TestCase):
     def setUp(self):
         ident = dict(world_id="w", catalog_fingerprint="c")

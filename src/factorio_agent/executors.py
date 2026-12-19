@@ -1453,9 +1453,9 @@ class StarterExecutors:
                 return repair
         try:
             if capability in ("research", "produce") and obs.get("research"):
-                from .iron_recovery import restore
+                from .iron_recovery import refuel, restore
 
-                repair = restore(self, obs)
+                repair = restore(self, obs) or refuel(self, obs)
                 if repair:
                     return repair
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
