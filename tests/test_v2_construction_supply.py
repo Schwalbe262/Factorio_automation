@@ -78,6 +78,56 @@ class ConstructionSupplyTests(unittest.TestCase):
         ex.bootstrap._take_output.return_value = dict(type="take_many", count=50)
         self.assertEqual(supply(ex, obs)["type"], "take_many")
 
+    def test_foundation_recovers_steel_output_then_reconnects_arms(self):
+        from factorio_agent.silo_steel_supply import supply
+
+        steel = "steel-plate"
+        furnace = dict(
+            entity(1, 0, "stone-furnace"),
+            type="furnace",
+            inventory={"coal": 5, steel: 20},
+            output_inventory={steel: 20},
+            products_finished=20,
+            status_name="no_ingredients",
+        )
+        arm = dict(entity(2, 0, "inserter"), direction=8, status_name="no_power", electric_network_id=2)
+        belts = [dict(entity(i, 0), belt_inventory={steel: 8}, direction=4) for i in range(3, 8)]
+        plan = dict(entities=[furnace, arm, *belts])
+        ex = Mock()
+        ex.catalog.fingerprint = "fp"
+        ex.industrial_operations.planned.return_value.state = dict(
+            phase="verified",
+            kind="steel",
+            world_id="w",
+            catalog_fingerprint="fp",
+            supply_verified=True,
+            raw_per_craft=5,
+            plan=plan,
+            bank=plan,
+        )
+        ex.production_rows._board.return_value = dict(blocks={"steel_production": plan})
+        obs = dict(
+            world_id="w", technologies={"rocket-silo": True}, entities=plan["entities"], inventory={"iron-plate": 50}
+        )
+
+        def recover():
+            return supply(ex, obs, foundation=True)
+
+        batch = recover()
+        validate_take_many(batch)
+        self.assertEqual(batch["count"], 20)
+        furnace["output_inventory"].clear()
+        self.assertIs(recover(), ex.site.reconnect_machine.return_value)
+        ex.site.reconnect_machine.assert_called_once_with(ex.builder, obs, arm)
+        arm["status_name"] = "working"
+        batch = recover()
+        validate_take_many(batch)
+        self.assertEqual(batch["count"], 20)
+        belts[0]["belt_inventory"]["coal"] = 1
+        self.assertEqual(recover()["item"], "iron-plate")
+        ex.production_rows._board.return_value["blocks"].clear()
+        self.assertIsNone(recover())
+
     def test_silo_precollection_needs_backlog_space_and_cooldown(self):
         import json
         import tempfile

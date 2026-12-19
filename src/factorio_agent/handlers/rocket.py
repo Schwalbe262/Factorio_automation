@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ..capability_registry import register
+from ..silo_steel_supply import supply as steel_supply
 from .upkeep import defense_upkeep_while_waiting, growth_turn, shared_upkeep
 
 
@@ -73,7 +74,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
             action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
             if action and action.get("type") == "take_many" and action["count"] == 50:
                 return action
-            return None
+            return steel_supply(ex, obs, foundation=True)
         return dict(
             type="insert",
             item=steel,

@@ -1,10 +1,12 @@
-def supply(ex, obs):
-    """Keep a few established steel furnaces fed while the first rocket is researched."""
+def supply(ex, obs, *, foundation=False):
+    """Keep the paid steel bank producing during silo research and platform construction."""
     from .construction_supply import PLATE_BATCH
     from .transport import xy
 
     industry = getattr(ex, "industrial_operations", None)
-    if not industry or obs.get("research") != "rocket-silo":
+    if not industry or not (
+        obs.get("technologies", {}).get("rocket-silo") if foundation else obs.get("research") == "rocket-silo"
+    ):
         return None
     controller = industry.planned("steel", obs)
     state = getattr(controller, "state", {}) or {}
@@ -23,6 +25,15 @@ def supply(ex, obs):
         for e in obs["entities"]
         if e.get("type") == "furnace" and e.get("unit_number") and (e["name"], xy(e)) in sites
     ]
+    if foundation:
+        if (
+            not state.get("plan")
+            or (ex.production_rows._board(obs) or {}).get("blocks", {}).get("steel_production") != state["plan"]
+        ):
+            return None
+        recovery = _recover(ex, obs, state, furnaces)
+        if recovery:
+            return recovery
     if sum(e.get("status_name") == "working" or e["inventory"].get("iron-plate", 0) >= need for e in furnaces) >= 5:
         return None
     for e in furnaces:
@@ -31,7 +42,7 @@ def supply(ex, obs):
             e.get("status_name") != "no_ingredients"
             or not e.get("products_finished")
             or not inv.get("coal")
-            or set(inv) - {"coal", "iron-plate"}
+            or set(inv) - ({"coal", "iron-plate", "steel-plate"} if foundation else {"coal", "iron-plate"})
             or inv.get("iron-plate", 0) >= need
         ):
             continue
@@ -49,5 +60,63 @@ def supply(ex, obs):
             item="iron-plate",
             count=PLATE_BATCH,
             reason="feed the commissioned steel furnaces for the first launch",
+        )
+    return None
+
+
+def _recover(ex, obs, state, furnaces):
+    from .construction_supply import MAX_SOURCES, MAX_ITEMS
+    from .transport import xy
+
+    steel = "steel-plate"
+    ready = [e for e in furnaces if (e.get("output_inventory") or {}).get(steel)][:MAX_SOURCES]
+    count = sum(e["output_inventory"][steel] for e in ready)
+    if count >= 20:
+        return dict(
+            type="take_many",
+            item=steel,
+            count=min(MAX_ITEMS, count),
+            world_id=obs["world_id"],
+            sources=[
+                dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="output") for e in ready
+            ],
+            reason="collect a full foundation craft from the steel bank",
+        )
+    # A powered inserter row can feed all furnaces at once.
+    arms = {xy(q): q.get("direction", 0) for q in state["bank"]["entities"] if q["name"] == "inserter"}
+    for e in obs["entities"]:
+        if (
+            e["name"] == "inserter"
+            and e.get("unit_number")
+            and e.get("status_name") == "no_power"
+            and e.get("electric_network_id")
+            and xy(e) in arms
+            and arms[xy(e)] == e.get("direction")
+        ):
+            return ex.site.reconnect_machine(ex.builder, obs, e)
+    # The output belt can be severed beyond the furnaces. Draw only from the
+    # published steel bank, never a mixed input or another consumer's branch.
+    lane = {xy(q): q.get("direction", 0) for q in state["bank"]["entities"] if q["name"] == "transport-belt"}
+    belts = [
+        e
+        for e in obs["entities"]
+        if e["name"] == "transport-belt"
+        and e.get("unit_number")
+        and xy(e) in lane
+        and lane[xy(e)] == e.get("direction", 0)
+        and set(e.get("belt_inventory") or {}) == {steel}
+    ]
+    belts = sorted(belts, key=lambda e: -e["belt_inventory"][steel])[:MAX_SOURCES]
+    total = sum(e["belt_inventory"][steel] for e in belts)
+    if total >= 40:
+        return dict(
+            type="take_many",
+            item=steel,
+            count=min(MAX_ITEMS, total - 20),
+            world_id=obs["world_id"],
+            sources=[
+                dict(name=e["name"], position=e["position"], unit_number=e["unit_number"], kind="belt") for e in belts
+            ],
+            reason="share steel backed up at the furnaces with platform construction",
         )
     return None
