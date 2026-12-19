@@ -391,6 +391,38 @@ def science_circuits(ex, obs):
     return _collect_surplus(obs, belts, CIRCUIT, reserve, "collect spare circuits above both launch reserves")
 
 
+def commission_processor(ex, obs):
+    """Bridge a dry circuit tap only until the first native craft on the published stock row."""
+    rows = ex.production_rows
+    item = "processing-unit"
+    pu = rows.state(item) or {}
+    if (
+        pu.get("phase") != "build"
+        or pu.get("key") != item
+        or pu.get("item") != item
+        or pu.get("world_id") != obs["world_id"]
+        or pu.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not pu.get("plan")
+        or (rows._board(obs) or {}).get("blocks", {}).get("production_row_" + item) != pu["plan"]
+    ):
+        return None
+    live = {(e["name"], *xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    for spec in pu["line"]["entities"]:
+        if spec.get("recipe") != item:
+            continue
+        machine = live.get((spec["name"], *xy(spec)), {})
+        if (
+            machine.get("recipe") == item
+            and machine.get("products_finished") == 0
+            and machine.get("status_name") == "item_ingredient_shortage"
+            and machine.get("fluids", {}).get("sulfuric-acid", 0) >= 5
+            and machine["inventory"].get(CIRCUIT, 0) >= 20
+            and machine["inventory"].get("advanced-circuit", 0) < 2
+        ):
+            return _red_surplus(ex, obs, pu, machine)
+    return None
+
+
 def _red_surplus(ex, obs, pu, machine):
     from .advanced_circuits import _key
 

@@ -268,6 +268,43 @@ class ElectricSupply(unittest.TestCase):
         self.states["processing-unit"]["sources"].clear()
         self.assertIsNone(processing_iron(ex, self.obs))
 
+    def test_commission_only_unstarted_processor_with_both_other_inputs(self):
+        from factorio_agent.electric_engine_supply import commission_processor
+
+        item = "processing-unit"
+        target = dict(
+            entity("assembling-machine-2", 15.5, 15.5, recipe=item),
+            unit_number=110,
+            electric_network_connected=True,
+            products_finished=0,
+            status_name="item_ingredient_shortage",
+            inventory={"electronic-circuit": 20},
+            fluids={"sulfuric-acid": 5},
+        )
+        pu = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="build",
+            key=item,
+            item=item,
+            sources=[dict(item="advanced-circuit", block="advanced_circuit_production", kind="route_tap")],
+            line=dict(entities=[target]),
+            plan={"ok": True},
+        )
+        board = {"blocks": {"production_row_processing-unit": pu["plan"]}}
+        rows = SimpleNamespace(state=lambda k: pu, _board=lambda obs: board)
+        blue = dict(world_id="w", catalog_fingerprint="c", phase="verified", sources={"advanced-circuit": {}})
+        ex = SimpleNamespace(production_rows=rows, catalog=self.rows.catalog, blue=SimpleNamespace(state=blue))
+        self.obs["inventory"]["advanced-circuit"] = 30
+        self.obs["entities"] = [target]
+        self.assertEqual(commission_processor(ex, self.obs)["position"], target["position"])
+        for change in (dict(products_finished=1), dict(fluids={}), dict(inventory={}), dict(recipe="other")):
+            self.obs["entities"] = [dict(target, **change)]
+            self.assertIsNone(commission_processor(ex, self.obs))
+        self.obs["entities"] = [target]
+        board["blocks"].clear()
+        self.assertIsNone(commission_processor(ex, self.obs))
+
     def test_only_bound_chemical_science_surplus_above_reserve_can_feed_processing(self):
         from factorio_agent.advanced_circuits import _key
         from factorio_agent.electric_engine_supply import _red_surplus

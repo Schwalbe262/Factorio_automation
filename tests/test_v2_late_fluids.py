@@ -20,6 +20,26 @@ LATE = ("advanced_petroleum", "fluid_product", "fluid_distribution")
 
 
 class WiringTests(unittest.TestCase):
+    def test_distribution_passes_pipe_shortage_to_verified_chest_supplier(self):
+        from unittest.mock import patch
+        from factorio_agent.handlers import late_fluids
+
+        ex = Mock()
+        chest = {"name": "steel-chest", "position": {"x": 1.5, "y": 2.5}}
+        result = dict(
+            status="waiting", reason="waiting for machine-made pipe", evidence=dict(machine=dict(chest=chest))
+        )
+        ex._fluid_distribution.return_value.step.return_value = result
+        with (
+            patch.object(late_fluids, "shared_upkeep", return_value=(None, None)),
+            patch("factorio_agent.handlers.research._stock_pipe_iron", return_value={"type": "insert"}) as supply,
+        ):
+            self.assertEqual(late_fluids.fluid_distribution_step(ex, {}, {}), {"type": "insert"})
+            supply.assert_called_once_with(ex, {}, requested_chest=chest)
+            result["status"] = "blocked"
+            self.assertIs(late_fluids.fluid_distribution_step(ex, {}, {}), result)
+            self.assertEqual(supply.call_count, 1)
+
     def test_capabilities_handlers_dry_runs_and_rungs(self):
         for name in LATE:
             with self.subTest(name=name):

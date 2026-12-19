@@ -93,7 +93,7 @@ def fluid_distribution_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "fluid_distribution")
     if early is not None:
         return early
-    return ex._fluid_distribution(parameters).step(obs)
+    return supply_pipe_wait(ex, obs, ex._fluid_distribution(parameters).step(obs))
 
 
 def fluid_distribution_proof(ex, obs, result, parameters):
