@@ -173,6 +173,19 @@ def _header_units(root, obs, catalog, board):
     return units
 
 
+def connection_order(entities, taps):
+    """Pump planning appends pumps after the route. Identify both ends by position."""
+    if len(taps) != 2 or taps[0]["position"] == taps[1]["position"]:
+        return None
+    ends = []
+    for tap in reversed(taps):
+        matches = [e for e in entities if e["name"] == "pipe" and e["position"] == tap["position"]]
+        if len(matches) != 1:
+            return None
+        ends.extend(matches)
+    return [e for e in entities if e not in ends] + ends
+
+
 def prepare(game, builder, obs, catalog, root):
     def read(name):
         path = root / (name + ".json")
@@ -217,8 +230,9 @@ def prepare(game, builder, obs, catalog, root):
     if not powered.get("ok"):
         return powered
     # Connect the two live networks only after the trunk and pump power are in place.
-    trunk = powered["entities"]
-    entities = powered["pump_power"] + trunk[1:-1] + [trunk[-1], trunk[0]]
+    entities = connection_order(powered["pump_power"] + powered["entities"], route["taps"])
+    if entities is None:
+        return _fail("gas_link_invalid_taps")
     check = preflight(game, builder, obs, entities)
     if not check.get("ok"):
         return check

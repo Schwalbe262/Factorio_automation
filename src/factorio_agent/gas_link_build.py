@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from . import petroleum as pet
-from .gas_link import NETWORKS
+from .gas_link import NETWORKS, connection_order
 from .transport import xy
 
 NAME = "gas_link"
@@ -180,6 +180,11 @@ def build(ex, obs, *, feed_pipe=None):
     if state.get("complete"):
         ex.next_gas_link = obs["tick"] + 3600
         return None
+    # Older published plans can have a pump between the two taps. Keep their board intact.
+    ordered = connection_order(state["plan"]["entities"], state["taps"])
+    if ordered is None:
+        ex.gas_link_failure = "gas_link_invalid_taps"
+        return None
     bound = _bind(obs, state)
     if bound is None or not _isolated(obs, state) or not _ready(ex, state):
         ex.gas_link_failure = "gas_link_native_network_changed"
@@ -192,7 +197,7 @@ def build(ex, obs, *, feed_pipe=None):
         return None
     plan = state["plan"]
     # Keep both taps out of the builder's carried-item batch until the trunk stands.
-    trunk = plan["entities"][:-2]
+    trunk = ordered[:-2]
     if not all(pet._key(e) in bound for e in trunk):
         plan = dict(plan, entities=trunk)
     else:

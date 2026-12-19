@@ -147,6 +147,28 @@ class GasLinkTests(unittest.TestCase):
         self.obs["entities"][4]["unit_number"] = 99
         self.assertIsNone(self.step())
 
+    def test_legacy_pump_after_outlet_must_be_powered_before_either_tap(self):
+        old = self.trunk[1:] + [self.ends[0], self.trunk[0], self.ends[1]]
+        self.ex.site.gas_link.return_value["entities"] = old
+        self.assertEqual(self.step(), dict(type="craft"))
+        self.assertEqual(self.ex.builder.ensure_plan.call_args.args[1]["entities"], self.trunk[1:] + self.trunk[:1])
+        self.obs["entities"].extend(dict(e, unit_number=i) for i, e in enumerate(self.trunk, 11))
+        self.assertIsNone(self.step())
+        self.assertEqual(self.ex.gas_link_failure, "gas_link_pump_unpowered")
+        self.obs["entities"][4].update(electric_network_connected=True, energy=100)
+        self.assertEqual(self.step(), dict(type="craft"))
+        self.assertEqual(json.loads(self.board.read_text())["blocks"][build.NAME]["entities"], old)
+
+    def test_missing_or_duplicate_tap_blocks_publication(self):
+        result = self.ex.site.gas_link.return_value
+        self.assertIsNone(link.connection_order(self.ends + self.ends[:1], result["taps"]))
+        for taps in (result["taps"][:1], result["taps"][:1] * 2):
+            result["taps"] = taps
+            self.assertIsNone(self.step())
+            self.assertEqual(self.ex.gas_link_failure, "gas_link_invalid_taps")
+        self.ex.builder.ensure_plan.assert_not_called()
+        self.assertFalse(json.loads(self.board.read_text())["blocks"])
+
     def test_pipe_wait_supplies_the_stock_row_during_earlier_research(self):
         self.ex.builder.ensure_plan.return_value = dict(status="waiting", reason="waiting for machine-made pipe")
         chest = entity("steel-chest", 6.5, 8.5)
