@@ -23,15 +23,24 @@ def power_gap(game, builder, obs, machines):
     for e in machines:
         if e.get("electric_network_id"):
             nets[bool(e.get("electric_network_connected"))].add(e["electric_network_id"])
-    if not all(nets.values()) or nets[True] & nets[False]:
+    return bridge_networks(game, builder, obs, nets[True], nets[False])
+
+
+def bridge_networks(game, builder, obs, supplied, dark):
+    """Use a paid replacement when a destroyed pole spans both live networks."""
+    if not supplied or not dark or supplied & dark:
         return None
     pole = "small-electric-pole"
-    poles = [e for e in obs["entities"] if e["name"] == pole and e.get("unit_number")]
+    poles = [
+        (xy(e), e.get("electric_network_id")) for e in obs["entities"] if e["name"] == pole and e.get("unit_number")
+    ]
+    targets = [p for p, n in poles if n in dark]
+    sources = [p for p, n in poles if n in supplied]
     for ghost in obs["entities"]:
         if ghost["name"] != "entity-ghost" or not ghost.get("unit_number"):
             continue
-        nearby = {e.get("electric_network_id") for e in poles if dist(xy(e), xy(ghost)) <= 7.5}
-        if not all(nearby & group for group in nets.values()):
+        position = xy(ghost)
+        if not all(any(dist(p, position) <= 7.5 for p in group) for group in (targets, sources)):
             continue
         unit = ghost["unit_number"]
         if not _witness(game, unit, pole):
@@ -44,7 +53,9 @@ def power_gap(game, builder, obs, machines):
         if action.get("type") in ("take", "take_many", "craft"):
             return action
         if action.get("type") == "build" and _key(action) == _key(spec):
-            return dict(action, grid_ghost=unit, world_id=obs["world_id"], reason="reconnect isolated science grid")
+            return dict(
+                action, grid_ghost=unit, world_id=obs["world_id"], reason="reconnect isolated grid at a lost pole"
+            )
     return None
 
 

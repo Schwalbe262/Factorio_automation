@@ -143,6 +143,14 @@ def reconnect_network(game, builder, obs, consumer, *, unit=None):
     } - networks
     if not networks or not dark:
         return None
+    # Two existing poles can be in reach without an actual copper connection.
+    # The geometric path then contains no new pole to build.
+    if unit is not None and getattr(game, "backend", None) == "assisted":
+        from .science_restore import bridge_networks
+
+        repair = bridge_networks(game, builder, obs, networks, dark)
+        if repair:
+            return repair
     poles = {_key(e)[1:]: e.get("electric_network_id") for e in obs["entities"] if e["name"] == "small-electric-pole"}
     sources = [p for p, net in poles.items() if net in networks]
     if not sources:

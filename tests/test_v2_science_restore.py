@@ -50,6 +50,32 @@ class ScienceRestore(TestCase):
         self.ex.game.query.assert_not_called()
         self.ex.builder.ensure_plan.assert_called_once()
 
+    @patch("factorio_agent.power_grid.plan_connection")
+    @patch("factorio_agent.science_restore.preflight", return_value=dict(ok=True))
+    def test_in_reach_but_unwired_machine_grid_restores_native_pole(self, check, route):
+        from factorio_agent.power_grid import reconnect_network
+
+        self.ex.game.backend = "assisted"
+        self.obs["entities"].extend(
+            [
+                dict(name="steam-engine", status_name="working", electric_network_id=1),
+                dict(name="inserter", status_name="no_power", electric_network_id=2, unit_number=72),
+                dict(self.pole, position=dict(x=1.5, y=6.5), unit_number=15, electric_network_id=1),
+                dict(self.pole, position=dict(x=5.5, y=6.5), unit_number=16, electric_network_id=2),
+            ]
+        )
+        self.ex.builder.ensure_plan.return_value = dict(self.pole, type="build")
+
+        def reconnect(unit):
+            return reconnect_network(self.ex.game, self.ex.builder, self.obs, "inserter", unit=unit)
+
+        self.assertIsNone(reconnect(71))
+        self.assertEqual(reconnect(72)["grid_ghost"], 30)
+        route.assert_not_called()
+        check.assert_called_once_with(
+            self.ex.game, self.ex.builder, self.obs, [dict(self.pole, direction=0)], ignored_units=[30]
+        )
+
     def step(self, live=None):
         changed = {**self.state["bindings"], **self.state["plan"]["interface_units"]}
         return restore(self.ex, self.obs, self.path, self.state, changed, live or {})
