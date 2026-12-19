@@ -1,4 +1,4 @@
-"""Repair short gaps between live science and chemical feed belts."""
+"""Repair gaps between live science and chemical feed belts."""
 
 from .core.deterministic_builder import _plan
 from .planned_tap import released_tiles
@@ -36,28 +36,57 @@ def _missing(specs, live, cargo=MIX):
     return None
 
 
-def plastic_coal(ex, obs, blocks, state, plant):
-    """Restore the last stretch of a commissioned coal feed, downstream first."""
+def _coal_gap(state, live):
+    """Walk upstream from the plant port so the closest stranded coal flows first."""
+    from collections import defaultdict, deque
+
     from .advanced_circuits import _key
 
+    plan = state["plan"]
+    belts = {xy(q): q for q in plan["entities"] if q["name"] == BELT and q.get("direction") in VECTORS}
+    upstream = defaultdict(list)
+    for (x, y), q in belts.items():
+        dx, dy = VECTORS[q["direction"]]
+        upstream[x + dx, y + dy].append((x, y))
+    queue = deque(
+        (xy(p), None, []) for p in plan.get("ports", []) if p.get("item") == "coal" and p.get("direction") == "input"
+    )
+    seen = set()
+    bindings = state["bindings"]
+    while queue:
+        p, outlet, missing = queue.popleft()
+        if p in seen or p not in belts:
+            continue
+        seen.add(p)
+        q = belts[p]
+        e = live.get(p)
+        if e:
+            cargo = e.get("belt_inventory") or {}
+            if e["name"] != BELT or e.get("direction") != q["direction"] or set(cargo) - {"coal"}:
+                continue
+            if missing and cargo.get("coal") and bindings.get(_key(q)) == e["unit_number"]:
+                return missing, [
+                    dict(position=t["position"], unit_number=t["unit_number"], direction=t["direction"])
+                    for t in (e, outlet)
+                ]
+            outlet, missing = e, []
+        elif outlet and bindings.get(_key(q)):
+            missing = [q, *missing]
+        else:
+            outlet, missing = None, []
+        queue.extend((t, outlet, missing) for t in upstream[p])
+    return None
+
+
+def plastic_coal(ex, obs, blocks, state, plant):
+    """Restore a commissioned coal feed one paid belt at a time."""
     if ex.game.backend != "assisted" or not plant.get("electric_network_connected"):
         return None
-    x, y = xy(plant)
-    specs = [q for q in state["plan"]["entities"] if q["name"] == BELT and abs(xy(q)[0] - x) + abs(xy(q)[1] - y) <= 20]
     live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
-    gap = _missing(specs, live, {"coal"})
+    gap = _coal_gap(state, live)
     if not gap:
         return None
     missing, ends = gap
-    inlet = live[xy(ends[0])]
-    bindings = state["bindings"]
-    if (
-        len(missing) > 8
-        or not inlet.get("belt_inventory", {}).get("coal")
-        or bindings.get(_key(inlet)) != inlet["unit_number"]
-        or not all(bindings.get(_key(q)) for q in missing)
-    ):
-        return None
     cells = {xy(q) for q in missing}
     if cells.intersection(released_tiles(ex.production_rows.root, obs["world_id"], include_pending=True)):
         return None
@@ -75,7 +104,7 @@ def plastic_coal(ex, obs, blocks, state, plant):
     ):
         return None
     if not obs["inventory"].get(BELT):
-        action = ex.bootstrap.ensure_item(obs, BELT, len(missing))
+        action = ex.bootstrap.ensure_item(obs, BELT, min(10, len(missing)))
         return action if action.get("type") else None
     return dict(
         type="build",

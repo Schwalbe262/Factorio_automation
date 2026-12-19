@@ -32,7 +32,8 @@ if gap then
  if x.plastic_coal_gap then cargo="coal" end
  for _,spec in ipairs(gap) do
   local e=target(spec.position,x.name)
-  if not e or not spec.unit_number or e.unit_number~=spec.unit_number or e.direction~=x.direction or e.force~=f
+  local direction=x.plastic_coal_gap and spec.direction or x.direction
+  if not e or not spec.unit_number or e.unit_number~=spec.unit_number or e.direction~=direction or e.force~=f
    then return failure("science_gap_changed") end
  end
 end

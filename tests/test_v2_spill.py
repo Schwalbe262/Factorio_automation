@@ -144,6 +144,10 @@ rows={cable(-1.8)}
         lua.execute("x.plastic_coal_gap[2].unit_number=6")
         self.assertEqual(run().status, "build")
         self.assertEqual(lua.eval("held"), 10)
+        lua.execute("rows={};x.direction=8;x.plastic_coal_gap[1].direction=12;x.plastic_coal_gap[2].direction=8")
+        self.assertFalse(run().ok)
+        lua.execute("function target(p,n)return {force=f,direction=p==1 and 12 or 8,unit_number=p+4} end")
+        self.assertEqual(run().status, "build")
 
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_preserve_stack_until_pickup_and_stop_on_changed_site(self):

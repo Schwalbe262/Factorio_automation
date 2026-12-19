@@ -398,7 +398,8 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         belt = "transport-belt"
         specs = [ps.entity(belt, i + 0.5, 0.5, 4) for i in range(4)]
         plant = dict(ps.entity("chemical-plant", 5.5, 0.5), electric_network_connected=True)
-        state = dict(plan=dict(entities=specs), bindings={ps._key(q): i + 1 for i, q in enumerate(specs)})
+        port = dict(item="coal", direction="input", position=specs[-1]["position"])
+        state = dict(plan=dict(entities=specs, ports=[port]), bindings={ps._key(q): i + 1 for i, q in enumerate(specs)})
         inlet = dict(specs[0], unit_number=1, belt_inventory={"coal": 4})
         self.obs["entities"] = [inlet, dict(specs[-1], unit_number=4)]
         self.ex.bootstrap = Mock()
@@ -418,6 +419,25 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         inlet["unit_number"] = 1
         check.return_value = dict(ok=False, entity="iron-ore")
         self.assertIsNone(repair())
+
+    def test_coal_route_follows_bends_and_prioritizes_nearest_gap(self):
+        from factorio_agent.science_belt_repair import _coal_gap
+
+        specs = [ps.entity("transport-belt", x + 0.5, 0.5, 4) for x in range(30)]
+        specs += [ps.entity("transport-belt", 30.5, y + 0.5, 8) for y in range(10)]
+        port = dict(item="coal", direction="input", position=specs[-1]["position"])
+        state = dict(plan=dict(entities=specs, ports=[port]), bindings={ps._key(q): i + 1 for i, q in enumerate(specs)})
+        live = {
+            ps.xy(specs[i]): dict(specs[i], unit_number=i + 1, belt_inventory={"coal": 4} if i != 39 else {})
+            for i in (0, 5, 39)
+        }
+        missing, ends = _coal_gap(state, live)
+        self.assertEqual(missing, specs[6:-1])
+        self.assertEqual([e["direction"] for e in ends], [4, 8])
+        live[ps.xy(specs[5])]["belt_inventory"] = {}
+        self.assertEqual(_coal_gap(state, live)[0], specs[1:5])
+        port["item"] = "plastic-bar"
+        self.assertIsNone(_coal_gap(state, live))
 
     def test_spare_plastic_requires_stocked_row_and_live_red_bindings(self):
         from factorio_agent.construction_supply import validate_take_many
