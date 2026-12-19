@@ -446,6 +446,52 @@ class LadderFixture(Fixture):
 
 
 class SupervisorLadderTests(LadderFixture):
+    def test_overdue_production_check_survives_restart_and_precedes_higher_priority_mine(self):
+        self.s.max_seconds = None
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": True, "reason": "plan"})
+        self.blocked(
+            "mine",
+            "mining_outpost",
+            "no_policy_compliant_paired_bank_with_growth_and_power",
+            {"candidate_failures": [], "exit_sides_tried": ["E", "N", "S", "W"]},
+            {"resource": "coal", "rate_per_minute": 300.0},
+        )
+        self.blocked(
+            "fuel",
+            "produce",
+            "no_production_row_site_with_complete_connections",
+            parameters={"item": "rocket-fuel", "rate_per_minute": 1.0},
+        )
+        fuel = self.cli.jobs["fuel"]
+        fuel["priority"] = -168
+        fuel["remedies_tried"] = [
+            dict(rung="replan", signature=plan_needs.signature(remedy.needs_of(fuel)), time=self.clock(), fits=False)
+        ]
+        self.clock.advance(REMEDY_RECHECK_SECONDS + 1)
+        self.cli.jobs["mine"]["remedies_tried"] = [
+            dict(rung="replan", signature="mine", time=self.clock() - REMEDY_CHECK_SECONDS - 1, fits=False)
+        ]
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(len(ladder.what_ifs), 1)
+        self.assertIn("fuel", self.retries()[0])
+        self.assertEqual(self.s._remedy["mine"]["checks"], 0)
+        self.assertEqual(self.s._remedy["mine"]["last"], self.clock() - REMEDY_CHECK_SECONDS - 1)
+
+    def test_new_block_does_not_inherit_previous_or_future_check(self):
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": True, "reason": "plan"})
+        self.blocked(
+            "fuel",
+            "produce",
+            "no_production_row_site_with_complete_connections",
+            parameters={"item": "rocket-fuel", "rate_per_minute": 1.0},
+        )
+        self.cli.jobs["fuel"]["remedies_tried"] = [
+            dict(rung="replan", signature="old", time=t, fits=False) for t in (self.clock() - 500, self.clock() + 500)
+        ]
+        self.s._auto_retry(self.s._snapshot())
+        self.assertFalse(ladder.what_ifs)
+        self.assertEqual(self.s._remedy["fuel"]["last"], self.clock())
+
     def test_slow_mine_checks_share_research_time_and_resume_oldest_without_spending_rungs(self):
         self.s.max_seconds = None
 

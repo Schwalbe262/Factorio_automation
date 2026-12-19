@@ -443,6 +443,21 @@ def _unknown(job):
     return job.get("pending_action") is not None or "outcome_unknown" in str(job.get("reason", ""))
 
 
+def _saved_remedy_time(job, now):
+    """Restore the last check for this block only, never one from an earlier failure."""
+    blocked = job.get("blocked_at_time")
+    if type(blocked) not in (int, float) or not 0 <= blocked <= now:
+        return now
+    return max(
+        (
+            t
+            for check in job.get("remedies_tried") or []
+            if type(t := check.get("time")) in (int, float) and blocked <= t <= now
+        ),
+        default=blocked,
+    )
+
+
 def _lane_now_carried(needs, observation) -> str | None:
     """The item of a bus-lane need (``bus_lane.TRIGGER_REASONS``) the bus carries now (observe receipt
     ``bus_lanes.carried``): the named change happened. None otherwise."""
@@ -2567,9 +2582,18 @@ class Supervisor:
                 or (j.get("capability") in remedy.REPAIRABLE and (remedy.needs_of(j) or {}).get("kind") == "built")
             )
         ]
-        # Rotate equally ranked dry searches so one repeatedly failing mine
-        # cannot consume the next available check on every cycle.
-        rows.sort(key=lambda j: (-(j.get("priority") or 0), memory.get(j["key"], {}).get("last", 0)))
+
+        def order(job):
+            state = memory.get(job["key"])
+            last = (
+                state["last"]
+                if state and state.get("blocked_at") == job.get("blocked_at_time")
+                else _saved_remedy_time(job, now)
+            )
+            # After a full recheck interval, rotate across priorities too.
+            return (min(last + REMEDY_RECHECK_SECONDS, now), -(job.get("priority") or 0), last)
+
+        rows.sort(key=order)
         active = [j for j in jobs if j.get("status") in ACTIVE]
         researching = any(j.get("capability") == "research" for j in active)
         used = slots_used(active)
@@ -2588,7 +2612,7 @@ class Supervisor:
             )
             if state.get("blocked_at") != job.get("blocked_at_time"):
                 # A fresh block is itself the plain re-plan's answer for these needs.
-                state.update(blocked_at=job.get("blocked_at_time"), confirmed=None, last=now)
+                state.update(blocked_at=job.get("blocked_at_time"), confirmed=None, last=_saved_remedy_time(job, now))
                 if not str(needs.get("reason") or "").startswith(plan_needs.EXECUTOR_FAILURE):
                     # (An executor failure was no planning answer: its plain re-plan is checked first.)
                     state["tried"] = remedy.record(
