@@ -183,6 +183,65 @@ class ElectricSupply(unittest.TestCase):
         src["world_id"] = "different"
         self.assertIsNone(decide())
 
+    def test_silo_wait_shares_verified_circuits_only_while_motors_lag(self):
+        from factorio_agent.handlers.rocket import _supply_wait
+        from unittest.mock import patch
+
+        producer = self.states[CIRCUIT + "__belt"]["line"]
+        belts, producer["entities"] = producer["entities"], []
+        for e in self.obs["entities"]:
+            if ENGINE in e.get("inventory", {}):
+                e["inventory"].clear()
+        chest = dict(entity("steel-chest", 20.5, 3.5), inventory={})
+        self.states["processing-unit"] = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            item="processing-unit",
+            sources=[dict(item=CIRCUIT, block="production_row_electronic-circuit__belt", kind="board_port")],
+            line=dict(tail=dict(chest=chest)),
+            plan=dict(entities=belts),
+        )
+        self.obs["entities"].append(chest)
+        self.obs["technologies"] = {"rocket-silo": True}
+        self.obs["inventory"] = {"processing-unit": 72, PRODUCT: 3}
+        self.rows.catalog.recipes = {"processing-unit": dict(ingredients=[dict(name=CIRCUIT, amount=20)])}
+        ex = SimpleNamespace(production_rows=self.rows)
+        wait = dict(status="waiting", evidence=dict(item="processing-unit"))
+        with patch("factorio_agent.circuit_split.share", return_value=None):
+            take = _supply_wait(ex, self.obs, wait, "rocket_silo")
+        validate_take_many(take)
+        self.assertEqual(take["count"], 20)
+        self.assertEqual(ex.next_motor_pickup, 480)
+        with patch("factorio_agent.circuit_split.share", return_value=None):
+            self.obs["inventory"][CIRCUIT] = 14
+            delivery = _supply_wait(ex, self.obs, wait, "rocket_silo")
+            self.assertEqual((delivery["type"], delivery["inventory"], delivery["count"]), ("insert", "chest", 14))
+            del self.obs["inventory"][CIRCUIT]
+        self.assertIsNone(supply(self.rows, self.obs))
+        self.obs["inventory"][PRODUCT] = 58
+        self.assertIsNone(supply(self.rows, self.obs, silo=True))
+        self.obs["inventory"]["processing-unit"] = 200
+        wait["evidence"]["item"] = PRODUCT
+        self.assertIs(_supply_wait(ex, self.obs, wait, "rocket_silo"), wait)
+        self.obs["tick"] = 480
+        self.assertEqual(_supply_wait(ex, self.obs, wait, "rocket_silo")["count"], 20)
+        self.obs["inventory"][PRODUCT] = 200
+        self.assertIsNone(supply(self.rows, self.obs, silo=True))
+
+    def test_sparse_pickup_covers_next_tiles_until_mixed_or_unbound(self):
+        from factorio_agent.electric_engine_supply import _moving_circuits
+        from factorio_agent.transport import xy
+
+        line = [dict(entity("transport-belt", i + 0.5, 10.5), direction=4, unit_number=i + 1) for i in range(5)]
+        line[2]["belt_inventory"] = {"iron-plate": 1}
+        action = dict(type="take_many", world_id="w", item=CIRCUIT, count=10, sources=[line[0]])
+        result = _moving_circuits(action, line, lambda e: e, set())
+        validate_take_many(result)
+        self.assertEqual([q["unit_number"] for q in result["sources"]], [1, 2])
+        result = _moving_circuits(action, line, lambda e: e, {xy(line[1])})
+        self.assertEqual(len(result["sources"]), 1)
+
     def test_downstream_circuits_only_when_launch_processing_units_are_stocked(self):
         producer = self.states[CIRCUIT + "__belt"]["line"]
         belts, producer["entities"] = producer["entities"], []

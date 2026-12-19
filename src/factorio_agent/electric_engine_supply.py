@@ -243,7 +243,45 @@ return success{count=st.count}
     return None
 
 
-def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
+def silo_motors(ex, obs, *, feed_iron=None):
+    action = supply(ex.production_rows, obs, silo=True, feed_iron=feed_iron)
+    # Sparse belts may move before execution. Throttle pickups only,
+    # so a collected batch reaches the motor buffer on the next pass.
+    if action and action.get("type") == "take_many" and action.get("item") == CIRCUIT:
+        if obs.get("tick", 0) < getattr(ex, "next_motor_pickup", 0):
+            return None
+        ex.next_motor_pickup = obs.get("tick", 0) + 480
+    return action
+
+
+def _moving_circuits(action, specs, find, upstream):
+    """Follow sparse moving stock across adjacent verified belt tiles, within the source cap."""
+    route = {xy(q): q for q in specs if q["name"] == "transport-belt" and xy(q) not in upstream}
+    sources = {}
+    for source in action["sources"]:
+        pos = xy(source)
+        for _ in range(4):
+            spec = route.get(pos)
+            if not spec or len(sources) >= MAX_SOURCES:
+                break
+            belt = find(spec)
+            direction = spec.get("direction", 0)
+            if (
+                not belt.get("unit_number")
+                or direction not in VECTORS
+                or belt.get("direction", 0) != direction
+                or set(belt.get("belt_inventory") or {}) - {CIRCUIT}
+            ):
+                break
+            sources[pos] = dict(
+                name=belt["name"], position=belt["position"], unit_number=belt["unit_number"], kind="belt"
+            )
+            dx, dy = VECTORS[direction]
+            pos = pos[0] + dx, pos[1] + dy
+    return dict(action, sources=list(sources.values())) if sources else action
+
+
+def supply(rows, obs, state=None, *, feed_iron=None, orbital=False, silo=False):
     if state is None:
         state = rows.state(PRODUCT)
         if state.get("phase") != "verified":
@@ -264,6 +302,9 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
 
     output = find(state["line"]["tail"]["chest"])
     if not output or output.get("inventory", {}).get(PRODUCT, 0) >= 200:
+        return None
+    motors = (output.get("inventory") or {}).get(PRODUCT, 0) + obs.get("inventory", {}).get(PRODUCT, 0)
+    if silo and motors >= 200:
         return None
     for item in (ENGINE, CIRCUIT):
         chest = find(feeds[item]["chest"])
@@ -312,10 +353,11 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
             belts = []
             seen = set()
             specs = list(src["line"]["entities"])
-            # Keep the entire remaining launch bill on the processor branch.
+            # Normally keep the entire remaining launch bill on the processor branch.
             # A long belt can cover that bill even before all units are crafted.
             pu = rows.state("processing-unit") or {}
             reserve = 0
+            parallel_reserve = 0
             if (
                 current(pu)
                 and pu.get("item") == "processing-unit"
@@ -324,6 +366,8 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
                 in pu.get("sources", [])
             ):
                 stored = (find(pu["line"]["tail"]["chest"]).get("inventory") or {}).get("processing-unit", 0)
+                if silo:
+                    stored += obs.get("inventory", {}).get("processing-unit", 0)
                 recipe = getattr(rows.catalog, "recipes", {}).get("processing-unit", {})
                 per_unit = sum(i["amount"] for i in recipe.get("ingredients", []) if i["name"] == CIRCUIT)
                 if orbital and per_unit > 0:
@@ -341,6 +385,11 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
                         carried = obs.get("inventory", {}).get("processing-unit", 0)
                         reserve = max(0, units - stored - carried) * per_unit
                         specs.extend(pu["plan"]["entities"])
+                elif silo and per_unit > 0 and (stored >= 200 or stored >= motors + 15):
+                    # Both silo ingredients are made concurrently. Keep one
+                    # processor craft on its route while motors trail by a batch.
+                    parallel_reserve = per_unit
+                    specs.extend(pu["plan"]["entities"])
                 elif stored >= 270:
                     specs.extend(pu["plan"]["entities"])
                 elif (
@@ -360,6 +409,20 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
                 if count and e.get("unit_number") and e["unit_number"] not in seen:
                     seen.add(e["unit_number"])
                     belts.append((count, e))
+            if parallel_reserve:
+                upstream = {xy(e) for e in src["line"]["entities"] if e["name"] == "transport-belt"}
+                spare = _collect_surplus(
+                    obs,
+                    [e for _, e in belts if xy(e) not in upstream],
+                    item,
+                    parallel_reserve,
+                    "share the processor circuit feed with lagging silo motors",
+                )
+                if spare:
+                    if all(n == 1 for n, _ in belts):
+                        return _moving_circuits(spare, specs, find, upstream)
+                    return spare
+                belts = [(n, e) for n, e in belts if xy(e) in upstream]
             if reserve:
                 upstream = {xy(e) for e in src["line"]["entities"] if e["name"] == "transport-belt"}
                 if sum(n for n, e in belts if xy(e) not in upstream) < reserve + batch + COLLECT_BATCH:
@@ -380,7 +443,7 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False):
                 )
             if (
                 feed_iron
-                and (orbital or obs.get("research") == "rocket-silo")
+                and (silo or orbital or obs.get("research") == "rocket-silo")
                 and state.get("phase") == "verified"
                 and src.get("key") == CIRCUIT + "__belt"
             ):

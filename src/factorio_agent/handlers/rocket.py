@@ -121,30 +121,30 @@ def _supply_wait(ex, obs, result, capability):
         return result
     if result.get("status") == "waiting" and (result.get("evidence") or {}).get("item") == "processing-unit":
         from ..circuit_split import share
-        from ..electric_engine_supply import processing_iron
+        from ..electric_engine_supply import processing_iron, silo_motors
         from .research import _circuit_iron
 
         # Research no longer owns a turn after silo unlock. Release its
         # splitter priority before hauling material to a starved processor.
-        split = share(ex.production_rows, obs) if obs.get("technologies", {}).get("rocket-silo") else None
-        result = split or processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
+        unlocked = obs.get("technologies", {}).get("rocket-silo")
+        action = share(ex.production_rows, obs) if unlocked else None
+        if not action and capability == "rocket_silo" and unlocked:
+            action = silo_motors(ex, obs)
+        result = action or processing_iron(ex, obs) or _circuit_iron(ex, obs, launch=True) or result
     if (
-        orbital
+        (orbital or capability == "rocket_silo")
         and result.get("status") == "waiting"
         and (result.get("evidence") or {}).get("item") == "electric-engine-unit"
     ):
-        from ..electric_engine_supply import supply
+        from ..electric_engine_supply import silo_motors, supply
         from .research import _batch_iron
 
-        result = (
-            supply(
-                ex.production_rows,
-                obs,
-                orbital=True,
-                feed_iron=lambda e: _batch_iron(ex, obs, e, "feed orbital motor circuits"),
-            )
-            or result
-        )
+        def feed(machine):
+            return _batch_iron(ex, obs, machine, "feed motor circuits")
+
+        if not orbital:
+            return silo_motors(ex, obs, feed_iron=feed) or result
+        result = supply(ex.production_rows, obs, orbital=True, feed_iron=feed) or result
     if capability != "rocket_silo" and result.get("status") == "waiting":
         result = _foundation_steel(ex, obs, orbital=capability if orbital else False) or result
     return result
