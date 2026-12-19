@@ -684,6 +684,33 @@ class PairAdoptionTests(unittest.TestCase):
         self.perimeter.ensure_coverage.assert_called_once_with(self.obs, self.scope_id, [self.core["reserved_area"]])
         self.assertIn(self.defense["plan"]["entities"][0], whole.call_args.args[3])
 
+    def test_commissioned_pair_can_border_a_later_belt_but_never_occupy_its_tiles(self):
+        self.p._context = Mock(return_value=({"blocks": {}}, [], []))
+        self.p.coverage_report = Mock(return_value={"ok": True, "complete": False})
+        self.p._bind = Mock(return_value=None)
+        self.p._reserve = Mock(return_value=None)
+        self.p._adopt_pair = Mock(return_value=None)
+        self.defense.update(new_pair=True, published=True)
+        gun = dict(self.defense["plan"]["entities"][0], unit_number=42)
+        self.obs["entities"] = [gun]
+        post = dict(self.new, commissioned=True, unit_number=42)
+        self.perimeter.state["posts"].append(post)
+        tiles = self.builder._occupied_by_plan([gun])
+        self.perimeter.ensure_coverage.return_value = dict(status="waiting", reason="ammo")
+        conflict = "radar_coverage_second_gun_future_factory_conflict"
+        with patch("factorio_agent.radar_coverage.preflight", return_value={"ok": True}):
+            self.p._keepouts = Mock(side_effect=lambda *args, belt_margin=True: (tiles if belt_margin else set(), []))
+            self.assertEqual(self.p.step(self.obs)["reason"], "ammo")
+            for change in (dict(unit_number=43), dict(commissioned=False), dict(coverage_scope="other")):
+                self.perimeter.state["posts"][-1] = dict(post, **change)
+                self.assertEqual(self.p.step(self.obs)["reason"], conflict)
+            self.perimeter.state["posts"][-1] = post
+            self.p._keepouts = Mock(return_value=(tiles, []))
+            self.assertEqual(self.p.step(self.obs)["reason"], conflict)
+            self.p._keepouts = Mock(return_value=(set(), [[[11, 3], [13, 5]]]))
+            self.assertEqual(self.p.step(self.obs)["reason"], conflict)
+        self.perimeter.ensure_coverage.assert_called_once()
+
     def test_anchor_uses_upgraded_ammo_only_for_exact_original_post(self):
         post = self.perimeter.state["posts"][0]
         post["ammo_item"] = "piercing-rounds-magazine"

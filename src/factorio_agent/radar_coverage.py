@@ -1212,6 +1212,27 @@ class RadarCoverage:
         self._save()
         return None
 
+    def _commissioned_guard(self, obs, defense, spec):
+        """Only an already adopted and bound gun can outlive a later belt margin."""
+        if not defense.get("published") or spec["name"] != "gun-turret":
+            return False
+        names = {p["name"] for p in defense["new_posts"] if p["position"] == spec["position"]}
+        for post in self.perimeter.state.get("posts", []):
+            if (
+                post["name"] in names
+                and post.get("coverage_scope") == defense["scope_id"]
+                and post.get("position") == spec["position"]
+                and post.get("commissioned")
+                and post.get("unit_number")
+            ):
+                return any(
+                    e["name"] == spec["name"]
+                    and e["position"] == spec["position"]
+                    and e.get("unit_number") == post["unit_number"]
+                    for e in obs["entities"]
+                )
+        return False
+
     def step(self, obs, parameters=None):
         if parameters not in (None, {}):
             raise ValueError("radar_coverage accepts no coordinates or parameters")
@@ -1259,13 +1280,11 @@ class RadarCoverage:
                     hard, areas = self._keepouts(obs, board, sources)
                     for spec in defense["plan"]["entities"]:
                         occupied = self.builder._occupied_by_plan([spec])
-                        if occupied & hard or any(
-                            any(
-                                x + 0.49 > a[0][0] and x - 0.49 < a[1][0] and y + 0.49 > a[0][1] and y - 0.49 < a[1][1]
-                                for x, y in occupied
-                            )
-                            for a in areas
-                        ):
+                        blocked = occupied & hard
+                        if blocked and self._commissioned_guard(obs, defense, spec):
+                            exact, _ = self._keepouts(obs, board, sources, belt_margin=False)
+                            blocked = occupied & exact
+                        if blocked or any(self._crosses_area(occupied, a) for a in areas):
                             return {
                                 "status": "blocked",
                                 "reason": "radar_coverage_second_gun_future_factory_conflict",
