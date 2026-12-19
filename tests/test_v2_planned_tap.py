@@ -350,6 +350,38 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(result["required_items"], {"transport-belt": 7, "underground-belt": 2})
             self.assertNotIn(at(-1), [e["position"] for e in result["entities"]])
 
+    def test_pole_at_first_extension_tile_can_replace_only_a_proved_straight_tail(self):
+        for facing in "NESW":
+            view = pt.BusView(published(facing, length=120))
+            lane = view.lanes[2]
+
+            def at(row):
+                return view.world(row, lane.offset)
+
+            pole = dict(name="small-electric-pole", position=at(64), unit_number=21)
+            tail = dict(name="transport-belt", position=at(63), direction=view.facing, unit_number=20)
+            approach = dict(tail, position=at(62), unit_number=19)
+
+            def plan(*belts, row=80):
+                return pt.layout(view, "copper-plate", "left", row, span=SPAN, foreign=[pole, *belts])
+
+            for bad in (
+                [tail],
+                [approach],
+                [tail, dict(approach, unit_number=None)],
+                [tail, dict(approach, direction=(view.facing + 4) % 16)],
+                [tail, approach, approach],
+            ):
+                self.assertFalse(plan(*bad)["ok"])
+            self.assertFalse(plan(tail, approach, row=65)["ok"])
+            tap = plan(tail, approach)
+            self.assertTrue(tap["ok"], tap)
+            self.assertEqual(tap["remove"], [at(63)])
+            self.assertFalse(any(e["position"] in (at(62), at(64)) for e in tap["entities"]))
+            view.add(dict(tap, name="test", owner="test", demand_per_minute=10))
+            for row, kind in ((63, "input"), (65, "output")):
+                self.assertEqual(view.tiles[pt._tile(at(row))]["belt_to_ground_type"], kind)
+
     def test_trunk_extension_dives_under_pole_but_never_buries_splitter(self):
         for facing in "NESW":
             view = pt.BusView(published(facing, length=120))
@@ -478,7 +510,14 @@ class ConsumerTests(unittest.TestCase):
         ]
         return {"ok": True, "entities": ends, "underground_pairs": [], "route_metrics": {}, "clear_obstacles": []}
 
-    def connect(self, h, side="left", owner="automation_science", ports=(("iron-plate", 20), ("copper-plate", 30))):
+    def connect(
+        self,
+        h,
+        side="left",
+        owner="automation_science",
+        ports=(("iron-plate", 20), ("copper-plate", 30)),
+        bounds=(10, 40),
+    ):
         view = pt.BusView(h.board()["shared_main_bus"])
         inputs = [
             {
@@ -496,13 +535,37 @@ class ConsumerTests(unittest.TestCase):
             h.obs(),
             h.board()["shared_main_bus"],
             owner=owner,
-            allocation=allocation(side, 10, 40),
+            allocation=allocation(side, *bounds),
             inputs=inputs,
             entities=[],
             demand={"iron-plate": 60, "copper-plate": 30},
             span=SPAN,
             route=self.route,
         )
+
+    def test_tail_rebuild_publishes_one_entrance_and_requires_its_original_belt(self):
+        with TemporaryDirectory() as root:
+            h = Harness(root)
+            view = pt.BusView(h.board()["shared_main_bus"])
+            offset = view.lanes[2].offset
+            end = view.world(63, offset)
+            old = next(e for e in h.entities if e["position"] == end)
+            h.entities.append(dict(name="small-electric-pole", position=view.world(64, offset), unit_number=9999))
+            result = self.connect(h, ports=(("copper-plate", 85),), bounds=(84, 98))
+            self.assertTrue(result["ok"], result)
+            taps = result["taps"]
+            self.assertEqual(taps[0]["remove_units"], [old["unit_number"]])
+            self.assertIsNone(pt.publish(h.root, "w", taps))
+            (entrance,) = [e for e in h.board()["shared_main_bus"]["entities"] if e["position"] == end]
+            self.assertEqual(entrance["belt_to_ground_type"], "input")
+            self.assertEqual(pt.cutover(h.root, h.builder, h.obs(), taps)["type"], "craft")
+            stock = {"splitter": 2, "transport-belt": 200, "underground-belt": 20}
+            action = pt.cutover(h.root, h.builder, h.obs(inventory=stock), taps)
+            self.assertEqual(action["type"], "mine")
+            self.assertEqual(action["expected_entity_unit"], old["unit_number"])
+            old["unit_number"] = 9998
+            blocked = pt.cutover(h.root, h.builder, h.obs(inventory=stock), taps)
+            self.assertEqual(blocked["reason"], "planned_bus_tap_trunk_identity_changed")
 
     def test_pipe_beyond_tap_leaves_entrance_to_consumer_route_in_all_rotations(self):
         for direction in ("N", "E", "S", "W"):

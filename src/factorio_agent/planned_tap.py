@@ -227,11 +227,38 @@ def _extension(view: BusView, lane, target: int, foreign, span: int) -> dict:
         )
 
     obstacles = [e for e in foreign if e is not tail[0] and not paired_behind(e)]
-    crossing = compile_crossings(dict(route, segments=[previous, *segments]), obstacles, maximum_span=span)
+    approach = previous
+    replace_tail = any(
+        e["name"] in ("small-electric-pole", "medium-electric-pole") and xy(e) == xy(segments[0]) for e in obstacles
+    )
+    if replace_tail:
+        # A pole immediately beyond the last trunk tile leaves no room for
+        # an entrance. Use the stocked, unit-guarded tap cutover for that tile.
+        if start < 2 or not view.window_free(start - 1):
+            return result
+        spot = _tile(view.world(start - 2, lane.offset))
+        approach = view.tiles.get(spot)
+        live = [e for e in foreign if xy(e) == spot]
+        if (
+            not approach
+            or approach["name"] != "transport-belt"
+            or approach.get("direction") != view.facing
+            or len(live) != 1
+            or live[0]["name"] != "transport-belt"
+            or live[0].get("direction") != view.facing
+            or not live[0].get("unit_number")
+            or live[0]["unit_number"] == tail[0]["unit_number"]
+        ):
+            return result
+        obstacles = [e for e in obstacles if e is not live[0]]
+        segments = [previous, *segments]
+    crossing = compile_crossings(dict(route, segments=[approach, *segments]), obstacles, maximum_span=span)
     if not crossing.get("ok") or crossing["entities"][1].get("belt_to_ground_type") != "input":
         return result
     crossing["entities"].pop(0)
     crossing["required_items"]["transport-belt"] -= 1
+    if replace_tail:
+        crossing["remove"] = [previous["position"]]
     return crossing
 
 
@@ -269,6 +296,10 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
             ext = _extension(view, current, target, foreign, span)
             if not ext.get("ok"):
                 return {"ok": False, "reason": "tap_trunk_extension_blocked", "lane": index, "detail": ext}
+            if ext.get("remove"):
+                if a < view.lengths[index] + span:
+                    return {"ok": False, "reason": "tap_rows_meet_trunk_crossing", "lane": index}
+                remove.extend(ext["remove"])
             # An underground crossing may hide an entire splitter or dive window.
             visible = {xy(e) for e in ext["entities"]}
             if any(
