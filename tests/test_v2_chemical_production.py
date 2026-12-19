@@ -1347,6 +1347,44 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
         board["blocks"].clear()
         self.assertFalse(candidates())
 
+    def test_light_oil_underpass_requires_commissioned_live_gas_link(self):
+        from factorio_agent.chemical_production import _gas_link_crossings, _key
+
+        pipe = dict(name="pipe", position=dict(x=8.5, y=0.5))
+        plan = dict(entities=[pipe])
+        board = dict(catalog_fingerprint="c", blocks=dict(gas_link=plan))
+        link = dict(
+            complete=True,
+            proof=dict(ok=True),
+            plan=plan,
+            bindings={_key(pipe): 7},
+            world_id="w",
+            catalog_fingerprint="c",
+        )
+        live = dict(pipe, unit_number=7, fluids={"petroleum-gas": 20})
+        obs = dict(world_id="w", entities=[live])
+        source = dict(item="light-oil", position=dict(x=0.5, y=0.5))
+        bounds = dict(min_x=0, max_x=10, min_y=-1, max_y=1)
+
+        def candidates(**changes):
+            return _gas_link_crossings(obs, board, dict(link, **changes), source, bounds)
+
+        self.assertEqual(candidates(), [dict(position=pipe["position"], unit_number=7, fluid="petroleum-gas")])
+        for change in (
+            dict(world_id="other"),
+            dict(catalog_fingerprint="other"),
+            dict(complete=False),
+            dict(proof={}),
+            dict(bindings={_key(pipe): 8}),
+            dict(plan=dict(entities=[])),
+        ):
+            self.assertFalse(candidates(**change))
+        source["item"] = "water"
+        self.assertFalse(candidates())
+        source["item"] = "light-oil"
+        live["fluids"] = {}
+        self.assertFalse(candidates())
+
     def test_refinery_pipe_requires_explicit_matching_fluid_at_survey_and_proof(self):
         self.lua.execute("""e.name="pipe";e.type="pipe";e.quality={name="normal"}
         e.prototype.fluidbox_prototypes={{}};e.get_fluid_contents=function()return contents end""")

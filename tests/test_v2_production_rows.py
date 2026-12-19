@@ -464,6 +464,10 @@ class FluidRowTests(unittest.TestCase):
             self.assertEqual(len(_fluid_blocks(*args, **kwargs)), 1)
             self.assertEqual(survey.call_args.args[-1], (-80.5, -1.5))
             self.assertEqual(survey.call_count, 3)
+            resolve.return_value["source"]["position"] = {"x": 3.5, "y": 16.5}
+            survey.return_value = [(9.5, 11.5), (9.5, 7.5), (9.5, 3.5)]
+            blocks = _fluid_blocks(*args, **kwargs)
+            self.assertEqual([b.rect.y0 for b in blocks], [3, 11, 7])
             survey.reset_mock()
             resolve.return_value["source"]["position"]["x"] = 100.5
             self.assertEqual(_fluid_blocks(*args, **kwargs), [])

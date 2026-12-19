@@ -666,6 +666,7 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
     w, h = footprint_size(design)
     anchor = (x, y)
     preferred = (x + 6, y - h // 2)
+    oil_approach = None
     if len(inputs) == 2:
         if not board:
             return []
@@ -679,6 +680,9 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
             return []
         anchor = (bx, by)
         preferred = (bx + 6, by - h // 2)
+        if product == "rocket-fuel" and x < bx and y + h < by and distance <= 64:
+            # Keep a straight oil approach above the row and the solid fuel belt below.
+            oil_approach = (preferred[0], y + 1)
         if distance > 64:
             # Keep the longer pipe on its own side of the dedicated belt.
             # Leave turning space for the belt before it enters the row.
@@ -785,7 +789,11 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         for block in (board or {}).get("blocks", {}).values()
         if isinstance(block, dict) and block.get("reserved_area")
     ]
-    for i, j in fluid_sites(site, obs, probe, preferred, reserved=reserved):
+    sites = list(fluid_sites(site, obs, probe, preferred, reserved=reserved))
+    if oil_approach and sites:
+        first = min(sites, key=lambda p: abs(p[0] - oil_approach[0]) + abs(p[1] - oil_approach[1]))
+        sites.insert(0, sites.pop(sites.index(first)))
+    for i, j in sites:
         left, top = int(i - 0.5), int(j - 0.5)
         blocks.append(
             SimpleNamespace(

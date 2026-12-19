@@ -692,7 +692,27 @@ def _plastic_crossings(obs, board, plastic, source, bounds):
         or plastic["plan"] != board["blocks"].get("chemical_plastic-bar")
     ):
         return []
-    planned = {_key(e) for e in plastic["plan"]["entities"] if e["name"] == "pipe"}
+    return _bound_gas_pipes(obs, plastic, source, bounds)
+
+
+def _gas_link_crossings(obs, board, link, source, bounds):
+    """Route light oil underground across a commissioned, published gas trunk."""
+    if (
+        source.get("item") != "light-oil"
+        or not link.get("complete")
+        or not link.get("proof", {}).get("ok")
+        or link.get("world_id") != obs["world_id"]
+        or not link.get("catalog_fingerprint")
+        or link["catalog_fingerprint"] != board.get("catalog_fingerprint")
+        or not link.get("plan")
+        or link["plan"] != board["blocks"].get("gas_link")
+    ):
+        return []
+    return _bound_gas_pipes(obs, link, source, bounds)
+
+
+def _bound_gas_pipes(obs, state, source, bounds):
+    planned = {_key(e) for e in state["plan"]["entities"] if e["name"] == "pipe"}
     sx, sy = xy(source)
     result = []
     for e in obs["entities"]:
@@ -700,7 +720,7 @@ def _plastic_crossings(obs, board, plastic, source, bounds):
             continue
         x, y = xy(e)
         if (
-            plastic["bindings"].get(_key(e)) == e["unit_number"]
+            state.get("bindings", {}).get(_key(e)) == e["unit_number"]
             and (e.get("fluids") or {}).get("petroleum-gas", 0) > 0
             and max(abs(x - sx), abs(y - sy)) > 2
             and bounds["min_x"] < x < bounds["max_x"]
@@ -881,6 +901,12 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             apron_crossing = matches[0]
     reservations = [p["reserved_area"] for p in blocks]
     oil = _plastic_crossings(obs, board, plastic, source, bounds) if source["item"] == "petroleum-gas" else []
+    if source["item"] == "light-oil" and not refinery_outlet and "gas_link" in board["blocks"]:
+        from .gas_link_build import FILE
+
+        path = Path(game.cfg.runtime_dir) / FILE
+        if path.exists():
+            oil.extend(_gas_link_crossings(obs, board, json.loads(path.read_text(encoding="utf-8")), source, bounds))
     outlet = refinery_outlet and source["item"] == "light-oil"
     if remote_acid or outlet or (remote_water and source["item"] == "water"):
         planned = {xy(e) for e in board["blocks"].get("basic_petroleum", {}).get("entities", []) if e["name"] == "pipe"}
