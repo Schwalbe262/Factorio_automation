@@ -222,7 +222,7 @@ def _covered_pair(ex, obs, bank, strip):
 
 
 def refuel(ex, obs):
-    """Bridge a starved iron bank from spare chest stock after automatic feed proof."""
+    """Bridge a starved iron bank from surplus stock after automatic feed proof."""
     from .carried_surplus import allowance
     from .construction_supply import FUEL_BATCH, FUEL_FETCH
 
@@ -280,6 +280,15 @@ def refuel(ex, obs):
     # Leave a full fetch in every starter chest for boiler and burner upkeep.
     chests = [e for e in stock["entities"] if e.get("inventory", {}).get("coal", 0) >= 2 * FUEL_FETCH]
     action = ex.bootstrap.chest_fuel(dict(stock, entities=chests), "coal", FUEL_FETCH)
+    if not action:
+        # Starter chests eventually empty. The registered mining belts are
+        # visible only in the original observation. Leave a full fetch there
+        # in addition to the boiler reserve carried by the actor.
+        boilers = [e for e in obs["entities"] if e.get("name") == "boiler"]
+        if not boilers or any(e.get("status_name") == "no_fuel" for e in boilers):
+            return None
+        if ex.bootstrap.trunk_coal(obs) >= 2 * FUEL_FETCH:
+            action = ex.bootstrap.trunk_fuel(obs, "coal", FUEL_FETCH)
     if action:
         ex.next_iron_fuel = tick + 60
     return action

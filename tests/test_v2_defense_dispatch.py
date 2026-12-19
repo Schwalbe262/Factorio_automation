@@ -108,6 +108,24 @@ class EmergencyDispatchTests(unittest.TestCase):
         ex.builder.ensure_power.assert_not_called()
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), ledger)
 
+    @patch("factorio_agent.iron_recovery.refuel")
+    def test_defense_wait_can_restart_smelting_after_starter_fuel(self, refuel):
+        ex = self.executor()
+        ex.starter_observation = Mock(return_value={})
+        ex.bootstrap = SimpleNamespace(maintain_fuel=Mock(return_value=None))
+        obs = dict(world_id="w")
+        waiting = dict(status="waiting", reason="waiting for normally assembled factory magazines")
+        action = dict(type="take_many", item="coal", count=48)
+        refuel.return_value = action
+        self.assertEqual(ex._defense_with_fuel(obs, waiting), action)
+        refuel.assert_called_once_with(ex, obs)
+        refuel.reset_mock()
+        active = dict(type="insert", item="firearm-magazine")
+        self.assertEqual(ex._defense_with_fuel(obs, active), active)
+        ex.bootstrap.maintain_fuel.return_value = dict(type="insert", item="coal")
+        self.assertEqual(ex._defense_with_fuel(obs, waiting)["type"], "insert")
+        refuel.assert_not_called()
+
     def test_explicit_defense_wait_uses_only_a_real_fuel_action_and_keeps_original_wait_otherwise(self):
         ex = self.executor()
         obs = {"world_id": "w"}

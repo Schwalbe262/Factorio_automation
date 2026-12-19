@@ -901,6 +901,14 @@ class StarterExecutors:
             fuel = self.bootstrap.maintain_fuel(self.starter_observation(obs))
             if fuel and fuel.get("type"):
                 return fuel
+            if result.get("reason") in (
+                "waiting for drill-fed iron-plate production",
+                "waiting for normally assembled factory magazines",
+            ):
+                # Defense consumes the very iron whose furnaces are stopped.
+                from .iron_recovery import refuel
+
+                return refuel(self, obs) or result
         return result
 
     def _same_world_jobs(self, obs):

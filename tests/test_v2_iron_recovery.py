@@ -44,6 +44,25 @@ class IronFuel(unittest.TestCase):
         self.obs["entities"][0]["status_name"] = "working"
         self.assertIsNone(recovery.refuel(self.ex, dict(self.obs, tick=500)))
 
+    def test_dry_chests_use_proven_belt_stock_without_drawing_down_power_reserve(self):
+        self.obs["inventory"].clear()
+        boiler = dict(name="boiler", status_name="no_fuel")
+        self.obs["entities"].append(boiler)
+        supply = self.ex.bootstrap
+        supply._unreserved_stock_observation.return_value = dict(self.obs, entities=[])
+        supply.trunk_coal.return_value = 96
+        supply.trunk_fuel.return_value = dict(type="take_many", item="coal", count=48)
+        self.assertIsNone(recovery.refuel(self.ex, self.obs))
+        boiler["status_name"] = "working"
+        supply.trunk_coal.return_value = 95
+        self.obs["tick"] += 180
+        self.assertIsNone(recovery.refuel(self.ex, self.obs))
+        supply.trunk_fuel.assert_not_called()
+        supply.trunk_coal.return_value = 96
+        self.obs["tick"] += 180
+        self.assertEqual(recovery.refuel(self.ex, self.obs), supply.trunk_fuel.return_value)
+        supply.trunk_fuel.assert_called_once_with(self.obs, "coal", 48)
+
     def test_fetch_only_unreserved_chests_with_spare_coal(self):
         self.obs["inventory"]["coal"] = 105
         stocks = [dict(entity("wooden-chest", i + 0.5, 2.5), unit_number=i, inventory={"coal": 100}) for i in (5, 6)]
