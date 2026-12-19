@@ -1472,10 +1472,15 @@ class StarterExecutors:
                 obs.get("research") or obs.get("technologies", {}).get("rocket-silo")
             ):
                 from .iron_recovery import refuel, repair_feed, restore
+                from .science_engine_supply import restart_circuits
 
                 repair = repair_feed(self, obs) or restore(self, obs) or refuel(self, obs)
                 if repair:
                     return repair
+                if obs.get("launch"):
+                    refill = restart_circuits(self, obs, (parameters or {}).get("technology"))
+                    if refill:
+                        return refill
             if obs.get("launch") and capability not in ("defense_perimeter", "nest_sweep"):
                 from .orbital_cycle import upkeep
                 from .parallel_density import supply_steel

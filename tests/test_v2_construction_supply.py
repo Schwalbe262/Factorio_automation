@@ -284,6 +284,51 @@ class ConstructionSupplyTests(unittest.TestCase):
         green["unit_number"] = 3
         self.assertIsNone(_circuit_iron(ex, obs))
 
+    def test_stalled_red_rows_collect_and_deliver_the_missing_input(self):
+        from factorio_agent.advanced_circuits import _key
+        from factorio_agent.science_engine_supply import restart_circuits
+
+        def machine(unit, recipe, **stock):
+            return dict(
+                entity(unit, 0, "assembling-machine-1"),
+                recipe=recipe,
+                inventory=stock,
+                electric_network_connected=True,
+                status_name="item_ingredient_shortage",
+            )
+
+        wire = machine(1, "copper-cable")
+        green = machine(2, "electronic-circuit", **{"copper-cable": 5})
+        red = [machine(i, "advanced-circuit", **{"plastic-bar": 2, "electronic-circuit": 2}) for i in (3, 4)]
+        machines = [wire, green, *red]
+        state = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            bindings={_key(m): m["unit_number"] for m in machines},
+        )
+        ex = SimpleNamespace(
+            advanced_circuits=SimpleNamespace(state=state),
+            catalog=SimpleNamespace(fingerprint="c"),
+            bootstrap=Mock(),
+        )
+        ex.bootstrap.ensure_item.return_value = dict(type="take_many", item="copper-plate")
+        obs = dict(tick=10, world_id="w", research="rocket-silo", entities=machines, inventory={})
+        self.assertEqual(restart_circuits(ex, obs)["item"], "copper-plate")
+        obs["inventory"]["copper-plate"] = 50
+        result = restart_circuits(ex, obs)
+        self.assertEqual((result["type"], result["unit_number"], result["count"]), ("insert", 1, 50))
+        self.assertIsNone(restart_circuits(ex, obs))
+        obs["tick"] += 900
+        red[0]["inventory"].clear()
+        self.assertIsNone(restart_circuits(ex, obs))
+        for m in red:
+            m["inventory"] = {"plastic-bar": 2, "copper-cable": 4}
+        obs["tick"] += 180
+        obs["inventory"]["iron-plate"] = 40
+        self.assertIsNone(restart_circuits(ex, dict(obs, launch={"rockets_launched": 1})))
+        self.assertEqual(restart_circuits(ex, obs)["unit_number"], 2)
+
     def test_stock_pipe_delivery_stops_at_silo_stock_and_ignores_other_assemblers(self):
         from factorio_agent.handlers.research import _stock_pipe_iron
 

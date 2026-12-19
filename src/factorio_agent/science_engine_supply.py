@@ -79,7 +79,24 @@ def commission_red_iron(ex, obs, *, recheck=False):
     return None
 
 
-def circuit_iron(ex, obs, *, launch=False, requested=None):
+def restart_circuits(ex, obs, requested=None):
+    """Reserve a bounded collection and delivery turn for stalled red rows."""
+    tick = obs.get("tick", 0)
+    if tick < getattr(ex, "next_circuit_restart", 0) or (obs.get("launch") or {}).get("rockets_launched"):
+        return None
+    ex.next_circuit_restart = tick + 180
+    action = circuit_iron(ex, obs, launch=True, requested=requested, stalled=True)
+    if action and action.get("type") == "insert":
+        ex.next_circuit_restart = tick + 900
+    elif action and not getattr(ex, "circuit_pickup_pending", False):
+        ex.circuit_pickup_pending = True
+        ex.next_circuit_restart = tick
+        return action
+    ex.circuit_pickup_pending = False
+    return action
+
+
+def circuit_iron(ex, obs, *, launch=False, requested=None, stalled=False):
     """Refill before the green assembler runs out during sustained silo or production research."""
     if not uses_pack(ex, obs, requested=requested) and not (launch and obs.get("technologies", {}).get("rocket-silo")):
         return None
@@ -100,6 +117,20 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
         and e.get("electric_network_connected")
         and state.get("bindings", {}).get(_key(e)) == e["unit_number"]
     ]
+    waiting = [
+        e["inventory"]
+        for e in machines
+        if e["recipe"] == "advanced-circuit"
+        and e.get("status_name") == "item_ingredient_shortage"
+        and e["inventory"].get("plastic-bar", 0) >= 2
+    ]
+    wire_needed = sum(inv.get("electronic-circuit", 0) >= 2 and inv.get("copper-cable", 0) < 4 for inv in waiting)
+    if wire_needed >= 2:
+        delivery = wire_copper(ex, obs, machines, direct=True)
+        if delivery or stalled:
+            return delivery
+    if stalled and sum(inv.get("electronic-circuit", 0) < 2 and inv.get("copper-cable", 0) >= 4 for inv in waiting) < 2:
+        return None
     # At one green circuit per second, waiting until both inventories are
     # empty loses a full collection trip. Cover 20 seconds of travel while
     # two or more consumers are below the two circuits needed per craft.
@@ -120,11 +151,14 @@ def circuit_iron(ex, obs, *, launch=False, requested=None):
             or inv.get("copper-cable", 0) < 3
         ):
             continue
-        return batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
+        delivery = batch_iron(ex, obs, e, "batch iron for the bound advanced circuit supplier")
+        if stalled and delivery and delivery["type"] == "insert":
+            delivery.update(unit_number=e["unit_number"], world_id=obs["world_id"])
+        return delivery
     return None
 
 
-def wire_copper(ex, obs, machines):
+def wire_copper(ex, obs, machines, *, direct=False):
     # Keep the second wire assembler running when several circuit machines
     # already have iron but the first wire assembler cannot feed them all.
     wire = [e for e in machines if e["recipe"] == "copper-cable"]
@@ -139,7 +173,7 @@ def wire_copper(ex, obs, machines):
         and any(e.get("status_name") == "working" for e in wire)
         and not any(e.get("status_name") == "full_output" for e in wire)
     )
-    if empty and short and (len(empty) == len(wire) or parallel):
+    if empty and ((short and (len(empty) == len(wire) or parallel)) or (direct and len(empty) == len(wire))):
         held = obs["inventory"].get("copper-plate", 0)
         if held < 20:
             action = ex.bootstrap.ensure_item(obs, "copper-plate", 50)
