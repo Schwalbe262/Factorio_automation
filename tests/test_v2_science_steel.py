@@ -69,6 +69,16 @@ class ScienceSteel(unittest.TestCase):
         take = self.step()
         validate_take_many(take)
         self.assertEqual(take["count"], 32)
+        self.obs["inventory"][ss.STEEL] = 30
+        self.assertIsNone(self.step())
+        furnaces[-1]["output_inventory"][ss.STEEL] = 100
+        take = self.step()
+        validate_take_many(take)
+        self.assertEqual(take["count"], 50)
+        self.assertEqual(take["sources"][0]["unit_number"], furnaces[-1]["unit_number"])
+        self.obs["inventory"][ss.STEEL] = 50
+        self.assertIsNone(self.step())
+        self.obs["inventory"][ss.STEEL] = 0
         self.assertIn("verified_tick", json.loads((self.root / "science-steel.json").read_text()))
         self.obs["entities"][-1]["unit_number"] += 1
         self.assertIsNone(self.step())

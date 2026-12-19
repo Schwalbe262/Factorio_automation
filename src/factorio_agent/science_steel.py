@@ -172,8 +172,12 @@ def support(ex, obs, board):
             reason="fuel additional science steel furnace",
         )
     ready = [e for e in furnaces if e.get("output_inventory", {}).get(STEEL)]
+    # take_many drains in source order. Empty the fullest outputs first
+    # so late furnaces do not sit at stack capacity between rail batches.
+    ready.sort(key=lambda e: -e["output_inventory"][STEEL])
     total = sum(e["output_inventory"][STEEL] for e in ready)
-    if total >= 20 and held.get(STEEL, 0) < 20:
+    threshold = MAX_ITEMS if ready and ready[0]["output_inventory"][STEEL] >= MAX_ITEMS else 20
+    if total >= 20 and held.get(STEEL, 0) < threshold:
         return dict(
             type="take_many",
             world_id=obs["world_id"],
