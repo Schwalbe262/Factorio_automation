@@ -586,6 +586,19 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
         if board.get("shared_main_bus", {}).get("flow_direction") == 4 and x < bx < xy(shore["source"])[0] and y > by:
             preferred = (bx + 8, by + 54)
             south_concrete = True
+        ore = resolve(board, product, "iron-ore", owner=owner)
+        if (
+            not south_concrete
+            and getattr(game, "backend", None) == "assisted"
+            and obs.get("technologies", {}).get("rocket-silo")
+            and ore.get("kind") == "board_port"
+            and min(x, xy(shore["source"])[0], xy(ore["source"])[0]) - bx > 192
+        ):
+            # Both intakes and the mine lie far beyond the kilns. Keep the
+            # pipe short and deliver bulk materials to separate buffers.
+            preferred = (x + 6, y - h // 2)
+            south_concrete = True
+            assisted = {"iron-ore": ore["block"], "stone-brick": feed["block"]}
     elif product == "electric-engine-unit" and board and getattr(game, "backend", None) == "assisted":
         if not all(
             k in board["blocks"] for k in ("production_row_engine-unit", "production_row_electronic-circuit__belt")
@@ -777,9 +790,9 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
                 failures.append({"allocation": block.name, "reason": "board_reservation_overlap"})
                 continue
             if getattr(block, "assisted_inputs", False):
-                from .electric_engine_supply import buffers
+                from .electric_engine_supply import buffers, paired_buffers
 
-                routed = buffers(line)
+                routed = paired_buffers(line, block.assisted_inputs) if product == "concrete" else buffers(line)
                 if not routed:
                     continue
                 area = [list(q) for q in line["reserved_area"]]

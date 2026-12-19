@@ -11,14 +11,20 @@ CIRCUIT = "electronic-circuit"
 
 
 def buffers(line):
+    return paired_buffers(line, {ENGINE: "production_row_" + ENGINE, CIRCUIT: "production_row_" + CIRCUIT + "__belt"})
+
+
+def paired_buffers(line, sources):
+    """Two adjacent inputs each get a dedicated chest and powered inserter."""
+    inner, outer = sources
     ports = {p["item"]: p for p in line["inputs"] if p.get("kind") == "item"}
-    if set(ports) != {ENGINE, CIRCUIT}:
+    if set(ports) != set(sources):
         return None
-    direction = ports[CIRCUIT]["facing"]
+    direction = ports[outer]["facing"]
     dx, dy = VECTORS[direction]
-    x, y = xy(ports[CIRCUIT])
-    a, b = xy(ports[ENGINE])
-    if ports[ENGINE]["facing"] != direction or abs(a - x) + abs(b - y) != 1 or dx * (a - x) + dy * (b - y):
+    x, y = xy(ports[outer])
+    a, b = xy(ports[inner])
+    if ports[inner]["facing"] != direction or abs(a - x) + abs(b - y) != 1 or dx * (a - x) + dy * (b - y):
         return None
     added = [entity("small-electric-pole", 2 * x - a - dx, 2 * y - b - dy)]
     feeds = {}
@@ -33,12 +39,7 @@ def buffers(line):
         entities=line["entities"] + added,
         routes=[],
         connections=[],
-        sources=[
-            dict(
-                item=item, kind="assisted_stock", block="production_row_" + item + ("__belt" if item == CIRCUIT else "")
-            )
-            for item in feeds
-        ],
+        sources=[dict(item=item, kind="assisted_stock", block=sources[item]) for item in feeds],
         taps=[],
         route_taps=[],
         ignored_units=[],

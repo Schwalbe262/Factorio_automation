@@ -38,6 +38,42 @@ class ConcreteSupplyTests(TestCase):
         )
         self.ex = SimpleNamespace(production_rows=rows, outposts=SimpleNamespace(state=dict(**ids, banks=[self.bank])))
 
+    def test_buffered_row_binds_both_inputs_before_delivering_mined_ore(self):
+        from unittest.mock import Mock
+        from factorio_agent.electric_engine_supply import paired_buffers
+
+        ore, brick = "iron-ore", "stone-brick"
+        line = dict(
+            entities=[self.machine],
+            inputs=[
+                dict(kind="item", item=item, facing=4, position=dict(x=9.5, y=5.5 + i))
+                for i, item in enumerate((ore, brick))
+            ],
+        )
+        result = paired_buffers(line, {ore: "mine", brick: "kilns"})
+        self.assertEqual({q["block"] for q in result["sources"]}, {"mine", "kilns"})
+        feeds = result["assisted_inputs"]
+        self.state.update(phase="build", route_taps=[])
+        self.state["plan"].update(assisted_inputs=feeds, entities=result["entities"])
+        self.machine["unit_number"] = 90
+        for i, spec in enumerate(result["entities"][1:]):
+            self.obs["entities"].append(dict(spec, unit_number=i + 100, inventory={}, electric_network_connected=True))
+        rows = self.ex.production_rows
+        rows.save = Mock()
+        rows._board = lambda o: dict(blocks={"production_row_concrete": self.state["plan"]})
+        self.obs["inventory"][brick] = 70
+        first = supplement(self.ex, self.obs, commissioning=True)
+        self.assertEqual((first["item"], first["count"]), (brick, 50))
+        rows.save.assert_called_once()
+        chest = next(q for q in self.obs["entities"] if q.get("unit_number") == first["unit_number"])
+        chest["inventory"][brick] = 50
+        self.state["phase"] = "verified"
+        self.assertEqual(supplement(self.ex, self.obs)["type"], "take_many")
+        self.obs["inventory"][ore] = 30
+        self.assertEqual(supplement(self.ex, self.obs)["item"], ore)
+        chest["unit_number"] += 1000
+        self.assertIsNone(supplement(self.ex, self.obs))
+
     def test_commission_only_after_construction_before_first_craft(self):
         from factorio_agent.handlers.bus_and_industry import produce_step
         from unittest.mock import patch

@@ -8,11 +8,7 @@ ORE = "iron-ore"
 
 def supplement(ex, obs, *, commissioning=False):
     rows = getattr(ex, "production_rows", None)
-    if (
-        not rows
-        or (not commissioning and not obs.get("research"))
-        or getattr(getattr(rows, "game", None), "backend", None) != "assisted"
-    ):
+    if not rows or getattr(getattr(rows, "game", None), "backend", None) != "assisted":
         return None
     state = rows.state("concrete")
 
@@ -21,8 +17,6 @@ def supplement(ex, obs, *, commissioning=False):
 
     phase = "build" if commissioning else "verified"
     if not state or state.get("phase") != phase or state.get("item") != "concrete" or not current(state):
-        return None
-    if not any(t.get("built") and t.get("item") == ORE for t in state.get("route_taps", [])):
         return None
     live = {(e["name"], *xy(e)): e for e in obs["entities"]}
 
@@ -33,6 +27,13 @@ def supplement(ex, obs, *, commissioning=False):
     if not chest or (chest.get("inventory") or {}).get("concrete", 0) >= 1000:
         return None
     target = next((find(e) for e in state["plan"]["entities"] if e.get("recipe") == "concrete"), {})
+    buffers = state["plan"].get("assisted_inputs")
+    if buffers:
+        return _buffered(ex, obs, state, find, target, buffers)
+    if not commissioning and not obs.get("research"):
+        return None
+    if not any(t.get("built") and t.get("item") == ORE for t in state.get("route_taps", [])):
+        return None
     inv = target.get("inventory") or {}
     if commissioning and (
         target.get("products_finished") != 0 or target.get("status_name") != "item_ingredient_shortage"
@@ -57,6 +58,10 @@ def supplement(ex, obs, *, commissioning=False):
             count=COLLECT_BATCH,
             reason="supply mined iron ore to an idle concrete assembler",
         )
+    return _ore_batch(ex, obs, find, current)
+
+
+def _ore_batch(ex, obs, find, current):
     mines = getattr(getattr(ex, "outposts", None), "state", {}) or {}
     if not current(mines):
         return None
@@ -84,3 +89,66 @@ def supplement(ex, obs, *, commissioning=False):
         ],
         reason="collect one ore batch from commissioned mines for concrete",
     )
+
+
+def _buffered(ex, obs, state, find, target, buffers):
+    rows = ex.production_rows
+    brick = "stone-brick"
+    if (
+        set(buffers) != {brick, ORE}
+        or target.get("recipe") != "concrete"
+        or not target.get("electric_network_connected")
+        or not target.get("unit_number")
+        or (rows._board(obs) or {}).get("blocks", {}).get("production_row_concrete") != state["plan"]
+    ):
+        return None
+    units = {"machine": target["unit_number"]}
+    chests = {}
+    for item, pair in buffers.items():
+        chest, arm = find(pair["chest"]), find(pair["arm"])
+        if (
+            not chest.get("unit_number")
+            or set(chest.get("inventory") or {}) - {item}
+            or not arm.get("unit_number")
+            or not arm.get("electric_network_connected")
+            or arm.get("direction") != pair["arm"]["direction"]
+        ):
+            return None
+        units[item] = [chest["unit_number"], arm["unit_number"]]
+        chests[item] = chest
+    if not state.get("buffer_units") and state["phase"] == "build":
+        state["buffer_units"] = units
+        rows.save("concrete", state)
+    if state.get("buffer_units") != units:
+        return None
+    for item, limit in ((brick, 50), (ORE, COLLECT_BATCH)):
+        chest = chests[item]
+        if chest["inventory"].get(item, 0) >= limit // 2:
+            continue
+        held = obs["inventory"].get(item, 0)
+        if held >= COLLECT_BATCH:
+            return dict(
+                type="insert",
+                name=chest["name"],
+                position=chest["position"],
+                unit_number=chest["unit_number"],
+                world_id=obs["world_id"],
+                inventory="chest",
+                item=item,
+                count=min(held, limit),
+                reason="deliver produced materials to the water-side concrete buffers",
+            )
+        if item == brick:
+            action = ex.bootstrap.ensure_item(obs, brick, limit)
+            if action.get("type") in ("take", "take_many") and action.get("item") == brick:
+                return action
+        else:
+            return _ore_batch(
+                ex,
+                obs,
+                find,
+                lambda s: (
+                    s.get("world_id") == obs["world_id"] and s.get("catalog_fingerprint") == rows.catalog.fingerprint
+                ),
+            )
+    return None
