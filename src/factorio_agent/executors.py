@@ -977,6 +977,10 @@ class StarterExecutors:
         done = obs.get("technologies") or {}
         return not done.get("rocket-silo") and {p for p in silo.get("prerequisites", []) if not done.get(p)} == {name}
 
+    @staticmethod
+    def _iron_outpost(capability, parameters):
+        return capability == "mining_outpost" and (parameters or {}).get("resource") == "iron-ore"
+
     def research_turn(self, obs, jobs, order):
         """Give unqueued or completed research a turn even during continuous maintenance."""
         from .research_queue import native_queue
@@ -992,11 +996,9 @@ class StarterExecutors:
             and bank["plan"].get("resource") == "iron-ore"
             and bank["plan"].get("other_patch")
         ]
-        self.reserve_mine_iron = any(
-            jobs[k]["capability"] == "mining_outpost"
-            and (jobs[k].get("parameters") or {}).get("resource") == "iron-ore"
-            for k in order
-        ) and any(not bank.get("ready") for bank in remote)
+        mines = [k for k in order if self._iron_outpost(jobs[k]["capability"], jobs[k].get("parameters"))]
+        expanding = bool(mines) and any(not bank.get("ready") for bank in remote)
+        self.reserve_mine_iron = expanding
         if self.reserve_mine_iron and uses_pack(self, obs) and obs["tick"] % 10800 >= 3600:
             # Once a proven remote mine is producing, reserve one minute in
             # three for growing it. Keep science and processing units supplied.
@@ -1014,6 +1016,17 @@ class StarterExecutors:
             ):
                 self.reserve_mine_iron = False
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
+        # Continuous pack deliveries otherwise starve even cost-free clearing.
+        # Count both jobs across slices. Priority changes neither slack claims nor guards.
+        if (
+            expanding
+            and len(owners) == 1
+            and jobs[owners[0]]["capability"] == "production_science"
+            and not any(jobs[k]["capability"] == "nest_sweep" for k in order)
+            and not _unresolved_world_effect(jobs.values())
+            and (jobs[owners[0]]["actions"] + jobs[mines[0]]["actions"]) % 3 == 2
+        ):
+            return mines[0]
         if len(owners) != 1 or jobs[owners[0]]["capability"] != "research":
             return None
         name = jobs[owners[0]]["parameters"].get("technology")
@@ -1394,7 +1407,14 @@ class StarterExecutors:
         # The sweep handler services bastions and uses wait time for perimeter
         # refills. Adaptive rebuilding here can spend every gun it is staging.
         if capability not in ("defense_perimeter", "nest_sweep") and not gun_bridge:
-            initial_defense = self._approved_initial_defense(obs, maintain_armed=capability == "bootstrap_research")
+            # Perimeter crafting runs before the mine handler and can otherwise
+            # block every job while the remote mine's surplus plate source sits full.
+            defense_obs = obs
+            if self._iron_outpost(capability, parameters) and getattr(self, "reserve_mine_iron", False) is True:
+                defense_obs = dict(obs, connecting_remote_iron=True)
+            initial_defense = self._approved_initial_defense(
+                defense_obs, maintain_armed=capability == "bootstrap_research"
+            )
             if initial_defense:
                 return initial_defense
             from .power_layout import restore_starter_steam

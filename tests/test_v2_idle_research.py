@@ -315,6 +315,39 @@ class IdleActionTests(unittest.TestCase):
         ex.research_turn(obs, jobs, ["mine"])
         self.assertTrue(ex.reserve_mine_iron)
 
+    def test_remote_iron_gets_every_third_turn_during_production_science(self):
+        ex = self.executors
+        obs = self.obs(research="research-speed-5")
+        bank = dict(consumer_connection=True, plan=dict(resource="iron-ore", other_patch={"distance": 417}))
+        ex.outposts = SimpleNamespace(state=dict(banks=[bank]))
+        jobs = {
+            "packs": dict(capability="production_science", actions=0),
+            "mine": dict(capability="mining_outpost", parameters={"resource": "iron-ore"}, actions=0),
+        }
+        for expected in [None, None, "mine", None, None]:
+            turn = ex.research_turn(obs, jobs, list(jobs))
+            self.assertEqual(turn, expected)
+            jobs[turn or "packs"]["actions"] += 1
+        jobs["packs"]["pending_action"] = {}
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+        del jobs["packs"]["pending_action"]
+        jobs["defense"] = dict(capability="nest_sweep")
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+        del jobs["defense"]
+        bank["ready"] = True
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+
+    def test_remote_iron_reserve_reaches_perimeter_before_mine_handler(self):
+        ex = self.executors
+        obs = self.obs(research="research-speed-5")
+        with patch.object(ex, "_approved_initial_defense", return_value={"status": "waiting"}) as defense:
+            for resource, reserved in (("coal", True), ("iron-ore", False), ("iron-ore", True)):
+                ex.reserve_mine_iron = reserved
+                ex.step("mining_outpost", obs, {"resource": resource})
+                view = defense.call_args.args[0]
+                self.assertEqual(bool(view.get("connecting_remote_iron")), reserved and resource == "iron-ore")
+                self.assertNotIn("connecting_remote_iron", obs)
+
     def test_remote_mine_supplies_only_the_belt_provider_it_is_waiting_for(self):
         from types import SimpleNamespace
         from factorio_agent.handlers.mining import _supply_mine_belts
