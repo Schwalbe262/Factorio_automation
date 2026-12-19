@@ -220,6 +220,44 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
     return dict(kind="compact_bank", rotation=rotation, old_boiler=old, pitch=pitch), found
 
 
+def reverse_bank(frame, core, existing, shared_leg, live_poles):
+    """Extend on the other side of the boiler using the same water and fuel."""
+    if core["layout"].get("coal_entry") != "shared":
+        return None
+    rotation = frame["rotation"]
+    feed = {xy(e): e for e in shared_leg if e["name"] == "transport-belt"}
+    belt = feed.get(world_point(frame, 0, 3))
+    if not belt or (belt.get("direction", 0) - rotation) % 16 not in (4, 12):
+        return None
+    d = belt.get("direction", 0)
+    if any(
+        (segment := feed.get(world_point(frame, i, 3))) is None or segment.get("direction", 0) != d
+        for i in range(-4, 0)
+    ):
+        return None
+    x, y = world_point(frame, -4, 0)
+    bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, "east")
+    if not bank.get("ok"):
+        return None
+    bank["coal_entry"] = "shared"
+    poles = {xy(e) for e in existing if e["name"] == "small-electric-pole"}
+    needed = {xy(e) for e in bank["entities"] if e["name"] == "small-electric-pole"}
+    if (poles & needed) - live_poles:
+        return None
+    bank["entities"] = [
+        e
+        for e in bank["entities"]
+        if e["name"] not in ("pipe", "transport-belt") and not (e["name"] == "small-electric-pole" and xy(e) in poles)
+    ]
+    bank["ports"] = [p for p in bank["ports"] if p["item"] != "water"]
+    coal = next(p for p in bank["ports"] if p["item"] == "coal")
+    coal.update(position=dict(feed[world_point(frame, -4, 3)]["position"]), facing=d)
+    old = next(e for e in core["entities"] if e["name"] == "boiler")
+    found = variant(bank, [entity("pipe", *world_point(frame, -2, 1))], old, existing)
+    if found:
+        return dict(kind="compact_bank", rotation=rotation, old_boiler=old, pitch=4), found
+
+
 def shared_feed_clear(rows, mirror):
     """Only a coal belt may cross empty space in the opposite bank's envelope."""
     if overlaps(rows, mirror["entities"]):
@@ -479,16 +517,21 @@ def candidates(stage, obs, board):
         leg = proven_feeds.get((owner, tap["trunk"], tap["name"]))
         if not leg:
             continue
-        option = compact_bank(frame, core, existing, shared_leg=leg)
-        if not option:
-            continue
-        layout, found = option
-        area = reserved_area(found["entities"])
-        if not any(
-            k != name and b.get("reserved_area") and overlap(area, b["reserved_area"])
-            for k, b in board["blocks"].items()
-        ):
-            yield layout, found, [], tap, owner, rate, area
+        for reverse in (False, True):
+            if reverse:
+                poles = {xy(e) for e in obs["entities"] if e["name"] == "small-electric-pole" and e.get("unit_number")}
+                option = reverse_bank(frame, core, existing, leg, poles)
+            else:
+                option = compact_bank(frame, core, existing, shared_leg=leg)
+            if not option:
+                continue
+            layout, found = option
+            area = reserved_area(found["entities"])
+            if not any(
+                k != name and b.get("reserved_area") and overlap(area, b["reserved_area"])
+                for k, b in board["blocks"].items()
+            ):
+                yield layout, found, [], tap, owner, rate, area
     for name, frame, core, tap, rate in opposite:
         identity = mirrors[name]
         if identity not in proven_feeds:

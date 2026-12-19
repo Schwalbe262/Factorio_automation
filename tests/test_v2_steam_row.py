@@ -112,6 +112,43 @@ class SteamRow(unittest.TestCase):
             self.assertFalse(any(e["name"] == "transport-belt" for e in third["entities"]))
             self.assertFalse(overlaps(old, third["entities"]))
 
+    def test_extend_shared_feed_on_water_inlet_side(self):
+        for rotation in DIRECTIONS:
+            base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="east")
+            frame = plant_frame(base)
+            base["layout"] = dict(kind="feeder_bank", coal_entry="shared")
+            base["entities"] = [e for e in base["entities"] if e["name"] not in ("transport-belt", "pipe")]
+            for turn in (4, 12):
+                leg = [
+                    steam_row.entity("transport-belt", *steam_row.world_point(frame, i, 3), (rotation + turn) % 16)
+                    for i in range(-4, 1)
+                ]
+                inlet = steam_row.entity("pipe", *steam_row.world_point(frame, -2, 1))
+                pole = steam_row.entity("small-electric-pole", *steam_row.world_point(frame, -2, 0))
+                rows = base["entities"] + leg + [inlet, pole]
+
+                def option(feed, live):
+                    return steam_row.reverse_bank(frame, base, rows, feed, live)
+
+                poles = {steam_row.xy(pole)}
+                self.assertIsNone(option(leg, set()))
+                self.assertIsNone(option(leg[:2] + leg[3:], poles))
+                layout, found = option(leg, poles)
+                self.assertEqual(found["coal_port"]["position"], leg[0]["position"])
+                self.assertFalse(overlaps(rows, found["entities"]))
+                self.assertTrue(water_connected(rows + found["entities"], layout["old_boiler"], found["boiler"]))
+                self.assertEqual(sum(e["name"] == "small-electric-pole" for e in found["entities"]), 2)
+                self.assertFalse(any(e["name"] in ("pipe", "transport-belt") for e in found["entities"]))
+                more = [
+                    steam_row.entity("transport-belt", *steam_row.world_point(frame, i, 3), (rotation + turn) % 16)
+                    for i in range(-8, -4)
+                ]
+                second = dict(entities=found["entities"], layout=dict(kind="compact_bank", coal_entry="shared"))
+                existing = rows + found["entities"] + more
+                _, third = steam_row.reverse_bank(plant_frame(second), second, existing, more + leg, poles)
+                self.assertTrue(water_connected(existing + third["entities"], layout["old_boiler"], third["boiler"]))
+                self.assertEqual(third["coal_port"]["position"], more[0]["position"])
+
     def test_shared_feeder_can_extend_against_incoming_coal_without_replacing_belts(self):
         for rotation in DIRECTIONS:
             base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="east")
