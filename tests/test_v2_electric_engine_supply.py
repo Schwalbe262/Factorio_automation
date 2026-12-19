@@ -37,6 +37,35 @@ class ElectricSupply(unittest.TestCase):
             + [dict(e, unit_number=i + 1, belt_inventory={CIRCUIT: 4}) for i, e in enumerate(belts)],
         )
 
+    def test_silo_pipe_wait_feeds_only_the_verified_empty_stock_row(self):
+        from factorio_agent.handlers.rocket import _supply_wait
+
+        ex = SimpleNamespace(production_rows=self.rows)
+        wait = dict(status="waiting", reason="rocket_silo_waits_for_pipe")
+        plan = dict(entity("assembling-machine-1", 8.5, 8.5), recipe="pipe")
+        machine = dict(plan, electric_network_connected=True, status_name="item_ingredient_shortage")
+        chest = entity("steel-chest", 9.5, 14.5)
+        self.states["pipe"] = dict(
+            self.states[PRODUCT], item="pipe", line=dict(tail=dict(chest=chest)), plan=dict(entities=[plan])
+        )
+        self.obs["entities"].extend([dict(machine, position=dict(x=0.5, y=0.5)), machine, chest])
+        self.obs["inventory"]["iron-plate"] = 56
+
+        def step():
+            return _supply_wait(ex, self.obs, wait, "rocket_silo")
+
+        action = step()
+        self.assertEqual((action["type"], action["position"], action["count"]), ("insert", plan["position"], 50))
+        for change in (dict(recipe="gear"), dict(electric_network_connected=False), dict(output_inventory={"pipe": 1})):
+            self.obs["entities"][-2] = dict(machine, **change)
+            self.assertIs(step(), wait)
+        self.obs["entities"][-2] = machine
+        chest["inventory"] = {"pipe": 20}
+        self.assertIs(step(), wait)
+        chest["inventory"] = {}
+        self.states["pipe"]["world_id"] = "old"
+        self.assertIs(step(), wait)
+
     def test_paid_circuit_repair_only_on_published_free_internal_cells(self):
         from unittest.mock import Mock, patch
         from factorio_agent.electric_engine_supply import restore_circuit_line

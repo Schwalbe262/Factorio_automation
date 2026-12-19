@@ -85,6 +85,49 @@ def _ingredients(recipe: dict) -> dict[str, float]:
     }
 
 
+def silo_pipe_iron(ex, obs, result):
+    """Restart only the verified stock row when its iron lane runs dry."""
+    from .science_engine_supply import batch_iron
+
+    if result.get("status") != "waiting":
+        return None
+    rows = ex.production_rows
+    state = rows.state("pipe") or {}
+    if (
+        rows.game.backend != "assisted"
+        or state.get("phase") != "verified"
+        or state.get("item") != "pipe"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+    ):
+        return None
+    chest = state.get("line", {}).get("tail", {}).get("chest")
+    if not chest:
+        return None
+    live = {(e["name"], e["position"]["x"], e["position"]["y"]): e for e in obs["entities"]}
+
+    def find(spec):
+        return live.get((spec["name"], spec["position"]["x"], spec["position"]["y"]))
+
+    stock = find(chest)
+    if not stock or stock.get("inventory", {}).get("pipe"):
+        return None
+    for spec in state["plan"]["entities"]:
+        if spec.get("recipe") != "pipe":
+            continue
+        machine = find(spec)
+        if (
+            machine
+            and machine.get("recipe") == "pipe"
+            and machine.get("electric_network_connected")
+            and machine.get("status_name") == "item_ingredient_shortage"
+            and not machine.get("inventory", {}).get("iron-plate")
+            and not machine.get("output_inventory", {}).get("pipe")
+        ):
+            return batch_iron(ex, obs, machine, "supply iron for silo pipes")
+    return None
+
+
 def silo_spec(catalog) -> dict:
     """The silo, its placing item and recipes, the part recipe and the payload, from the catalog."""
     name, row = rocket_plan.silo_entity(catalog)
