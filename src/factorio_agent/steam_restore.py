@@ -340,6 +340,49 @@ def _steam_overflow(stages, obs):
     return None
 
 
+def tapped_surplus(ex, obs, *, plastic=False):
+    """Share a load from the adopted boiler feed while reserving more for power."""
+    from .construction_supply import MAX_ITEMS, MAX_SOURCES
+
+    tap = getattr(getattr(ex, "power_coal_tap", None), "state", None)
+    builder = getattr(getattr(ex, "builder", None), "state", None)
+    for state in (tap, builder):
+        if (
+            not isinstance(state, dict)
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        ):
+            return None
+    plan = builder.get("coal_plan") or {}
+    if (
+        not tap.get("ok")
+        or tap.get("phase") != "done"
+        or not tap.get("trunk")
+        or plan.get("trunk") != tap["trunk"]
+        or plan.get("clearance_world_id") != obs["world_id"]
+        or not plan.get("replaced_feed")
+    ):
+        return None
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number") and e.get("belt_inventory") == {"coal": 8}}
+    sources = {}
+    for q in tap.get("kept", []):
+        e = live.get(xy(q))
+        if q["name"] == "transport-belt" and e and e["name"] == q["name"] and _aligned(q, e) and q in plan["entities"]:
+            sources[e["unit_number"]] = dict(
+                kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
+            )
+    if len(sources) * 8 < (7 if plastic else 4) * MAX_ITEMS:
+        return None
+    return dict(
+        type="take_many",
+        world_id=obs["world_id"],
+        item="coal",
+        count=MAX_ITEMS,
+        sources=list(sources.values())[:MAX_SOURCES],
+        reason="share surplus boiler feed with " + ("plastic production" if plastic else "dry boilers"),
+    )
+
+
 def restart(ex, obs):
     """Restart a dry expansion before waiting on an electrically powered defense line."""
     steam = getattr(ex, "steam_expansion", None)
@@ -397,7 +440,12 @@ def restart(ex, obs):
                 if take and take.get("type") in ("take", "take_many"):
                     return take
                 if not held:
-                    return _bus_coal(ex, obs, board) or _half_lane_coal(ex, obs, board) or _steam_overflow(stages, obs)
+                    return (
+                        _bus_coal(ex, obs, board)
+                        or _half_lane_coal(ex, obs, board)
+                        or _steam_overflow(stages, obs)
+                        or tapped_surplus(ex, obs)
+                    )
             return dict(
                 type="insert",
                 name="boiler",

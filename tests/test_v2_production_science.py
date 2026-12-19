@@ -388,6 +388,36 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
             with patch.dict(target, {field: value}):
                 self.assertIsNone(fetch())
 
+        plant.update(
+            status_name="item_ingredient_shortage", electric_network_connected=True, fluids={"petroleum-gas": 20}
+        )
+        kept = [ps.entity("transport-belt", i + 0.5, 9.5, 4) for i in range(44)]
+        meta = dict(world_id="w", catalog_fingerprint="fp")
+        tap = dict(**meta, ok=True, phase="done", kept=kept, trunk="coal")
+        self.ex.power_coal_tap = NS(state=tap)
+        feed = dict(clearance_world_id="w", trunk="coal", replaced_feed=True, entities=kept)
+        self.ex.builder.state = dict(**meta, coal_plan=feed)
+        self.obs["entities"].extend(
+            dict(q, unit_number=i + 100, belt_inventory={"coal": 8}) for i, q in enumerate(kept)
+        )
+        action = fetch()
+        validate_take_many(action)
+        self.assertEqual((action["item"], action["count"]), ("coal", 50))
+        for target, field, value in (
+            (tap, "world_id", "other"),
+            (feed, "trunk", "stale"),
+            (plant, "fluids", {}),
+            (self.obs["entities"][-1], "direction", 8),
+            (self.obs["entities"][-1], "belt_inventory", {"coal": 7}),
+        ):
+            with patch.dict(target, {field: value}):
+                self.assertIsNone(fetch())
+        self.obs["inventory"]["coal"] = 50
+        move = fetch()
+        self.assertEqual((move["type"], move["expected_recipe"], move["unit_number"]), ("insert", item, 88))
+        self.obs["entities"].append(dict(name="boiler", status_name="no_fuel"))
+        self.assertIsNone(fetch())
+
     @patch(
         "factorio_agent.science_belt_repair.preflight",
         return_value=dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground"),

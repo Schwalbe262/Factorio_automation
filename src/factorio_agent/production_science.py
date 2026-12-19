@@ -425,7 +425,24 @@ def _plastic_outlet(ex, obs, blocks, red):
         if e.get("status_name") == "item_ingredient_shortage" and not e.get("inventory", {}).get("coal"):
             from .science_belt_repair import plastic_coal
 
-            return plastic_coal(ex, obs, blocks, state, e)
+            repair = plastic_coal(ex, obs, blocks, state, e)
+            if (
+                repair
+                or ex.game.backend != "assisted"
+                or not e.get("electric_network_connected")
+                or (e.get("fluids") or {}).get("petroleum-gas", 0) < 20
+                or live.get(_key(source), {}).get("unit_number") != source["unit_number"]
+                or any(b["name"] == "boiler" and b.get("status_name") == "no_fuel" for b in obs["entities"])
+            ):
+                return repair
+            from .steam_restore import tapped_surplus
+
+            held = obs["inventory"].get("coal", 0)
+            if held < 50:
+                return tapped_surplus(ex, obs, plastic=True)
+            return dict(
+                _transfer(obs, e, "coal", 50, "crafter_input"), reason="restart coal-starved plastic production"
+            )
         if e.get("status_name") == "full_output":
             break
     else:

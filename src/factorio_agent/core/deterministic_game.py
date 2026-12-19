@@ -888,7 +888,9 @@ if x.production_science then
    return failure("production_science_lab_changed") end
  else
   local battery=x.utility_science and e.name=="chemical-plant" and x.expected_recipe=="battery"
-  local recipe=(e.name=="assembling-machine-2" or battery) and e.get_recipe()
+  local plastic=e.name=="chemical-plant" and x.expected_recipe=="plastic-bar" and x.type=="insert"
+   and x.item=="coal" and x.count==50 and e.get_item_count("coal")==0
+  local recipe=(e.name=="assembling-machine-2" or battery or plastic) and e.get_recipe()
   if not recipe or recipe.name~=x.expected_recipe or
    (x.type=="take" and (x.inventory~="crafter_output" or x.item~=recipe.name)) or
    (x.type=="insert" and x.inventory~="crafter_input") then return failure("production_science_recipe_changed") end
