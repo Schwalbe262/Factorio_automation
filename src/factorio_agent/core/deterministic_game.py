@@ -799,17 +799,20 @@ return success{status="succeeded"}
 if x.science_ghost and (not x.previous_unit or
  (x.name~="small-electric-pole" and x.name~="assembling-machine-2")) then return failure("invalid_science_rebuild") end
 if x.grid_ghost and x.name~="small-electric-pole" then return failure("invalid_grid_rebuild") end
-local loss_ghost=x.steam_ghost or x.science_ghost or x.grid_ghost
+local loss_ghost=x.steam_ghost or x.science_ghost or x.grid_ghost or x.processor_ghost
+local processor=x.processor_ghost and x.name=="assembling-machine-2"
+if processor and not (f.recipes["processing-unit"] and f.recipes["processing-unit"].enabled) then return failure("recipe_locked") end
 if loss_ghost then
  local matched=false
  for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
   if g.unit_number==loss_ghost and g.ghost_name==x.name and g.quality.name=="normal"
+   and (not processor or (g.get_recipe() or {}).name=="processing-unit")
    and g.position.x==x.position.x and g.position.y==x.position.y
    and (g.direction==(x.direction or 0) or (x.name=="steam-engine" and g.direction%8==(x.direction or 0)%8))
    and (x.name~="underground-belt" or g.belt_to_ground_type==x.belt_to_ground_type)
    and d and d.world_id==x.world_id then matched=true end
  end
- if not matched then return success{status="waiting",reason=(x.science_ghost or x.grid_ghost) and "science_ghost_changed" or "steam_ghost_changed"} end
+ if not matched then return success{status="waiting",reason=x.processor_ghost and "processor_ghost_changed" or (x.science_ghost or x.grid_ghost) and "science_ghost_changed" or "steam_ghost_changed"} end
 end
 local existing=target(x.position,x.name)
 if existing then
@@ -850,6 +853,11 @@ if not s.can_place_entity{name=x.name,position=x.position,direction=x.direction 
 if inv.remove{name=item,count=1}~=1 then return failure("missing_item:"..item) end
 local e=s.create_entity{name=x.name,position=x.position,direction=x.direction or 0,force=f,type=x.belt_to_ground_type,raise_built=true,player=a.player}
 if not e then inv.insert{name=item,count=1};return failure("build_failed") end
+if processor then
+ e.set_recipe("processing-unit")
+ e.direction=x.direction or 0
+ if (e.get_recipe() or {}).name~="processing-unit" or e.direction~=(x.direction or 0) then return failure("processor_recipe_rejected") end
+end
 if x.science_ghost then
  d.science_replacements=d.science_replacements or {}
  d.science_replacements[tostring(x.previous_unit)]=e.unit_number

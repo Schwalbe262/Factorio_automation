@@ -1482,9 +1482,12 @@ class StarterExecutors:
                 obs.get("research") or obs.get("technologies", {}).get("rocket-silo")
             ):
                 from .iron_recovery import refuel, repair_feed, restore
+                from .processor_restore import restore as restore_processors
                 from .science_engine_supply import restart_circuits
 
-                repair = repair_feed(self, obs) or restore(self, obs) or refuel(self, obs)
+                repair = (
+                    repair_feed(self, obs) or restore_processors(self, obs) or restore(self, obs) or refuel(self, obs)
+                )
                 if repair:
                     return repair
                 if obs.get("launch"):

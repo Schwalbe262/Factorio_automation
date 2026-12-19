@@ -1,0 +1,106 @@
+"""Repair a proven processor row from its current publication and native loss ghosts."""
+
+import json
+
+from .core.deterministic_builder import _plan
+from .planning import preflight
+from .transport import xy
+
+ITEM = "processing-unit"
+MACHINE = "assembling-machine-2"
+ORDER = (
+    "small-electric-pole",
+    "transport-belt",
+    "fast-inserter",
+    "long-handed-inserter",
+    "pipe-to-ground",
+    "pipe",
+    MACHINE,
+)
+
+
+def restore(ex, obs):
+    if (
+        not obs.get("technologies", {}).get("rocket-silo")
+        or getattr(getattr(ex, "game", None), "backend", None) != "assisted"
+        or obs.get("tick", 0) < getattr(ex, "next_processor_repair", 0)
+    ):
+        return None
+    ex.next_processor_repair = obs["tick"] + 300
+    ghosts = {xy(e): e for e in obs["entities"] if e["name"] == "entity-ghost" and e.get("unit_number")}
+    if not ghosts:
+        return None
+    rows = ex.production_rows
+    state = rows.state(ITEM) or {}
+    plan = state.get("plan") or {}
+    if (
+        state.get("phase") != "verified"
+        or not state.get("ok")
+        or not state.get("bar_set")
+        or state.get("item") != ITEM
+        or state.get("key") != ITEM
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not plan.get("ok")
+    ):
+        return None
+    missing = [q for q in plan["entities"] if q["name"] in ORDER and xy(q) in ghosts]
+    if not missing:
+        return None
+    board = rows._board(obs) or {}
+    if (
+        board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or board["blocks"].get("production_row_" + ITEM) != plan
+    ):
+        return None
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    chest = state["line"]["tail"]["chest"]
+    if (chest["name"], xy(chest)) not in live:
+        return None
+    for q in sorted(missing, key=lambda q: ORDER.index(q["name"])):
+        name = q["name"]
+        ghost = ghosts[xy(q)]
+        if (name, xy(q)) in live or ghost.get("direction", 0) != q.get("direction", 0):
+            continue
+        if name == MACHINE and (q.get("recipe") != ITEM or not obs.get("enabled_recipes", {}).get(ITEM)):
+            continue
+        if name in ("pipe", "pipe-to-ground"):
+            from .chemical_production import fluid_crossing_proof
+
+            if not fluid_crossing_proof(ex.game, obs, plan).get("ok"):
+                continue
+        unit = ghost["unit_number"]
+        payload = json.dumps(json.dumps(dict(q, unit=unit)))
+        witness = ex.game.query(
+            "local x=helpers.json_to_table("
+            + payload
+            + """)
+for _,g in pairs(s.find_entities_filtered{position=x.position,type="entity-ghost",force=f}) do
+ if g.unit_number==x.unit and g.ghost_name==x.name and g.quality.name=="normal"
+ and g.position.x==x.position.x and g.position.y==x.position.y and g.direction==(x.direction or 0)
+ and (not x.recipe or (g.get_recipe() or {}).name==x.recipe) then return success{matched=true} end
+end
+return success{matched=false}
+"""
+        )
+        if not witness.get("ok") or not witness.get("matched"):
+            continue
+        check = preflight(ex.game, ex.builder, obs, [q], ignored_units=[unit])
+        if not check.get("ok") or check.get("clear_obstacles"):
+            continue
+        action = ex.builder.ensure_plan(obs, _plan([q], []))
+        if action.get("type") in ("craft", "take", "take_many"):
+            ex.next_processor_repair = obs["tick"] + 30
+            return action
+        if (
+            action.get("type") == "build"
+            and action.get("name") == name
+            and xy(action) == xy(q)
+            and action.get("direction", 0) == q.get("direction", 0)
+        ):
+            ex.next_processor_repair = obs["tick"] + 30
+            return dict(
+                action, processor_ghost=unit, world_id=obs["world_id"], reason="restore the commissioned processor row"
+            )
+    return None
