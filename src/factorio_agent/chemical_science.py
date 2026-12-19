@@ -1314,6 +1314,9 @@ end;return {ok=true}""")
             "lanes": [{"x": xy(e)[0], "y": xy(e)[1] - 3} for e in core["machines"]],
             "output": bound(dict(core["ports"][-1], name="transport-belt")),
             "labs": [dict(e, unit_number=lab_units[("lab", *xy(e))]) for e in interface["labs"]],
+            # Publication follows the first eight-lab proof. In-place growth preserves
+            # those bindings, but active research can consume packs between deliveries.
+            "published_labs": bool(s.get("published") and not s.get("isolated_tip")),
             "ingredients": {i["name"]: True for i in self.catalog.recipes[PRODUCT]["ingredients"]},
         }
         result = self.game.query(BLUE_SCIENCE_PROOF_LUA.replace("PAYLOAD", _payload(args)))
@@ -1423,10 +1426,11 @@ for _,q in ipairs(args.labs)do local e=exact(q)
   amounts[t.name]=(amounts[t.name]or 0)+t.count
  end end
  for _,name in ipairs({"automation-science-pack","logistic-science-pack",product})do
-  if not amounts[name]or amounts[name]<=0 then return {ok=false,reason="blue_red_green_stock_required_at_every_original_lab",item=name,unit_number=e.unit_number}end
+  if (name~=product or not args.published_labs)and (amounts[name]or 0)<=0 then return {ok=false,reason="blue_red_green_stock_required_at_every_original_lab",item=name,unit_number=e.unit_number}end
  end
- labs[#labs+1]=e.unit_number;total=total+amounts[product]
+ labs[#labs+1]=e.unit_number;total=total+(amounts[product]or 0)
 end
 if #labs~=8 then return {ok=false,reason="blue_exactly_eight_original_labs_required"}end
+if total<=0 then return {ok=false,reason="blue_delivery_required_at_published_labs",item=product}end
 return {ok=true,tick=game.tick,machines=finished,blue_science=math.max(count,on_route),outlet_count=count,output_unit=outlet.unit_number,lab_units=labs,lab_science_stock=total,normal_core_items=stock}
 """

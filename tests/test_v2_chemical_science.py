@@ -720,7 +720,7 @@ function lab(q,index)
  q.get_inventory=function()return{
   {valid_for_read=true,name="automation-science-pack",count=2,quality={name="normal"}},
   {valid_for_read=true,name="logistic-science-pack",count=2,quality={name="normal"}},
-  {valid_for_read=true,name="chemical-science-pack",count=last_lab_empty and index==8 and 0 or 2,quality={name=wrong_quality and"uncommon"or"normal"}}}end
+  {valid_for_read=not all_blue_consumed,name="chemical-science-pack",count=last_lab_empty and index==8 and 0 or 2,quality={name=wrong_quality and"uncommon"or"normal"}}}end
  entities[k(q)]=q;return q
 end""")
         state = self.c.state
@@ -793,6 +793,13 @@ end""")
             lua.execute(change)
             self.assertIsNone(self.c.proof(self.obs), change)
             lua.execute(restore)
+        state["published"] = True
+        lua.execute("last_lab_empty=true")
+        self.assertEqual(self.c.proof(self.obs)["lab_science_stock"], 14)
+        lua.execute("all_blue_consumed=true")
+        self.assertIsNone(self.c.proof(self.obs))
+        self.assertEqual(self.c.last_proof_failure["reason"], "blue_delivery_required_at_published_labs")
+        lua.execute("all_blue_consumed=false")
         q = next(e for e in state["lab_interface"]["entities"] if e["name"] == "long-handed-inserter")
         arm = lua.globals().entities[_key(q)]
         arm.pickup_position.y -= 1
