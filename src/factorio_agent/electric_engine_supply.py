@@ -453,7 +453,7 @@ def supply(rows, obs, state=None, *, feed_iron=None, orbital=False, silo=False):
     return None
 
 
-def feed_circuit_machine(src, find, feed_iron):
+def starved_circuit_machines(src, find):
     for spec in src["line"]["entities"]:
         if spec.get("recipe") != CIRCUIT:
             continue
@@ -468,8 +468,12 @@ def feed_circuit_machine(src, find, feed_iron):
             and set(inv) == {"copper-cable"}
             and inv["copper-cable"] >= 3
         ):
-            return feed_iron(machine)
-    return None
+            yield machine
+
+
+def feed_circuit_machine(src, find, feed_iron):
+    machine = next(starved_circuit_machines(src, find), None)
+    return feed_iron(machine) if machine else None
 
 
 def processing_iron(ex, obs):

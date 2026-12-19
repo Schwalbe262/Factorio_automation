@@ -20,8 +20,12 @@ for i,v in ipairs(x.moves) do
   if v.type~="insert" or v.inventory~="lab_input" or v.item~="production-science-pack" then
    return failure("science_round_lab_changed") end
  else
-  local r=e.name=="assembling-machine-2" and e.get_recipe()
-  if not r or r.name~=v.expected_recipe or not recipes[r.name] or
+  local r=(e.name=="assembling-machine-2" or e.name=="assembling-machine-1") and e.get_recipe()
+  if not r or r.name~=v.expected_recipe then return failure("science_round_recipe_changed") end
+  if r.name=="electronic-circuit" then
+   if v.type~="insert" or v.inventory~="crafter_input" or v.item~="iron-plate" then
+    return failure("science_round_circuit_changed") end
+  elseif e.name~="assembling-machine-2" or not recipes[r.name] or
    not ((take and v.inventory=="crafter_output" and r.name==v.item) or
    (v.type=="insert" and v.inventory=="crafter_input" and recipes[r.name][v.item])) then
    return failure("science_round_recipe_changed") end

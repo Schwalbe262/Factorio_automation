@@ -200,6 +200,9 @@ class ConstructionSupplyTests(unittest.TestCase):
             self.assertFalse(released(science))
             science["research"] = "research-speed-5"
             self.assertEqual(len(released(science)), 13)
+            science["research"] = "research-speed-6"
+            self.assertEqual(len(released(science)), 13)
+            self.assertFalse(released(dict(science, production_science_iron=False)))
             self.assertNotIn(belts[0], released(science))
             self.assertFalse(released(dict(science, entities=belts[:-1])))
             obs["connecting_remote_iron"] = True

@@ -50,6 +50,9 @@ class ProductionScienceTests(unittest.TestCase):
         self.assertEqual(ps.feed(self.ex, self.obs, [self.m], []), iron.return_value)
         iron.assert_called_once_with(self.ex, dict(self.obs, production_science_iron=True), requested=ps.TECH)
         self.assertNotIn("production_science_iron", self.obs)
+        self.obs["research"] = "research-speed-6"
+        self.assertEqual(ps.feed(self.ex, self.obs, [self.m], []), iron.return_value)
+        iron.assert_called_with(self.ex, dict(self.obs, production_science_iron=True), requested="research-speed-6")
 
     @patch("factorio_agent.science_engine_supply.circuit_iron", return_value=None)
     @patch("factorio_agent.parallel_circuits.feed_green")
@@ -110,6 +113,19 @@ class ProductionScienceTests(unittest.TestCase):
         self.obs.update(inventory={"iron-plate": 50}, entities=[m])
         action = ps._green_supply(self.ex, self.obs)
         self.assertEqual((action["type"], action["item"], action["count"]), ("insert", "iron-plate", 50))
+        others = [dict(m, unit_number=30 + i, position=dict(x=10.5 + 4 * i, y=2.5)) for i in range(4)]
+        others[-1]["electric_network_connected"] = False
+        line["entities"].extend([*others, m])
+        self.obs["entities"].extend(others)
+        action = ps._green_supply(self.ex, self.obs)
+        self.assertEqual(action["type"], "science_round")
+        self.assertEqual([v["count"] for v in action["moves"]], [13, 13, 12, 12])
+        self.assertEqual({v["unit_number"] for v in action["moves"]}, {7, 30, 31, 32})
+        self.assertTrue(all(v["expected_recipe"] == green and v["item"] == "iron-plate" for v in action["moves"]))
+        self.ex.reserve_mine_iron = True
+        self.assertIsNone(ps._green_supply(self.ex, self.obs))
+        self.ex.reserve_mine_iron = False
+        line["entities"] = [m, *belts]
         self.obs["entities"].extend(belts)
         action = ps._green_supply(self.ex, self.obs)
         self.assertEqual((action["type"], action["item"], action["count"]), ("take_many", green, 27))

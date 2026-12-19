@@ -448,6 +448,10 @@ class V2Bootstrap(DeterministicBootstrap):
             feeds = self._stock_ownership_cache[4][item]
             packed = {}
             acid_stock = {}
+            science_iron = observation.get("production_science_iron") and observation.get("research") in (
+                "research-speed-5",
+                "research-speed-6",
+            )
             for e in observation.get("entities", []):
                 p = e.get("position")
                 if e.get("name") != "transport-belt" or not _position(p):
@@ -458,13 +462,7 @@ class V2Bootstrap(DeterministicBootstrap):
                     packed.setdefault(feeds[key], set()).add(key)
                 if (
                     item == "iron-plate"
-                    and (
-                        observation.get("connecting_remote_iron")
-                        or (
-                            observation.get("production_science_iron")
-                            and observation.get("research") == "research-speed-5"
-                        )
-                    )
+                    and (observation.get("connecting_remote_iron") or science_iron)
                     and key in feeds
                     and set(stock) == {item}
                     and type(stock[item]) is int
@@ -479,7 +477,7 @@ class V2Bootstrap(DeterministicBootstrap):
                     # partly drain in transit. Offer more fallback sources
                     # without changing the haul size or twelve-tile reserve.
                     limit = 8
-                    if observation.get("production_science_iron") and observation.get("research") == "research-speed-5":
+                    if science_iron:
                         limit = min(MAX_SOURCES, len(fullest) - 12)
                     borrow.update(sorted(fullest)[:limit])
                 elif acid_stock:

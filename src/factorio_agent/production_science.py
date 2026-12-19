@@ -89,7 +89,7 @@ def _transfer(obs, machine, item, count, inventory):
 
 def _green_supply(ex, obs, *, refill_only=False):
     """Keep the commissioned circuit row supplied and collect a batch at its output."""
-    from .electric_engine_supply import CIRCUIT, _collect_surplus, feed_circuit_machine
+    from .electric_engine_supply import CIRCUIT, _collect_surplus, starved_circuit_machines
     from .science_engine_supply import batch_iron
 
     rows = ex.production_rows
@@ -121,8 +121,30 @@ def _green_supply(ex, obs, *, refill_only=False):
         action = _collect_surplus(obs, belts, CIRCUIT, 5, "collect circuits for productivity modules")
         if action:
             return action
-    return feed_circuit_machine(
-        row, find, lambda machine: batch_iron(ex, obs, machine, "supply iron for production science circuits")
+    # One paid trip can restart all starved machines on the verified line.
+    # Use the same eligibility checks as a single-machine refill.
+    targets = {m["unit_number"]: m for m in starved_circuit_machines(row, find)}
+    if not targets:
+        return None
+    first = next(iter(targets.values()))
+    action = batch_iron(ex, obs, first, "supply iron for production science circuits")
+    if not action or action["type"] != "insert" or len(targets) == 1:
+        return action
+    from .construction_supply import COLLECT_BATCH
+
+    count = action["count"]
+    width = min(len(targets), count // COLLECT_BATCH)
+    if width < 2:
+        return action
+    share, extra = divmod(count, width)
+    return dict(
+        type="science_round",
+        world_id=obs["world_id"],
+        moves=[
+            _transfer(obs, m, "iron-plate", share + (i < extra), "crafter_input")
+            for i, m in enumerate(list(targets.values())[:width])
+        ],
+        reason="feed parallel electronic circuit assemblers for science",
     )
 
 
@@ -262,11 +284,12 @@ def feed(ex, obs, machines, labs):
     held = obs["inventory"]
     # The dedicated green line needs iron even while the pack machines are
     # busy with a previous batch. Cover the trip before the next red shortage.
-    if obs.get("research") == TECH:
+    active = obs.get("research") in (TECH, "research-speed-6")
+    if active:
         # Steel furnaces can keep the iron feed below eight plates per tile.
         # Draw only a full batch above the acid reserve, on this job's view.
         obs = dict(obs, production_science_iron=True)
-        action = circuit_iron(ex, obs, requested=TECH)
+        action = circuit_iron(ex, obs, requested=obs["research"])
         if action:
             return action
         # Refill the other green line before the module bank runs dry.
@@ -287,7 +310,7 @@ def feed(ex, obs, machines, labs):
         action = _rail_stone(ex, obs, missing["stone"])
         if action:
             return action
-    if "advanced-circuit" in missing and obs.get("research") != TECH:
+    if "advanced-circuit" in missing and not active:
         action = circuit_iron(ex, obs, requested=TECH)
         if action:
             return action
