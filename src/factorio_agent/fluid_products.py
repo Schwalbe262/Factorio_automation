@@ -530,6 +530,42 @@ class FluidProducts:
         )
         return sources, [(a, allocation) for a in anchors]
 
+    def _acid_between_headers(self, obs, bus, sources, build, sited):
+        """When every bus site is out of pipe range, stay near the upstream headers."""
+        from types import SimpleNamespace
+        from . import block_sites
+        from .site.busframe import Bus
+
+        if not bus or not bus.get("frame") or not hasattr(self.site, "world"):
+            return None
+        frame = Bus.from_dict(bus["frame"])
+        gas = sources["sources"]["petroleum-gas"]
+        gx, gy = xy(gas)
+        limit = sources["snapshots"]["petroleum-gas"]["limit"]
+        if any(max(abs(x - gx), abs(y - gy)) <= limit for (x, y), _ in sited or ()):
+            return None
+        along, lateral = frame.local_tile(math.floor(gx), math.floor(gy))
+        water, _ = frame.local_tile(*map(math.floor, xy(sources["sources"]["water"])))
+        if not along < water < 0 or frame.length < 2:
+            return None
+        # Bias toward the bus for a shorter iron belt. Leave a service aisle
+        # outside the refinery for both pipes and the west-facing iron port.
+        centre = water + (along - water) // 4
+        outside = lateral + (1 if lateral >= 0 else -1) * max(1, limit // 10)
+        preferred = frame.local_point(centre + 0.5, outside + 0.5)
+        anchors = block_sites.fluid_sites(self.site, obs, build, preferred)
+        if not anchors:
+            return None
+        allocation = SimpleNamespace(
+            name=None,
+            side="right" if lateral >= 0 else "left",
+            along0=1,
+            along1=min(50, frame.length - 1),
+            upstream=True,
+            local_intake=True,
+        )
+        return sources, [(a, allocation) for a in anchors]
+
     def prepare(self, obs, parameters):
         validate_fluid_product(parameters)
         product = parameters["product"]
@@ -602,11 +638,13 @@ class FluidProducts:
                 )
 
             remote = self._upstream_acid(obs, bus, sources, build)
+            if not remote:
+                sited = block_sites.blocks(self.site, obs, owner, build)
+                if product == "sulfuric-acid":
+                    remote = self._acid_between_headers(obs, bus, sources, build, sited)
             if remote:
                 sources, sited = remote
                 wanted = dict(sources["sources"])
-            else:
-                sited = block_sites.blocks(self.site, obs, owner, build)
             refinery_feed = False
             if product == "lubricant" and sited is not None and (sited or hasattr(self.site, "world")):
                 limit = sources["snapshots"]["heavy-oil"]["limit"]

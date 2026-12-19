@@ -349,6 +349,32 @@ class FluidProductControllerTests(unittest.TestCase):
         ):
             return self.controller.prepare(self.obs, {"product": "sulfuric-acid"})
 
+    def test_upstream_headers_when_all_bus_sites_exceed_gas_reach(self):
+        from factorio_agent import block_sites
+
+        self.controller.site = Mock()
+        sources = dict(
+            sources={"petroleum-gas": dict(position=dict(x=0.5, y=0.5)), "water": dict(position=dict(x=80.5, y=1.5))},
+            snapshots={"petroleum-gas": dict(limit=320)},
+        )
+        frame = SimpleNamespace(length=30, local_point=lambda a, b: (a, b), local_tile=lambda x, y: (x - 160, 18))
+        with (
+            patch("factorio_agent.site.busframe.Bus.from_dict", return_value=frame),
+            patch.object(block_sites, "fluid_sites", side_effect=lambda site, obs, build, p: [p]) as survey,
+        ):
+            plan = self.controller._acid_between_headers
+            args = self.obs, dict(frame={"ok": True}), sources, None
+            self.assertIsNone(plan(*args, [((315.5, 0.5), None)]))
+            survey.assert_not_called()
+            selected, [(point, allocation)] = plan(*args, [((350.5, 0.5), None)])
+            self.assertIs(selected, sources)
+            self.assertEqual(point, (-99.5, 50.5))
+            self.assertTrue(allocation.upstream)
+            self.assertEqual(allocation.side, "right")
+            self.assertEqual(allocation.along1, 29)
+            sources["sources"]["water"]["position"]["x"] = 170.5
+            self.assertIsNone(plan(*args, []))
+
     def test_remote_acid_routes_from_a_confirmed_closer_intake_on_the_gas_side(self):
         from factorio_agent import block_sites
 
