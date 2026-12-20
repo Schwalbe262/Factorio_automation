@@ -482,18 +482,37 @@ def operate(ex, obs, state, board, machines):
             return action
         # Give a backed-up lab bank up to three delivery turns, then let
         # upstream production run. Never divert a full plastic fuel pickup.
-        if purple.paired_backlog(obs) and obs["inventory"].get("coal", 0) < 50:
+        if obs["inventory"].get("coal", 0) < 50:
             turns = getattr(ex, "purple_delivery_turns", 0)
             if turns < 3:
                 queued = [lab for lab in labs if lab["inventory"].get(PACK, 0) > lab["inventory"].get(purple.PACK, 0)]
-                if queued:
+                # A final full batch can be split unevenly across fewer than five labs.
+                # This is only a priority hint. purple_feed rechecks the bound machines.
+                available = obs["inventory"].get(purple.PACK, 0) + sum(
+                    e.get("output_inventory", {}).get(purple.PACK, 0)
+                    for e in obs.get("entities", [])
+                    if e.get("recipe") == purple.PACK
+                )
+                if queued and (
+                    purple.paired_backlog(obs) or purple.parallel_lab_batch(obs, queued, purple.PACK, available)
+                ):
                     action = purple_feed(ex, obs, board, queued, delivery_only=True)
                     if action:
                         ex.purple_delivery_turns = turns + 1
                         return action
         ex.purple_delivery_turns = 0
+        # A long mine build can consume a whole plastic batch between courier turns.
+        # Give the yellow bank one supply turn before repeating the coal trip.
+        if getattr(ex, "utility_after_plastic", False) and obs["inventory"].get("coal", 0) < 50:
+            ex.utility_after_plastic = False
+            if labs and sum(lab["inventory"].get(PACK, 0) for lab in labs) < 2 * purple.SCIENCE_COURIER_BATCH:
+                action = _parallel_supply(ex, obs, machines, labs)
+                if action:
+                    return action
         action = purple.plastic_fuel(ex, obs)
         if action:
+            if action["type"] == "insert":
+                ex.utility_after_plastic = True
             return action
     action = support(ex, obs, board)
     if action:

@@ -321,7 +321,7 @@ def _finish_furnaces(ex, obs, machines):
 
 
 def parallel_lab_batch(obs, labs, item, available):
-    """Spread a full courier batch over idle labs with their other packs ready."""
+    """One lab per pack, filling idle labs before assigning a second matched pack."""
     batch = SCIENCE_COURIER_BATCH
     purple_only = obs.get("research") == TECH and item == PACK
     if (not purple_only and obs.get("research") != "research-speed-6") or available < batch:
@@ -341,9 +341,16 @@ def parallel_lab_batch(obs, labs, item, available):
         return [ready[k] for k in sorted(ready)[:batch]] if len(ready) >= batch else []
     # Yellow opens a group, purple finishes it. Always prefer a queued counterpart.
     targets = sorted(ready.values(), key=lambda m: (not m["inventory"].get(other), m["unit_number"]))
-    if len(targets) < batch or (item == PACK and not targets[batch - 1]["inventory"].get(other)):
-        return []
-    return targets[:batch]
+    if item != PACK:
+        return targets[:batch] if len(targets) >= batch else []
+    slots = []
+    for depth in range(batch):
+        for lab in targets:
+            if all(lab["inventory"].get(k, 0) > depth for k in (*base, other)):
+                slots.append(lab)
+                if len(slots) == batch:
+                    return slots
+    return []
 
 
 def _bank_round(ex, obs, machines, labs, missing=None):
@@ -371,8 +378,8 @@ def _bank_round(ex, obs, machines, labs, missing=None):
 
     group = parallel_lab_batch(obs, labs, PACK, held.get(PACK, 0))
     if group:
-        for lab in group:
-            move(lab, PACK, 1, "lab_input")
+        for lab in {e["unit_number"]: e for e in group}.values():
+            move(lab, PACK, group.count(lab), "lab_input")
     else:
         for lab in sorted(labs, key=lambda e: (e["inventory"].get(PACK, 0), e["unit_number"])):
             if held.get(PACK, 0) < SCIENCE_COURIER_BATCH or lab["inventory"].get(PACK, 0) >= SCIENCE_COURIER_BATCH:

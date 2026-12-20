@@ -164,6 +164,59 @@ class UtilityScienceTests(TestCase):
         self.assertEqual(delivery.call_count, 3)
         self.assertTrue(delivery.call_args.kwargs["delivery_only"])
 
+    @patch.object(us, "utility_round", return_value=None)
+    @patch.object(us, "_labs")
+    @patch.object(us, "purple_feed")
+    @patch.object(us.purple, "plastic_fuel", return_value=dict(type="take_many", item="coal"))
+    def test_last_five_yellow_packs_in_four_labs_use_ready_purple_output(self, fuel, delivery, labs, round_):
+        stock = {k + "-science-pack": 2 for k in ("automation", "logistic", "chemical")}
+        labs.return_value = [
+            dict(
+                us.entity("lab", i * 4.0, 0),
+                unit_number=i,
+                electric_network_connected=True,
+                status_name="missing_science_packs",
+                inventory={**stock, us.PACK: count},
+            )
+            for i, count in enumerate((2, 1, 1, 1), 1)
+        ]
+        machine = dict(
+            us.entity("assembling-machine-2", 0.5, 4.5, recipe=us.purple.PACK),
+            unit_number=10,
+            inventory={},
+            output_inventory={us.purple.PACK: 6},
+        )
+        self.obs.update(research=us.TECH, entities=[machine, *labs.return_value], inventory={})
+        self.ex.catalog.recipes = {us.purple.PACK: dict(ingredients=[])}
+        delivery.return_value = us.purple._bank_round(self.ex, self.obs, [machine], labs.return_value)
+        bank = [dict(recipe=name) for name in us.BANK]
+        action = us.operate(self.ex, self.obs, {}, self.board, bank)
+        self.assertTrue(delivery.call_args.kwargs["delivery_only"])
+        take, *loads = action["moves"]
+        self.assertEqual((take["type"], take["count"]), ("take", 6))
+        self.assertEqual([(m["unit_number"], m["count"]) for m in loads], [(1, 2), (2, 1), (3, 1), (4, 1)])
+        labs.return_value[0]["inventory"]["chemical-science-pack"] = 1
+        self.assertIs(us.operate(self.ex, self.obs, {}, self.board, bank), fuel.return_value)
+        self.assertEqual(delivery.call_count, 1)
+
+    @patch.object(us, "utility_round", return_value=None)
+    @patch.object(us, "_labs", return_value=[dict(inventory={})])
+    @patch.object(us, "_parallel_supply", return_value=dict(type="take_many", item="processing-unit"))
+    @patch.object(us.purple, "plastic_fuel")
+    def test_empty_yellow_bank_gets_one_turn_between_plastic_trips(self, fuel, supply, labs, round_):
+        self.obs.update(research=us.TECH, inventory={"coal": 50})
+        bank = [dict(recipe=name) for name in us.BANK]
+        fuel.side_effect = [dict(type="insert", item="coal"), dict(type="take_many", item="coal")]
+
+        def step():
+            return us.operate(self.ex, self.obs, {}, self.board, bank)
+
+        self.assertEqual(step()["type"], "insert")
+        self.obs["inventory"]["coal"] = 0
+        self.assertIs(step(), supply.return_value)
+        self.assertEqual(step()["item"], "coal")
+        supply.assert_called_once()
+
     @patch("factorio_agent.science_steel.support", return_value=dict(type="insert", item="coal", count=8))
     @patch.object(us.purple, "_plastic_surplus")
     @patch.object(us, "utility_round", return_value=None)
