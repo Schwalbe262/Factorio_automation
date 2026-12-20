@@ -661,6 +661,28 @@ def _reserve_blue_lane(ex, obs, blue):
     return False
 
 
+def paired_red_supply(ex, obs, missing):
+    """Finish a purple component from existing stock before replenishing upstream inputs."""
+    from .oil_speed import collect_red
+
+    spare = _processor_surplus(ex, obs)
+    if spare:
+        return spare
+    blue = getattr(getattr(ex, "blue", None), "state", None) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not blue.get("bindings")
+        or _reserve_blue_lane(ex, obs, blue)
+    ):
+        return None
+    held = obs["inventory"].get("advanced-circuit", 0)
+    action = collect_red(obs, blue, missing - held)
+    if action and action["count"] + held >= 5:
+        return action
+
+
 def feed(ex, obs, machines, labs):
     from .science_engine_supply import circuit_iron
 
@@ -697,7 +719,7 @@ def feed(ex, obs, machines, labs):
         if action:
             return action
         if "advanced-circuit" in missing:
-            action = _processor_surplus(ex, obs)
+            action = paired_red_supply(ex, obs, missing["advanced-circuit"])
             if action:
                 return action
             action = _plastic_surplus(ex, obs)

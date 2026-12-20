@@ -163,6 +163,28 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.assertEqual(ps.feed(self.ex, self.obs, [machine], []), spare.return_value)
         red.assert_not_called()
 
+    @patch.object(ps, "_reserve_blue_lane", return_value=False)
+    @patch.object(ps, "_processor_surplus", return_value=None)
+    @patch("factorio_agent.science_engine_supply.circuit_iron")
+    def test_paired_red_batch_before_upstream_iron(self, iron, spare, reserve):
+        red = "advanced-circuit"
+        belt = dict(ps.entity("transport-belt", 2.5, 3.5, 4), unit_number=72, belt_inventory={red: 4})
+        self.ex.blue = NS(
+            state=dict(phase="verified", world_id="w", catalog_fingerprint="fp", bindings={ps._key(belt): 72})
+        )
+        self.obs.update(research="research-speed-6", entities=[belt], inventory={red: 2})
+        self.ex.catalog.recipes = {ps.MODULE: dict(ingredients=[dict(name=red, amount=5)])}
+        machine = dict(self.m, recipe=ps.MODULE, output_inventory={}, inventory={})
+        action = ps.feed(self.ex, self.obs, [machine], [])
+        self.assertEqual((action["type"], action["item"], action["count"]), ("take_many", red, 4))
+        iron.assert_not_called()
+        self.assertEqual(ps.paired_red_supply(self.ex, self.obs, 5)["count"], 3)
+        reserve.return_value = True
+        self.assertIsNone(ps.paired_red_supply(self.ex, self.obs, 5))
+        reserve.return_value = False
+        belt["unit_number"] = 73
+        self.assertIsNone(ps.paired_red_supply(self.ex, self.obs, 5))
+
     @patch("factorio_agent.science_engine_supply.circuit_iron")
     def test_speed_five_collects_and_starts_five_ready_labs_before_iron(self, iron):
         stock = {i + "-science-pack": 1 for i in ("automation", "logistic", "chemical")}

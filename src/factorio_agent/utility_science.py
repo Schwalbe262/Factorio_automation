@@ -346,7 +346,7 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
         if action:
             return action
         if "advanced-circuit" in missing:
-            action = purple._processor_surplus(ex, obs)
+            action = purple.paired_red_supply(ex, obs, missing["advanced-circuit"])
             if action:
                 return action
         if "electronic-circuit" in missing:
