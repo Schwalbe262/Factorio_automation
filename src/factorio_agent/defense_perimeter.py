@@ -759,7 +759,12 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
 
     def _support_lost_post(self, obs):
         """Cover a repeatedly overrun oil post from a second surveyed position."""
-        if not self.state.get("adaptive_policy") or obs["tick"] < getattr(self, "next_support_check", 0):
+        tick = obs.get("tick")
+        if (
+            not self.state.get("adaptive_policy")
+            or type(tick) is not int
+            or tick < getattr(self, "next_support_check", 0)
+        ):
             return None
         for post in self.state["posts"]:
             if len(set(post.get("lost_unit_numbers", []))) < 3 or not str(post.get("coverage_scope", "")).startswith(
@@ -771,12 +776,12 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             prior = self.state.get("coverage_scopes", {}).get(key)
             if (prior and prior.get("commissioned")) or (not prior and post.get("unit_number")):
                 continue
-            self.next_support_check = obs["tick"] + 180
+            self.next_support_check = tick + 180
             result = self.ensure_coverage(obs, key, [[[x - 3.5, y - 3.5], [x + 3.5, y + 3.5]]])
             if result and result.get("type"):
                 return result
             if result and result.get("status") == "blocked":
-                self.next_support_check = obs["tick"] + 1800
+                self.next_support_check = tick + 1800
             return None
         return None
 
