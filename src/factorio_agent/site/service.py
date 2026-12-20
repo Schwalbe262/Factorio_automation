@@ -149,6 +149,12 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, bank=BANK)
 
+    def military_capacity(self, builder, obs, board):
+        from ..military_science import EXPANSION
+        from ..production_science import prepare
+
+        return prepare(self.game, builder, obs, board, bank=EXPANSION)
+
     def utility_science(self, builder, obs, board):
         from ..utility_science import prepare
 

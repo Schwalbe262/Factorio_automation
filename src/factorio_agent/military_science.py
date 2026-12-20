@@ -10,6 +10,7 @@ PACK = "military-science-pack"
 WALL = "stone-wall"
 AMMO = "piercing-rounds-magazine"
 BANK = ("grenade", "grenade", WALL, PACK, PACK)
+EXPANSION = (WALL, PACK, PACK, PACK, PACK)
 THIRD = "physical-projectile-damage-3"
 TECH = "physical-projectile-damage-4"
 SURVEY = """
@@ -53,7 +54,26 @@ def flight_operate(ex, obs, state, board, machines):
     action = queue_action(
         obs, now["remaining"], reason="improve asteroid interception during ship construction", require_room=False
     )
-    return action or feed(ex, obs, machines, _labs(ex, obs))
+    if action:
+        return action
+    labs = _labs(ex, obs)
+
+    def together(ex, obs, extra, board, added):
+        return feed(ex, obs, [*machines, *added], labs)
+
+    # Keep the original bank supplied between construction turns. A crowded
+    # site or a missing ingredient must not stall the commissioned machines.
+    if obs["tick"] >= getattr(ex, "next_military_expansion", 0):
+        result = bank.run_bank(
+            ex, obs, "military_capacity", EXPANSION, FLIGHT_SURVEY, ex.site.military_capacity, together
+        )
+        if result.get("reason") == "production_science_no_connected_site":
+            ex.next_military_expansion = obs["tick"] + 3600
+        if result.get("type"):
+            if result["type"] not in ("science_round", "insert", "take", "take_many"):
+                ex.next_military_expansion = obs["tick"] + 180
+            return result
+    return feed(ex, obs, machines, labs)
 
 
 def proof(ex, obs):
@@ -116,7 +136,7 @@ def feed(ex, obs, machines, labs):
         return dict(
             type="science_round",
             world_id=obs["world_id"],
-            moves=moves,
+            moves=moves[:32],
             reason="collect and distribute parallel military science batches",
         )
     for item in sorted(needs, key=needs.get):
