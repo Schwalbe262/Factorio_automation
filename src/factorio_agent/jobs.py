@@ -491,6 +491,11 @@ CAPABILITIES = {
         "requires": ["freighter_thruster"],
         "effect": "land deck material and install the freighter thruster",
     },
+    "freighter_resources": {
+        "parameters": {},
+        "requires": ["freighter_drive"],
+        "effect": "deliver collectors, crushers, inserters and solar panels for freighter propellants",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

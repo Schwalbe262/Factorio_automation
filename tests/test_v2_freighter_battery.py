@@ -189,7 +189,25 @@ end
         self.assertEqual(self.lua.execute(deck).status, "succeeded")
         self.assertEqual(self.lua.execute(inspect).status, "succeeded")
         self.assertEqual(self.lua.eval('stock["space-platform-foundation"]'), 30)
+        from factorio_agent.freighter_resources import KIT, SEND as ship, SURVEY as receipt
+
+        self.lua.execute('items={};x={world_id="w",platform_index=2,hub=101,launches=5,engine=999}')
+        self.assertFalse(self.lua.execute(ship).ok)
+        self.lua.execute("x.engine=engine.unit_number")
+        for item, count in KIT.items():
+            self.lua.globals().stock[item] = 0
+            self.lua.globals().held[item] = count
+            self.assertEqual(self.lua.execute(ship).item, item)
+            self.assertEqual(self.lua.globals().held[item], 0)
+        self.assertEqual(self.lua.execute(ship).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(ship).ok)
+        self.lua.execute("f.rockets_launched=6")
+        for item, count in KIT.items():
+            self.assertEqual(self.lua.execute(receipt).status, "in_transit")
+            self.lua.globals().stock[item] = count
+        self.assertEqual(self.lua.execute(receipt).status, "succeeded")
         self.lua.execute("engine.unit_number=999")
+        self.assertFalse(self.lua.execute(receipt).ok)
         self.assertFalse(self.lua.execute(deck).ok)
         self.lua.execute("p.index=1")
         self.assertFalse(self.lua.execute(inspect).ok)
