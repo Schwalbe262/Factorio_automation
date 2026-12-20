@@ -96,6 +96,35 @@ class SteamBridge(TestCase):
         self.assertIsNone(self.step())
         self.builder.ensure_plan.assert_not_called()
 
+    def test_partial_depletion_needs_commissioned_overload_and_stocked_donor(self):
+        old = self.ex.outposts.state["banks"][0]
+        extra = dict(entity("electric-mining-drill", 10.5, 12.5, 4), unit_number=18, status_name="working")
+        old["native_drill_bindings"].append(dict(extra))
+        old["plan"]["entities"].append(extra)
+        old["nominal_rate_per_minute"] = 60
+        self.obs["entities"].append(extra)
+        self.tap["demand_per_minute"] = 27
+        # The tap itself is too far away. The running boiler feed passes the donor.
+        remote = dict(entity(sb.BELT, 20.5, 2.5, 0), unit_number=8)
+        self.obs["entities"].append(remote)
+        self.tap["entities"] = [remote]
+        self.target["belt_inventory"]["coal"] = 1
+        stage = self.ex.steam_expansion._stage_states()[0]
+        peer = dict(stage, shared_coal_from=self.tap["owner"], coal_rate=27, plan=dict(entities=[remote]))
+        self.ex.steam_expansion._stage_states = lambda: [stage, peer]
+        self.source["belt_inventory"]["coal"] = 6
+        self.assertIsNone(self.step())
+        self.source["belt_inventory"]["coal"] = 2
+        self.board["blocks"]["steam_expansion_2"] = peer["plan"]
+        self.assertIsNone(self.step())
+        self.source["belt_inventory"]["coal"] = 6
+        self.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(self.step()["type"], "build")
+        self.assertEqual(self.board["blocks"]["steam_expansion_coal_bridge"]["target_unit"], 2)
+        self.target["unit_number"] = 77
+        self.assertIsNone(self.step())
+        self.builder.ensure_plan.assert_called_once()
+
     def test_protect_incoming_lane_ore_and_bus_reservation(self):
         self.obs["entities"].append(entity(sb.BELT, -0.5, 2.5, 4))
         self.assertIsNone(self.step())

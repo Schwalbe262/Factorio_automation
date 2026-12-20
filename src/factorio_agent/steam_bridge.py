@@ -148,6 +148,7 @@ def recover(ex, obs):
         return None
     drills = {xy(e): e for e in obs["entities"] if e["name"] == "electric-mining-drill" and e.get("unit_number")}
     dead = set()
+    reduced = {}
     active = []
     strong = {}
     for bank in mines.get("banks", []):
@@ -158,12 +159,19 @@ def recover(ex, obs):
         if set(statuses) == {"no_minable_resources"}:
             dead.add(trunk_key(bank))
         else:
+            exhausted = statuses.count("no_minable_resources")
+            rate = bank.get("nominal_rate_per_minute", 0)
+            if exhausted and rate > 0:
+                reduced[trunk_key(bank)] = (
+                    rate * (len(statuses) - exhausted) / len(statuses),
+                    {xy(e) for e in plan["entities"] if e["name"] == BELT},
+                )
             productive = sum(s in ("working", "waiting_for_space_in_destination") for s in statuses)
             if productive >= 3:
                 active.extend(plan["entities"])
             if productive >= 4:
                 strong.update({xy(e): trunk_key(bank) for e in plan["entities"] if e["name"] == BELT})
-    if not dead or not active:
+    if not (dead or reduced) or not active:
         return None
     board = ex.production_rows._board(obs)
     if not board or not current(board):
@@ -177,12 +185,16 @@ def recover(ex, obs):
         for e in b["entities"]
         if e["name"] == BELT
     }
-    sources = [e for e in _belts(active, live) if published.get(xy(e)) == e.get("direction", 0)]
+    donors = [e for e in _belts(active, live) if published.get(xy(e)) == e.get("direction", 0)]
     steam = ex.steam_expansion
     stages = list(_commissioned(steam, obs, ex.catalog.fingerprint, blocks))
-    for state in steam._stage_states():
+    states = list(steam._stage_states())
+    for state in states:
         tap = (state or {}).get("tap") or {}
-        if not state or not current(state) or tap.get("trunk") not in dead or tap.get("item") != "coal":
+        if not state or not current(state) or tap.get("item") != "coal" or state.get("shared_coal_from"):
+            continue
+        partial = tap.get("trunk") in reduced
+        if not partial and tap.get("trunk") not in dead:
             continue
         specs = state["plan"]["entities"]
         if not any(row == specs for row, _ in stages):
@@ -191,18 +203,38 @@ def recover(ex, obs):
         if blocks.get(name + "_coal_tap", {}).get("entities") != tap["entities"]:
             continue
         targets = {xy(e): e for e in _belts(tap["entities"], live)}
+        sources = donors
         key = name + "_coal_bridge"
         plan = blocks.get(key)
+        if partial:
+            # Later banks can join downstream of the steam splitter. Count only
+            # proven shared consumers against the original bank's remaining rate.
+            demand = tap.get("demand_per_minute", 0)
+            for peer in states:
+                if (
+                    peer
+                    and current(peer)
+                    and peer.get("shared_coal_from") == name
+                    and peer.get("tap") == tap
+                    and any(row == peer.get("plan", {}).get("entities") for row, _ in stages)
+                ):
+                    demand += peer.get("coal_rate", 0)
+            remaining, own = reduced[tap["trunk"]]
+            if demand <= remaining or not targets:
+                continue
+            sources = [e for e in donors if xy(e) not in own]
+        if partial or plan:
+            targets.update({xy(e): e for e in _belts(specs, live)})
         if not plan:
             feed = [q for q in specs if q["name"] == BELT]
             if (
                 not targets
                 or not feed
                 or len(list(_belts(feed, live))) != len(feed)
-                or any(live[xy(e)].get("belt_inventory") for e in feed)
+                or (not partial and any(live[xy(e)].get("belt_inventory") for e in feed))
             ):
                 continue
-            stocked = [e for e in sources if e.get("belt_inventory", {}).get("coal", 0) > 0]
+            stocked = [e for e in sources if e.get("belt_inventory", {}).get("coal", 0) >= (4 if partial else 1)]
             plan = ex.site.steam_coal_bridge(ex.builder, obs, board, stocked, targets)
             if not plan:
                 continue
