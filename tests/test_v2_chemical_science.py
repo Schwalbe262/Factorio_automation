@@ -890,6 +890,13 @@ end""")
         self.assertIsNone(self.c.proof(self.obs))
         state["published"] = True
         self.assertIsNotNone(self.c.proof(self.obs))
+        # A pack can leave the short outlet belt between publication and the scheduler proof.
+        lua.execute("red_gap=false;empty_output=true")
+        self.assertEqual(self.c.proof(self.obs)["lab_science_stock"], 16)
+        lua.execute("last_lab_empty=true")
+        self.assertIsNone(self.c.proof(self.obs))
+        self.assertEqual(self.c.last_proof_failure["reason"], "blue_output_empty")
+        lua.execute("red_gap=true;empty_output=false;last_lab_empty=false")
         lua.execute("green_gap=true")
         self.assertIsNone(self.c.proof(self.obs))
         lua.execute("green_gap=false;defines.entity_status.working=3")

@@ -1537,8 +1537,7 @@ local count=0;for lane=1,2 do for _,row in pairs(outlet.get_transport_line(lane)
  if row.name~=product or quality(row.quality)~="normal"then return {ok=false,reason="blue_output_contaminated"}end;count=count+row.count
 end end
 local on_route=stock[product]or 0
-if on_route<=0 and count<=0 then return {ok=false,reason="blue_output_empty"}end
-local labs={};local total=0
+local labs={};local total=0;local supplied=0
 local missing=nil
 local working=false
 for _,q in ipairs(args.labs)do local e=exact(q)
@@ -1557,10 +1556,12 @@ for _,q in ipairs(args.labs)do local e=exact(q)
    end
   end
  end
+ if stocked then supplied=supplied+1 end
  if stocked and f.current_research and e.status==defines.entity_status.working then working=true end
  labs[#labs+1]=e.unit_number;total=total+(amounts[product]or 0)
 end
 if #labs~=8 then return {ok=false,reason="blue_exactly_eight_original_labs_required"}end
+if on_route<=0 and count<=0 and not (args.published_labs and supplied==8) then return {ok=false,reason="blue_output_empty"}end
 if missing and not (args.published_labs and working) then return missing end
 if total<=0 then return {ok=false,reason="blue_delivery_required_at_published_labs",item=product}end
 return {ok=true,tick=game.tick,machines=finished,blue_science=math.max(count,on_route),outlet_count=count,output_unit=outlet.unit_number,lab_units=labs,lab_science_stock=total,normal_core_items=stock}
