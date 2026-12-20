@@ -39,6 +39,15 @@ _FRAME = (
     _CHECK
     + _LAYOUT
     + r"""
+-- A paid workshop conversion can transfer an aft panel's power duty to
+-- a commissioned forward panel. Keep both original and replacement IDs.
+local function panel_duty(h,s,e,unit)
+ local row=d.freighter_workshop
+ local replacement=row and row.hub==h.unit_number and row.replacements[unit]
+ if not replacement then return e,unit end
+ local panel=s.find_entity("solar-panel",replacement.position)
+ return panel,replacement.unit
+end
 local function battery()
  local receipt=inspect()
  if not receipt.ok then return receipt end
@@ -57,6 +66,8 @@ local function battery()
   local order=row and row.orders[i]
   local e
   if not tile then e=s.find_entity(q.name,q.position)end
+  local expected=row and row.units[tostring(i)]
+  if q.name=="solar-panel" and expected then e,expected=panel_duty(h,s,e,expected)end
   local t=s.get_tile(q.position).name
   if not order then
    if (tile and t~="empty-space")or (not tile and (e or not s.can_place_entity{name=q.name,position=q.position,direction=q.direction,force=f})) then
@@ -73,7 +84,7 @@ local function battery()
   end
   if not tile then
    local key=tostring(i)
-   if e.force~=f or (row.units[key] and row.units[key]~=e.unit_number)then return failure("battery_device_changed")end
+   if e.force~=f or (expected and expected~=e.unit_number)then return failure("battery_device_changed")end
    units[key]=e.unit_number
    if q.name=="fast-inserter" then
     if e.direction~=q.direction or e.pickup_target~=h or e.drop_target~=s.find_entity("gun-turret",plan[i-1].position)then

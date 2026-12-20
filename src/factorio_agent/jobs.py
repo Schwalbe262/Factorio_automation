@@ -531,6 +531,11 @@ CAPABILITIES = {
         "requires": ["freighter_propellant"],
         "effect": "install five more solar panels on the verified onboard propellant grid",
     },
+    "freighter_workshop": {
+        "parameters": {},
+        "requires": ["freighter_solar"],
+        "effect": "smelt asteroid iron and supply ammunition under native hub circuit control",
+    },
     "freighter_propellant": {
         "parameters": {},
         "requires": ["freighter_wings"],

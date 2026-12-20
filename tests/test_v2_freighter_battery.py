@@ -259,7 +259,7 @@ function finish_intake()
    if name=="fast-inserter" then
     e.pickup_target=entities[key{x=pos.x+(e.direction==12 and -2 or 2),y=pos.y}]
     e.drop_target=h
-    intake_arm=e
+    if pos.y==h.position.y-1.5 then intake_arm=e end
    end
   end
  end
@@ -662,10 +662,58 @@ for _,e in pairs(entities)do if e.name=="solar-panel" then
 end end
 """)
         self.assertEqual(self.lua.execute(SURVEY).panels, 5)
+        self.check_workshop()
         self.lua.execute(
             's.find_entity("solar-panel",{x=h.position.x+10.5,y=h.position.y-10.5}).electric_network_id=99'
         )
         self.assertEqual(self.lua.execute(SURVEY).reason, "solar_panel_disconnected")
+
+    def check_workshop(self):
+        from factorio_agent.freighter_workshop import BUILD, SURVEY
+
+        self.lua.execute("""
+f.recipes["firearm-magazine"]={enabled=true}
+function aft(x,y)return entities[key{x=h.position.x+x,y=h.position.y+y}]end
+for _,x in ipairs({-3.5,.5})do
+ local e=aft(x,6.5)
+ e.quality={name="normal"}
+ e.electric_network_id=72
+ function e.to_be_deconstructed()return e.marked end
+ function e.order_deconstruction(force)e.marked=force==f return e.marked end
+end
+""")
+        for stage, index in ((0, 1), (0, 2), (1, 1), (2, 1), (3, 0)):
+            q = self.lua.execute(SURVEY)
+            self.assertEqual((q.stage, q.index), (stage, index), q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(BUILD)
+            self.assertTrue(result.ok, result.reason)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+            if stage == 0:
+                self.assertEqual(self.lua.execute(SURVEY).reason, "workshop_panel_return_pending")
+                self.lua.execute("for k,e in pairs(entities)do if e.marked then entities[k]=nil end end")
+                self.assertEqual(self.lua.execute(SURVEY).reason, "workshop_panel_return_unverified")
+                self.lua.execute('stock["solar-panel"]=stock["solar-panel"]+1')
+            self.lua.execute("finish_intake()")
+            if stage == 2:
+                self.lua.execute("""
+smelter,bench=aft(-3.5,6.5),aft(.5,6.5)
+smelter.products_finished,bench.products_finished=0,0
+function bench.get_recipe()return bench.recipe end
+function bench.set_recipe(n)bench.recipe={name=n}end
+ore_arm,pass,out=aft(-3.5,4.5),aft(-1.5,6.5),aft(.5,4.5)
+ore_arm.pickup_target,ore_arm.drop_target=h,smelter
+pass.pickup_target,pass.drop_target=smelter,bench
+out.pickup_target,out.drop_target=bench,h
+function ore_arm.set_filter(_,n)ore_arm.filter={name=n}end
+function ore_arm.get_filter()return ore_arm.filter end
+""")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "workshop_first_magazine_pending")
+        self.lua.execute('smelter.products_finished=4;bench.products_finished=1;stock["firearm-magazine"]=1')
+        self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
+        self.lua.execute("ore_arm.get_control_behavior().circuit_condition.constant=500")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "workshop_control_changed")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)

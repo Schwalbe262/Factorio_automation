@@ -1160,6 +1160,10 @@ return success{status="running"}
             from ..freighter_solar import BUILD
 
             body += BUILD
+        elif kind == "freighter_workshop":
+            from ..freighter_workshop import BUILD
+
+            body += BUILD
         elif kind == "freighter_propellant":
             from ..freighter_propellant import BUILD
 

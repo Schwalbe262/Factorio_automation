@@ -111,6 +111,8 @@ local function intake(consuming)
    local order=batch and batch[i]
    local ground=s.get_tile(q.position).name
    local e=stage~=1 and s.find_entity(q.name,q.position)
+   local expected=row and row.wired and row.devices[i]
+   if q.name=="solar-panel" and expected then e,expected=panel_duty(h,s,e,expected)end
    if not order then
     if pending and (stage~=1 or i<=#parts-3)then break end
     if stock(q.name)<1 then return failure("intake_stock_missing")end
@@ -123,7 +125,7 @@ local function intake(consuming)
    elseif stage~=1 then
     if e.force~=f or e.direction~=q.direction or e.quality.name~="normal" then return failure("intake_changed")end
     if stage==2 then
-     if row.wired and row.devices[i]~=e.unit_number then return failure("intake_device_replaced")end
+     if row.wired and expected~=e.unit_number then return failure("intake_device_replaced")end
      units[i]=e
     else
      if row.complete and row.arms[i]~=e.unit_number then return failure("intake_arm_replaced")end
