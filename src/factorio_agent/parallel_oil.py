@@ -255,13 +255,15 @@ def prepare(game, builder, obs, catalog, root, *, fuel=False):
     return None
 
 
-def working_extension(ex, obs):
+def working_extension(ex, obs, *, fuel=False):
     """Only accelerate a complete, still connected well on the published oil branch."""
     rows = getattr(ex, "production_rows", None)
     if not rows or not isinstance(getattr(rows, "root", None), Path):
         return None
-    state = _read(rows.root / "parallel-oil.json")
+    state = _read(rows.root / ("fuel-oil.json" if fuel else "parallel-oil.json"))
     if not state.get("complete") or not pet._identity(obs, state, ex.catalog):
+        return None
+    if fuel and (len(state["taps"]) != 1 or state["taps"][0].get("owner") != "oil_gathering_advanced_crude"):
         return None
     plan = state["plan"]
     well = next((q for q in plan["entities"] if q["name"] == "pumpjack"), None)
@@ -271,7 +273,7 @@ def working_extension(ex, obs):
     machine = next((e for e in obs["entities"] if e.get("unit_number") == unit and e.get("name") == "pumpjack"), None)
     if not unit or not machine or machine.get("status_name") != "working" or machine.get("free_speed_slots", 0) <= 0:
         return None
-    if (rows._board(obs) or {}).get("blocks", {}).get(NAME) != plan:
+    if (rows._board(obs) or {}).get("blocks", {}).get(FUEL if fuel else NAME) != plan:
         return None
     bound = _bind(obs, state, OIL)
     if not bound or len(bound) != len(plan["entities"]) or bound != state["bindings"]:

@@ -47,6 +47,10 @@ def upgrade(ex, obs):
     primary = _upgrade(ex, obs, oil, oil.get("core", {}).get("pumpjack"), "mining_drill_modules")
     if primary:
         return primary
+    return _extension(ex, obs)
+
+
+def _extension(ex, obs, *, fuel=False):
     from .parallel_oil import working_extension
 
     blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
@@ -56,7 +60,7 @@ def upgrade(ex, obs):
         or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
     ):
         return None
-    well = working_extension(ex, obs)
+    well = working_extension(ex, obs, fuel=True) if fuel else working_extension(ex, obs)
     if well:
         return _module(ex, obs, blue, well, well["unit_number"], "mining_drill_modules")
     return None
@@ -69,16 +73,29 @@ def fuel_upgrade(ex, obs, result):
     if result.get("status") != "waiting" or (result.get("evidence") or {}).get("item") != "rocket-fuel":
         return None
     rows = obs.get("entities", ())
-    if not any(
-        e.get("recipe") == "solid-fuel-from-petroleum-gas" and e.get("status_name") == "fluid_ingredient_shortage"
+    # The two machines can run out of fluid on different ticks. Detect an
+    # incomplete next batch while they are still processing the current one.
+    shortage = "fluid_ingredient_shortage"
+    solid = {
+        e.get("status_name")
         for e in rows
-    ) or not any(
-        e.get("recipe") == "advanced-oil-processing"
-        and e.get("status_name") == "fluid_ingredient_shortage"
+        if e.get("recipe") == "solid-fuel-from-petroleum-gas" and (e.get("fluids") or {}).get("petroleum-gas", 0) < 20
+    }
+    crude = {
+        e.get("status_name")
+        for e in rows
+        if e.get("recipe") == "advanced-oil-processing"
         and (e.get("fluids") or {}).get("water", 0) >= 50
         and (e.get("fluids") or {}).get("crude-oil", 0) < 100
-        for e in rows
-    ):
+    }
+    feeding = {"working", shortage}
+    if solid & feeding and crude & feeding and obs.get("enabled_recipes", {}).get(MODULE):
+        action = _extension(ex, obs, fuel=True)
+        if action:
+            if action.get("type") == "insert":
+                return dict(action, reason="increase crude extraction on the parallel rocket fuel well")
+            return action
+    if shortage not in solid or shortage not in crude:
         return grow_fuel(ex, obs, shortage=False)
     if not obs.get("enabled_recipes", {}).get(MODULE):
         return grow_fuel(ex, obs, shortage=True)

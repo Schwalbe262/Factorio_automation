@@ -169,7 +169,30 @@ class OilSpeedTests(unittest.TestCase):
             self.assertEqual(
                 (action["unit_number"], action["count"], action["inventory"]), (21, 1, "mining_drill_modules")
             )
+            from factorio_agent.parallel_oil import FUEL
+            from factorio_agent.oil_speed import fuel_upgrade
+
+            fuel_path = Path(td) / "fuel-oil.json"
+            self.ex.production_rows._board = lambda obs: dict(blocks={NAME: plan, FUEL: plan})
+            solid = dict(recipe="solid-fuel-from-petroleum-gas", status_name="working", fluids={"petroleum-gas": 8})
+            crude = dict(
+                recipe="advanced-oil-processing", status_name="working", fluids={"water": 200, "crude-oil": 80}
+            )
+            self.obs["entities"].extend([solid, crude])
+            wait = dict(status="waiting", evidence=dict(item="rocket-fuel"))
+            _atomic_json(fuel_path, state)
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+            fuel = dict(state, taps=[dict(state["taps"][0], owner="oil_gathering_advanced_crude")])
+            _atomic_json(fuel_path, fuel)
+            self.assertEqual(fuel_upgrade(self.ex, self.obs, wait)["unit_number"], 21)
+            solid["fluids"]["petroleum-gas"] = 20
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+            solid["fluids"]["petroleum-gas"] = 9
+            crude["fluids"]["crude-oil"] = 100
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+            crude["fluids"]["crude-oil"] = 90
             self.ex.game.query.return_value = dict(ok=False)
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
             self.assertIsNone(upgrade(self.ex, self.obs))
             self.ex.game.query.return_value = dict(ok=True)
             anchor["unit_number"] = 24
