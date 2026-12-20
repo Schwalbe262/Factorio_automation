@@ -120,7 +120,7 @@ if not d or d.world_id~=args.world_id then return {ok=false,reason="water_header
 local old={};for _,q in ipairs(args.original)do local e=target(q.position,q.name)
  if not e or e.force~=f or e.surface~=s or e.unit_number~=q.unit_number or e.position.x~=q.position.x or e.position.y~=q.position.y then return {ok=false,reason="water_header_original_asset_changed"}end
  for fluid in pairs(e.get_fluid_contents())do if fluid~="water"then return {ok=false,reason="water_header_original_contaminated"}end end;old[e.unit_number]=true end
-local soft={};local pipes={};local assets={};local spans={}
+local soft={};local pipes={};local assets={};local spans={};local wrecks={}
 for _,box in pairs(prototypes.entity["pipe-to-ground"].fluidbox_prototypes)do for _,c in pairs(box.pipe_connections)do
  if c.connection_type=="underground"then spans[#spans+1]=c.max_underground_distance end end end
 if #spans~=1 then return {ok=false,reason="water_header_native_span_unknown"}end
@@ -133,7 +133,12 @@ for _,p in ipairs(args.path)do local area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}}
   local natural=e.force.name=="neutral"and e.minable and(e.type=="tree"or e.type=="simple-entity")
   if not old[e.unit_number]and e~=a and e.type~="resource"and e.type~="corpse"and not natural and not e.prototype.collision_mask.colliding_with_tiles_only then
    local near=math.abs(e.position.x-p.x)<.5 and math.abs(e.position.y-p.y)<.5
-   if e.name=="pipe"and e.force==f then
+   if e.force.name=="neutral" and e.type=="container" and e.unit_number and string.match(e.name,"^crash%-site%-spaceship%-wreck%-") then
+    local b=e.bounding_box
+    if b.left_top.x<p.x+.49 and b.right_bottom.x>p.x-.49 and b.left_top.y<p.y+.49 and b.right_bottom.y>p.y-.49 then
+     wrecks[e.unit_number]={name=e.name,position=pos(e.position),unit_number=e.unit_number};soft[p.x..":"..p.y]=p
+    end
+   elseif e.name=="pipe"and e.force==f then
     local witness=surface_pipe_witness(e,{position=pos(e.position),unit_number=e.unit_number})
     if not witness then return {ok=false,reason="water_header_foreign_pipe_identity_unverified"}end
     pipes[e.unit_number]=witness;soft[p.x..":"..p.y]=p
@@ -144,7 +149,8 @@ for _,p in ipairs(args.path)do local area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}}
  end
 end
 local rows={};for _,q in pairs(soft)do rows[#rows+1]=q end;local ps={};for _,q in pairs(pipes)do ps[#ps+1]=q end;local bs={};for _,q in pairs(assets)do bs[#bs+1]=q end
-return {ok=true,maximum_span=spans[1],soft=rows,pipes=ps,assets=bs}
+local ws={};for _,q in pairs(wrecks)do ws[#ws+1]=q end
+return {ok=true,maximum_span=spans[1],soft=rows,pipes=ps,assets=bs,wrecks=ws}
 """
 )
 
@@ -196,6 +202,11 @@ end
 for _,q in ipairs(args.assets)do local e=target(q.position,q.name)
  if not e or e.force~=f or e.surface~=s or e.unit_number~=q.unit_number or e.direction~=q.direction then return {ok=false,reason="water_header_preserved_belt_changed"}end;allowed[e.unit_number]=true end
 for _,q in ipairs(args.pipes)do allowed[q.unit_number]=true end
+for _,q in ipairs(args.wrecks or {})do local e=target(q.position,q.name)
+ if not e or e.unit_number~=q.unit_number or e.force.name~="neutral" or e.type~="container" or e.position.x~=q.position.x or e.position.y~=q.position.y
+  then return {ok=false,reason="water_header_preserved_wreck_changed"}end
+ allowed[e.unit_number]=true
+end
 for _,p in ipairs(args.path)do local area={{p.x-.49,p.y-.49},{p.x+.49,p.y+.49}}
  if s.count_entities_filtered{area=area,type="resource"}>0 then return {ok=false,reason="water_header_resource_changed"}end
  for _,zone in ipairs(args.zones)do local b=zone.area
@@ -218,7 +229,8 @@ return {ok=true}
 
 
 class WaterDistribution:
-    def __init__(self, game, builder, catalog, perimeter, *, water=None):
+    def __init__(self, game, builder, catalog, perimeter, *, water=None, site=None):
+        self.site = site
         self.game, self.builder, self.catalog, self.perimeter = game, builder, catalog, perimeter
         self.water = water if water is not None else WaterGathering(game, builder, catalog, perimeter)
         self.path = Path(game.cfg.runtime_dir) / "water-distribution.json"
@@ -360,7 +372,9 @@ class WaterDistribution:
             obs["world_id"], self.catalog.fingerprint, old, core["ports"][0], _producer_revision(producer)
         )
         chemical = ChemicalProduction(self.game, self.builder, self.catalog, self.perimeter)
-        preview = chemical.prepare(obs, {"product": "sulfur"}, _prospective_water=preview_source)
+        preview = chemical.prepare(
+            obs, {"product": "sulfur"}, _prospective_water=preview_source, _preview_site=self.site
+        )
         if not preview.get("ok"):
             return {"ok": False, "reason": "water_header_complete_sulfur_preview_required", "evidence": preview}
         scope = "water-distribution:sulfur"
@@ -391,6 +405,7 @@ class WaterDistribution:
             tap=tap,
             bindings={},
             foreign_assets=survey.get("assets") or [],
+            preserved_wrecks=survey.get("wrecks") or [],
             planned_belts=crossings,
             foreign_pipes=survey.get("pipes") or [],
             defense_scope_id=scope,
@@ -436,6 +451,7 @@ class WaterDistribution:
             nodes=self.state["original"] + new,
             new_nodes=new,
             assets=assets,
+            wrecks=self.state.get("preserved_wrecks", []),
             pipes=self.state["foreign_pipes"],
             path=self.state["core"]["full_path"],
             zones=mining_reservations(self.game, obs["world_id"]),

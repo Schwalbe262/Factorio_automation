@@ -643,7 +643,7 @@ class StarterExecutors:
             from .water_distribution import WaterDistribution
 
             self.water_distribution = WaterDistribution(
-                self.game, self.builder, self.catalog, self.perimeter, water=self.water
+                self.game, self.builder, self.catalog, self.perimeter, water=self.water, site=self.site
             )
         return self.water_distribution
 

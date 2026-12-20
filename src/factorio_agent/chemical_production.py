@@ -960,12 +960,14 @@ def plan_typed_fluid_connection(
     detour = max(PIPE_DETOUR, relax["max_detour_ratio"] or PIPE_DETOUR)
     # Leaving the endpoint rectangle by n tiles costs at least 2*n extra steps.
     margin = max(12, math.floor(((detour - 1) * distance + 4) / 2))
-    # A distant water header can fit the survey with the same narrow corridor
+    # A distant fluid header can fit the survey with the same narrow corridor
     # used for remote intakes even when its full detour envelope cannot.
     width = abs(a["x"] - b["x"]) + 1
     height = abs(a["y"] - b["y"]) + 1
-    narrow_water = source["item"] == "water" and (width + 2 * margin) * (height + 2 * margin) > 40000
-    if remote_acid or acid_feed or remote_water or narrow_water:
+    narrow_supply = (
+        source["item"] in ("water", "petroleum-gas") and (width + 2 * margin) * (height + 2 * margin) > 40000
+    )
+    if remote_acid or acid_feed or remote_water or narrow_supply:
         margin = 12
     if remote_water and (source["item"] == "crude-oil" or (shore_detour and source["item"] == "water")):
         # Distant refinery inputs can have a lake or an oil field in the way.
@@ -1255,7 +1257,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         minimum_start_run=minimum_start_run,
         **(
             {"long_route_turns": 20, "crossing": (soft, maximum)}
-            if acid_feed or remote_water or narrow_water
+            if acid_feed or remote_water or narrow_supply
             else {"long_route_turns": 12}
             if remote_acid
             else {}
@@ -1500,7 +1502,7 @@ end;return {ok=true,snapshots=snapshots}"""
         )
         return dict(native, sources=result)
 
-    def prepare(self, obs, parameters, *, _prospective_water=None):
+    def prepare(self, obs, parameters, *, _prospective_water=None, _preview_site=None):
         validate_chemical(parameters)
         product = parameters["product"]
         if not obs.get("technologies", {}).get(PRODUCTS[product]) or not all(
@@ -1625,6 +1627,24 @@ end;return {ok=true,snapshots=snapshots}"""
                 }
         reservations = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
         reservations += [r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")]
+        if product == "sulfur" and _prospective_water is not None and _preview_site is not None:
+            # With widely separated sources, place the bend at the plant so each
+            # pipe survey stays narrow. Do not claim a district during preview.
+            wx, wy = xy(ready["sources"]["water"])
+            if max(abs(sx - wx), abs(sy - wy)) > 160:
+                preferred = (
+                    (wx + (48 if sx > wx else -48), sy + (11 if sy > wy else -11))
+                    if abs(sx - wx) >= abs(sy - wy)
+                    else (sx + (11 if sx > wx else -11), wy + (48 if sy > wy else -48))
+                )
+                local = block_sites.fluid_sites(
+                    _preview_site,
+                    obs,
+                    lambda ax, ay: chemical_core(self.catalog, product, ax, ay),
+                    preferred,
+                    reserved=reservations,
+                )
+                anchors = local + anchors
         future_hard = unbuilt_external_keepouts(self.builder, obs, board["blocks"])
         failures = []
         started = time.monotonic()

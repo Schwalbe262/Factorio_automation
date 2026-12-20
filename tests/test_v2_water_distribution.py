@@ -320,6 +320,30 @@ function connect(a,b)a.peers[#a.peers+1]={entity=b,index=1};b.peers[#b.peers+1]=
         self.lua.execute("prototypes.utility_constants.default_pipeline_extent=10")
         self.assertEqual(self.run_proof()["reason"], "water_header_native_extent_changed")
 
+    def test_off_center_wreck_is_buried_and_checked_by_native_identity(self):
+        self.lua.execute("""
+args={world_id='w',original={},zones={},path={{x=2.5,y=3.5},{x=3.5,y=3.5},{x=4.5,y=3.5}}}
+wreck={name='crash-site-spaceship-wreck-medium-1',force={name='neutral'},unit_number=21,
+ type='container',position={x=2.95,y=4.36},prototype={collision_mask={}},
+ bounding_box={left_top={x=1.8,y=3.36},right_bottom={x=4.1,y=5.06}}}
+prototypes.entity={['pipe-to-ground']={fluidbox_prototypes={{pipe_connections={
+ {connection_type='underground',max_underground_distance=10}}}}}}
+function s.find_entities_filtered() return {wreck} end
+function s.find_tiles_filtered() return {} end
+function s.count_entities_filtered() return 0 end
+function pos(p) return {x=p.x,y=p.y} end
+function target() return wreck end
+""")
+        result = self.lua.execute(SURVEY_LUA)
+        self.assertTrue(result.ok)
+        self.assertEqual(len(result.soft), 3)
+        self.assertEqual(len(result.wrecks), 1)
+        self.lua.globals().args.wrecks = result.wrecks
+        self.lua.execute("args.assets={};args.pipes={};args.nodes={};args.new_nodes={}")
+        self.assertTrue(self.lua.execute(HEADER_GUARD_LUA).ok)
+        self.lua.execute("wreck.unit_number=22")
+        self.assertEqual(self.lua.execute(HEADER_GUARD_LUA).reason, "water_header_preserved_wreck_changed")
+
     def test_native_scripts_flatten_without_comments_or_material_fluid_writes(self):
         for text in (SURVEY_LUA, HEADER_PROOF_LUA, HEADER_GUARD_LUA):
             self.assertNotIn("--", text)
