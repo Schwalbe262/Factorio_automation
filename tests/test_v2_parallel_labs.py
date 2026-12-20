@@ -41,6 +41,60 @@ class ParallelLabs(unittest.TestCase):
             site=SimpleNamespace(parallel_lab=lambda *args: pl.prepare(None, *args)),
         )
 
+    def red_line(self):
+        red = "automation-science-pack"
+        rows = [entity("assembling-machine-1", i * 4 + 0.5, 10.5, recipe=red) for i in range(3)]
+        plan = dict(entities=rows)
+        self.board["blocks"]["automation_science"] = plan
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="f",
+            science=plan,
+            labs=self.board["blocks"]["laboratories"],
+            stage=dict(machines=1, labs=8, machine_slots=3, tap_machines=2),
+        )
+        self.ex.science = SimpleNamespace(state=state, grow=Mock(return_value=dict(type="build")))
+        self.ex.catalog.technologies = {"rocket-silo": dict(ingredients=[dict(name=i) for i in (red, pl.PACK)])}
+        for lab in self.labs[:2]:
+            lab["status_name"] = "missing_science_packs"
+        self.obs["entities"].append(
+            dict(
+                rows[0],
+                unit_number=101,
+                electric_network_connected=True,
+                status_name="working",
+                inventory={"copper-plate": 1, "iron-gear-wheel": 1},
+            )
+        )
+        return rows
+
+    def test_red_growth_obeys_taps_and_leaves_supply_turns(self):
+        self.red_line()
+        self.assertEqual(pl.grow_red(self.ex, self.obs), {"type": "build"})
+        self.ex.science.grow.assert_called_once_with(self.obs, dict(labs=8, machines=2))
+        self.assertIsNone(pl.grow_red(self.ex, self.obs))
+
+    def test_red_growth_needs_isolated_shortage_and_fed_machines(self):
+        self.red_line()
+        self.labs[0]["inventory"].clear()
+        self.assertIsNone(pl.grow_red(self.ex, self.obs))
+        self.labs[0]["inventory"][pl.PACK] = 1
+        self.obs["entities"][-1]["inventory"].clear()
+        self.assertIsNone(pl.grow_red(self.ex, self.obs))
+        self.ex.science.grow.assert_not_called()
+
+    def test_red_finish_after_shortage_only_on_published_plan(self):
+        rows = self.red_line()
+        self.obs["entities"].append(dict(rows[1], unit_number=102))
+        self.labs[0]["status_name"] = "working"
+        plan = self.board["blocks"].pop("automation_science")
+        self.assertIsNone(pl.grow_red(self.ex, self.obs))
+        self.ex.science.grow.assert_not_called()
+        self.board["blocks"]["automation_science"] = plan
+        self.ex.science.grow.return_value = dict(status="succeeded")
+        self.assertIsNone(pl.grow_red(self.ex, self.obs))
+        self.ex.science.grow.assert_called_once()
+
     def test_rotations_reach_both_labs_without_touching_belt(self):
         for d, (dx, dy) in pl.VECTORS.items():
             for side in (1, -1):

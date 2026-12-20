@@ -61,6 +61,57 @@ def prepare(game, builder, obs, board, sources):
     return None
 
 
+def grow_red(ex, obs):
+    """Use the reserved red line when commissioned labs outrun the original row."""
+    from .orbital_research import _labs
+    from .science_growth import RED_PACK, built_machines
+
+    state = getattr(getattr(ex, "science", None), "state", None)
+    if not isinstance(state, dict) or not state.get("stage") or not obs.get("research"):
+        return None
+    stage = state["stage"]
+    target = min(stage["machine_slots"], stage.get("tap_machines", stage.get("machine_limit")) or 0)
+    if (
+        stage["machines"] >= target
+        or state["world_id"] != obs["world_id"]
+        or state["catalog_fingerprint"] != ex.catalog.fingerprint
+        or obs["tick"] < getattr(ex, "next_red_growth", 0)
+    ):
+        return None
+    board = ex.production_rows._board(obs) or {}
+    blocks = board.get("blocks", {})
+    if blocks.get("automation_science") != state["science"] or blocks.get("laboratories") != state["labs"]:
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    slots = [e for e in state["science"]["entities"] if e.get("recipe") == RED_PACK]
+    # Finish a partly installed stage even if the extra output has already cleared the shortage.
+    if not any(_key(e) in live for e in slots[stage["machines"] : target]):
+        tech = ex.catalog.technologies.get(obs["research"]) or {}
+        needed = {i["name"] for i in tech.get("ingredients", [])}
+        if RED_PACK not in needed or PACK not in needed:
+            return None
+        for spec in built_machines(state):
+            machine = live.get(_key(spec), {})
+            if (
+                machine.get("recipe") != RED_PACK
+                or machine.get("status_name") != "working"
+                or not machine.get("electric_network_connected")
+                or not all(machine["inventory"].get(i) for i in ("copper-plate", "iron-gear-wheel"))
+            ):
+                return None
+        short = sum(
+            lab.get("status_name") == "missing_science_packs"
+            and {i for i in needed if not lab["inventory"].get(i)} == {RED_PACK}
+            for lab in _labs(ex, obs)
+        )
+        if short < 2:
+            return None
+    # Leave turns for normal supply and research, including when construction is blocked.
+    ex.next_red_growth = obs["tick"] + 120
+    result = ex.science.grow(obs, dict(labs=stage["labs"], machines=target))
+    return result if result.get("type") else None
+
+
 def finish_batch(ex, obs):
     """Don't let a furnace claim a lab's iron between collection and crafting."""
     remaining = getattr(ex, "lab_collection_steps", 0)

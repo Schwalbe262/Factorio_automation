@@ -1543,6 +1543,12 @@ class StarterExecutors:
                     expansion = grow(self, obs)
                     if expansion:
                         return expansion
+            if capability in ("research", "production_science", "utility_science") and obs.get("launch"):
+                from .parallel_labs import grow_red
+
+                expansion = grow_red(self, obs)
+                if expansion:
+                    return expansion
             result = handler_for(capability).step(self, obs, parameters)
             if not is_research and obs.get("research") and obs.get("launch"):
                 from .science_engine_supply import native_science_turn
