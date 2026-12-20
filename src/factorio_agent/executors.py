@@ -1471,7 +1471,11 @@ class StarterExecutors:
                         from .orbital_resupply import lab_delivery
 
                         return lab_delivery(self, obs, capability) or initial_defense
-                    if obs.get("research") in ("research-speed-6", "space-platform-thruster"):
+                    if obs.get("research") in (
+                        "research-speed-6",
+                        "space-platform-thruster",
+                        "planet-discovery-vulcanus",
+                    ):
                         from .handlers.utility import passive_defense_turn
 
                         return passive_defense_turn(self, obs, capability) or initial_defense

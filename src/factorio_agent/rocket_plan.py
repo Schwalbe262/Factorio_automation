@@ -1318,6 +1318,10 @@ def receipt(
         rows.append(
             dict(id="orbital_thruster", capability="orbital_thruster", parameters={}, after=["utility_science"])
         )
+    if rows and rows[-1]["id"] == "orbital_thruster" and "discover_vulcanus" in capabilities:
+        rows.append(
+            dict(id="discover_vulcanus", capability="discover_vulcanus", parameters={}, after=["orbital_thruster"])
+        )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

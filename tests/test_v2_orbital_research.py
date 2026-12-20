@@ -161,6 +161,23 @@ d={first_rocket_launch={platform={index=1,valid=true,hub=hub}},orbital_return={p
             ],
         )
 
+    def test_discovery_raises_pad_request_and_requires_separate_native_consumption(self):
+        from factorio_agent.handlers.utility import VULCANUS, thruster_proof, vulcanus_proof, vulcanus_step
+
+        self.assertIn("discover_vulcanus", RESEARCH_CAPABILITIES)
+        self.now.update(stock=500, needed=1000, requested=500)
+        request = vulcanus_step(self.ex, self.obs, {})
+        self.assertEqual(
+            (request["type"], request["technology"], request["target"]), ("orbital_return", VULCANUS, 1000)
+        )
+        self.now.update(stock=1000, requested=1000)
+        self.assertEqual(vulcanus_step(self.ex, self.obs, {})["technologies"], [VULCANUS])
+        self.now.update(done=True, tick=30)
+        self.assertIsNone(vulcanus_proof(self.ex, self.obs, {}, {}))
+        self.now.update(consumed=1003)
+        self.assertEqual(vulcanus_proof(self.ex, self.obs, {}, {})["consumed"], 1000)
+        self.assertIsNone(thruster_proof(self.ex, self.obs, {}, {}))
+
     def test_thruster_requires_its_own_funded_checkpoint_and_native_completion(self):
         from factorio_agent.handlers.utility import thruster_step, thruster_proof, THRUSTER
 

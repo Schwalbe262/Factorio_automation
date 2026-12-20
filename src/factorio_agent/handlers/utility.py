@@ -23,10 +23,11 @@ def proof(ex, obs, result, parameters):
 def passive_defense_turn(ex, obs, capability):
     if capability == "utility_science" and obs.get("research") == "research-speed-6":
         return utility_science.ammo_wait_delivery(ex, obs)
-    if capability == "orbital_thruster" and obs.get("research") == THRUSTER:
+    target = ORBITAL_TARGETS.get(capability)
+    if target and obs.get("research") == target[0]:
         from .. import orbital_research
 
-        action = orbital_research.step(ex, obs, tech=THRUSTER, file=THRUSTER_FILE)
+        action = orbital_research.step(ex, obs, tech=target[0], file=target[1])
         if action.get("type") == "balance_space_packs" or (
             action.get("type") in ("take", "insert") and action.get("item") == orbital_research.PACK
         ):
@@ -39,6 +40,12 @@ register("utility_science", step=step, proof=proof, validate=_no_parameters)
 
 THRUSTER = "space-platform-thruster"
 THRUSTER_FILE = "orbital-thruster-research.json"
+VULCANUS = "planet-discovery-vulcanus"
+VULCANUS_FILE = "vulcanus-discovery.json"
+ORBITAL_TARGETS = {
+    "orbital_thruster": (THRUSTER, THRUSTER_FILE),
+    "discover_vulcanus": (VULCANUS, VULCANUS_FILE),
+}
 
 
 def thruster_step(ex, obs, parameters):
@@ -55,3 +62,19 @@ def thruster_proof(ex, obs, result, parameters):
 
 
 register("orbital_thruster", step=thruster_step, proof=thruster_proof, validate=_no_parameters)
+
+
+def vulcanus_step(ex, obs, parameters):
+    from ..orbital_research import step
+
+    result = step(ex, obs, tech=VULCANUS, file=VULCANUS_FILE)
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def vulcanus_proof(ex, obs, result, parameters):
+    from ..orbital_research import proof
+
+    return proof(ex, obs, tech=VULCANUS, file=VULCANUS_FILE)
+
+
+register("discover_vulcanus", step=vulcanus_step, proof=vulcanus_proof, validate=_no_parameters)
