@@ -662,6 +662,99 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         self._save()
         return {"status": "succeeded", "reason": reason, "evidence": proof}
 
+    def _repair_stone(self, obs, entry):
+        """Restore a destroyed dedicated stone bank on its original paid footprint."""
+        from .plant_recovery import paid_builds
+
+        root = self.sources_path.parent
+        bank = entry["bank"]
+        plan = bank["plan"]
+        world = obs["world_id"]
+        saved = self._outposts()
+        matches = [q for q in saved.get("banks", []) if q.get("material_supply_id") == entry["material_supply_id"]]
+        if not self._valid(saved, world) or len(matches) != 1 or not _same_plan(matches[0], bank):
+            return None
+        board = json.loads((root / "pcb-board.json").read_text(encoding="utf-8"))
+        sources = json.loads(self.sources_path.read_text(encoding="utf-8"))
+        old = entry["proof"]["sources"]["stone"]
+        published = sources["sources"].get("stone")
+        if (
+            not self._valid(board, world)
+            or not self._valid(sources, world)
+            or plan.get("clearance_world_id") != world
+            or board["blocks"].get("stone_mining", {}).get("entities") != plan["entities"]
+            or not published
+            or published.get("material_supply_id") != entry["material_supply_id"]
+            or xy(old) != xy(published)
+        ):
+            return None
+
+        def key(e):
+            return e["name"], *xy(e)
+
+        live = {key(e): e for e in obs["entities"]}
+        specs = {key(q): q for q in plan["entities"]}
+        if self.perimeter is not None:
+            action = self.perimeter.ensure_coverage(obs, entry["material_supply_id"], [bank["reserved_area"]])
+            if action is not None:
+                return action
+        missing = [q for k, q in specs.items() if k not in live]
+        # The last belt is shared with the bus. Rebuild its short approach
+        # only where the registered lane still owns an ordinary surface belt.
+        lane = board["blocks"].get("bus_lane:stone", {})
+        if lane.get("clearance_world_id") == world:
+            for q in lane["entities"]:
+                if (
+                    q["name"] == "transport-belt"
+                    and key(q) not in specs
+                    and key(q) not in live
+                    and sum(abs(i - j) for i, j in zip(xy(q), xy(old))) <= 6
+                ):
+                    missing.append(q)
+        if missing:
+            return self.builder.ensure_plan(obs, dict(plan, entities=missing))
+        # Rebind only after every old unit that changed has a matching paid
+        # construction receipt. Publish a new port only after both lanes flow.
+        trial = deepcopy(entry)
+        trial_bank = trial["bank"]
+        changed = {}
+        for row in trial["entity_units"] + trial_bank.get("retained_units", []):
+            k = key(row)
+            current = live.get(k)
+            if not current or not current.get("unit_number") or k not in specs:
+                return None
+            if current["unit_number"] != row["unit_number"]:
+                if current.get("direction", 0) != specs[k].get("direction", 0):
+                    return None
+                changed[current["unit_number"]] = specs[k]
+                row["unit_number"] = current["unit_number"]
+        outlet = live.get(("transport-belt", *xy(old)), {})
+        if published["unit_number"] not in (old["unit_number"], outlet.get("unit_number")) or not changed:
+            return None
+        paid = paid_builds(root, world, obs["tick"], changed)
+        if paid.keys() != changed.keys():
+            return None
+        trial_bank.pop("output_evidence", None)
+        trial_bank.pop("native_drill_bindings", None)
+        trial.pop("lane_witness", None)
+        trial_bank["material_entity_units"] = deepcopy(trial["entity_units"])
+        from copy import copy
+
+        check = copy(self)
+        check.state = dict(self.state, supplies=dict(self.state["supplies"], stone=trial))
+        proof = check.proof(obs, {"resource": "stone"})
+        if not proof:
+            return None
+        trial.setdefault("repair_history", []).append(dict(tick=obs["tick"], previous=old, receipts=paid))
+        trial["proof"] = proof
+        if self._register(obs, trial, ready=True):
+            return None
+        sources["sources"]["stone"] = proof["sources"]["stone"]
+        _atomic_json(self.sources_path, sources)
+        self.state["supplies"]["stone"] = trial
+        self._save()
+        return None
+
     def replenish_stone(self, obs):
         """Extend a depleted dedicated pair inside its existing frame, retaining the live outlet."""
         if self.purpose or not self._checkpoint_valid(self.state, obs["world_id"]):
@@ -676,6 +769,8 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
                 return None
             drills = [e for e in plan["entities"] if e["name"] == "electric-mining-drill"]
             live = {xy(e): e for e in obs["entities"] if e["name"] == "electric-mining-drill"}
+            if self._bind(obs, deepcopy(entry)):
+                return self._repair_stone(obs, entry)
             if not drills or any(
                 live.get(xy(d), {}).get("status_name") not in ("no_minable_resources", "no_mineable_resources")
                 for d in drills

@@ -313,6 +313,28 @@ s.can_place_entity=function()return true end
             self.assertEqual(source["nominal_shared_rate_per_minute"], 60)
         self.assertTrue(json.loads(self.outposts.path.read_text())["banks"][1]["ready"])
 
+    def test_stone_rebuild_requires_paid_replacement_before_rebinding(self):
+        prepared = bank("stone", 70.5)
+        prepared["plan"]["clearance_world_id"] = "w"
+        self.prepare_bank.side_effect = lambda *args: prepared
+        self.assertEqual(self.build("stone")["status"], "succeeded")
+        h = self.controller
+        original = h.sources_path.read_bytes()
+        entry = h.state["supplies"]["stone"]
+        outlet = entry["proof"]["sources"]["stone"]
+        lost = next(e for e in self.obs["entities"] if e["unit_number"] == outlet["unit_number"])
+        self.obs["entities"].remove(lost)
+        self.builder.ensure_plan.return_value = {"type": "build"}
+        self.assertEqual(h.replenish_stone(self.obs), {"type": "build"})
+        self.assertEqual([xy(q) for q in self.builder.ensure_plan.call_args.args[1]["entities"]], [xy(lost)])
+        self.obs["entities"].append(dict(lost, unit_number=999))
+        with patch("factorio_agent.plant_recovery.paid_builds", return_value={}) as receipts:
+            h.replenish_stone(self.obs)
+            self.assertEqual(h.sources_path.read_bytes(), original)
+            receipts.return_value = {999: {"tick": 99}}
+            h.replenish_stone(self.obs)
+        self.assertEqual(json.loads(h.sources_path.read_text())["sources"]["stone"]["unit_number"], 999)
+
     def test_stone_publishes_original_typed_output_without_a_distribution_alias(self):
         result = self.build("stone")
         self.assertEqual(result["status"], "succeeded")
