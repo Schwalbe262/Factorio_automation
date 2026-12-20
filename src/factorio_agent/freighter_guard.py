@@ -114,6 +114,12 @@ def load_kit(ex, obs, state, kit, action, reason):
                     return dict(status="waiting", reason="guard_preserving_ground_ammo")
                 return factory_magazine_action(ex.game, obs, need, [1, 2], bus=True)
         elif held < n:
+            if item == "space-platform-foundation":
+                # A batch can finish while the actor is crafting. Collect the
+                # outstanding balance without cancelling any paid queue.
+                output = ex.bootstrap._take_output(obs, item, n - held)
+                if output and output.get("count") == n - held:
+                    return output
             if any(q.get("recipe") == item for q in obs.get("crafting_queue") or ()):
                 return dict(status="waiting", reason="guard_equipment_crafting")
             if item == "space-platform-foundation":
@@ -121,7 +127,16 @@ def load_kit(ex, obs, state, kit, action, reason):
 
                 if feed := _foundation_steel(ex, obs, orbital=kit):
                     return feed
-            return ex._rocket_launch().supply.next(obs, item, n, stage="freighter_guard", collect_top=True)
+            result = ex._rocket_launch().supply.next(obs, item, n, stage="freighter_guard", collect_top=True)
+            if (
+                item == "space-platform-foundation"
+                and result.get("type") == "craft"
+                and result.get("recipe") == item
+                and any(e.get("recipe") == item and e.get("status_name") == "working" for e in obs["entities"])
+            ):
+                # Keep the actor free to feed steel and collect parallel output.
+                return dict(status="waiting", reason="foundation_assemblers_producing_payload")
+            return result
         break
     return dict(
         type=action,

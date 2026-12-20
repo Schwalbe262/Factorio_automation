@@ -37,6 +37,31 @@ def catalog():
 
 
 class LaunchUpkeep(unittest.TestCase):
+    def test_collect_completed_deck_during_crafting_and_avoid_duplicate_handcraft(self):
+        from factorio_agent.freighter_guard import load_kit
+
+        ex = Mock()
+        ex._rocket_silo.return_value.silo.return_value = (dict(unit_number=7, rocket_silo_status="rocket_ready"), None)
+        item = "space-platform-foundation"
+        machine = dict(recipe=item, status_name="working")
+        craft = dict(type="craft", recipe=item, count=6)
+        ex._rocket_launch.return_value.supply.next.return_value = craft
+        obs = dict(launch=dict(silo_unit_number=7), inventory={item: 44}, entities=[machine], crafting_queue=[craft])
+
+        def proposal():
+            return load_kit(ex, obs, {}, {item: 50}, "freighter_wings", "ship")
+
+        ex.bootstrap._take_output.return_value = dict(type="take", count=6)
+        self.assertEqual(proposal()["type"], "take")
+        ex.bootstrap._take_output.assert_called_once_with(obs, item, 6)
+        ex.bootstrap._take_output.return_value = None
+        self.assertEqual(proposal()["reason"], "guard_equipment_crafting")
+        obs["crafting_queue"] = []
+        with patch("factorio_agent.handlers.rocket._foundation_steel", return_value=None):
+            self.assertEqual(proposal()["reason"], "foundation_assemblers_producing_payload")
+            machine["status_name"] = "item_ingredient_shortage"
+            self.assertEqual(proposal(), craft)
+
     def test_foundation_refill_prefers_idle_then_stages_only_unfunded_crafts(self):
         from factorio_agent.handlers.rocket import _foundation_steel
 
