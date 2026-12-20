@@ -434,11 +434,29 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         action = ps.feed(self.ex, self.obs, [module, furnace], [])
         self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(7, 5), (9, 5)])
         second = dict(module, unit_number=8)
-        for n in (10, 18):
+        for n, expected in ((10, [(7, 5), (9, 5)]), (18, [(7, 8), (9, 5), (8, 5)])):
             self.obs["inventory"][red] = n
             action = ps.feed(self.ex, self.obs, [module, second, furnace], [])
-            self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(7, n - 5), (9, 5)])
+            self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], expected)
         iron.assert_not_called()
+
+    def test_red_pickup_covers_active_bank_and_uses_staged_inputs(self):
+        red = "advanced-circuit"
+        self.ex.catalog.recipes = {p: dict(ingredients=[dict(name=red, amount=5)]) for p in (ps.MODULE, ps.FURNACE)}
+        module = dict(self.m, recipe=ps.MODULE, inventory={}, output_inventory={})
+        second = dict(module, unit_number=8, inventory={red: 4}, products_finished=8)
+        furnace = dict(module, unit_number=9, recipe=ps.FURNACE, inventory={red: 2})
+        bank = [module, second, furnace]
+        missing = {}
+        self.assertIsNone(ps._bank_round(self.ex, self.obs, bank, [], missing))
+        self.assertEqual(missing, {red: 34})
+        self.obs["inventory"][red] = 4
+        action = ps._bank_round(self.ex, self.obs, bank, [])
+        self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], [(8, 1), (9, 3)])
+        self.obs["inventory"] = {ps.MODULE: 4}
+        missing = {}
+        self.assertIsNone(ps._bank_round(self.ex, self.obs, bank, [], missing))
+        self.assertEqual(missing, {red: 8})
 
     def test_two_ready_assemblers_start_together_without_stranding_a_scarce_furnace(self):
         self.ex.catalog.recipes = {

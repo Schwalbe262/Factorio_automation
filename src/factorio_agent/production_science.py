@@ -160,6 +160,8 @@ def _work_order(machines, held):
         return (
             0 if product == PACK else 1 if product in stock else 2,
             stock.get(product, 0),
+            # Prefer a partly loaded station when the stock priority ties.
+            -m["inventory"].get("advanced-circuit", 0) if product in stock else 0,
             m.get("products_finished", 0),
         )
 
@@ -364,18 +366,22 @@ def _bank_round(ex, obs, machines, labs, missing=None):
             if staged < amount and held.get(item, 0) >= amount - staged:
                 available = held[item] - reserve.get(item, 0)
                 if item == "advanced-circuit" and product in (FURNACE, MODULE):
-                    # Both products use five reds. Leave a craft for the other
-                    # product before loading the second or third craft here.
-                    other = MODULE if product == FURNACE else FURNACE
+                    # Reserve one craft per remaining station in priority
+                    # order before preloading any extra crafts here.
                     for peer in ordered[index + 1 :]:
-                        if peer["recipe"] == other:
-                            gap = max(0, amount - peer["inventory"].get(item, 0))
-                            if available >= amount - staged + gap:
-                                available -= gap
-                            break
+                        if peer["recipe"] not in (MODULE, FURNACE):
+                            continue
+                        gap = max(0, amount - peer["inventory"].get(item, 0))
+                        if available >= amount - staged + gap:
+                            available -= gap
                 move(m, item, min(available, amount * BATCH[product] - staged), "crafter_input")
             elif staged < amount and item not in BANK and missing is not None:
-                missing.setdefault(item, amount * BATCH[product] - staged)
+                deficit = amount * BATCH[product] - staged
+                if item == "advanced-circuit" and product in (MODULE, FURNACE):
+                    # A single trip can supply the whole commissioned bank.
+                    missing[item] = missing.get(item, 0) + deficit
+                else:
+                    missing.setdefault(item, deficit)
     if len(moves) == 1:
         return moves[0]
     if moves:
