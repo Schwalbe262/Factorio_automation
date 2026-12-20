@@ -36,6 +36,43 @@ BUS_TAP = "planned_bus_tap"  # a belt input taken from a built lane of the plann
 ACROSS_BAND = "item_source_across_bus_band"
 
 
+def _coal_bypass(board, source, destination):
+    """Cross the lab row outside the steam plants between the tap and plastic."""
+    blocks = board["blocks"]
+    labs = blocks.get("laboratories", {}).get("reserved_area")
+    if not labs or source.get("facing") not in (0, 8):
+        return None
+    sx, sy = xy(source)
+    dx, dy = xy(destination)
+    north = source["facing"] == 0
+    low, high = (dy, sy) if north else (sy, dy)
+    if not low + 4 < labs[0][1] < labs[1][1] < high - 4:
+        return None
+    east = dx >= labs[1][0]
+    if not east and dx >= labs[0][0]:
+        return None
+    plants = [
+        area
+        for name, block in blocks.items()
+        if name.startswith("steam_expansion")
+        and (area := block.get("reserved_area"))
+        and low < area[1][1]
+        and area[0][1] < high
+    ]
+    if not plants:
+        return None
+    if east:
+        x = math.ceil(max(a[1][0] for a in plants)) + 2.5
+        if x <= max(sx, dx):
+            return None
+    else:
+        x = math.floor(min(a[0][0] for a in plants)) - 2.5
+        if x >= min(sx, dx):
+            return None
+    y = math.floor(labs[0][1]) - 3.5 if north else math.ceil(labs[1][1]) + 3.5
+    return x, y, source["facing"]
+
+
 def _bus_carries(root, obs, item) -> bool:
     """The published planned bus of this world has a built trunk of ``item``."""
     from . import block_sites, planned_tap
@@ -1554,6 +1591,7 @@ end;return {ok=true,snapshots=snapshots}"""
         deadline = started + 20
         attempts = 0
         legal_sites = 0
+        bypass_tried = False
         for x, y in anchors:
             if time.monotonic() > deadline:
                 break
@@ -1704,6 +1742,24 @@ end;return {ok=true,snapshots=snapshots}"""
                 coal_route = belt_connection(
                     self.game, self.builder, obs, ready["sources"]["coal"], core["coal_port"], es
                 )
+                if not bypass_tried and coal_route.get("reason") == "no_clean_trunk_corridor":
+                    from .transport import waypoint_connection
+
+                    coal = ready["sources"]["coal"]
+                    via = _coal_bypass(board, coal, core["coal_port"])
+                    if via and time.monotonic() < deadline:
+                        bypass_tried = True
+                        coal_route = waypoint_connection(
+                            self.game,
+                            self.builder,
+                            obs,
+                            coal,
+                            core["coal_port"],
+                            es,
+                            via=[via],
+                            short_legs=True,
+                            max_detour_ratio=5,
+                        )
                 if not coal_route.get("ok"):
                     failures.append(
                         candidate_failure(

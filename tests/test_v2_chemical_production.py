@@ -14,6 +14,7 @@ from factorio_agent.chemical_production import (
     CHEMICAL_PIPE_SURVEY_LUA,
     CHEMICAL_CROSSING_PROOF_LUA,
     _key,
+    _coal_bypass,
     _payload,
     chemical_core,
     chemical_rates,
@@ -119,6 +120,25 @@ def catalog():
 
 
 class ChemicalGeometryTests(unittest.TestCase):
+    def test_coal_bypass_uses_outer_steam_edge_and_far_side_of_labs(self):
+        board = dict(
+            blocks={
+                "laboratories": dict(reserved_area=[[0, -50], [32, -30]]),
+                "steam_expansion": dict(reserved_area=[[20, -12], [44, -4]]),
+                "steam_expansion_2": dict(reserved_area=[[38, -14], [55, -7]]),
+                "steam_expansion_3": dict(reserved_area=[[55, 50], [80, 62]]),
+            }
+        )
+        south = dict(position=dict(x=12.5, y=24.5), facing=0)
+        north = dict(position=dict(x=38.5, y=-112.5), facing=8)
+        self.assertEqual(_coal_bypass(board, south, north), (57.5, -53.5, 0))
+        self.assertIsNone(_coal_bypass(board, dict(south, facing=8), north))
+        self.assertIsNone(_coal_bypass(board, north, south))
+        board["blocks"]["steam_expansion_4"] = dict(reserved_area=[[-63, -20], [-50, -3]])
+        west = dict(position=dict(x=-20.5, y=24.5))
+        self.assertEqual(_coal_bypass(board, north, west), (-65.5, -26.5, 8))
+        self.assertIsNone(_coal_bypass(board, south, west))
+
     def test_acid_survey_can_round_either_bus_end_within_tile_budget(self):
         from factorio_agent.chemical_production import _acid_bus_bounds
 
@@ -899,6 +919,20 @@ class ChemicalControllerTests(unittest.TestCase):
         self.assertEqual(result["core"]["anchor"], {"x": 10.5, "y": -26.5})
         self.assertEqual(result["sources"]["coal"], self.coal)
         self.assertIsNone(self.c.overrides["coal"])
+
+    def test_only_one_outer_coal_attempt_across_failed_candidates(self):
+        failed = {"ok": False, "reason": "no_clean_trunk_corridor"}
+        via = (70.5, -11.5, 0)
+        with (
+            patch("factorio_agent.chemical_production._coal_bypass", return_value=via),
+            patch("factorio_agent.chemical_production.belt_connection", return_value=failed) as direct,
+            patch("factorio_agent.transport.waypoint_connection", return_value=failed) as bypass,
+        ):
+            self.assertFalse(self.c.prepare(self.obs, self.params)["ok"])
+        self.assertGreater(direct.call_count, 1)
+        bypass.assert_called_once()
+        self.assertEqual(bypass.call_args.kwargs["via"], [via])
+        self.assertEqual(bypass.call_args.args, direct.call_args_list[0].args)
 
     def test_dedicated_coal_preview_does_not_rebind_the_bus_planner(self):
         self.sources_patch.stop()
