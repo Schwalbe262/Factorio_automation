@@ -14,7 +14,7 @@ TARGETS = (
 )
 
 
-def accelerate(ex, obs):
+def accelerate(ex, obs, *, circuits_only=False):
     if not obs.get("research") or not obs.get("enabled_recipes", {}).get(MODULE):
         return None
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
@@ -38,6 +38,8 @@ def accelerate(ex, obs):
     if not rows or any(e.get("status_name") == "low_power" for e in obs["entities"]):
         return None
     for file, recipe in TARGETS:
+        if circuits_only and recipe != RED:
+            continue
         state = _read(ex.production_rows.root / (file + ".json"))
         if (
             not 0 < state.get("verified_tick", 0) <= obs["tick"]

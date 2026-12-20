@@ -49,6 +49,23 @@ class OilSpeedTests(unittest.TestCase):
         self.pump["free_speed_slots"] = 0
         self.assertIsNone(upgrade(self.ex, self.obs))
 
+    def test_late_circuit_upgrade_uses_bound_tail_without_spending_on_engines(self):
+        from pathlib import Path
+        from factorio_agent.science_speed import accelerate
+
+        m = dict(self.pump, name="assembling-machine-2", recipe="engine-unit", electric_network_connected=True)
+        self.ex.production_rows = NS(root=Path("."))
+        self.obs.update(tick=1000, research="research-speed-5", entities=[m], inventory={"speed-module": 1})
+        state = dict(self.ex.blue.state, verified_tick=300, bindings={"assembling-machine-2:1.5:2.5": 7})
+        with patch(
+            "factorio_agent.science_speed._read", side_effect=lambda p: {} if p.stem == "parallel-circuits" else state
+        ):
+            self.assertIsNone(accelerate(self.ex, self.obs, circuits_only=True))
+            self.obs["tick"] += 180
+            m["recipe"] = "advanced-circuit"
+            action = accelerate(self.ex, self.obs, circuits_only=True)
+            self.assertEqual((action["inventory"], action["unit_number"]), ("crafter_modules", 7))
+
     def test_science_upgrade_requires_live_commissioned_machine_and_paid_stock(self):
         from pathlib import Path
         from factorio_agent.science_speed import accelerate

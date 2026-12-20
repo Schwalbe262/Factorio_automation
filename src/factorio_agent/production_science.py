@@ -260,7 +260,8 @@ def _finish_furnaces(ex, obs, machines):
 def parallel_lab_batch(obs, labs, item, available):
     """Spread a full courier batch over idle labs with their other packs ready."""
     batch = SCIENCE_COURIER_BATCH
-    if obs.get("research") != "research-speed-6" or available < batch:
+    purple_only = obs.get("research") == TECH and item == PACK
+    if (not purple_only and obs.get("research") != "research-speed-6") or available < batch:
         return []
     yellow = "utility-science-pack"
     other = yellow if item == PACK else PACK
@@ -273,6 +274,8 @@ def parallel_lab_batch(obs, labs, item, available):
         and not lab["inventory"].get(item)
         and all(lab["inventory"].get(k) for k in base)
     }
+    if purple_only:
+        return [ready[k] for k in sorted(ready)[:batch]] if len(ready) >= batch else []
     # Yellow opens a group, purple finishes it. Always prefer a queued counterpart.
     targets = sorted(ready.values(), key=lambda m: (not m["inventory"].get(other), m["unit_number"]))
     if len(targets) < batch or (item == PACK and not targets[batch - 1]["inventory"].get(other)):
@@ -602,6 +605,14 @@ def feed(ex, obs, machines, labs):
     active = obs.get("research") in (TECH, "research-speed-6")
     missing = {}
     paired = obs.get("research") == "research-speed-6"
+    if active and not paired:
+        # A finished batch can start five labs immediately, before another
+        # upstream trip. The bank round collects outputs before distributing.
+        available = held.get(PACK, 0) + sum(
+            m.get("output_inventory", {}).get(PACK, 0) for m in machines if m.get("recipe") == PACK
+        )
+        if parallel_lab_batch(obs, labs, PACK, available):
+            return _bank_round(ex, obs, machines, labs)
     # A shortage of stone in the rail cell does not describe blue science demand.
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
     if (
@@ -632,6 +643,11 @@ def feed(ex, obs, machines, labs):
         # Draw only a full batch above the acid reserve, on this job's view.
         obs = dict(obs, production_science_iron=True)
         action = circuit_iron(ex, obs, requested=obs["research"])
+        if action:
+            return action
+        from .science_speed import accelerate
+
+        action = accelerate(ex, obs, circuits_only=True)
         if action:
             return action
         # Refill the other green line before the module bank runs dry.

@@ -143,6 +143,36 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.assertEqual(ps.feed(self.ex, self.obs, [machine], []), spare.return_value)
         red.assert_not_called()
 
+    @patch("factorio_agent.science_engine_supply.circuit_iron")
+    def test_speed_five_collects_and_starts_five_ready_labs_before_iron(self, iron):
+        stock = {i + "-science-pack": 1 for i in ("automation", "logistic", "chemical")}
+        labs = [
+            dict(
+                name="lab",
+                unit_number=i,
+                position=dict(x=i * 4.0, y=0),
+                inventory=dict(stock),
+                electric_network_connected=True,
+                status_name="missing_science_packs",
+            )
+            for i in range(10, 18)
+        ]
+        labs[0]["inventory"].pop("chemical-science-pack")
+        labs[1]["electric_network_connected"] = False
+        labs[2]["status_name"] = "working"
+        self.obs.update(research=ps.TECH, inventory={ps.PACK: 2})
+        self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
+        self.m["output_inventory"][ps.PACK] = 3
+        action = ps.feed(self.ex, self.obs, [self.m], list(reversed(labs)))
+        iron.assert_not_called()
+        self.assertEqual(action["type"], "science_round")
+        take, *deliver = action["moves"]
+        self.assertEqual((take["type"], take["count"]), ("take", 3))
+        self.assertEqual([(v["unit_number"], v["count"]) for v in deliver], [(i, 1) for i in range(13, 18)])
+        self.assertFalse(ps.parallel_lab_batch(self.obs, labs, ps.PACK, 4))
+        self.assertFalse(ps.parallel_lab_batch(self.obs, labs[:-1], ps.PACK, 5))
+        self.assertFalse(ps.parallel_lab_batch(self.obs, labs, "utility-science-pack", 5))
+
     def test_output_and_five_pack_lab_transfer(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[])}
         action = ps.feed(self.ex, self.obs, [self.m], [])
