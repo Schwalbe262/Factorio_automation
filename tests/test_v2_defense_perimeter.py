@@ -285,6 +285,34 @@ local function run()
             ("replacement_post_changed", 0, 8, 10, 5),
         )
 
+    def test_support_walls_charge_available_stock_and_skip_ore_and_collisions(self):
+        from factorio_agent.post_walls import paid_walls
+
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("Lua runtime unavailable")
+        action = dict(name="gun-turret", position=dict(x=0, y=0), wall_facing=4, load_replacement=True)
+        lua = LuaRuntime()
+        lua.globals().parse = lambda value: lua.table_from(json.loads(value), recursive=True)
+        setup = """
+local helpers={json_to_table=parse}
+local e={unit_number=5}
+local loaded=10
+local stock=8
+local inv={remove=function(q)
+ assert(q.name=="stone-wall" and q.count==1 and q.quality=="normal")
+ stock=stock-1 return 1 end,insert=function(q)stock=stock+1 end}
+local s={count_entities_filtered=function(q)return q.area[1][2]==1 and 1 or 0 end,
+ can_place_entity=function(q)return q.position.y~=-1.5 end,
+ create_entity=function(q)if q.position.y<0 then return nil end return {unit_number=22} end}
+local a={}
+local function success(q)return #q.paid_walls,stock end
+"""
+        self.assertEqual(lua.execute(setup + paid_walls(action)), (1, 7))
+        with self.assertRaises(ValueError):
+            paid_walls(dict(action, load_replacement=False))
+
     def test_initial_loading_reaches_ten_even_if_refill_threshold_is_already_met(self):
         c, obs, _ = self.perimeter(ammo=7, commissioned=False)
         action = c.step(obs)

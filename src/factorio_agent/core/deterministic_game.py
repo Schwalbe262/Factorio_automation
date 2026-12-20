@@ -929,8 +929,13 @@ if dest and dest.valid and dest.get_item_count()==0 then
   end
  end
 end
-return success{status="succeeded",unit_number=e.unit_number,loaded_magazines=loaded}
 """
+                if "wall_facing" in action:
+                    from ..post_walls import paid_walls
+
+                    body += paid_walls(action)
+                else:
+                    body += 'return success{status="succeeded",unit_number=e.unit_number,loaded_magazines=loaded}'
             else:
                 body += 'return success{status="succeeded",unit_number=e.unit_number}'
         elif kind in {"insert", "take"}:

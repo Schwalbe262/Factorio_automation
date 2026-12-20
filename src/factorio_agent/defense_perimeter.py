@@ -870,11 +870,25 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 if urgent and not selected and spec["name"] not in (required_posts or ()):
                     continue
                 return _result("blocked", "prepared_defense_site_changed", post=spec["name"], position=spec["position"])
+            walls = {}
+            if (
+                str(spec.get("coverage_scope", "")).startswith("support-")
+                and obs.get("actor_unit_number")
+                and obs.get("enabled_recipes", {}).get("stone-wall")
+                and goal >= AMMO_TARGET
+            ):
+                from .post_walls import reinforcement
+
+                protection = reinforcement(self, obs, spec)
+                if protection.get("type"):
+                    return protection
+                walls = protection
             return {
                 "type": "build",
                 "name": "gun-turret",
                 "position": spec["position"],
                 "direction": 0,
+                **walls,
                 **(
                     dict(load_replacement=True, world_id=obs["world_id"], expected_actor_unit=obs["actor_unit_number"])
                     if (spec.get("lost_unit_number") or str(spec.get("coverage_scope", "")).startswith("support-"))
@@ -1354,6 +1368,13 @@ return {ok=true,world_id=d.world_id,tick=game.tick,nearby_enemies=count}"""
                 live.get("missing")
                 and (spec.get("unit_number") or spec.get("lost_unit_number"))
                 and (not self.state.get("adaptive_policy") or spec["name"] in required | active)
+                and not (
+                    scope_id.startswith("support-")
+                    and spec.get("coverage_scope") == scope_id
+                    and spec["name"] in scope["new_posts"]
+                    and spec.get("lost_unit_number")
+                    and not spec.get("unit_number")
+                )
             ):
                 return _result("blocked", "existing_defense_post_missing_requires_explicit_repair", post=spec["name"])
         self._bind(report)
