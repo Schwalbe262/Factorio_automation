@@ -42,16 +42,21 @@ def bus_output(root, world, fingerprint):
     return chest, unit
 
 
-def bus_stock(factory, obs):
+def bus_chest(factory, obs):
     if not getattr(factory, "path", None):
-        return 0
+        return None
     output = bus_output(factory.path.parent, obs.get("world_id"), factory.catalog.fingerprint)
     if output:
         chest, unit = output
         for e in obs["entities"]:
             if e.get("unit_number") == unit and e["name"] == chest["name"] and e["position"] == chest["position"]:
-                return (e.get("inventory") or {}).get(ITEM, 0)
-    return 0
+                return e
+    return None
+
+
+def bus_stock(factory, obs):
+    chest = bus_chest(factory, obs)
+    return (chest.get("inventory") or {}).get(ITEM, 0) if chest else 0
 
 
 def _context(game, action):

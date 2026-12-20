@@ -241,8 +241,15 @@ class PiercingTests(unittest.TestCase):
             self.p.proof.assert_not_called()
             for _ in range(2):
                 self.assertEqual(self.p.ensure_full_magazines(self.obs, 200)["status"], "blocked")
+        self.obs["entities"][0]["inventory"] = {}
+        self.p._native = Mock(return_value={"ok": False})
+        self.assertIsNone(self.p.upkeep(self.obs))
+        self.p._native.assert_not_called()
+        self.assertEqual(self.p.ensure_full_magazines(self.obs, 200)["status"], "waiting")
         self.obs["entities"][0]["unit_number"] = 46
         self.assertIsNone(self.p.bus_proof(self.obs))
+        self.assertEqual(self.p.upkeep(self.obs)["status"], "blocked")
+        self.assertEqual(self.p.ensure_full_magazines(self.obs, 200)["status"], "blocked")
 
     def test_empty_output_provider_waits_for_separate_upkeep_and_never_returns_raw_courier_to_sweep(self):
         self.p.state["phase"] = "verified"

@@ -680,6 +680,11 @@ class PiercingAmmo:
             return None
         if not self._identity(obs):
             return {"status": "blocked", "reason": "piercing_factory_world_or_catalog_changed"}
+        from .factory_ammo_transfer import bus_chest
+
+        # A commissioned belt supplies itself, even between output batches.
+        if bus_chest(self, obs):
+            return None
         native = self._native(obs, PIERCING_INSPECT_LUA)
         if not native.get("ok"):
             return {"status": "blocked", "reason": "piercing_factory_needs_owned_asset_recovery", "evidence": native}
@@ -693,7 +698,7 @@ class PiercingAmmo:
             raise ValueError("piercing target must be1..500 full normal magazines")
         if not self.commissioned:
             return {"status": "waiting", "reason": "piercing_ammo_capability_must_commission_real_factory_first"}
-        from .factory_ammo_transfer import factory_magazine_action
+        from .factory_ammo_transfer import bus_chest, factory_magazine_action
 
         bus = self.bus_proof(obs)
         if bus:
@@ -716,6 +721,9 @@ if d.world_id~=x.world or not a or not a.valid or a.unit_number~=x.unit or a.for
             return factory_magazine_action(self.game, obs, min(50, needed, bus["chest_stock"]), [1, 2], bus=True)
         proof = self.proof(obs, perimeter_refill=True) if perimeter_refill else self.proof(obs)
         if not proof:
+            chest = bus_chest(self, obs) if self._identity(obs) else None
+            if chest and not (chest.get("inventory") or {}).get(PRODUCT, 0):
+                return {"status": "waiting", "reason": "piercing_bus_stock_replenishing"}
             return {
                 "status": "blocked",
                 "reason": "piercing_factory_fresh_proof_missing",
