@@ -1082,9 +1082,19 @@ def control(root: Path, game, key: str, operation: str, *, remedy_rung: dict | N
                 job["paused_seconds"] = job.get("paused_seconds", 0) + pause_seconds
                 job["progress_at_tick"] += pause_ticks
                 job["progress_at_time"] += pause_seconds
+            retired = None
             if operation == "reconcile":
                 if job["reason"] != "action_outcome_unknown_reconcile_required" or "rollback_tick" in ledger.data:
                     raise ValueError("only an uncertain action in the same live world can be reconciled")
+                if (
+                    job["capability"] == "nest_sweep"
+                    and (job.get("pending_action") or {}).get("type") == "start_nest_sweep"
+                ):
+                    from .nest_sweep import EXPIRED_UNUSED, expired_start
+
+                    retired = expired_start(root, game, observation, job)
+                    if not retired:
+                        raise ValueError("sweep start needs an exact expired unlaunched receipt")
                 if job.get("uncertain_batch_receipt", {}).get("reason") == "infrastructure_repair_outcome_unknown":
                     pending = job.get("pending_action", {})
                     from .registered_belt_repair import approved_reconciliation
@@ -1103,7 +1113,10 @@ def control(root: Path, game, key: str, operation: str, *, remedy_rung: dict | N
                     old_intent=job.pop("pending_action", None),
                     tick=ledger.data["last_tick"],
                 )
-            job.update(status="waiting", reason="fresh_observation_before_replanning")
+            if retired:
+                job.update(status="blocked", reason=EXPIRED_UNUSED, evidence=retired)
+            else:
+                job.update(status="waiting", reason="fresh_observation_before_replanning")
         ledger.save()
         ledger.event(key, operation, status=job["status"], tick=ledger.data["last_tick"])
         return job

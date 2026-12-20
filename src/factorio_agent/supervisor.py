@@ -2535,6 +2535,20 @@ class Supervisor:
         """
         jobs = list(context[1].get("jobs", {}).values())
         done = [job.get("capability") for job in jobs if job["status"] == "succeeded"]
+        for job in jobs:
+            if (
+                job.get("capability") == "nest_sweep"
+                and job.get("reason") == "action_outcome_unknown_reconcile_required"
+                and (job.get("pending_action") or {}).get("type") == "start_nest_sweep"
+                and job.get("world_id") == self.world
+                and self.clock() >= getattr(self, "_next_sweep_reconciliation", 0)
+            ):
+                self._next_sweep_reconciliation = self.clock() + 300
+                try:
+                    if self._control_command("reconcile", job["key"]):
+                        return True
+                except CLIError as exc:
+                    self._event("sweep_reconcile_refused", key=job["key"], reason=str(exc)[:200])
         memory = self.__dict__.setdefault("_auto_retries", {})
         self._backoff_spent = False  # at most one backoff retry per cycle (retry storms)
         # Planning failures with needs and a pure planner walk the remedy ladder instead.

@@ -30,6 +30,61 @@ POST_COUNT = 10
 MAGAZINES_PER_POST = 20
 STOCK_MAGAZINES = POST_COUNT * MAGAZINES_PER_POST
 AMMO_ITEM = "piercing-rounds-magazine"
+EXPIRED_UNUSED = "expired_unlaunched_sweep_retired"
+
+
+def expired_start(root, game, obs, job):
+    """Reconcile a stopped start only with an expired, empty native journal."""
+    from .sweep_listener import _intent
+
+    pending = job.get("pending_action") or {}
+    cleanup = _intent(root)
+    if not cleanup or not cleanup.get("uncommitted_group"):
+        return None
+    doc = json.loads((root / "nest-sweep.json").read_text(encoding="utf-8"))
+    if (
+        doc.get("phase") != "stopped"
+        or job["parameters"].get("polluted_spawner") != doc.get("polluted_spawner")
+        or pending.get("operation_id") != doc["id"]
+        or pending.get("target_set_hash") != doc["target_set_hash"]
+        or _hash(doc["targets"]) != doc["target_set_hash"]
+        or not (pending.get("expected_world_id") == doc["world_id"] == obs["world_id"] == job["world_id"])
+        or not (pending.get("expected_actor_unit") == doc["actor_unit"] == obs["actor_unit_number"])
+        or obs["tick"] <= cleanup["tick"]
+    ):
+        return None
+    args = dict(cleanup, actor=doc["actor_unit"], catalog=doc["catalog_fingerprint"])
+    proof = game.query(
+        "local x=helpers.json_to_table("
+        + _payload(args)
+        + """ )
+local op=d.nest_assaults and d.nest_assaults[x.operation_id]
+if not op or d.world_id~=x.world_id or op.world_id~=x.world_id or op.actor_unit~=x.actor
+ or op.catalog_fingerprint~=x.catalog or op.target_set_hash~=x.target_set_hash or not next(op.targets)
+ or game.tick<=x.tick or op.deadline_tick~=x.tick or op.started_tick+10800~=x.tick
+ or op.wave_group_id or op.wave_launch_count or next(op.posts) or next(op.deaths) or next(op.lost_posts)
+ or (d.defense_deployment_groups and d.defense_deployment_groups[x.uncommitted_group])
+ or script.get_event_handler(defines.events.on_entity_died) then return {ok=false}end
+return {ok=true,tick=game.tick}"""
+    )
+    if proof.get("ok") and proof.get("tick", 0) >= obs["tick"]:
+        return dict(operation_id=doc["id"], target_set_hash=doc["target_set_hash"], tick=proof["tick"])
+    return None
+
+
+def retired_start(root, state):
+    from .jobs import Ledger
+
+    return any(
+        j.get("reason") == EXPIRED_UNUSED
+        and j.get("capability") == "nest_sweep"
+        and j.get("world_id") == state["world_id"]
+        and not j.get("pending_action")
+        and j.get("evidence", {}).get("operation_id") == state["id"]
+        and j["evidence"].get("target_set_hash") == state["target_set_hash"]
+        for j in Ledger(root).data["jobs"].values()
+    )
+
 
 SWEEP_START_STOCK_LUA = r"""
 local prior=d and d.nest_assaults and d.nest_assaults[x.operation_id]
@@ -800,6 +855,11 @@ class NestSweep(NestAssault):
         from .core.deterministic_state import _atomic_json
 
         self.polluted_spawner = unit
+        if self.state.get("phase") == "stopped" and self._identity(obs) and retired_start(self.path.parent, self.state):
+            if self.state.get("polluted_spawner") == unit:
+                return dict(status="blocked", reason=EXPIRED_UNUSED)
+            _atomic_json(self.path.parent / ("expired-sweep-" + _hash(self.state["id"]) + ".json"), self.state)
+            self.state = {}
         if self.state and self.state.get("polluted_spawner") != unit:
             proof = self.state.get("verification") or {}
             if (
@@ -916,14 +976,14 @@ class NestSweep(NestAssault):
         if native.get("native_started"):
             self.state.update(started_tick=native["started_tick"], deadline_tick=native["deadline_tick"])
             self._save()
-            if not native["listener_owned"]:
-                if native.get("listener_state") == "foreign":
-                    return {"status": "blocked", "reason": "sweep_existing_native_handler_cannot_be_overwritten"}
-                return self._start_action(obs)
             if native["tick"] > native["deadline_tick"]:
                 self.state["phase"] = "stopped"
                 self._save()
                 return {"status": "blocked", "reason": "sweep_finite_combat_deadline", "evidence": native}
+            if not native["listener_owned"]:
+                if native.get("listener_state") == "foreign":
+                    return {"status": "blocked", "reason": "sweep_existing_native_handler_cannot_be_overwritten"}
+                return self._start_action(obs)
         wave = self.state["wave"]
         if native.get("wave_group_id"):
             if (

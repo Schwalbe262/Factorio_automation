@@ -26,6 +26,75 @@ except ImportError:
 
 
 class SweepTests(unittest.TestCase):
+    @unittest.skipIf(LuaRuntime is None, "Lua unavailable")
+    def test_reconcile_only_expired_empty_native_sweep_without_replay(self):
+        from factorio_agent.jobs import Ledger, control
+        from factorio_agent.nest_sweep import EXPIRED_UNUSED, retired_start
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            targets = [dict(unit_number=24)]
+            doc = dict(
+                phase="stopped",
+                world_id="w",
+                catalog_fingerprint="c",
+                actor_unit=1,
+                id="op",
+                started_tick=1,
+                deadline_tick=10801,
+                polluted_spawner=24,
+                wave=dict(group_id="g"),
+                targets=targets,
+                target_set_hash=_hash(targets),
+            )
+            (root / "nest-sweep.json").write_text(json.dumps(doc))
+            pending = dict(
+                type="start_nest_sweep",
+                operation_id="op",
+                expected_actor_unit=1,
+                expected_world_id="w",
+                target_set_hash=_hash(targets),
+            )
+            job = dict(
+                key="j",
+                status="blocked",
+                reason="action_outcome_unknown_reconcile_required",
+                world_id="w",
+                capability="nest_sweep",
+                parameters=dict(polluted_spawner=24),
+                pending_action=pending,
+            )
+            ledger = Ledger(root)
+            ledger.data["jobs"]["j"] = job
+            ledger.save()
+            game = Mock()
+            game.observe.return_value = dict(ok=True, tick=10802, world_id="w", actor_unit_number=1)
+            lua = LuaRuntime()
+            lua.globals().h = _hash(targets)
+            lua.execute("""
+game={tick=10802}
+op={world_id="w",actor_unit=1,catalog_fingerprint="c",target_set_hash=h,started_tick=1,deadline_tick=10801,
+ targets={24},deaths={},lost_posts={},posts={}}
+d={world_id="w",nest_assaults={op=op},defense_deployment_groups={}}
+defines={events={}}
+script={get_event_handler=function()return nil end}
+helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,catalog="c",target_set_hash=h,
+ tick=10801,uncommitted_group="g"}end}
+""")
+            game.query.side_effect = lambda body: dict(lua.execute(body))
+            for fragment in ("op.posts={1}", "op.target_set_hash='other'", "d.defense_deployment_groups.g={}"):
+                lua.execute(fragment)
+                with self.assertRaises(ValueError):
+                    control(root, game, "j", "reconcile")
+                self.assertEqual(Ledger(root).data["jobs"]["j"]["pending_action"], pending)
+                lua.execute("op.posts={} op.target_set_hash=h d.defense_deployment_groups.g=nil")
+            reconciled = control(root, game, "j", "reconcile")
+            self.assertEqual(reconciled["reason"], EXPIRED_UNUSED)
+            self.assertNotIn("pending_action", reconciled)
+            self.assertTrue(retired_start(root, doc))
+            self.assertFalse(retired_start(root, dict(doc, id="different")))
+            game.act.assert_not_called()
+
     def test_autopilot_commissions_piercing_before_first_sweep(self):
         from factorio_agent.progression import autopilot_nodes
 
