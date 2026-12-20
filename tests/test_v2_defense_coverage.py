@@ -307,6 +307,16 @@ class DefenseCoverageTests(unittest.TestCase):
         for count in (1, 2):
             self.assertEqual(survey(count, [[[11, 0], [13, 31]]])[0], 0)
             self.assertEqual(survey(count, [[[11, 0], [13, 20]]])[0], count)
+            # The last legal walk tile extends one tile past the inclusive grid.
+            wall = [[[11, 0], [13, 30]], [[11, 30], [13, 31]]]
+            self.assertEqual(survey(count, wall)[0], 0)
+
+        # A post on the boundary can overlap a reservation outside the walk grid.
+        point["x"] = 0
+        distant = [[[100 + x, 0], [101 + x, 31]] for x in range(100)]
+        for count in (1, 2):
+            self.assertEqual(survey(count, distant)[0], count)
+            self.assertEqual(survey(count, distant + [[[-1, 9], [-0.5, 10]]])[0], 0)
 
     def test_planned_site_access_is_rechecked_before_emitting_build(self):
         c, obs = self.controller()

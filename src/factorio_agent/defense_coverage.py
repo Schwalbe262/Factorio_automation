@@ -122,8 +122,18 @@ local args=helpers.json_to_table("""
         + """);local proto=prototypes.entity["gun-turret"]
 if not proto or not proto.attack_parameters then return {ok=false,reason="native_turret_range_unavailable"} end
 local function overlaps(a,b)return a[1][1]<b[2][1] and a[2][1]>b[1][1] and a[1][2]<b[2][2] and a[2][2]>b[1][2] end
-local function reserved(area)for _,r in ipairs(args.reserved)do if overlaps(area,r)then return true end end;return false end
-local b=args.bounds;local cache={};local reachable={};local queue={};local head=1
+local b=args.bounds
+local envelope={{b[1][1],b[1][2]},{b[2][1]+1,b[2][2]+1}}
+for _,p in ipairs(args.candidates)do
+ envelope[1][1]=math.min(envelope[1][1],p.x-proto.tile_width/2)
+ envelope[1][2]=math.min(envelope[1][2],p.y-proto.tile_height/2)
+ envelope[2][1]=math.max(envelope[2][1],p.x+proto.tile_width/2)
+ envelope[2][2]=math.max(envelope[2][2],p.y+proto.tile_height/2)
+end
+local nearby={}
+for _,r in ipairs(args.reserved)do if overlaps(envelope,r)then nearby[#nearby+1]=r end end
+local function reserved(area)for _,r in ipairs(nearby)do if overlaps(area,r)then return true end end;return false end
+local cache={};local reachable={};local queue={};local head=1
 local function key(x,y)return x..":"..y end
 local function walk(x,y)
  if x<b[1][1] or x>b[2][1] or y<b[1][2] or y>b[2][2]then return false end
