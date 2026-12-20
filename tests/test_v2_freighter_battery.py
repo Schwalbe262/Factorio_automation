@@ -508,16 +508,31 @@ stock["space-platform-foundation"]=2
 
         self.lua.execute('items={};x={world_id="w",platform_index=2,hub=101,launches=8,engine=engine.unit_number}')
         self.assertFalse(self.lua.execute(SEND).ok)
-        self.lua.execute("segment=1")
+        self.lua.execute('segment=1;stock["transport-belt"]=0')
+        self.lua.execute("""
+d.water_rim_row={hub=h.unit_number,platform=2,orders={{[6]={
+ name="space-platform-foundation",x=h.position.x-11.5,y=h.position.y-1.5}}}}
+function oldghost.destroy()return true end
+""")
+        repair = self.lua.execute(water)
+        self.assertEqual(repair.stage, 8)
+        repair.world_id = "w"
+        self.lua.globals().x = repair
+        repair.ghost = 999
+        self.assertFalse(self.lua.execute(BUILD).ok)
+        repair.ghost = 87
+        self.assertTrue(self.lua.execute(BUILD).ok)
+        self.assertFalse(self.lua.execute(BUILD).ok)
         self.assertEqual(self.lua.execute(water).status, "shipment")
+        self.lua.execute('x={world_id="w",platform_index=2,hub=101,launches=8,engine=engine.unit_number}')
         for item, qty in BRIDGE_KIT.items():
             self.lua.globals().held[item] = qty
             self.assertEqual(self.lua.execute(SEND).item, item)
         self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
         self.lua.execute("f.rockets_launched=9")
         for item, qty in BRIDGE_KIT.items():
-            self.lua.globals().stock[item] += qty
-        for stage, count in ((5, 10), (6, 10), (7, 0)):
+            self.lua.globals().stock[item] = (self.lua.globals().stock[item] or 0) + qty
+        for stage, count in ((5, 12), (6, 12), (7, 0)):
             q = self.lua.execute(water)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
@@ -526,10 +541,9 @@ stock["space-platform-foundation"]=2
             self.assertEqual(self.lua.eval("#queued"), count)
             self.lua.execute("finish_intake()")
         self.lua.execute("""
-for _,v in ipairs(d.water_rim_row.orders[2])do
- assert(v.name=="pipe")
- if math.abs(v.y-h.position.y+1.5)<=1 then assert(v.x-h.position.x==-11.5)end
-end
+local a=d.water_inner_row.orders[2]
+assert(a[8].name=="pipe-to-ground" and a[8].dir==0 and a[9].dir==8)
+assert(a[8].x==h.position.x-6.5 and a[9].x==a[8].x and a[9].y-a[8].y==10)
 """)
         self.assertEqual(self.lua.execute(water).reason, "water_bypass_disconnected")
         self.lua.execute("segment=2")
@@ -568,10 +582,19 @@ function equip_wings()
    function e.get_filter()return e.filter end
   end
  end
+ local belt
+ for _,e in pairs(entities)do if e.name=="transport-belt" then belt=e end end
+ for _,e in pairs(entities)do
+  if e.name=="fast-inserter" and e.position.y==h.position.y+3.5 then e.drop_target=belt end
+  if e.name=="fast-inserter" and e.position.y==h.position.y+4.5 then
+   e.pickup_target=belt
+   for _,plant in pairs(plants)do if plant.position.x<h.position.x then e.drop_target=plant end end
+  end
+ end
  intake_arm=old_intake
 end
 """)
-        for stage, count in ((1, 51), (2, 25), (3, 2), (4, 0)):
+        for stage, count in ((1, 45), (2, 22), (3, 3), (4, 0)):
             q = self.lua.execute(propellant)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"

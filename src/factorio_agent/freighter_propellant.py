@@ -14,8 +14,13 @@ local function propellant_layout(h)
  local function pad(x,y,w,height)
   for j=0,height-1 do for i=0,w-1 do part(1,tile,x+i+.5,y+j+.5)end end
  end
- if not d.water_bypass then pad(-8,1,1,2)end
- pad(-8,3,3,6)
+ if d.water_inner_row then
+  pad(-6,3,1,2)
+  pad(-8,5,3,4)
+ else
+  if not d.water_bypass then pad(-8,1,1,2)end
+  pad(-8,3,3,6)
+ end
  pad(-5,8,3,1)
  pad(5,0,3,1)
  pad(7,1,1,2)
@@ -23,19 +28,27 @@ local function propellant_layout(h)
  pad(8,3,2,3)
  pad(5,7,1,2)
  pad(2,8,3,1)
- part(2,"chemical-plant",-6.5,4.5)
+ part(2,"chemical-plant",-6.5,d.water_inner_row and 6.5 or 4.5)
  part(2,"chemical-plant",8.5,4.5)
  for i=5,7 do part(2,"pipe",i+.5,.5)end
  for _,side in ipairs({-1,1})do
-  if side==1 or not d.water_bypass then
+  if side==1 or not (d.water_bypass or d.water_inner_row) then
    for y=1,2 do part(2,"pipe",side*7.5,y+.5)end
   end
-  for i=5,7 do part(2,"pipe",side*(i+.5),6.5)end
-  part(2,"pipe",side*5.5,7.5)
+  if side==-1 and d.water_inner_row then
+   for i=6,7 do part(2,"pipe",-i-.5,8.5)end
+  else
+   for i=5,7 do part(2,"pipe",side*(i+.5),6.5)end
+   part(2,"pipe",side*5.5,7.5)
+  end
   for i=2,5 do part(2,"pipe",side*(i+.5),8.5)end
  end
  part(3,"fast-inserter",-4.5,3.5,4)
  part(3,"long-handed-inserter",5.5,3.5,12)
+ if d.water_inner_row then
+  part(2,"transport-belt",-5.5,3.5,8)
+  part(3,"fast-inserter",-5.5,4.5,0)
+ end
  return groups
 end
 local propellants={"thruster-fuel","thruster-oxidizer"}
@@ -63,7 +76,12 @@ local function propellant()
  local pending
  for i,n in ipairs(propellants)do
   local plant,arm=built[2][i],built[3][i]
-  if arm.pickup_target~=h or arm.drop_target~=plant then return failure("propellant_inserter_alignment")end
+  local indirect=i==1 and d.water_inner_row
+  local dest=indirect and built[2][#built[2]] or plant
+  if arm.pickup_target~=h or arm.drop_target~=dest then return failure("propellant_inserter_alignment")end
+  if indirect and (built[3][3].pickup_target~=dest or built[3][3].drop_target~=plant)then
+   return failure("carbon_relay_alignment")
+  end
   local recipe=plant.get_recipe()
   if not row.complete then
    if recipe or not f.recipes[n] or not f.recipes[n].enabled then return failure("propellant_setup_changed")end

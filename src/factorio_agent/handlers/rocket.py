@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from ..capability_registry import register
+from ..oil_speed import fuel_upgrade
+from ..transport import xy
 from ..silo_steel_supply import supply as steel_supply
 from .upkeep import defense_upkeep_while_waiting, growth_turn, shared_upkeep
 
@@ -14,8 +16,6 @@ def _no_parameters(parameters):
 
 def _foundation_steel(ex, obs, *, orbital=False):
     """Use a backed-up steel feed to finish the paid launch payload."""
-    from ..transport import xy
-
     item, steel = "space-platform-foundation", "steel-plate"
     if not obs.get("technologies", {}).get("rocket-silo") or obs.get("crafting_queue"):
         return None
@@ -151,11 +151,7 @@ def _supply_wait(ex, obs, result, capability):
             return silo_motors(ex, obs, feed_iron=feed) or result
         result = supply(ex.production_rows, obs, orbital=True, feed_iron=feed) or result
     if capability != "rocket_silo" and result.get("status") == "waiting":
-        from ..oil_speed import fuel_upgrade
-
-        if upgrade := fuel_upgrade(ex, obs, result):
-            return upgrade
-        result = _foundation_steel(ex, obs, orbital=capability if orbital else False) or result
+        return fuel_upgrade(ex, obs, result) or _foundation_steel(ex, obs, orbital=orbital and capability) or result
     return result
 
 

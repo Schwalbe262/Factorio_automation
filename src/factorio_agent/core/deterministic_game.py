@@ -1158,7 +1158,7 @@ return success{status="running"}
             from ..freighter_wings import SEND
 
             body += SEND
-        elif kind == "water_rim":
+        elif kind == "water_inner":
             from ..freighter_water import SEND
 
             body += SEND
