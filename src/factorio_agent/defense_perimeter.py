@@ -1078,6 +1078,14 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         else:
             existing = deepcopy(self.state["posts"])
             candidates = native.get("candidates", [])
+        if scope_id.startswith("pipe-repair-"):
+            # Leave time to load a paid turret before the idle pack reaches it.
+            (x0, y0), (x1, y1) = areas[0]
+            candidates = [
+                q
+                for q in candidates
+                if math.hypot(q["position"]["x"] - (x0 + x1) / 2, q["position"]["y"] - (y0 + y1) / 2) >= 10
+            ]
         # Planned world: off every planned area first; then the zone/strip that
         # hosts the scope may take a post on free land (bus/rail/corridors never).
         strict, relaxed = plan_exclusions(self._plan_areas(obs), areas)

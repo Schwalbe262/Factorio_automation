@@ -258,6 +258,21 @@ class PlantRecoveryTests(unittest.TestCase):
         self.assertIsNone(restore(self.ex, self.obs))
         self.assertEqual(len(gas["bindings"]), 2)
 
+    def test_idle_pack_blocking_last_pipe_requests_a_paid_guard(self):
+        self.obs["entities"] = []
+        self.ex.game = Mock()
+        self.ex.perimeter = Mock()
+        self.ex.builder.ensure_plan.return_value = dict(
+            status="blocked", reason="reserved block placement is obstructed"
+        )
+        self.ex.game.query.return_value = dict(ok=True, clear=[], occupied=1)
+        self.ex.perimeter.ensure_coverage.return_value = dict(type="take_full_magazines")
+        self.assertEqual(restore(self.ex, self.obs)["type"], "take_full_magazines")
+        self.ex.perimeter.ensure_coverage.assert_called_once_with(self.obs, "pipe-repair-0.5-4.5", [[[-3, 1], [4, 8]]])
+        self.ex.game.query.return_value = dict(ok=True, clear=[])
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.ex.perimeter.ensure_coverage.assert_called_once()
+
     def test_missing_pipe_returns_paid_builder_action_only_on_original_board(self):
         self.obs["entities"] = []
         self.ex.builder.ensure_plan.return_value = {"type": "build"}

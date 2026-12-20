@@ -167,6 +167,16 @@ def _finish_blue_tap(ex, obs, root, board, live, expected, published):
     return None
 
 
+def _pipe_guard(ex, obs, pipe):
+    """Guard an occupied break using the same paid perimeter as the well."""
+    p = pipe["position"]
+    x, y = p["x"], p["y"]
+    scope = f"pipe-repair-{x:g}-{y:g}"
+    area = [[x - 3.5, y - 3.5], [x + 3.5, y + 3.5]]
+    action = ex.perimeter.ensure_coverage(obs, scope, [area])
+    return action if action and action.get("type") else None
+
+
 def restore(ex, obs):
     """Called under the executor writer lock after defense and unresolved-action checks."""
     world, cat = obs["world_id"], ex.catalog.fingerprint
@@ -296,26 +306,31 @@ def restore(ex, obs):
         action = ex.builder.ensure_plan(obs, dict(ok=True, entities=missing))
         # A raid on a pipe corridor must not freeze repairs at a separate
         # defended well. Keep every skipped asset on the original ledger.
-        if (
-            len(missing) > 1
-            and action.get("status") == "blocked"
-            and action.get("reason") == "reserved block placement is obstructed"
-        ):
+        if action.get("status") == "blocked" and action.get("reason") == "reserved block placement is obstructed":
             positions = json.dumps(json.dumps([e["position"] for e in missing]))
             survey = ex.game.query(
                 """local positions=helpers.json_to_table("""
                 + positions
                 + """)
 local clear={}
+local occupied=nil
 for i,p in ipairs(positions)do
- if s.count_entities_filtered{position=p,radius=12,force="enemy"}==0 then clear[#clear+1]=i end
+ if s.count_entities_filtered{position=p,radius=12,force="enemy"}==0 then clear[#clear+1]=i
+ elseif not occupied and s.count_entities_filtered{position=p,radius=2,force="enemy",type="unit"}>0
+  and s.count_entities_filtered{position=p,radius=32,force="enemy",type={"unit-spawner","turret"}}==0 then
+  occupied=i
+ end
 end
-return success{clear=clear}"""
+return success{clear=clear,occupied=occupied}"""
             )
             if survey.get("ok"):
                 safe = [e for i, e in enumerate(missing, 1) if i in survey["clear"]]
                 if safe and len(safe) < len(missing):
                     action = ex.builder.ensure_plan(obs, dict(ok=True, entities=safe))
+                if action.get("status") == "blocked" and survey.get("occupied"):
+                    target = missing[survey["occupied"] - 1]
+                    if target["name"] in ("pipe", "pipe-to-ground"):
+                        return _pipe_guard(ex, obs, target)
         if action.get("type") or action.get("status") == "waiting":
             return action
     return None
