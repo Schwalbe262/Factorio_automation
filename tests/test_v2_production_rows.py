@@ -969,6 +969,41 @@ class ProductionRowsTests(unittest.TestCase):
                 self.assertEqual(e["splitter_output_priority"], "none")
             self.assertFalse(planned_tap.sync_science_priorities(self.root, row))
 
+    def test_shared_iron_priority_survives_restart_between_cutover_and_row_save(self):
+        from factorio_agent import planned_tap
+
+        spec = dict(
+            name="splitter",
+            position=dict(x=2, y=1.5),
+            direction=0,
+            splitter_input_priority="none",
+            splitter_output_priority="right",
+        )
+        tap = dict(
+            owner="production_row_electronic-circuit__belt",
+            name="iron",
+            item="iron-plate",
+            lane=0,
+            along=2,
+            built=False,
+            splitter=dict(spec),
+            entities=[dict(spec)],
+        )
+        row = dict(world_id="w", catalog_fingerprint="c", taps=[tap], plan=dict(entities=[dict(spec)]))
+        shared = dict(tap, built=True, splitter=dict(spec, splitter_output_priority="none"))
+        red = dict(owner="advanced_circuit_production", name="red", item="iron-plate", built=True, lane=0, along=5)
+        bus = dict(row, taps=[shared, red])
+        with patch.object(planned_tap, "_read", return_value=bus):
+            for mismatch in (dict(built=False), dict(along=3), dict(splitter=dict(spec, direction=8))):
+                bus["taps"][0] = dict(shared, **mismatch)
+                self.assertFalse(planned_tap.sync_science_priorities(self.root, row))
+            bus["taps"][0] = shared
+            self.assertTrue(planned_tap.sync_science_priorities(self.root, row))
+            self.assertFalse(tap["built"])
+            for e in (tap["splitter"], tap["entities"][0], row["plan"]["entities"][0]):
+                self.assertEqual(e, shared["splitter"])
+            self.assertFalse(planned_tap.sync_science_priorities(self.root, row))
+
     def test_pipe_bridge_preserves_tap_and_built_lane_and_requires_clear_powered_feed(self):
         from factorio_agent.board import entity
         from factorio_agent.routing import VECTORS

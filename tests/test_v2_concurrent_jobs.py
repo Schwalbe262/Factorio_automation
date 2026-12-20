@@ -2,10 +2,13 @@
 
 from contextlib import redirect_stderr
 import io
+from itertools import count
 from pathlib import Path
 import json
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 from factorio_agent.jobs import MAX_ACTIVE_JOBS, Ledger, Request, control, run_jobs, run_slice, submit
 from factorio_agent.__main__ import execute
@@ -71,6 +74,13 @@ class ConcurrentJobTests(unittest.TestCase):
             self.root, self.game, Executor({"starter": [{"status": "succeeded"}]}, {"starter": {"ok": True}}), "starter"
         )
         self.assertEqual(done["status"], "succeeded")
+        # The scripted scheduler tests need several passes in a 50 ms slice,
+        # independent of the host's ledger write latency.
+        clock = patch("factorio_agent.jobs.time", wraps=time)
+        self.addCleanup(clock.stop)
+        simulated = clock.start()
+        simulated.monotonic.side_effect = count(0, 0.002)
+        simulated.sleep.return_value = None
 
     def submit(self, key, capability, priority=0, parameters=None):
         request = Request(key, "world", self.game.observation["tick"], capability, parameters or {})

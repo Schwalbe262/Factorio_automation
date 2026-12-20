@@ -1211,22 +1211,26 @@ def sync_science_priorities(root, row):
     """Carry a shared bus decision into the consumer before republishing its build plan."""
     from .planned_bus import SCIENCE_IRON_BRANCHES, shares_science_iron
 
-    taps = [t for t in row.get("taps", []) if t.get("built") and t.get("owner") in SCIENCE_IRON_BRANCHES]
+    taps = [t for t in row.get("taps", []) if t.get("owner") in SCIENCE_IRON_BRANCHES]
     if not taps:
         return False
     bus = _read(root / STATE_FILE)
     if any(bus.get(k) != row[k] for k in ("world_id", "catalog_fingerprint")):
         return False
     peers = bus.get("taps", [])
+    built = {t["name"]: t for t in peers if t.get("built")}
     changed = False
     for tap in taps:
-        if not shares_science_iron(tap, peers):
+        # Cutover can persist the bus before the consumer saves its local built flag.
+        # Copy only the priority decision. Cutover still verifies the hardware.
+        peer = built.get(tap["name"])
+        if not peer or any(peer.get(k) != tap.get(k) for k in ("owner", "item", "lane", "along")):
+            continue
+        if not shares_science_iron(peer, peers):
             continue
         spec = tap["splitter"]
-        wanted = tap_priorities(tap, peers)
-        if not any(
-            t.get("built") and t["name"] == tap["name"] and t["splitter"] == dict(spec, **wanted) for t in peers
-        ):
+        wanted = tap_priorities(peer, peers)
+        if peer["splitter"] != dict(spec, **wanted):
             continue
         for e in [spec, *tap.get("entities", []), *row["plan"]["entities"]]:
             if e["name"] == "splitter" and xy(e) == xy(spec) and e.get("direction") == spec["direction"]:
