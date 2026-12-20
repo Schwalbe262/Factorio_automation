@@ -516,6 +516,10 @@ class RadarCoverage:
             for x, y in occupied
         )
 
+    @staticmethod
+    def _site_entities(row):
+        return row["plan"]["entities"] + row.get("defense", {}).get("plan", {}).get("entities", [])
+
     def _sibling_conflict(self, core, entities, chosen):
         """Check both directions before these sites appear on the shared board."""
         if not chosen:
@@ -523,7 +527,7 @@ class RadarCoverage:
         occupied = self.builder._occupied_by_plan(entities)
         return any(
             self._crosses_area(occupied, row["core"]["reserved_area"])
-            or self._crosses_area(self.builder._occupied_by_plan(row["plan"]["entities"]), core["reserved_area"])
+            or self._crosses_area(self.builder._occupied_by_plan(self._site_entities(row)), core["reserved_area"])
             for row in chosen
         )
 
@@ -847,11 +851,7 @@ class RadarCoverage:
                 candidates.remove(c)
                 attempts += 1
                 core = radar_core(self.catalog, **c["position"])
-                prior_es = [
-                    e
-                    for r in chosen
-                    for e in r["plan"]["entities"] + r.get("defense", {}).get("plan", {}).get("entities", [])
-                ]
+                prior_es = [e for r in chosen for e in self._site_entities(r)]
                 if any(
                     overlap(core["reserved_area"], r["core"]["reserved_area"]) for r in chosen
                 ) or self.builder._occupied_by_plan(core["entities"]) & self.builder._occupied_by_plan(prior_es):
@@ -914,7 +914,7 @@ class RadarCoverage:
                     failures.append(dict(stage="power_network", position=c["position"]))
                     continue
                 es = merge_entities(core["entities"], poles)
-                if self._sibling_conflict(core, es, chosen):
+                if self._sibling_conflict(core, es, chosen + previous):
                     failures.append(
                         dict(stage="geometry", position=c["position"], reason="radar_coverage_sibling_conflict")
                     )
@@ -940,6 +940,11 @@ class RadarCoverage:
                     failures.append(dict(stage="second_gun", position=c["position"], reason=defense.get("reason")))
                     continue
                 gun_es = defense.get("plan", {}).get("entities", [])
+                if gun_es and self._sibling_conflict(core, gun_es, chosen + previous):
+                    failures.append(
+                        dict(stage="second_gun", position=c["position"], reason="radar_coverage_sibling_conflict")
+                    )
+                    continue
                 whole = preflight(budget.game, self.builder, obs, merge_entities(prior_es, es, gun_es))
                 if not whole.get("ok"):
                     failures.append(dict(stage="whole", position=c["position"], reason=whole.get("reason")))
@@ -1029,7 +1034,7 @@ class RadarCoverage:
         rows = self.state["radars"]
         conflict = any(
             row["block"] not in board["blocks"]
-            and self._sibling_conflict(row["core"], row["plan"]["entities"], rows[:i])
+            and self._sibling_conflict(row["core"], self._site_entities(row), rows[:i])
             for i, row in enumerate(rows)
             if i
         )
@@ -1243,6 +1248,20 @@ class RadarCoverage:
                 )
         return False
 
+    def _sibling_margin(self, board, row, occupied, area):
+        """Recover older reservations only on the outer tile of an exact sibling plan."""
+        for sibling in self.state["radars"]:
+            block = board["blocks"].get(sibling["block"])
+            if sibling is row or not block or block.get("reserved_area") is not area:
+                continue
+            if block != sibling["plan"] or area != sibling["core"]["reserved_area"]:
+                return False
+            inner = [[area[0][0] + 1, area[0][1] + 1], [area[1][0] - 1, area[1][1] - 1]]
+            return not self._crosses_area(occupied, inner) and not occupied.intersection(
+                self.builder._occupied_by_plan(self._site_entities(sibling))
+            )
+        return False
+
     def step(self, obs, parameters=None):
         if parameters not in (None, {}):
             raise ValueError("radar_coverage accepts no coordinates or parameters")
@@ -1291,10 +1310,12 @@ class RadarCoverage:
                     for spec in defense["plan"]["entities"]:
                         occupied = self.builder._occupied_by_plan([spec])
                         blocked = occupied & hard
-                        if blocked and self._commissioned_guard(obs, defense, spec):
+                        hits = [a for a in areas if self._crosses_area(occupied, a)]
+                        if (blocked or hits) and self._commissioned_guard(obs, defense, spec):
                             exact, _ = self._keepouts(obs, board, sources, belt_margin=False)
                             blocked = occupied & exact
-                        if blocked or any(self._crosses_area(occupied, a) for a in areas):
+                            hits = [a for a in hits if not self._sibling_margin(board, row, occupied, a)]
+                        if blocked or hits:
                             return {
                                 "status": "blocked",
                                 "reason": "radar_coverage_second_gun_future_factory_conflict",

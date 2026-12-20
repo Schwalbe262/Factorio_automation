@@ -236,6 +236,32 @@ class ControllerTests(unittest.TestCase):
         )
         self.game.query.return_value = native_report([(0, 0)])
 
+    def test_only_exact_sibling_outer_margin_can_share_an_existing_guard(self):
+        core = radar_core(self.cat, 10.5, 10.5)
+        plan = dict(entities=list(core["entities"]), reserved_area=core["reserved_area"])
+        sibling = dict(block="radar_coverage_2", core=core, plan=plan)
+        gun = entity("gun-turret", 14, 14)
+        owner = dict(
+            block="radar_coverage_1",
+            core=radar_core(self.cat, 18.5, 14.5),
+            plan=dict(entities=[]),
+            defense=dict(plan=dict(entities=[gun])),
+        )
+        self.p.state = dict(phase="build", radars=[owner, sibling])
+        self.assertTrue(self.p._sibling_conflict(core, plan["entities"], [owner]))
+        board = dict(blocks={sibling["block"]: deepcopy(plan)})
+        block = board["blocks"][sibling["block"]]
+        area = block["reserved_area"]
+        occupied = self.builder._occupied_by_plan([gun])
+        self.assertTrue(self.p._sibling_margin(board, owner, occupied, area))
+        self.assertFalse(self.p._sibling_margin(board, owner, occupied, deepcopy(area)))
+        self.assertFalse(self.p._sibling_margin(board, owner, {(12.5, 12.5)}, area))
+        self.assertFalse(self.p._sibling_margin(board, sibling, occupied, area))
+        block["entities"].append(entity("small-electric-pole", 13.5, 13.5))
+        self.assertFalse(self.p._sibling_margin(board, owner, occupied, area))
+        sibling["plan"] = deepcopy(block)
+        self.assertFalse(self.p._sibling_margin(board, owner, occupied, area))
+
     def test_unpublished_power_routes_must_clear_each_others_sites_in_either_order(self):
         def site(n, x):
             core = radar_core(self.cat, x, 10.5)
