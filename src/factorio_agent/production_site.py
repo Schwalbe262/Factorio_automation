@@ -485,6 +485,16 @@ def _no_mirror(t) -> bool:
     return t.mirror is None
 
 
+def _foundation_furnaces(spec):
+    """Size a single bank for 20 steel per foundation, up to eight furnaces."""
+    import math
+
+    if spec["product"] != "space-platform-foundation":
+        return 0
+    count = math.ceil(spec["rate_per_minute"] * 20 / 7.5)
+    return count if 0 < count <= 8 else 0
+
+
 def _choose(
     obs, catalog, site, design: dict, owner: str, returns_to_bus: bool, *, board=None, game=None
 ) -> tuple[list[dict], dict]:
@@ -537,6 +547,7 @@ def _choose(
                 [],
                 assisted=getattr(game, "backend", None) == "assisted",
                 product=product,
+                steel_furnaces=_foundation_furnaces(candidate["line"]["spec"]),
             )
         if not blocks and board and returns_to_bus and product == "electronic-circuit":
             blocks = _circuit_blocks(site, obs, board, owner, size)
@@ -1077,9 +1088,6 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     if not blocks and product == "electronic-circuit" and returns_to_bus:
         blocks = _circuit_blocks(site, obs, board, owner, size)
     if product in ("low-density-structure", "space-platform-foundation") and not returns_to_bus:
-        import math
-
-        rate = design["spec"]["rate_per_minute"]
         blocks = _structure_blocks(
             site,
             obs,
@@ -1089,7 +1097,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             blocks,
             assisted=getattr(game, "backend", None) == "assisted",
             product=product,
-            steel_furnaces=math.ceil(rate * 20 / 7.5) if product == "space-platform-foundation" and rate <= 3 else 0,
+            steel_furnaces=_foundation_furnaces(design["spec"]),
         )
     build = builder_for(catalog, design)
     failures = []

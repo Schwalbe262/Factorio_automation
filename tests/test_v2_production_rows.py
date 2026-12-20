@@ -33,6 +33,13 @@ def route(game, builder, obs, source, destination, entities):
 
 
 class FoundationFeed(unittest.TestCase):
+    def test_local_bank_sizing_rounds_up_without_underfeeding_larger_lines(self):
+        from factorio_agent.production_site import _foundation_furnaces
+
+        for rate, count in ((1, 3), (1.125, 3), (1.2, 4), (3, 8), (3.1, 0)):
+            spec = dict(product="space-platform-foundation", rate_per_minute=rate)
+            self.assertEqual(_foundation_furnaces(spec), count)
+
     def test_smelter_capacity_limits_rerating(self):
         state = {"plan": {"local_steel_per_minute": 22.5}}
         claims = ProductionRows._raise_input_claims
@@ -75,6 +82,10 @@ class FoundationFeed(unittest.TestCase):
             self.assertEqual(len(options), 1)
             self.assertFalse(choice["infeasible"])
             probe.assert_called_once()
+            if hook == "_structure_blocks":
+                self.assertEqual(
+                    probe.call_args.kwargs["steel_furnaces"], 3 if product == "space-platform-foundation" else 0
+                )
 
     def test_only_assisted_steel_crossing_failure_keeps_copper_tap(self):
         from factorio_agent.production_site import _routes, ROUTE_TAP
