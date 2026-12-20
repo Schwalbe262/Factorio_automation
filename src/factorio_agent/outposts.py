@@ -209,6 +209,37 @@ def port_runs_into_nothing(bank, belts) -> bool:
     return (p[0] + v[0], p[1] + v[1]) not in belts
 
 
+def _published_bank(bank):
+    fields = ("mining_reserved_area", "layout_contract", "reserved_rects", "patch_frame")
+    extra = {key: bank[key] for key in fields if bank.get(key) is not None}
+    return dict(bank["plan"], reserved_area=bank["reserved_area"], **extra)
+
+
+def _keeps_return_feed(bank, proposed, published, feed):
+    """An upstream drill addition may leave the existing trunk attachment in place."""
+    from .site.geometry import Rect, plan_rect
+
+    old = _published_bank(bank)
+    if published not in (old, proposed) or not feed.get("entities") or not block_rects(feed):
+        return False
+    if proposed.get("ports") != old.get("ports") or block_rects(proposed) != block_rects(old):
+        return False
+    if not all(q in proposed["entities"] for q in old["entities"]):
+        return False
+    added = [q for q in proposed["entities"] if q not in old["entities"]]
+    if not any(q["name"] == "electric-mining-drill" for q in added):
+        return False
+    protected = [Rect(*lo, *hi) for lo, hi in block_rects(feed)] + [plan_rect(q) for q in feed["entities"]]
+    frame = [Rect(*lo, *hi) for lo, hi in block_rects(old)]
+    for q in added:
+        footprint = plan_rect(q)
+        if any(footprint.intersects(area) for area in protected):
+            return False
+        if not all(any(area.contains(x, y) for area in frame) for x, y in footprint.tiles()):
+            return False
+    return True
+
+
 class MiningOutposts:
     """Electric mining banks per resource, grown to a requested nominal rate.
 
@@ -258,27 +289,22 @@ class MiningOutposts:
             index = counts.get(owner, 0)
             counts[owner] = index + 1
             name = owner + "_mining" + ("_" + str(index) if index else "")
-            area = declared["reserved_area"]
-            extra = {}
-            for field in ("mining_reserved_area", "layout_contract", "reserved_rects", "patch_frame"):
-                if declared.get(field) is not None:
-                    extra[field] = declared[field]
-            proposed = dict(declared["plan"], reserved_area=area, **extra)
+            proposed = _published_bank(declared)
             # A commissioned trunk can acquire a return feed inside its own
             # reservation. Republishing an identical bank adds no new footprint.
             attached = None
-            if (
-                bank.get("ready")
-                and declared is bank
-                and proposed.get("ports")
-                and board["blocks"].get(name) == proposed
-            ):
+            published = board["blocks"].get(name)
+            if bank.get("ready") and bank["plan"].get("ports"):
                 key = "trunk_return_feed:" + owner
                 feed = board["blocks"].get(key, {})
                 if (
                     feed.get("template") == "trunk_return_feed"
                     and feed.get("owner") == "mine_trunk"
                     and feed.get("trunk") == trunk_key(bank)
+                    and (
+                        (declared is bank and published == proposed)
+                        or (declared is not bank and _keeps_return_feed(bank, proposed, published, feed))
+                    )
                 ):
                     attached = key
             mine = block_rects(declared)

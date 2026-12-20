@@ -347,6 +347,40 @@ class OutpostPublishTests(unittest.TestCase):
             board(tmp, blocks)
             self.assertIsNotNone(publish())
 
+    def test_upstream_extension_preserves_attached_feed_and_republishes_after_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            area = [[0, 0], [16, 8]]
+            coal = paired_bank("coal", area)
+            coal["ready"] = True
+            coal["plan"]["ports"] = [dict(position=dict(x=2.5, y=1.5))]
+            feed = dict(
+                template="trunk_return_feed",
+                owner="mine_trunk",
+                trunk="coal@2.5,1.5",
+                reserved_area=[[3, 2], [5, 5]],
+                entities=[entity("burner-inserter", 5.5, 3.5)],
+            )
+            board(tmp, {"coal_mining": dict(coal["plan"], reserved_area=area), "trunk_return_feed:coal": feed})
+            old = coal["plan"]["entities"]
+            plan = dict(coal["plan"])
+            coal["pending_extension"] = dict(plan=plan, reserved_area=area)
+
+            def publish():
+                return self.outposts(tmp, [coal]).publish_reservations(dict(world_id="w"), "coal")
+
+            for x in (2.5, 6.5, 15.5):
+                plan["entities"] = old + [entity("electric-mining-drill", x, 3.5)]
+                self.assertEqual(publish()["conflicting_block"], "trunk_return_feed:coal")
+            plan["entities"] = old + [entity("electric-mining-drill", 10.5, 3.5)]
+            plan["ports"] = [dict(position=dict(x=3.5, y=1.5))]
+            self.assertIsNotNone(publish())
+            plan["ports"] = coal["plan"]["ports"]
+            self.assertIsNone(publish())
+            self.assertIsNone(publish())
+            blocks = json.loads((Path(tmp) / "pcb-board.json").read_text())["blocks"]
+            self.assertEqual(blocks["trunk_return_feed:coal"], feed)
+            self.assertEqual(blocks["coal_mining"]["entities"], plan["entities"])
+
     def test_one_conflicting_bank_blocks_only_its_own_lane(self):
         with tempfile.TemporaryDirectory() as tmp:
             board(tmp, {"power_coal_feed": feed_block(FEED_PLAN)})
