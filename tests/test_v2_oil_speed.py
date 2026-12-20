@@ -172,6 +172,29 @@ class OilSpeedTests(unittest.TestCase):
         machine["fluids"]["crude-oil"] = 30
         self.assertIsNone(upgrade(self.ex, self.obs))
 
+    def test_track_batch_leaves_room_for_empty_downstream_tiles(self):
+        from factorio_agent.oil_speed import collect_red
+
+        belts = [
+            dict(
+                self.belt,
+                direction=4,
+                unit_number=i + 1,
+                position=dict(x=i + 0.5, y=0.5),
+                belt_inventory={"advanced-circuit": 1} if i < 16 else {},
+            )
+            for i in range(30)
+        ]
+        blue = dict(bindings={f"transport-belt:{i + 0.5}:0.5": i + 1 for i in range(30)})
+        self.obs["entities"] = belts
+        belts[25]["belt_inventory"] = {"engine-unit": 1}
+        act = collect_red(self.obs, blue, 30, track_batch=True)
+        validate_take_many(act)
+        self.assertEqual((act["count"], len(act["sources"])), (16, 25))
+        self.assertEqual(len(collect_red(self.obs, blue, 30)["sources"]), 16)
+        belts[18]["unit_number"] = 300
+        self.assertEqual(len(collect_red(self.obs, blue, 30, track_batch=True)["sources"]), 18)
+
     def test_follow_moving_red_circuits_only_on_bound_belts(self):
         self.belt["direction"] = 4
         for i in (1, 2):

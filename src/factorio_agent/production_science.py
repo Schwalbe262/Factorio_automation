@@ -715,7 +715,7 @@ def paired_red_supply(ex, obs, missing):
         and producer.get("bindings")
     ):
         blue = dict(blue, bindings={**producer["bindings"], **blue["bindings"]})
-    action = collect_red(obs, blue, missing - held)
+    action = collect_red(obs, blue, missing - held, track_batch=True)
     if action and action["count"] + held >= 5:
         return action
 

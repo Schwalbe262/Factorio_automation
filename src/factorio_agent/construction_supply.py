@@ -16,6 +16,7 @@ from factorio_agent.core.deterministic_bootstrap import DeterministicBootstrap
 
 
 MAX_SOURCES = 16
+MAX_RED_PROBES = 3 * MAX_SOURCES
 MAX_ITEMS = 50
 OUTPUT_NAMES = frozenset(
     {
@@ -105,10 +106,15 @@ def validate_take_many(action):
         or not isinstance(action.get("world_id"), str)
         or not action["world_id"]
         or not isinstance(action.get("sources"), list)
-        or not 1 <= len(action["sources"]) <= MAX_SOURCES
+        or not 1 <= len(action["sources"]) <= MAX_RED_PROBES
         or ("reason" in action and not isinstance(action["reason"], str))
     ):
-        raise ValueError("take_many requires a constructed item, global count 1..50, world and 1..16 sources")
+        raise ValueError("take_many requires a constructed item, global count 1..50, world and bounded sources")
+    if len(action["sources"]) > MAX_SOURCES and (
+        action["item"] != "advanced-circuit"
+        or any(not isinstance(row, dict) or row.get("kind") != "belt" for row in action["sources"])
+    ):
+        raise ValueError("only moving advanced circuits allow more than 16 belt probes")
     units = set()
     positions = set()
     for row in action["sources"]:
@@ -1056,9 +1062,9 @@ local inv=a.get_main_inventory()
 if not inv or not inv.valid then return failure("character_main_inventory_missing") end
 if not prototypes.item[x.item] then return failure("take_many_item_missing") end
 local id={name=x.item,quality="normal"}
-local total=0;local rows={}
+local total=0;local rows={};local used=0
 for _,spec in ipairs(x.sources) do
- if total>=x.count or inv.get_insertable_count(id)<1 then break end
+ if total>=x.count or used>=MAX_SOURCES or inv.get_insertable_count(id)<1 then break end
  local row={name=spec.name,unit_number=spec.unit_number,position=spec.position,moved=0}
  rows[#rows+1]=row
  local e=target(spec.position,spec.name)
@@ -1094,12 +1100,13 @@ for _,spec in ipairs(x.sources) do
     if rolled~=inserted-removed then return failure("take_many_conservation_rollback_failed") end
    end
    row.moved=removed;row.status=removed>0 and "succeeded" or "skipped"
+   if removed>0 then used=used+1 end
    total=total+removed
   end
  end
 end
 return success{status=total>0 and "succeeded" or "waiting",moved=total,requested=x.count,sources=rows}
-"""
+""".replace("MAX_SOURCES", str(MAX_SOURCES))
 
 
 def execute_take_many(game, action):
@@ -1141,6 +1148,7 @@ def execute_take_many(game, action):
             for row in rows
         )
         or len({row["unit_number"] for row in rows}) != len(rows)
+        or sum(row["moved"] > 0 for row in rows) > MAX_SOURCES
         or sum(row["moved"] for row in rows) != moved
         or receipt.get("status") != ("succeeded" if moved else "waiting")
     ):

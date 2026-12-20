@@ -900,6 +900,44 @@ class ConstructionSupplyTests(unittest.TestCase):
         self.game.query.return_value = {"ok": True, "status": "waiting", "moved": 0, "sources": {}}
         self.assertEqual(execute_take_many(self.game, action())["sources"], [])
 
+    def test_moving_circuit_probes_keep_sixteen_paid_withdrawals(self):
+        belts = [source(i, x=i + 0.5) for i in range(1, 50)]
+        act = dict(action(), item="advanced-circuit", sources=belts[:48])
+        validate_take_many(act)
+        for bad in (
+            dict(act, sources=belts),
+            dict(act, item="iron-plate"),
+            dict(act, sources=[*belts[:16], source(90, "iron-chest", "chest", 91)]),
+        ):
+            with self.assertRaises(ValueError):
+                validate_take_many(bad)
+        self.game.query.return_value.update(moved=17, sources=[dict(unit_number=i, moved=1) for i in range(1, 18)])
+        with self.assertRaises(RuntimeError):
+            execute_take_many(self.game, act)
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("lupa not installed")
+        lua = LuaRuntime()
+        lua.globals().x = lua.table_from(act, recursive=True)
+        lua.execute("""
+            d={world_id=x.world_id}; f={}; s={}; prototypes={item={[x.item]={}}}
+            success=function(v)return v end
+            paid=0; held=0
+            a={valid=true,force=f,get_main_inventory=function()return {
+                valid=true,get_insertable_count=function()return 100 end,
+                insert=function(v)held=held+v.count;return v.count end}end}
+            target=function(p)
+                local u=p.x-0.5
+                return {valid=true,position=p,unit_number=u,force=f,surface=s,type="transport-belt",
+                  get_transport_line=function(i)return {
+                    get_item_count=function()return (u>20 and i==1) and 1 or 0 end,
+                    remove_item=function(v)paid=paid+v.count;return v.count end}end}
+            end
+        """)
+        result = lua.execute(TAKE_MANY_LUA)
+        self.assertEqual((result.moved, len(result.sources), lua.globals().paid, lua.globals().held), (16, 36, 16, 16))
+
     def test_uncertain_mutation_is_never_retried(self):
         self.game.query.side_effect = TimeoutError("unknown native outcome")
         with self.assertRaises(TimeoutError):

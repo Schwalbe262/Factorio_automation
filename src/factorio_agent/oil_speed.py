@@ -1,6 +1,6 @@
 """Retrofit the commissioned basic crude well when plastic is short of gas."""
 
-from .construction_supply import MAX_SOURCES
+from .construction_supply import MAX_RED_PROBES, MAX_SOURCES
 from .oil_gathering import _key
 from .transport import VECTORS, xy
 
@@ -115,7 +115,7 @@ def buy_module(ex, obs, blue):
     return result if result.get("type") else None
 
 
-def collect_red(obs, blue, missing):
+def collect_red(obs, blue, missing, *, track_batch=False):
     if missing <= 0:
         return None
     belts = [
@@ -138,12 +138,20 @@ def collect_red(obs, blue, missing):
         and blue["bindings"].get(_key(e)) == e["unit_number"]
     }
     candidates = {xy(e): e for e in belts}
-    for _ in range(5):
+    # Probe the downstream path in the same paid operation. Empty tiles
+    # do not consume one of the sixteen actual withdrawals.
+    limit = MAX_RED_PROBES if track_batch else MAX_SOURCES
+    for _ in range(12 if track_batch else 5):
+        size = len(candidates)
         for (x, y), e in list(candidates.items()):
             dx, dy = VECTORS.get(e.get("direction"), (0, 0))
             p = (x + dx, y + dy)
-            if p in lane and len(candidates) < MAX_SOURCES:
+            if p in lane and len(candidates) < limit:
+                if track_batch and set(lane[p].get("belt_inventory") or {}) - {RED}:
+                    continue
                 candidates[p] = lane[p]
+        if len(candidates) == size or len(candidates) == limit:
+            break
     return dict(
         type="take_many",
         item=RED,
