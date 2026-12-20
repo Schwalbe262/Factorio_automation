@@ -514,7 +514,19 @@ def _plastic_outlet(ex, obs, blocks, red):
     )
 
 
-def _plastic_surplus(ex, obs):
+def plastic_fuel(ex, obs):
+    """Finish a full plastic delivery before steel draws its first eight coal."""
+    from .construction_supply import MAX_ITEMS
+
+    if obs["inventory"].get("coal", 0) < MAX_ITEMS and obs["tick"] < getattr(ex, "next_plastic_supply", 0):
+        return None
+    ex.next_plastic_supply = obs["tick"] + 600
+    action = _plastic_surplus(ex, obs, fuel_only=True)
+    if action and action.get("item") == "coal" and action.get("type") in ("insert", "take_many"):
+        return action
+
+
+def _plastic_surplus(ex, obs, *, fuel_only=False):
     """Use the bound plastic outlet or spare stock from a commissioned structure row."""
     from .construction_supply import COLLECT_BATCH
     from .electric_engine_supply import _collect_surplus
@@ -530,6 +542,10 @@ def _plastic_surplus(ex, obs):
     blocks = (rows._board(obs) or {}).get("blocks", {})
     red = "advanced-circuit"
     plastic = "plastic-bar"
+    if fuel_only:
+        # A simultaneous shortage of green circuits must not suppress fuel
+        # for the shared plant. The outlet validates both live bindings.
+        return _plastic_outlet(ex, obs, blocks, state)
     specs = {
         _key(q) for q in blocks.get("advanced_circuit_production", {}).get("entities", []) if q.get("recipe") == red
     }
@@ -927,7 +943,7 @@ def operate(ex, obs, state, board, machines):
     if state.get("verified_tick") and obs.get("research") == TECH:
         from .science_steel import support
 
-        action = support(ex, obs, board)
+        action = plastic_fuel(ex, obs) or support(ex, obs, board)
         if action:
             return action
     return feed(ex, obs, machines, labs)

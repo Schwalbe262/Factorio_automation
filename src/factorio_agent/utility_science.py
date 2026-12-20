@@ -480,6 +480,9 @@ def operate(ex, obs, state, board, machines):
         action = utility_round(ex, obs, machines, labs)
         if action:
             return action
+        action = purple.plastic_fuel(ex, obs)
+        if action:
+            return action
     action = support(ex, obs, board)
     if action:
         return action

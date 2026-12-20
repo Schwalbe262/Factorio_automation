@@ -603,6 +603,10 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         action = fetch()
         validate_take_many(action)
         self.assertEqual((action["item"], action["count"]), ("coal", 50))
+        self.ex.production_rows._board = lambda obs: dict(blocks={"chemical_" + item: plan})
+        self.ex.advanced_circuits = NS(state=dict(**meta, phase="verified", **red))
+        self.assertIsNone(ps._plastic_surplus(self.ex, self.obs))
+        self.assertEqual(ps.plastic_fuel(self.ex, self.obs), action)
         half = dict(kept[0], position=dict(x=101.5, y=9.5))
         with patch.dict(self.obs["entities"][-1], belt_inventory={"coal": 4}):
             self.assertIsNone(fetch())
@@ -623,8 +627,10 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.obs["inventory"]["coal"] = 50
         move = fetch()
         self.assertEqual((move["type"], move["expected_recipe"], move["unit_number"]), ("insert", item, 88))
+        self.assertEqual(ps.plastic_fuel(self.ex, self.obs), move)
         self.obs["entities"].append(dict(name="boiler", status_name="no_fuel"))
         self.assertIsNone(fetch())
+        self.assertIsNone(ps.plastic_fuel(self.ex, self.obs))
 
     @patch(
         "factorio_agent.science_belt_repair.preflight",

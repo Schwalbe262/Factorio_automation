@@ -144,6 +144,28 @@ class UtilityScienceTests(TestCase):
         self.assertTrue(action["utility_science"])
         self.assertEqual((action["item"], action["inventory"], action["count"]), (us.PACK, "lab_input", 5))
 
+    @patch("factorio_agent.science_steel.support", return_value=dict(type="insert", item="coal", count=8))
+    @patch.object(us.purple, "_plastic_surplus")
+    @patch.object(us, "utility_round", return_value=None)
+    @patch.object(us, "_labs", return_value=[])
+    def test_full_plastic_batch_precedes_steel_then_yields(self, labs, round_, surplus, steel):
+        self.obs["research"] = us.TECH
+        bank = [dict(recipe=name) for name in us.BANK]
+        pickup = dict(type="take_many", item="coal", count=50)
+        delivery = dict(type="insert", item="coal", count=50, expected_recipe="plastic-bar")
+        surplus.side_effect = [pickup, delivery]
+
+        def step():
+            return us.operate(self.ex, self.obs, {}, self.board, bank)
+
+        self.assertEqual(step(), pickup)
+        self.obs["inventory"]["coal"] = 50
+        self.assertEqual(step(), delivery)
+        steel.assert_not_called()
+        self.obs["inventory"]["coal"] = 8
+        self.assertEqual(step(), steel.return_value)
+        self.assertEqual(surplus.call_count, 2)
+
     @patch("factorio_agent.science_steel.support", return_value=None)
     @patch.object(us, "purple_feed", return_value={"type": "take_many"})
     @patch.object(us, "_labs")
