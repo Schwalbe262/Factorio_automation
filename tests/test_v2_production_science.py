@@ -76,7 +76,8 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
     @patch.object(ps, "feed", return_value={"status": "waiting"})
     @patch.object(ps, "proof", return_value=None)
     @patch.object(ps, "_labs", return_value=[{}])
-    def test_verified_row_keeps_feeding_until_speed_prerequisite_finishes(self, labs, proof, feed):
+    @patch("factorio_agent.science_steel.support", return_value={"type": "build"})
+    def test_verified_row_keeps_feeding_until_speed_prerequisite_finishes(self, steel, labs, proof, feed):
         earlier = "research-speed-4"
         self.ex.game.query.return_value = dict(ok=True, done=False, pending=[earlier])
 
@@ -84,7 +85,16 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
             return ps.operate(self.ex, self.obs, dict(verified_tick=80), {}, [])
 
         self.assertEqual(step()["technologies"], [earlier])
+        steel.assert_not_called()
+        self.obs["research"] = "research-speed-3"
+        self.obs["research_queue"] = ["research-speed-3", earlier]
+        self.assertEqual(step(), feed.return_value)
+        steel.assert_not_called()
+        self.obs.pop("research_queue")
         self.obs["research"] = earlier
+        self.assertEqual(step(), steel.return_value)
+        steel.assert_called_once_with(self.ex, self.obs, {})
+        steel.return_value = None
         self.assertEqual(step(), feed.return_value)
         self.obs["technologies"] = {earlier: True}
         self.assertEqual(step()["technologies"], [ps.TECH])

@@ -819,9 +819,18 @@ def operate(ex, obs, state, board, machines):
             if not now.get("ok"):
                 return dict(status="blocked", reason=now.get("reason", "production_research_locked"))
             if now.get("pending"):
-                return queue_action(obs, now["pending"], reason="finish earlier lab speed tiers") or feed(
-                    ex, obs, machines, labs
-                )
+                queue = queue_action(obs, now["pending"], reason="finish earlier lab speed tiers")
+                if queue:
+                    return queue
+                # Start smelting for rails and furnaces before the first purple
+                # research consumes the buffer. Keep unrelated research on feed.
+                if obs.get("research") == "research-speed-4" and "research-speed-4" in now["pending"]:
+                    from .science_steel import support
+
+                    action = support(ex, obs, board)
+                    if action:
+                        return action
+                return feed(ex, obs, machines, labs)
         queue = queue_action(obs, [TECH], reason="increase lab research speed with production science")
         if queue:
             return queue
