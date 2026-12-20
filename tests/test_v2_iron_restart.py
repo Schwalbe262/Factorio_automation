@@ -70,6 +70,13 @@ class ReliefTests(TestCase):
         self.assertEqual((take["count"], len(take["sources"])), (50, 8))
         tiles[-1]["belt_inventory"] = {"iron-plate": 4, "copper-plate": 4}
         self.assertIsNone(_surplus(self.obs, blocks, live))
+        for x in range(20, 24):
+            tile = dict(tiles[0], position=dict(x=x + 0.5, y=0.5), unit_number=x + 10, belt_inventory={"iron-plate": 2})
+            live["transport-belt", (x + 0.5, 0.5)] = tile
+            tiles.append(tile)
+        sources = _surplus(self.obs, blocks, live)["sources"]
+        self.assertEqual(len(sources), 11)
+        self.assertTrue(all(q["unit_number"] >= 22 and q["unit_number"] != 29 for q in sources))
 
     def test_active_bank_or_changed_world_does_not_trigger(self):
         self.drill["status_name"] = "working"

@@ -74,7 +74,7 @@ def _sites(world, area, belts, live):
 
 def _surplus(obs, blocks, live):
     """Keep twelve packed tiles on a belt-fed row while restarting its iron mine."""
-    from .construction_supply import PLATE_BATCH
+    from .construction_supply import MAX_SOURCES, PLATE_BATCH
 
     item = "iron-plate"
     for name, block in blocks.items():
@@ -82,22 +82,39 @@ def _surplus(obs, blocks, live):
             continue
         if not any(p.get("direction") == "input" and p.get("item") == item for p in block.get("ports", ())):
             continue
-        packed = {}
+        stock = {}
         for spec in block["entities"]:
             if spec["name"] != "transport-belt":
                 continue
             e = live.get((spec["name"], xy(spec)))
-            if e and e.get("direction") == spec["direction"] and e.get("belt_inventory") == {item: 8}:
-                packed[e["unit_number"]] = dict(
-                    kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
+            if not e or e.get("direction") != spec["direction"]:
+                continue
+            contents = e.get("belt_inventory") or {}
+            count = contents.get(item)
+            if len(contents) == 1 and type(count) is int and 0 < count <= 8:
+                stock[e["unit_number"]] = (
+                    count,
+                    dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]),
                 )
-        if len(packed) >= 20:
+        ranked = sorted(stock.values(), key=lambda pair: -pair[0])
+        if len(ranked) <= 12 or ranked[11][0] < 8:
+            continue
+        # Keep twelve full tiles untouched. A fragmented tail can still cover
+        # a full trip plus the same fourteen-plate margin as eight packed tiles.
+        offered = []
+        total = 0
+        for count, source in ranked[12 : 12 + MAX_SOURCES]:
+            offered.append(source)
+            total += count
+            if total >= 64:
+                break
+        if total >= 64:
             return dict(
                 type="take_many",
                 world_id=obs["world_id"],
                 item=item,
                 count=PLATE_BATCH,
-                sources=list(packed.values())[:8],
+                sources=offered,
                 reason="reopen exhausted iron mine from backed-up row",
             )
     return None
