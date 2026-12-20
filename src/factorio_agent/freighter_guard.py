@@ -81,18 +81,22 @@ def step(ex, obs, parameters):
         return dict(status="succeeded", reason="freighter defense kit delivered", evidence=state)
     if state["status"] != "cargo":
         return dict(status="waiting", reason="guard_in_transit")
+    return load_kit(ex, obs, state, KIT, "freighter_guard_kit", "supply freighter defenses")
+
+
+def load_kit(ex, obs, state, kit, action, reason):
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != obs["launch"]["silo_unit_number"]:
         return dict(status="blocked", reason="freighter_silo_changed")
     loaded = state.get("loaded") or {}
     if silo.get("rocket_silo_status") != "rocket_ready":
         result = ex._rocket_parts().step(obs, {})
-        if result.get("status") == "waiting" and not loaded:
+        if result.get("status") == "waiting" and not loaded and "space-platform-foundation" in kit:
             from .handlers.rocket import _foundation_steel
 
-            return _foundation_steel(ex, obs, orbital=KIT) or result
+            return _foundation_steel(ex, obs, orbital=kit) or result
         return result
-    for item, n in KIT.items():
+    for item, n in kit.items():
         if loaded.get(item):
             continue
         held = obs["inventory"].get(item, 0)
@@ -110,17 +114,17 @@ def step(ex, obs, parameters):
             if item == "space-platform-foundation":
                 from .handlers.rocket import _foundation_steel
 
-                if feed := _foundation_steel(ex, obs, orbital=KIT):
+                if feed := _foundation_steel(ex, obs, orbital=kit):
                     return feed
             return ex._rocket_launch().supply.next(obs, item, n, stage="freighter_guard", collect_top=True)
         break
     return dict(
-        type="freighter_guard_kit",
+        type=action,
         name="rocket-silo",
         position=silo["position"],
         world_id=obs["world_id"],
         platform_index=state["platform_index"],
         hub=state["hub"],
         launches=state["launches"],
-        reason="supply freighter defenses",
+        reason=reason,
     )

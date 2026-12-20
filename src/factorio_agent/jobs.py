@@ -481,6 +481,11 @@ CAPABILITIES = {
         "requires": ["freighter_guard"],
         "effect": "build four hub-fed gun turrets and verify their live ammunition",
     },
+    "freighter_thruster": {
+        "parameters": {},
+        "requires": ["freighter_battery"],
+        "effect": "deliver a paid thruster and spare magazines to the armed freighter at Nauvis",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

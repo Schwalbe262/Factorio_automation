@@ -78,6 +78,57 @@ end
         self.lua.execute("gun.unit_number=800")
         self.assertEqual(self.lua.execute(SURVEY).reason, "battery_device_changed")
 
+    def test_thruster_shipment_pays_for_cargo_and_checks_both_arrivals(self):
+        from factorio_agent.freighter_thruster import SEND, SURVEY as inspect
+
+        for _ in range(34):
+            self.assertTrue(self.issue(self.lua.execute(SURVEY)).ok)
+            self.lua.execute("finish()")
+        self.lua.execute("armed=true")
+        self.assertTrue(self.issue(self.lua.execute(SURVEY)).ok)
+        self.lua.execute("""
+ammo="piercing-rounds-magazine"
+stock.thruster=0
+stock[ammo]=0
+d.vulcanus_freighter.silo_unit_number=4
+defines.inventory.rocket_silo_rocket=3
+defines.rocket_silo_status={rocket_ready=5}
+defines.cargo_destination={station=1}
+prototypes={item={[ammo]={magazine_size=10}}}
+silo={unit_number=4,force=f,rocket_silo_status=5}
+function target()return silo end
+items={};held={thruster=1,[ammo]=50}
+cargo={valid=true}
+function cargo.get_contents()
+ local a={}
+ for n,v in pairs(items)do a[#a+1]={name=n,count=v,quality="normal"} end
+ return a
+end
+function cargo.get_item_count(q)return items[q.name] or 0 end
+function cargo.insert(q)items[q.name]=q.count;return q.count end
+function silo.get_inventory()return cargo end
+function silo.launch_rocket(q)assert(q.station==h);return true end
+inv={{valid_for_read=true,name=ammo,count=50,quality={name="normal"},ammo=9}}
+function inv.get_item_count(q)return held[q.name]end
+function inv.remove(q)held[q.name]=held[q.name]-q.count;return q.count end
+x={world_id="w",hub=101,launches=3,platform_index=2}
+""")
+        self.assertEqual(self.lua.execute(SEND).item, "thruster")
+        self.assertEqual(self.lua.execute(SEND).reason, "thruster_partial_magazine")
+        self.lua.execute("inv[1].ammo=10;inv[1].count=49")
+        self.assertEqual(self.lua.execute(SEND).reason, "thruster_reserve_changed")
+        self.lua.execute("inv[1].count=50")
+        self.assertEqual(self.lua.execute(SEND).item, "piercing-rounds-magazine")
+        self.assertEqual(self.lua.eval("held[ammo]"), 10)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute("f.rockets_launched=4; stock.thruster=1; stock[ammo]=39")
+        self.assertEqual(self.lua.execute(inspect).status, "in_transit")
+        self.lua.execute("stock[ammo]=40")
+        self.assertEqual(self.lua.execute(inspect).status, "succeeded")
+        self.lua.execute("p.index=1")
+        self.assertFalse(self.lua.execute(inspect).ok)
+
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)
         q.platform = 99
