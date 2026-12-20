@@ -91,12 +91,60 @@ function target()return {unit_number=9,force=f,rocket_silo_status=1,get_inventor
         self.assertFalse(self.survey().supply)
 
     def test_verified_output_reopens_freight_while_ground_research_waits(self):
-        self.lua.execute('f.technologies["productivity-module-2"].researched=false; d.orbital_science.products=1')
+        self.lua.execute(
+            'f.technologies["productivity-module-2"].researched=false; d.orbital_science.products=1; machine.products_finished=90'
+        )
         self.assertFalse(self.survey().supply)
-        self.lua.execute("machine.products_finished=101")
+        self.lua.execute("machine.products_finished=91")
         self.assertTrue(self.survey().supply)
         self.lua.execute('items["space-science-pack"]=200')
         self.assertFalse(self.survey().supply)
+
+    def test_prepare_parts_before_hub_drains_without_loading_or_reordering(self):
+        self.lua.execute(
+            'f.technologies["productivity-module-2"].researched=false; d.orbital_science.products=1; machine.products_finished=75; items["iron-plate"]=50'
+        )
+        self.assertFalse(self.survey().prepare)
+        self.lua.execute("machine.products_finished=76")
+        early = self.survey()
+        self.assertTrue(early.prepare)
+        self.assertFalse(early.supply)
+        self.assertEqual(self.lua.execute(cycle.SEND).reason, "cycle_stock_changed")
+        ex = SimpleNamespace(game=Mock(), _rocket_silo=Mock(), _rocket_parts=Mock(), _rocket_launch=Mock())
+        silo = dict(unit_number=9, rocket_silo_status="building_rocket")
+        ex._rocket_silo.return_value.silo.return_value = (silo, None)
+        obs = dict(
+            tick=600,
+            launch=dict(
+                status="succeeded",
+                ordered=True,
+                baseline=0,
+                platform_hub_valid=True,
+                platform_index=1,
+                rockets_launched=4,
+                silo_unit_number=9,
+            ),
+        )
+        ex.game.query.return_value = dict(dict(early), operation=None)
+        _, offer = cycle.control(ex, obs)
+        ex._rocket_parts.return_value.step.return_value = dict(type="insert", item="rocket-fuel")
+        self.assertEqual(cycle.freight(ex, obs, offer)["item"], "rocket-fuel")
+        silo["rocket_silo_status"] = "rocket_ready"
+        self.assertIsNone(cycle.freight(ex, obs, offer))
+        ex._rocket_launch.assert_not_called()
+        self.lua.execute('machine.products_finished=91; items["iron-plate"]=20')
+        self.assertFalse(self.survey().supply)
+        self.lua.execute('items["iron-plate"]=19')
+        for reason in ("orbital_item_loaded", "orbital_launch_ordered"):
+            self.assertTrue(self.survey().supply)
+            self.assertEqual(self.lua.execute(cycle.SEND).reason, reason)
+        self.lua.execute("machine.products_finished=116")
+        self.assertFalse(self.survey().prepare)
+        self.lua.execute("f.rockets_launched=5")
+        self.assertTrue(self.survey().prepare)
+        self.assertFalse(self.survey().supply)
+        self.lua.execute("machine.products_finished=141")
+        self.assertTrue(self.survey().supply)
 
     def test_repeated_demand_reversals_without_operator(self):
         for i in range(6):

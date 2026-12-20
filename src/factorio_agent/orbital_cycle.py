@@ -62,17 +62,21 @@ local trip=d.orbital_freight
 local iron=stock("iron-plate")
 local delivered=trip and trip.ordered and trip.platform_index==platform.index
  and f.rockets_launched>trip.baseline and science.products_finished>=trip.products+50
-local used_initial=z.products and science.products_finished>=z.products+100
-local supply=previous and previous.ordered and previous.platform_index==platform.index
- and f.rockets_launched>previous.baseline and (used_initial or f.technologies["productivity-module-2"].researched)
- and free>8 and iron<20 and stock("space-science-pack")<200 and (not trip or not trip.ordered or delivered)
+local initial=z.products and science.products_finished-z.products or 0
+local active=previous and previous.ordered and previous.platform_index==platform.index
+ and f.rockets_launched>previous.baseline and free>8 and stock("space-science-pack")<200
+local prepare=active and iron<=50 and initial>=75 and (not trip or
+ (trip.ordered and trip.platform_index==platform.index and f.rockets_launched>trip.baseline
+ and science.products_finished>=trip.products+25))
+local supply=active and iron<20 and (initial>=90 or f.technologies["productivity-module-2"].researched)
+ and (not trip or not trip.ordered or delivered)
 """
 
 SURVEY = (
     _BOUND
     + r"""
 return success{platform_index=platform.index,operation=operation,wanted=wanted,intake=intake or "closed",
- supply=supply or false,loaded=trip and not trip.ordered or false,launches=f.rockets_launched,
+ supply=supply or false,prepare=prepare or false,loaded=trip and not trip.ordered or false,launches=f.rockets_launched,
  products=science.products_finished,ice=ice,carbon=carbon,iron=iron}
 """
 )
@@ -131,7 +135,7 @@ def control(ex, obs):
             intake=state["intake"],
             reason="balance asteroid intake and crushing against hub stocks",
         ), None
-    return None, state if state.get("supply") else None
+    return None, state if state.get("supply") or state.get("prepare") else None
 
 
 def freight(ex, obs, state):
@@ -141,6 +145,10 @@ def freight(ex, obs, state):
         return None
     if silo.get("rocket_silo_status") != "rocket_ready":
         result = ex._rocket_parts().step(obs, {})
+    elif not state.get("supply"):
+        # Two plates per craft. Prepare with half a stack left, but leave
+        # ground iron untouched until the separate launch threshold.
+        return None
     elif not state["loaded"] and obs["inventory"].get("iron-plate", 0) < 100:
         result = ex._rocket_launch().supply.next(obs, "iron-plate", 100, stage="orbital_resupply", collect_top=True)
         # A bus pickup is limited to 50. Give the next pickup and silo load
