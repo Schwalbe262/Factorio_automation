@@ -521,6 +521,11 @@ CAPABILITIES = {
         "requires": ["freighter_chemistry"],
         "effect": "melt freighter ice and deliver water across the platform",
     },
+    "freighter_wings": {
+        "parameters": {},
+        "requires": ["freighter_water"],
+        "effect": "deliver the foundation payload to the water-equipped platform",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

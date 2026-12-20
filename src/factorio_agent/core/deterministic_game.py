@@ -1150,6 +1150,10 @@ return success{status="running"}
             from ..freighter_intake import BUILD
 
             body += BUILD
+        elif kind == "freighter_wings":
+            from ..freighter_wings import SEND
+
+            body += SEND
         elif kind == "freighter_water":
             from ..freighter_water import BUILD
 

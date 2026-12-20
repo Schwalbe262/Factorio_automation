@@ -12,6 +12,7 @@ from .. import (
     freighter_resources,
     freighter_thruster,
     freighter_water,
+    freighter_wings,
     utility_science,
 )
 from ..capability_registry import register
@@ -142,3 +143,4 @@ register("crusher_deck", step=crusher_deck.step, proof=crusher_deck.proof, valid
 register("freighter_mills", step=freighter_mills.step, proof=freighter_mills.proof, validate=_no_parameters)
 register("freighter_chemistry", step=freighter_chemistry.step, proof=freighter_chemistry.proof, validate=_no_parameters)
 register("freighter_water", step=freighter_water.step, proof=freighter_water.proof, validate=_no_parameters)
+register("freighter_wings", step=freighter_wings.step, proof=freighter_wings.proof, validate=_no_parameters)

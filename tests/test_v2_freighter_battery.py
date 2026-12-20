@@ -443,8 +443,24 @@ end
                 self.lua.execute("equip_water()")
         self.lua.execute("stock.ice=0;melter.products_finished=1")
         self.assertEqual(self.lua.execute(water).status, "waiting")
+        from factorio_agent.freighter_wings import SEND, SURVEY as wings
+
+        self.assertEqual(self.lua.execute(wings).reason, "freighter_water_required")
         self.lua.execute('east.fluidbox[1]={name="water",amount=10}')
         self.assertEqual(self.lua.execute(water).status, "succeeded")
+        self.lua.execute("""
+items={}
+x={world_id="w",platform_index=2,hub=101,launches=8,engine=engine.unit_number}
+held["space-platform-foundation"]=50
+stock["space-platform-foundation"]=2
+""")
+        self.assertEqual(self.lua.execute(SEND).item, "space-platform-foundation")
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute('f.rockets_launched=9;stock["space-platform-foundation"]=51')
+        self.assertEqual(self.lua.execute(wings).status, "in_transit")
+        self.lua.execute('stock["space-platform-foundation"]=52')
+        self.assertEqual(self.lua.execute(wings).status, "succeeded")
         self.lua.execute('east.fluidbox[1].name="steam"')
         self.assertEqual(self.lua.execute(water).reason, "water_header_contamination")
         self.lua.execute("feed.unit_number=9999")
