@@ -225,7 +225,23 @@ class ParallelCircuits(unittest.TestCase):
 
         self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["item"], "iron-plate")
         self.obs["inventory"][green] = 30
+        self.ex.game = SimpleNamespace(backend="assisted")
         self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)
+        second = next(e for e in self.plan["entities"] if e.get("recipe") == pc.RED and e != machine)
+        other = dict(live, position=second["position"], unit_number=89)
+        self.obs["entities"].append(other)
+        self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)
+        bindings = {_key(live): 90, _key(other): 89}
+        (self.root / "parallel-circuits.json").write_text(json.dumps(dict(self.red, bindings=bindings)))
+        action = pc.feed_green(self.ex, self.obs, replenish=refill)
+        self.assertEqual(action["type"], "science_round")
+        self.assertEqual(
+            [(m["unit_number"], m["item"], m["count"]) for m in action["moves"]], [(89, green, 10), (90, green, 10)]
+        )
+        self.obs["inventory"][green] = 19
+        self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 19)
+        self.obs["inventory"][green] = 30
+        self.obs["entities"].pop()
         live["inventory"][green] = 4
         self.assertIsNone(pc.feed_green(self.ex, self.obs))
         self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)

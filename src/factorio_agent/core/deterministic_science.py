@@ -42,8 +42,9 @@ for i,v in ipairs(x.moves) do
     or (v.item~="inserter" and v.item~="transport-belt") or v.count>10 then
     return failure("science_round_green_changed") end
   elseif r.name=="advanced-circuit" then
-   if v.type~="insert" or v.inventory~="crafter_input" or v.item~="plastic-bar" or v.count>10 then
-    return failure("science_round_plastic_changed") end
+   if v.type~="insert" or v.inventory~="crafter_input" or v.count>10
+    or (v.item~="plastic-bar" and (v.item~="electronic-circuit" or v.count~=10)) then
+    return failure("science_round_red_input_changed") end
   elseif r.name=="electronic-circuit" then
    if v.type~="insert" or v.inventory~="crafter_input" or v.item~="iron-plate" then
     return failure("science_round_circuit_changed") end

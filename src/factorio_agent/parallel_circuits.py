@@ -387,7 +387,19 @@ def feed_green(ex, obs, *, replenish=None, building=None, silo=False):
                 else "share backed-up circuits during processor construction",
             )
     if held >= COLLECT_BATCH:
-        target = min(targets, key=lambda e: (e["inventory"].get(green, 0), e["unit_number"]))
+        targets.sort(key=lambda e: (e["inventory"].get(green, 0), e["unit_number"]))
+        if replenish and not silo and building is None and ex.game.backend == "assisted":
+            from .production_science import _transfer
+
+            width = min(len(targets), held // COLLECT_BATCH, 3)
+            if width >= 2:
+                return dict(
+                    type="science_round",
+                    world_id=obs["world_id"],
+                    moves=[_transfer(obs, e, green, COLLECT_BATCH, "crafter_input") for e in targets[:width]],
+                    reason="distribute green circuits to parallel red assemblers",
+                )
+        target = targets[0]
         batches = 3 if building is not None or silo else 2 if replenish else 1
         return dict(
             type="insert",
