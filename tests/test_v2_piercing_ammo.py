@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from factorio_agent.core.world_catalog import WorldCatalog
 from factorio_agent.piercing_ammo import (
@@ -203,6 +203,46 @@ class PiercingTests(unittest.TestCase):
         result = self.p.prepare(self.obs)
         self.assertEqual(result["reason"], "piercing_factory_requires_normal_circuit_network_research")
         self.game.query.assert_not_called()
+
+    def test_bus_delivery_survives_old_block_loss_but_requires_both_live_rows(self):
+        from factorio_agent.magazine_logistics import RED, YELLOW
+        from factorio_agent.production_rows import ProductionRows, row_key
+
+        self.p.state["phase"] = "verified"
+        self.save()
+        pcb = self.root / "pcb-board.json"
+        board = json.loads(pcb.read_text())
+        chest = dict(name="steel-chest", position=dict(x=1.5, y=0.5))
+        self.obs["entities"] = [dict(chest, unit_number=45, inventory={RED["item"]: 120})]
+        rows = ProductionRows(self.game, self.builder, self.cat)
+        for params in (YELLOW, RED):
+            key = row_key(params)
+            plan = dict(entities=[chest], product=params["item"])
+            board["blocks"]["production_row_" + key] = plan
+            rows.save(
+                key,
+                dict(
+                    world_id="w",
+                    catalog_fingerprint=self.cat.fingerprint,
+                    phase="verified",
+                    item=params["item"],
+                    plan=plan,
+                    ammo_output_unit=45,
+                    line=dict(tail=dict(chest=chest)),
+                ),
+            )
+        pcb.write_text(json.dumps(board))
+        red = dict(chest_unit=45, bar_slots=2, chest_stock=120)
+        self.p.proof = Mock(return_value=None)
+        self.game.query = Mock(return_value=dict(ok=True, full=173))
+        with patch.object(ProductionRows, "proof", side_effect=[red, dict(ok=True), red, None, None]):
+            action = self.p.ensure_full_magazines(self.obs, 200)
+            self.assertEqual((action["expected_entity_unit"], action["count"]), (45, 27))
+            self.p.proof.assert_not_called()
+            for _ in range(2):
+                self.assertEqual(self.p.ensure_full_magazines(self.obs, 200)["status"], "blocked")
+        self.obs["entities"][0]["unit_number"] = 46
+        self.assertIsNone(self.p.bus_proof(self.obs))
 
     def test_empty_output_provider_waits_for_separate_upkeep_and_never_returns_raw_courier_to_sweep(self):
         self.p.state["phase"] = "verified"

@@ -647,6 +647,34 @@ class PiercingAmmo:
             scope="actual native six-machine ammo production and capped owned output; finite assisted raw logistics, no sustained-rate certification",
         )
 
+    def bus_proof(self, obs):
+        """Validate both belt-fed rows independently of the old six-machine block."""
+        from .factory_ammo_transfer import bus_stock
+        from .magazine_logistics import RED, YELLOW
+        from .production_rows import ProductionRows, row_key
+
+        if not self.commissioned or not self._identity(obs) or not bus_stock(self, obs):
+            return None
+        rows = ProductionRows(self.game, self.builder, self.catalog)
+        board = rows._board(obs)
+        if not board or board["blocks"].get(BLOCK) != self.state["plan"]:
+            return None
+        yellow = rows.state(row_key(YELLOW))
+        if (
+            yellow.get("phase") != "verified"
+            or yellow.get("catalog_fingerprint") != self.catalog.fingerprint
+            or not yellow.get("plan")
+            or yellow.get("plan") != board["blocks"].get("production_row_" + row_key(YELLOW))
+            or yellow["plan"].get("assisted_inputs")
+        ):
+            return None
+        red = rows.proof(obs, RED)
+        if not red or red["bar_slots"] != 2 or red["chest_unit"] != rows.state(row_key(RED))["ammo_output_unit"]:
+            return None
+        if not rows.proof(obs, YELLOW):
+            return None
+        return red
+
     def upkeep(self, obs):
         if not self.commissioned:
             return None
@@ -665,6 +693,27 @@ class PiercingAmmo:
             raise ValueError("piercing target must be1..500 full normal magazines")
         if not self.commissioned:
             return {"status": "waiting", "reason": "piercing_ammo_capability_must_commission_real_factory_first"}
+        from .factory_ammo_transfer import factory_magazine_action
+
+        bus = self.bus_proof(obs)
+        if bus:
+            actor = self.game.query(
+                "local x=helpers.json_to_table("
+                + _payload(dict(world=obs["world_id"], unit=obs["actor_unit_number"]))
+                + ");"
+                + r"""
+if d.world_id~=x.world or not a or not a.valid or a.unit_number~=x.unit or a.force~=f or a.surface~=s then
+ return failure("ammo_actor_changed") end
+"""
+                + COUNT_FULL_RED
+                + "return success{full=actor_full}"
+            )
+            if not actor.get("ok"):
+                return {"status": "blocked", "reason": "ammo_actor_changed"}
+            needed = count - actor["full"]
+            if needed <= 0:
+                return None
+            return factory_magazine_action(self.game, obs, min(50, needed, bus["chest_stock"]), [1, 2], bus=True)
         proof = self.proof(obs, perimeter_refill=True) if perimeter_refill else self.proof(obs)
         if not proof:
             return {
@@ -676,11 +725,6 @@ class PiercingAmmo:
         needed = count - native["actor_full_red"]
         if needed <= 0:
             return None
-        from .factory_ammo_transfer import bus_stock, factory_magazine_action
-
-        available = bus_stock(self, obs)
-        if available:
-            return factory_magazine_action(self.game, obs, min(50, needed, available), [1, 2], bus=True)
         if native["output_full_magazines"]:
             return factory_magazine_action(
                 self.game, obs, min(50, needed, native["output_full_magazines"]), native["output_slots"][:16]
@@ -792,6 +836,15 @@ return run()
 """
 )
 
+COUNT_FULL_RED = r"""
+local actor_full=0;local main=a and a.valid and a.get_main_inventory()
+if main then for i=1,#main do local st=main[i]
+ if st.valid_for_read and st.name=="piercing-rounds-magazine"and st.quality.name=="normal"and st.health==1 and st.spoil_tick==0
+  and not st.is_item_with_tags and not st.is_item_with_inventory and not st.is_item_with_entity_data then
+  actor_full=actor_full+st.count-(st.ammo<st.prototype.magazine_size and 1 or 0)end
+end end
+"""
+
 PIERCING_INSPECT_LUA = (
     NATIVE_ENTITIES
     + r"""
@@ -836,12 +889,9 @@ if not values then return reject("piercing_output_chest_contaminated")end
 local slots={};local full=0
 for i=1,#inv do local st=inv[i];if st.valid_for_read then full=full+st.count;slots[#slots+1]=i end end
 if full>200 then return reject("piercing_output_chest_exceeds_native_cap")end
-local actor_full=0;local main=a and a.valid and a.get_main_inventory()
-if main then for i=1,#main do local st=main[i]
- if st.valid_for_read and st.name=="piercing-rounds-magazine"and st.quality.name=="normal"and st.health==1 and st.spoil_tick==0
-  and not st.is_item_with_tags and not st.is_item_with_inventory and not st.is_item_with_entity_data then
-  actor_full=actor_full+st.count-(st.ammo<st.prototype.magazine_size and 1 or 0)end
-end end
+"""
+    + COUNT_FULL_RED
+    + r"""
 return {ok=true,tick=game.tick,machines=rows,input_buffers=buffers,yellow_on_belts=yellow,red_on_belts=red,
  output_full_magazines=full,output_slots=slots,actor_full_red=actor_full,red_in_hands=hands,machine_output_slot_capacity=output_capacity,
  output_chest_cap=200,scope="actual normal machine outputs and finite buffers; no measured sustained rate"}

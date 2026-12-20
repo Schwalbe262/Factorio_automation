@@ -293,7 +293,7 @@ class DefenseAmmoPolicy:
             return action if action and action.get("type") else None
         # The factory's existing proof includes its actual unit/recipe/output witness.
         # This proves the provider, not continuous spare steel or a sustained rate.
-        if not self.piercing.proof(obs, **options):
+        if not self.piercing.proof(obs, **options) and not getattr(self.piercing, "bus_proof", lambda _: None)(obs):
             self.last_diagnostic = dict(reason="piercing_factory_fresh_proof_required")
             return None
         post = candidate["post"]
