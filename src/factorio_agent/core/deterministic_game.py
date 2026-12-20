@@ -1146,6 +1146,10 @@ return success{status="running"}
             from ..freighter_battery import BUILD
 
             body += BUILD
+        elif kind == "freighter_intake":
+            from ..freighter_intake import BUILD
+
+            body += BUILD
         elif kind == "freighter_resources":
             from ..freighter_resources import SEND
 

@@ -5,6 +5,7 @@ from .. import (
     freighter_battery,
     freighter_drive,
     freighter_guard,
+    freighter_intake,
     freighter_resources,
     freighter_thruster,
     utility_science,
@@ -132,3 +133,4 @@ register("freighter_battery", step=freighter_battery.step, proof=freighter_batte
 register("freighter_thruster", step=freighter_thruster.step, proof=freighter_thruster.proof, validate=_no_parameters)
 register("freighter_drive", step=freighter_drive.step, proof=freighter_drive.proof, validate=_no_parameters)
 register("freighter_resources", step=freighter_resources.step, proof=freighter_resources.proof, validate=_no_parameters)
+register("freighter_intake", step=freighter_intake.step, proof=freighter_intake.proof, validate=_no_parameters)

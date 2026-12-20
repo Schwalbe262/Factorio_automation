@@ -19,6 +19,8 @@ class DriveTurnTests(unittest.TestCase):
         for status, expected in (("ready", "drive"), ("waiting", None), ("cargo", None), ("succeeded", "drive")):
             ex.game.query.return_value = dict(ok=True, status=status)
             self.assertEqual(ex.research_turn({}, jobs, list(jobs)), expected)
+        jobs["drive"]["capability"] = "freighter_intake"
+        self.assertEqual(ex.research_turn({}, jobs, list(jobs)), "drive")
         jobs["guard"] = dict(capability="nest_sweep")
         self.assertIsNone(ex.research_turn({}, jobs, list(jobs)))
 
@@ -206,11 +208,78 @@ end
             self.assertEqual(self.lua.execute(receipt).status, "in_transit")
             self.lua.globals().stock[item] = count
         self.assertEqual(self.lua.execute(receipt).status, "succeeded")
+        self.check_intake()
         self.lua.execute("engine.unit_number=999")
         self.assertFalse(self.lua.execute(receipt).ok)
         self.assertFalse(self.lua.execute(deck).ok)
         self.lua.execute("p.index=1")
         self.assertFalse(self.lua.execute(inspect).ok)
+
+    def check_intake(self):
+        from factorio_agent.freighter_intake import BUILD as install, SURVEY as intake
+
+        self.lua.execute("""
+stock["space-platform-foundation"]=40
+for _,stem in ipairs({"metallic","carbonic","oxide"})do stock[stem.."-asteroid-chunk"]=0 end
+defines.wire_connector_id={circuit_red=1,circuit_green=2,combinator_input_red=3,combinator_output_green=4}
+defines.wire_origin={player=1}
+function wireable(e)
+ local behavior={}
+ local ports={}
+ function e.get_control_behavior()return behavior end
+ e.get_or_create_control_behavior=e.get_control_behavior
+ function e.get_wire_connector(n,create)
+  if not ports[n] and create then
+   local port={connections={}}
+   function port.can_wire_reach(other)return true end
+   function port.connect_to(other)
+    table.insert(port.connections,other);table.insert(other.connections,port);return true
+   end
+   function port.is_connected_to(other)
+    for _,v in ipairs(port.connections)do if v==other then return true end end
+    return false
+   end
+   ports[n]=port
+  end
+  return ports[n]
+ end
+end
+wireable(h)
+function finish_intake()
+ while #queued>0 do
+  pending=table.remove(queued)
+  local pos,name=pending.position,pending.inner_name
+  finish()
+  if name~="space-platform-foundation" then
+   local e=entities[key(pos)]
+   e.quality={name="normal"}
+   wireable(e)
+   if name=="fast-inserter" then
+    e.pickup_target=entities[key{x=pos.x+(e.direction==12 and -2 or 2),y=pos.y}]
+    e.drop_target=h
+    intake_arm=e
+   end
+  end
+ end
+end
+""")
+        for stage, count in ((1, 36), (2, 7), (0, 0), (3, 2), (4, 0)):
+            q = self.lua.execute(intake)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(install)
+            self.assertTrue(result.ok, result.reason)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.assertFalse(self.lua.execute(install).ok)
+            self.lua.execute("finish_intake()")
+        self.assertEqual(self.lua.eval('stock["space-platform-foundation"]'), 4)
+        for name in ("metallic", "carbonic", "oxide"):
+            self.assertEqual(self.lua.execute(intake).status, "waiting")
+            self.lua.globals().stock[name + "-asteroid-chunk"] = 1
+        self.assertEqual(self.lua.execute(intake).status, "succeeded")
+        self.lua.execute("intake_arm.get_control_behavior().circuit_set_filters=false")
+        self.assertEqual(self.lua.execute(intake).reason, "intake_filter_changed")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)

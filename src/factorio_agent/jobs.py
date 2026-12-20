@@ -496,6 +496,11 @@ CAPABILITIES = {
         "requires": ["freighter_drive"],
         "effect": "deliver collectors, crushers, inserters and solar panels for freighter propellants",
     },
+    "freighter_intake": {
+        "parameters": {},
+        "requires": ["freighter_resources"],
+        "effect": "collect all three asteroid types with native hub stock filters",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

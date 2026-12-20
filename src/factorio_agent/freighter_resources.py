@@ -18,7 +18,9 @@ local function equipment()
  local status="cargo"
  if trip and trip.ordered then
   status="in_transit"
-  if f.rockets_launched>trip.baseline then
+  if trip.received and trip.received>trip.baseline and trip.received<=f.rockets_launched then
+   status="succeeded"
+  elseif f.rockets_launched>trip.baseline then
    local hub=d.vulcanus_freighter.platform.hub.get_inventory(defines.inventory.hub_main)
    status="succeeded"
    for _,item in ipairs({MANIFEST})do
