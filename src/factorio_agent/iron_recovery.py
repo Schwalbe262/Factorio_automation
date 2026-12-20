@@ -553,6 +553,33 @@ def _district_coal(ex, obs):
     return None
 
 
+def emergency_coal(ex, obs, capability):
+    """Recover a destroyed coal supply while research is running on the last boilers."""
+    if capability != "research" or obs.get("tick", 0) < getattr(ex, "next_coal_repair", 0):
+        return None
+    if sum(e.get("name") == "boiler" and e.get("status_name") == "no_fuel" for e in obs.get("entities", ())) < 2:
+        return None
+    return restore(ex, obs, coal_only=True)
+
+
+def _coal_guard(perimeter, obs, bank, area, scope):
+    """Use the original commissioned guards when the entire strip lies inside their footprint."""
+    original = bank["defense_scope_id"]
+    prior = getattr(perimeter, "state", {}).get("coverage_scopes", {}).get(original)
+    (x1, y1), (x2, y2) = area
+    if (
+        prior
+        and prior.get("commissioned")
+        and any(a <= x1 and b <= y1 and c >= x2 and d >= y2 for (a, b), (c, d) in prior["areas"])
+    ):
+        if perimeter.ammunition_source_coverage(obs, original):
+            return None
+        required = set(prior["covering_posts"]) | set(prior["new_posts"])
+        if required:
+            return perimeter.step(obs, required_posts=required)
+    return perimeter.ensure_coverage(obs, scope, [area])
+
+
 def post_launch_coal(ex, obs, capability):
     """Recover the boiler feed before ammo waits can stall resupply."""
     if capability in ("orbital_resupply", "production_science", "utility_science") and (obs.get("launch") or {}).get(
@@ -565,13 +592,10 @@ def post_launch_coal(ex, obs, capability):
 def restore(ex, obs, *, coal_only=False):
     outposts = getattr(ex, "outposts", None)
     state = getattr(outposts, "state", None)
-    if (
-        not isinstance(state, dict)
-        or not obs.get("world_id")
-        or obs.get("tick", 0) < getattr(ex, "next_iron_repair", 0)
-    ):
+    timer = "next_coal_repair" if coal_only else "next_iron_repair"
+    if not isinstance(state, dict) or not obs.get("world_id") or obs.get("tick", 0) < getattr(ex, timer, 0):
         return None
-    ex.next_iron_repair = obs["tick"] + 180
+    setattr(ex, timer, obs["tick"] + 180)
     if state.get("world_id") != obs["world_id"] or state.get("catalog_fingerprint") != ex.catalog.fingerprint:
         return None
     board = ex.production_rows._board(obs)
@@ -609,15 +633,19 @@ def restore(ex, obs, *, coal_only=False):
             scope = (
                 "mine-repair-" + hashlib.sha256(str([bank["defense_scope_id"], side, area]).encode()).hexdigest()[:20]
             )
-            coverage = outposts.perimeter.ensure_coverage(obs, scope, [area])
+            coverage = (
+                _coal_guard(outposts.perimeter, obs, bank, area, scope)
+                if coal_only
+                else outposts.perimeter.ensure_coverage(obs, scope, [area])
+            )
             if coverage is not None:
                 if spill or coverage.get("reason") != "no_clear_accessible_complete_defense_coverage":
                     if coverage.get("type"):
-                        ex.next_iron_repair = obs["tick"] + 60
+                        setattr(ex, timer, obs["tick"] + 60)
                     return coverage if coverage.get("type") else None
                 action = _covered_pair(ex, obs, bank, strip)
                 if not action:
-                    ex.next_iron_repair = obs["tick"] + 1800
+                    setattr(ex, timer, obs["tick"] + 1800)
                     continue
             elif spill:
                 point = xy(check)
@@ -628,7 +656,7 @@ def restore(ex, obs, *, coal_only=False):
                     ):
                         pickup = ex.builder._recover_ground_items(obs, q)
                         if pickup:
-                            ex.next_iron_repair = obs["tick"] + 60
+                            setattr(ex, timer, obs["tick"] + 60)
                             return pickup
                 return None
             else:
@@ -654,11 +682,11 @@ def restore(ex, obs, *, coal_only=False):
             if not action.get("type"):
                 reserve = _reserve_iron(obs, action)
                 if reserve:
-                    ex.next_iron_repair = obs["tick"]
+                    setattr(ex, timer, obs["tick"])
                     return reserve
             if action.get("type"):
                 # A productive bank must not inherit another bank's defense backoff.
-                ex.next_iron_repair = obs["tick"] + 60
+                setattr(ex, timer, obs["tick"] + 60)
                 return action
             return None
     return None

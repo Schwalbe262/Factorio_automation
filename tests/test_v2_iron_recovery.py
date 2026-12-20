@@ -8,6 +8,31 @@ from factorio_agent.core.deterministic_builder import FactoryBuilder
 
 
 class IronFuel(unittest.TestCase):
+    def test_repair_commissioned_guards_before_coal_and_check_full_area(self):
+        perimeter = Mock()
+        bank = dict(defense_scope_id="mine")
+        prior = dict(commissioned=True, areas=[[[0, 0], [9, 9]]], covering_posts=["a"], new_posts=["b"])
+        perimeter.state = dict(coverage_scopes={"mine": prior})
+        area = [[1, 1], [9, 6]]
+        perimeter.ammunition_source_coverage.return_value = None
+        self.assertIs(recovery._coal_guard(perimeter, {}, bank, area, "strip"), perimeter.step.return_value)
+        perimeter.step.assert_called_once_with({}, required_posts={"a", "b"})
+        perimeter.ammunition_source_coverage.return_value = {"posts": ["a", "b"]}
+        self.assertIsNone(recovery._coal_guard(perimeter, {}, bank, area, "strip"))
+        area[1][0] = 10
+        self.assertIs(recovery._coal_guard(perimeter, {}, bank, area, "strip"), perimeter.ensure_coverage.return_value)
+
+    @patch.object(recovery, "restore")
+    def test_two_dry_boilers_trigger_recovery_during_research_before_launch(self, restore):
+        ex = SimpleNamespace(next_iron_repair=900)
+        obs = dict(tick=30, entities=[dict(name="boiler", status_name="no_fuel")])
+        self.assertIsNone(recovery.emergency_coal(ex, obs, "research"))
+        obs["entities"] *= 2
+        self.assertIs(recovery.emergency_coal(ex, obs, "research"), restore.return_value)
+        ex.next_coal_repair = 90
+        self.assertIsNone(recovery.emergency_coal(ex, obs, "research"))
+        restore.assert_called_once_with(ex, obs, coal_only=True)
+
     def setUp(self):
         from factorio_agent.construction_supply import V2Bootstrap
 

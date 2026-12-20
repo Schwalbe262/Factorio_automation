@@ -1403,14 +1403,15 @@ class StarterExecutors:
         adjustment, freight_offer = control(self, obs)
         if adjustment:
             return adjustment
-        from .iron_recovery import post_launch_coal
+        from .iron_recovery import emergency_coal, post_launch_coal
         from .district_restart import restart as restart_district
         from .mine_restore import restore as restore_mine
         from .steam_restore import restart
         from .steam_bridge import recover as recover_steam_feed
 
         power = (
-            restart(self, obs)
+            emergency_coal(self, obs, capability)
+            or restart(self, obs)
             or restore_mine(self, obs)
             or recover_steam_feed(self, obs)
             or post_launch_coal(self, obs, capability)
