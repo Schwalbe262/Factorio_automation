@@ -80,6 +80,29 @@ class GasLinkTests(unittest.TestCase):
         ]:
             self.assertEqual(link._advance(p, 4, hard, obstacle, banned, span), 0)
 
+    def test_tunnel_only_across_bound_pipe_margin_and_recheck_before_build(self):
+        pipe = dict(entity("pipe", 6.5, 0.5), unit_number=40)
+        witness = dict(position=pipe["position"], unit=40)
+        hard = [dict(x=x, y=0.5) for x in (5.5, 6.5, 7.5)]
+        rows = dict(
+            bounds=dict(min_x=0.5, max_x=12.5, min_y=0.5, max_y=0.5),
+            hard=hard,
+            soft=[],
+            taps=[tap(0.5, -1, 4, 123), tap(12.5, 1, 8, 345)],
+            tunnels=[dict(position=p, pipes=[witness]) for p in hard],
+        )
+        network = dict(networks=[4, 8], span=10)
+        route = link._connect(rows, network, [pipe])
+        self.assertTrue(route["ok"])
+        self.assertEqual(route["crossed_pipes"], [witness])
+        self.assertEqual(route["underground_pairs"][0]["span"], 4)
+        self.assertFalse(link._connect(rows, network, [dict(pipe, unit_number=41)])["ok"])
+        rows["tunnels"].pop()
+        self.assertFalse(link._connect(rows, network, [pipe])["ok"])
+        state = dict(plan=dict(entities=[], crossed_pipes=[witness]), bindings={}, taps=[])
+        self.assertEqual(build._bind(dict(entities=[pipe]), state), {})
+        self.assertIsNone(build._bind(dict(entities=[dict(pipe, unit_number=43)]), state))
+
     def test_translated_corridors_bury_only_soft_obstacles(self):
         for offset in (-60, 40):
             rows = dict(

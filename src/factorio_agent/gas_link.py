@@ -57,14 +57,17 @@ def _survey(game, obs, board, network):
     areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
     areas.extend(r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area"))
     zones = pet.mining_reservations(game, obs["world_id"])
-    rows = dict(ok=True, bounds=bounds, hard=[], soft=[], taps=[])
+    rows = dict(ok=True, bounds=bounds, hard=[], soft=[], taps=[], tunnels=[])
     for strip in pet._survey_strips(bounds):
-        args = dict(bounds=strip, source={}, networks=network["networks"], reservations=areas, zones=zones)
+        args = dict(
+            bounds=strip, source={}, networks=network["networks"], reservations=areas, zones=zones, tunnel_pipes=True
+        )
         part = game.query(pet.PIPE_SURVEY_LUA.replace("PAYLOAD", pet._payload(args)))
         if not part.get("ok"):
             return part
         for k in ("hard", "soft", "taps"):
             rows[k].extend(part[k])
+        rows["tunnels"].extend(part.get("tunnels", []))
     return rows
 
 
@@ -153,6 +156,34 @@ def _route(rows, network, entities):
     return dict(route, taps=[starts[p], target])
 
 
+def _connect(rows, network, entities):
+    """Try ordinary routes first. Only cross surveyed friendly pipes beneath their service margin."""
+    direct = _route(rows, network, entities)
+    if direct.get("ok") or not rows.get("tunnels"):
+        return direct
+    live = {xy(e): e.get("unit_number") for e in entities if e["name"] == "pipe"}
+    tunnels = {
+        xy(t): t["pipes"]
+        for t in rows["tunnels"]
+        if t["pipes"] and all(live.get(xy(q)) == q["unit"] for q in t["pipes"])
+    }
+    if not tunnels:
+        return direct
+    hard = [p for p in rows["hard"] if (p["x"], p["y"]) not in tunnels]
+    soft = rows["soft"] + [dict(x=x, y=y) for x, y in tunnels]
+    route = _route(dict(rows, hard=hard, soft=soft), network, entities)
+    if not route.get("ok"):
+        return direct
+    buried = set()
+    for pair in route["underground_pairs"]:
+        buried.update(_step(tuple(pair["first"]), pair["direction"], i) for i in range(1, pair["span"]))
+    used = {(p["x"], p["y"]) for p in route["full_path"]}.intersection(tunnels)
+    if not used or not used <= buried:
+        return direct
+    refs = {q["unit"]: q for point in used for q in tunnels[point]}
+    return dict(route, crossed_pipes=[refs[u] for u in sorted(refs)])
+
+
 def _header_units(root, obs, catalog, board):
     units = set()
     for path in root.glob("fluid-distribution-*.json"):
@@ -220,7 +251,7 @@ def prepare(game, builder, obs, catalog, root):
     if not rows.get("ok"):
         return rows
     rows["taps"] = [t for t in rows["taps"] if t["unit"] in allowed[t["id"]]]
-    route = _route(rows, network, obs["entities"])
+    route = _connect(rows, network, obs["entities"])
     if not route.get("ok"):
         return route
     source, tail = network["boxes"]
@@ -241,6 +272,7 @@ def prepare(game, builder, obs, catalog, root):
         entities=entities,
         refs=refs,
         taps=route["taps"],
+        crossed_pipes=route.get("crossed_pipes", []),
         pairs=route["underground_pairs"],
         span=network["span"],
         clear=check.get("clear_obstacles", []),

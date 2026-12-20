@@ -57,6 +57,9 @@ def _publish(root, obs, catalog, state, name=NAME):
 
 def _bind(obs, state, fluid=GAS):
     live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    for q in state["plan"].get("crossed_pipes", []):
+        if live.get(("pipe", xy(q)), {}).get("unit_number") != q["unit"]:
+            return None
     for t in state["taps"]:
         if live.get(("pipe", (t["pipe"]["x"], t["pipe"]["y"])), {}).get("unit_number") != t["unit"]:
             return None
@@ -153,6 +156,7 @@ def _start(ex, obs):
         clear_obstacles=result["clear"],
         layout_policy="gas_link",
         underground_pairs=result["pairs"],
+        crossed_pipes=result.get("crossed_pipes", []),
     )
     return dict(
         world_id=obs["world_id"],
