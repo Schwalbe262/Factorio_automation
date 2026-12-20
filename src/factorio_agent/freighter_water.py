@@ -1,25 +1,32 @@
 """Melt locally crushed ice and bridge water to both sides of the freighter hub."""
 
+from .crusher_deck import deliver
 from .freighter_chemistry import _CHECK
+from .freighter_resources import shipment
 from .platform_install import INSTALL, proposal
 
 _PLAN = (
     _CHECK
     + INSTALL
     + r"""
-local function water_layout(h)
+local function water_layout(h,legacy)
  local groups={{},{},{}}
  local function part(stage,n,x,y,dir)
   table.insert(groups[stage],{name=n,position={x=h.position.x+x,y=h.position.y+y},direction=dir or 0})
  end
  for x=-6,-9,-1 do for y=-4,-6,-1 do part(1,tile,x+.5,y+.5)end end
- for _,y in ipairs({-5.5,-4.5,-.5})do part(1,tile,-9.5,y)end
+ for _,y in ipairs({-5.5,-4.5,legacy and -.5 or 1.5})do part(1,tile,-9.5,y)end
  for x=-6,-10,-1 do part(1,tile,x+.5,.5)end
+ if not legacy then part(1,tile,-8.5,1.5)end
  part(2,"chemical-plant",-7.5,-4.5,4)
  part(2,"pipe",-9.5,-5.5)
  part(2,"pipe-to-ground",-9.5,-4.5,0)
- part(2,"pipe-to-ground",-9.5,-.5,8)
- for x=-10,-6 do part(2,"pipe",x+.5,.5)end
+ part(2,"pipe-to-ground",-9.5,legacy and -.5 or .5,8)
+ if not legacy then
+  part(2,"pipe",-9.5,1.5)
+  part(2,"pipe",-8.5,1.5)
+ end
+ for x=legacy and -10 or -9,-6 do part(2,"pipe",x+.5,.5)end
  part(2,"pipe-to-ground",-4.5,.5,12)
  part(2,"pipe-to-ground",4.5,.5,4)
  part(3,"long-handed-inserter",-5.5,-3.5,4)
@@ -32,8 +39,29 @@ local function water()
  local h,s=p.hub,p.surface
  local row=d.freighter_water
  if row and (row.hub~=ticket.hub or row.platform~=p.index)then return failure("water_destination_changed")end
- local q,built=inspect_rows(row,water_layout(h),h,s)
+ local legacy=row and row.orders[2] and #row.orders[1]==20
+ local groups=water_layout(h,legacy)
+ if row and not row.orders[2] then
+  for _,i in ipairs({15,21})do
+   local old=row.orders[1][i]
+   local dest=groups[1][i].position
+   if old and old.name==tile and old.x==dest.x and old.y==h.position.y-.5 then
+    local pos={x=old.x,y=old.y}
+    local ghosts=s.find_entities_filtered{position=pos,type="tile-ghost",force=f}
+    local ghost=ghosts[1]
+    if #ghosts~=1 or ghost.ghost_name~=tile or ghost.quality.name~="normal" or not ghost.unit_number
+     or s.get_tile(pos).name~="empty-space" or s.get_tile(dest).name~="empty-space" then
+     return failure("water_ghost_changed")
+    end
+    return success{status="ready",stage=0,index=i,ghost=ghost.unit_number,hub=h.unit_number,platform=p.index},ghost
+   end
+  end
+ end
+ local q,built=inspect_rows(row,groups,h,s)
  if q then
+  if q.reason=="platform_ghost_pending" and not legacy and #row.orders[1]==20 then
+   q=success{status="ready",stage=1,index=21}
+  end
   q.hub=h.unit_number
   q.platform=p.index
   return q
@@ -51,8 +79,14 @@ local function water()
  if not recipe or recipe.name~="ice-melting" or not arm.use_filters or not filter or filter.name~="ice" then
   return failure("ice_feed_changed")
  end
- local east=built[2][#built[2]].fluidbox[1]
+ local outlet,far=built[2][2],built[2][#built[2]]
+ local east=far.get_fluid(1)
  if east and east.name~="water" then return failure("water_header_contamination")end
+ if plant.products_finished>row.baseline and outlet.has_fluid_segment(1) and far.has_fluid_segment(1)
+  and outlet.get_fluid_segment_id(1)~=far.get_fluid_segment_id(1) then
+  local west=outlet.get_fluid(1)
+  if west and west.name=="water" and west.amount>0 then return success{status="bridge",hub=h.unit_number,platform=p.index}end
+ end
  if plant.products_finished<=row.baseline or not east or east.amount<=0 then
   return success{status="waiting",reason="waiting_for_native_ice_melt_at_east_header"}
  end
@@ -61,16 +95,83 @@ local function water()
 end
 """
 )
-SURVEY = _PLAN + "return (water())"
+BRIDGE_KIT = {"pipe-to-ground": 2, "pipe": 6, "space-platform-foundation": 8}
+_BRIDGE, SEND = shipment(_PLAN, "water_bridge", BRIDGE_KIT, "bridge_delivery")
+_BRIDGE += r"""
+local function bypass(h)
+ local groups={{},{}}
+ local function add(x,y,dir)
+  local pos={x=h.position.x+x,y=h.position.y+y}
+  table.insert(groups[1],{name=tile,position=pos,direction=0})
+  table.insert(groups[2],{name=dir and "pipe-to-ground" or "pipe",position=pos,direction=dir or 0})
+ end
+ add(-9.5,-6.5)
+ add(-8.5,-6.5)
+ for x=-9,-8 do add(x+.5,-7.5)end
+ add(-7.5,-6.5,0)
+ add(-7.5,1.5,8)
+ add(-7.5,2.5)
+ add(-8.5,2.5)
+ return groups
+end
+local function header()
+ local q,built=water()
+ local row=d.water_bypass
+ if q.status~="bridge" and not (row and q.status=="succeeded") then return q,built end
+ local ticket=bridge_delivery()
+ if not ticket.ok then return ticket end
+ if ticket.status~="succeeded" then return success{status="shipment",reason="cross_collector_deck"}end
+ local p=d.vulcanus_freighter.platform
+ if row and (row.hub~=q.hub or row.platform~=q.platform)then return failure("bridge_hub_changed")end
+ local result,units=inspect_rows(row,bypass(p.hub),p.hub,p.surface)
+ if result then
+  if result.status=="ready" then
+   result.stage=result.stage+4
+   result.hub=q.hub
+   result.platform=q.platform
+  end
+  return result
+ end
+ if not row.complete then return success{status="ready",stage=7,index=0,hub=q.hub,platform=q.platform},units end
+ if q.status=="bridge" then return success{status="waiting",reason="water_bypass_disconnected"}end
+ return q
+end
+"""
+SEND = SEND.replace(
+    "local q=bridge_delivery()",
+    'if water().status~="bridge" then return failure("bridge_not_required")end local q=bridge_delivery()',
+)
+SURVEY = _BRIDGE + "return (header())"
 BUILD = (
-    _PLAN
+    _BRIDGE
     + r"""
-local q,built=water()
+local q,built=header()
 if not q.ok or q.status~="ready" or x.world_id~=d.world_id or q.platform~=x.platform or q.hub~=x.hub
  or q.stage~=x.stage or q.index~=x.index then return failure("water_order_changed")end
 local p=d.vulcanus_freighter.platform
+if q.stage>=5 then
+ local bridge=d.water_bypass or {hub=q.hub,platform=q.platform,orders={}}
+ if q.stage==7 then
+  bind_rows(bridge,built)
+ else
+  q.stage=q.stage-4
+  local result=order_rows(bridge,bypass(p.hub)[q.stage],q,p.hub,p.surface)
+  if not result.ok then return result end
+  d.water_bridge.received=d.water_bridge.received or f.rockets_launched
+  d.water_bypass=bridge
+ end
+ return success{status="running",reason="building_water_bypass"}
+end
 local row=d.freighter_water or {hub=q.hub,platform=q.platform,orders={}}
-if q.stage==4 then
+if q.stage==0 then
+ if x.ghost~=q.ghost then return failure("water_ghost_changed")end
+ local part=water_layout(p.hub)[1][q.index]
+ local temp={orders={}}
+ local result=order_rows(temp,{part},{index=1,stage=1},p.hub,p.surface)
+ if not result.ok then return result end
+ row.orders[1][q.index]=temp.orders[1][1]
+ built.destroy()
+elseif q.stage==4 then
  local plant,arm=built[2][1],built[3][1]
  row.baseline=plant.products_finished
  plant.set_recipe("ice-melting")
@@ -94,4 +195,7 @@ def proof(ex, obs, result, parameters):
 
 
 def step(ex, obs, parameters):
-    return proposal(ex, obs, SURVEY, "freighter_water", "melt ice and supply the propellant water header")
+    action = proposal(ex, obs, SURVEY, "freighter_water", "melt ice and supply the propellant water header")
+    if action.get("status") == "shipment":
+        return deliver(ex, obs, _BRIDGE + "return bridge_delivery()", BRIDGE_KIT, "water_bridge", "water bypass")
+    return action

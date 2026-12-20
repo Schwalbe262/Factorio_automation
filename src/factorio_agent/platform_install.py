@@ -77,7 +77,7 @@ def proposal(ex, obs, survey, action, reason):
     if not q.get("ok"):
         return dict(status="blocked", reason=q.get("reason", "platform_survey_failed"))
     if q["status"] == "ready":
-        return dict(
+        action = dict(
             type=action,
             world_id=obs["world_id"],
             stage=q["stage"],
@@ -86,4 +86,9 @@ def proposal(ex, obs, survey, action, reason):
             hub=q["hub"],
             reason=reason,
         )
+        if "engine" in q:
+            action["engine"] = q["engine"]
+        if "ghost" in q:
+            action["ghost"] = q["ghost"]
+        return action
     return dict(status=q["status"], reason=q["reason"], evidence=q)

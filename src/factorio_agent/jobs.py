@@ -526,6 +526,11 @@ CAPABILITIES = {
         "requires": ["freighter_water"],
         "effect": "deliver the foundation payload to the water-equipped platform",
     },
+    "freighter_propellant": {
+        "parameters": {},
+        "requires": ["freighter_wings"],
+        "effect": "supply the thruster with onboard fuel and oxidizer from crushed asteroids",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

@@ -419,6 +419,15 @@ function equip_water()
   elseif e.name=="pipe-to-ground" and e.direction==4 then
    east=e
    east.fluidbox={}
+   function east.get_fluid(i)return east.fluidbox[i]end
+   function east.has_fluid_segment()return true end
+   function east.get_fluid_segment_id()return 2 end
+  elseif e.name=="pipe" and e.position.y==h.position.y-5.5 then
+   outlet=e
+   function e.has_fluid_segment()return true end
+   function e.get_fluid_segment_id()return segment end
+   function e.get_fluid()return {name="water",amount=100}end
+   segment=2
   elseif e.name=="long-handed-inserter" and e.position.x<h.position.x and e.direction==4 then
    feed=e
    function e.set_filter(_,n)e.filter={name=n}end
@@ -429,8 +438,135 @@ function equip_water()
  feed.drop_target=melter
 end
 """)
-        for stage, count in ((1, 20), (2, 11), (3, 1), (4, 0)):
+        self.lua.execute('stock["space-platform-foundation"]=22')
+        for stage, count in ((1, 21), (2, 12), (3, 1), (4, 0)):
             q = self.lua.execute(water)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(BUILD)
+            self.assertTrue(result.ok, result.reason)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+            if stage == 1:
+                self.lua.execute("""
+oldghost={unit_number=87,ghost_name="space-platform-foundation",quality={name="normal"}}
+function s.find_entities_filtered()return {oldghost}end
+function oldghost.destroy() cancelled=true end
+d.freighter_water.orders[1][15].y=h.position.y-.5
+table.remove(queued,15)
+""")
+                move = self.lua.execute(water)
+                self.assertEqual(move.stage, 0)
+                move.world_id = "w"
+                move.ghost = 999
+                self.lua.globals().x = move
+                self.assertFalse(self.lua.execute(BUILD).ok)
+                move.ghost = 87
+                self.assertTrue(self.lua.execute(BUILD).ok)
+                self.assertTrue(self.lua.eval("cancelled"))
+                self.lua.execute("table.remove(queued,20);d.freighter_water.orders[1][21]=nil")
+                retry = self.lua.execute(water)
+                self.assertEqual(retry.index, 21)
+                retry.world_id = "w"
+                self.lua.globals().x = retry
+                self.assertTrue(self.lua.execute(BUILD).ok)
+                self.assertEqual(self.lua.eval("#queued"), 21)
+            self.lua.execute("finish_intake()")
+            if stage == 3:
+                self.lua.execute("equip_water()")
+        self.lua.execute("stock.ice=0;melter.products_finished=1")
+        self.assertEqual(self.lua.execute(water).status, "waiting")
+        from factorio_agent.freighter_wings import SEND, SURVEY as wings
+
+        self.assertEqual(self.lua.execute(wings).reason, "freighter_water_required")
+        self.check_bypass()
+        self.lua.execute('east.fluidbox[1]={name="water",amount=10}')
+        self.assertEqual(self.lua.execute(water).status, "succeeded")
+        self.lua.execute("""
+items={}
+x={world_id="w",platform_index=2,hub=101,launches=9,engine=engine.unit_number}
+held["space-platform-foundation"]=50
+stock["space-platform-foundation"]=2
+""")
+        self.assertEqual(self.lua.execute(SEND).item, "space-platform-foundation")
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute('f.rockets_launched=10;stock["space-platform-foundation"]=51')
+        self.assertEqual(self.lua.execute(wings).status, "in_transit")
+        self.lua.execute('stock["space-platform-foundation"]=52')
+        self.assertEqual(self.lua.execute(wings).status, "succeeded")
+        self.check_propellant()
+        self.lua.execute('east.fluidbox[1].name="steam"')
+        self.assertEqual(self.lua.execute(water).reason, "water_header_contamination")
+        self.lua.execute("feed.unit_number=9999")
+        self.assertEqual(self.lua.execute(water).reason, "platform_device_changed")
+        self.lua.execute("stock.ice=5")
+
+    def check_bypass(self):
+        from factorio_agent.freighter_water import BUILD, BRIDGE_KIT, SEND, SURVEY as water
+
+        self.lua.execute('items={};x={world_id="w",platform_index=2,hub=101,launches=8,engine=engine.unit_number}')
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute("segment=1")
+        self.assertEqual(self.lua.execute(water).status, "shipment")
+        for item, qty in BRIDGE_KIT.items():
+            self.lua.globals().held[item] = qty
+            self.assertEqual(self.lua.execute(SEND).item, item)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.lua.execute("f.rockets_launched=9")
+        for item, qty in BRIDGE_KIT.items():
+            self.lua.globals().stock[item] += qty
+        for stage, count in ((5, 8), (6, 8), (7, 0)):
+            q = self.lua.execute(water)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            self.assertTrue(self.lua.execute(BUILD).ok)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.lua.execute("finish_intake()")
+        self.assertEqual(self.lua.execute(water).reason, "water_bypass_disconnected")
+        self.lua.execute("segment=2")
+
+    def check_propellant(self):
+        from factorio_agent.freighter_propellant import BUILD, SURVEY as propellant
+
+        self.lua.execute("""
+engine.direction=0
+engine.fluidbox={}
+function engine.get_fluid(i)return engine.fluidbox[i]end
+old_intake=intake_arm
+stock["fast-inserter"]=4
+f.recipes["thruster-fuel"]={enabled=true}
+f.recipes["thruster-oxidizer"]={enabled=true}
+function equip_wings()
+ local plants={}
+ for _,e in pairs(entities)do
+  if e.name=="chemical-plant" and e~=melter then
+   e.products_finished=0
+   function e.set_recipe(n)e.recipe={name=n}end
+   function e.get_recipe()return e.recipe end
+   table.insert(plants,e)
+  end
+ end
+ for _,e in pairs(entities)do
+  if (e.name=="long-handed-inserter" or e.name=="fast-inserter") and e.position.y==h.position.y+3.5 then
+   local reach=e.name=="fast-inserter" and 1 or -2
+   if math.abs(e.position.x+reach-h.position.x)<4 then e.pickup_target=h end
+   for _,plant in pairs(plants)do
+    if math.abs(e.position.x-reach-plant.position.x)<=1 and math.abs(e.position.y-plant.position.y)<=1 then
+     e.drop_target=plant
+    end
+   end
+   function e.set_filter(_,n)e.filter={name=n}end
+   function e.get_filter()return e.filter end
+  end
+ end
+ intake_arm=old_intake
+end
+""")
+        for stage, count in ((1, 49), (2, 23), (3, 2), (4, 0)):
+            q = self.lua.execute(propellant)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
             self.lua.globals().x = q
@@ -440,32 +576,16 @@ end
             self.assertFalse(self.lua.execute(BUILD).ok)
             self.lua.execute("finish_intake()")
             if stage == 3:
-                self.lua.execute("equip_water()")
-        self.lua.execute("stock.ice=0;melter.products_finished=1")
-        self.assertEqual(self.lua.execute(water).status, "waiting")
-        from factorio_agent.freighter_wings import SEND, SURVEY as wings
-
-        self.assertEqual(self.lua.execute(wings).reason, "freighter_water_required")
-        self.lua.execute('east.fluidbox[1]={name="water",amount=10}')
-        self.assertEqual(self.lua.execute(water).status, "succeeded")
+                self.lua.execute("equip_wings()")
         self.lua.execute("""
-items={}
-x={world_id="w",platform_index=2,hub=101,launches=8,engine=engine.unit_number}
-held["space-platform-foundation"]=50
-stock["space-platform-foundation"]=2
+for _,e in pairs(entities)do if e.name=="chemical-plant" then e.products_finished=3 end end
+engine.fluidbox[1]={name="thruster-fuel",amount=10}
 """)
-        self.assertEqual(self.lua.execute(SEND).item, "space-platform-foundation")
-        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
-        self.assertFalse(self.lua.execute(SEND).ok)
-        self.lua.execute('f.rockets_launched=9;stock["space-platform-foundation"]=51')
-        self.assertEqual(self.lua.execute(wings).status, "in_transit")
-        self.lua.execute('stock["space-platform-foundation"]=52')
-        self.assertEqual(self.lua.execute(wings).status, "succeeded")
-        self.lua.execute('east.fluidbox[1].name="steam"')
-        self.assertEqual(self.lua.execute(water).reason, "water_header_contamination")
-        self.lua.execute("feed.unit_number=9999")
-        self.assertEqual(self.lua.execute(water).reason, "platform_device_changed")
-        self.lua.execute("stock.ice=5")
+        self.assertEqual(self.lua.execute(propellant).reason, "waiting_for_thruster-oxidizer")
+        self.lua.execute('engine.fluidbox[2]={name="thruster-oxidizer",amount=10}')
+        self.assertEqual(self.lua.execute(propellant).status, "succeeded")
+        self.lua.execute('engine.fluidbox[1].name="water"')
+        self.assertEqual(self.lua.execute(propellant).reason, "thruster_fluid_mismatch")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)
