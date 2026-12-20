@@ -68,6 +68,16 @@ def _merge_new(entities: list[dict], extra: list[dict]) -> list[dict]:
     return entities + [e for e in extra if (e["name"], *xy(e)) not in known]
 
 
+def _tap_sides(source, inlet):
+    """Try the side facing the new boiler before routing back across the trunk."""
+    from .routing import VECTORS
+
+    dx, dy = VECTORS[source["facing"]]
+    x, y = xy(source)
+    tx, ty = xy(inlet)
+    return ("left", "right") if dx * (ty - y) - dy * (tx - x) < 0 else ("right", "left")
+
+
 class SteamExpansion:
     def __init__(self, game, builder, catalog, outposts, site=None, stage=1):
         self.game, self.builder, self.catalog, self.outposts = game, builder, catalog, outposts
@@ -202,7 +212,7 @@ class SteamExpansion:
             core = _plan(
                 found["entities"],
                 [found["coal_port"]],
-                reserved_area=reserved_area(found["entities"]),
+                reserved_area=found.get("bank_area") or reserved_area(found["entities"]),
                 template=TEMPLATE,
                 layout=layout_record(layout, found),
             )
@@ -235,6 +245,7 @@ class SteamExpansion:
                 name=name,
                 demand=boiler_coal_per_minute(self.catalog),
                 serve="first",
+                sides=_tap_sides(bank["plan"]["ports"][0], core["ports"][0]),
                 stations=mine_trunk.stations(root, obs["world_id"], key, exclude=name),
                 accept=accept,
             )
@@ -301,7 +312,7 @@ class SteamExpansion:
             core = _plan(
                 found["entities"],
                 [found["coal_port"]],
-                reserved_area=reserved_area(found["entities"]),
+                reserved_area=found.get("bank_area") or reserved_area(found["entities"]),
                 template=TEMPLATE,
                 layout=layout_record(layout, found),
             )

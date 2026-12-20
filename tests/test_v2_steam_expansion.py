@@ -247,6 +247,14 @@ class SteamExpansionTests(unittest.TestCase):
             result = obj.prepare(obs)
         self.assertNotEqual(result.get("reason"), "running_source_plant_required")
 
+    def test_coal_tap_starts_on_consumer_side_in_each_rotation(self):
+        from factorio_agent.steam_expansion import _tap_sides
+
+        for facing, x, y in ((0, -1, 0), (4, 0, -1), (8, 1, 0), (12, 0, 1)):
+            source = port("coal", 0.5, 0.5, facing)
+            self.assertEqual(_tap_sides(source, port("coal", x + 0.5, y + 0.5, 4)), ("left", "right"))
+            self.assertEqual(_tap_sides(source, port("coal", 0.5 - x, 0.5 - y, 4)), ("right", "left"))
+
     def test_coal_comes_from_the_coal_patch_trunk_before_a_dedicated_bank(self):
         # eval-1575138435 (257 min): every free site's dedicated coal bank failed
         # no_safe_bounded_mining_exit; a priority tap on the coal trunk (60/min) plans.

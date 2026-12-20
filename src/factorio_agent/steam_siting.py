@@ -74,21 +74,33 @@ def board_areas(board: dict) -> list:
     return [b["reserved_area"] for b in board.get("blocks", {}).values() if b.get("reserved_area")]
 
 
-def _clear_of_board(rows: list[dict], areas: list) -> bool:
+def _bank_area(rows, areas, separate_water):
+    """Keep the whole bank rectangle. A remote water run only needs its actual pipe cells."""
     area = reserved_area(rows)
-    return not any(overlap(area, other) for other in areas)
+    conflicts = [other for other in areas if overlap(area, other)]
+    if not conflicts:
+        return area
+    if not separate_water:
+        return None
+    bank = reserved_area([e for e in rows if e["name"] != "pipe"])
+    if any(overlap(bank, other) for other in conflicts):
+        return None
+    if any(overlap(reserved_area([e]), other) for e in rows if e["name"] == "pipe" for other in conflicts):
+        return None
+    return bank
 
 
 def _live(game, builder, obs, layout: dict, areas: list, rejected=None) -> dict | None:
     """Keep the stub variants that are clear of the board and pass live preflight."""
     kept = []
     for found in layout["variants"]:
-        if not _clear_of_board(found["entities"], areas):
+        area = _bank_area(found["entities"], areas, layout["kind"] == "degraded_free_site")
+        if area is None:
             _reject(rejected, f"{layout['kind']}:board_reservation_overlap")
             continue
         check = preflight(game, builder, obs, found["entities"])
         if check.get("ok"):
-            kept.append(dict(found, clear_obstacles=check["clear_obstacles"]))
+            kept.append(dict(found, clear_obstacles=check["clear_obstacles"], bank_area=area))
         else:
             _reject(rejected, f"{layout['kind']}:preflight:{check.get('reason', 'failed')}"[:80])
     return dict(layout, variants=kept) if kept else None
@@ -238,14 +250,22 @@ def candidate_layouts(game, builder, obs, site, board: dict, rejected=None):
     layouts = fallback_layouts(builder, obs, site, rotation, old_boilers, existing, rejected)
     _, limit = _limits()
     if limit > FALLBACK_SITES:
-        # The existing plant's orientation can leave every coal inlet behind
-        # occupied belts. Survey the other footprint and prefer short water runs.
-        for turn in (4, 8, 12):
-            layouts.extend(
-                fallback_layouts(builder, obs, site, (rotation + turn) % 16, old_boilers, existing, rejected)
-            )
         layouts.sort(key=lambda row: row["water_run_tiles"])
+    offered = 0
     for layout in layouts[:limit]:
+        kept = _live(game, builder, obs, layout, areas, rejected)
+        if kept:
+            offered += 1
+            yield kept
+    # Let the consumer try the original orientation before spending the route
+    # deadline surveying three more footprints on a widened retry.
+    if limit <= FALLBACK_SITES or offered >= limit:
+        return
+    layouts = []
+    for turn in (4, 8, 12):
+        layouts.extend(fallback_layouts(builder, obs, site, (rotation + turn) % 16, old_boilers, existing, rejected))
+    layouts.sort(key=lambda row: row["water_run_tiles"])
+    for layout in layouts[: limit - offered]:
         kept = _live(game, builder, obs, layout, areas, rejected)
         if kept:
             yield kept

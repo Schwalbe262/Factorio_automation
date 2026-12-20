@@ -185,6 +185,18 @@ class FallbackTests(unittest.TestCase):
             found = list(candidate_layouts(None, self.builder, self.obs, site, board))
         return found, sites
 
+    def test_remote_water_run_excludes_empty_corner_but_protects_bank_and_every_pipe(self):
+        from factorio_agent.steam_siting import _bank_area, reserved_area
+
+        bank = [entity("boiler", 10.5, 10, 0), entity("small-electric-pole", 14.5, 10.5)]
+        pipes = [entity("pipe", 8.5, y + 0.5) for y in range(4, 11)]
+        rows = bank + pipes
+        corner = [[[12, 4], [15, 7]]]
+        self.assertEqual(_bank_area(rows, corner, True), reserved_area(bank))
+        self.assertIsNone(_bank_area(rows, corner, False))
+        self.assertIsNone(_bank_area(rows, [[[8, 6], [9, 7]]], True))
+        self.assertIsNone(_bank_area(rows, [[[12, 10], [13, 11]]], True))
+
     def test_both_ends_blocked_uses_a_free_site_with_its_own_water_run(self):
         site = SimpleNamespace(world=lambda world_id: object())
         found, sites = self.layouts(site, [Rect(40, 10, 49, 28)])
@@ -226,6 +238,21 @@ class FallbackTests(unittest.TestCase):
             self.assertFalse(overlaps(variant["entities"], known))
             self.assertFalse(fluid_conflicts(variant["entities"], known))
             self.assertTrue(water_connected(known + variant["entities"], old, variant["boiler"]))
+
+    def test_wide_retry_yields_original_orientation_before_surveying_other_turns(self):
+        from factorio_agent import remedy
+
+        site = SimpleNamespace(world=lambda world_id: object())
+        with (
+            remedy.applied({"steam_fallback_sites": 12}),
+            patch("factorio_agent.steam_siting.preflight", return_value={"ok": True, "clear_obstacles": []}),
+            patch("factorio_agent.steam_siting.free_sites", side_effect=[[Rect(40, 10, 49, 28)], [], [], []]) as sites,
+        ):
+            layouts = candidate_layouts(None, self.builder, self.obs, site, {"world_id": "w", "blocks": {}})
+            self.assertEqual(next(layouts)["kind"], "degraded_free_site")
+            self.assertEqual(sites.call_count, 1)
+            self.assertEqual(list(layouts), [])
+            self.assertEqual(sites.call_count, 4)
 
     def test_rejections_are_counted_and_the_remedy_widens_the_search(self):
         from factorio_agent import remedy
