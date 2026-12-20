@@ -294,6 +294,28 @@ def restore(ex, obs):
     if missing:
         missing.sort(key=lambda q: q["name"] != "small-electric-pole")
         action = ex.builder.ensure_plan(obs, dict(ok=True, entities=missing))
+        # A raid on a pipe corridor must not freeze repairs at a separate
+        # defended well. Keep every skipped asset on the original ledger.
+        if (
+            len(missing) > 1
+            and action.get("status") == "blocked"
+            and action.get("reason") == "reserved block placement is obstructed"
+        ):
+            positions = json.dumps(json.dumps([e["position"] for e in missing]))
+            survey = ex.game.query(
+                """local positions=helpers.json_to_table("""
+                + positions
+                + """)
+local clear={}
+for i,p in ipairs(positions)do
+ if s.count_entities_filtered{position=p,radius=12,force="enemy"}==0 then clear[#clear+1]=i end
+end
+return success{clear=clear}"""
+            )
+            if survey.get("ok"):
+                safe = [e for i, e in enumerate(missing, 1) if i in survey["clear"]]
+                if safe and len(safe) < len(missing):
+                    action = ex.builder.ensure_plan(obs, dict(ok=True, entities=safe))
         if action.get("type") or action.get("status") == "waiting":
             return action
     return None

@@ -238,6 +238,26 @@ class PlantRecoveryTests(unittest.TestCase):
         self.assertEqual(restore(self.ex, self.obs), {"type": "build"})
         self.ex.builder.ensure_plan.assert_called_once_with(self.obs, dict(ok=True, entities=[pole]))
 
+    def test_repair_separate_quiet_pipes_while_one_section_is_occupied(self):
+        self.obs["entities"] = []
+        gas = self.ex.gas_distribution.state
+        other = dict(self.spec, position=dict(x=38.5, y=4.5))
+        gas["plan"]["entities"].append(other)
+        gas["bindings"]["pipe:38.5:4.5"] = 12
+        board_path = self.root / "pcb-board.json"
+        board = json.loads(board_path.read_text())
+        board["blocks"]["gas_distribution"] = gas["plan"]
+        board_path.write_text(json.dumps(board))
+        self.ex.game = Mock()
+        self.ex.game.query.return_value = dict(ok=True, clear=[2])
+        blocked = dict(status="blocked", reason="reserved block placement is obstructed")
+        self.ex.builder.ensure_plan.side_effect = [blocked, dict(type="build"), blocked]
+        self.assertEqual(restore(self.ex, self.obs), dict(type="build"))
+        self.ex.builder.ensure_plan.assert_called_with(self.obs, dict(ok=True, entities=[other]))
+        self.ex.game.query.return_value = dict(ok=True, clear=[])
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.assertEqual(len(gas["bindings"]), 2)
+
     def test_missing_pipe_returns_paid_builder_action_only_on_original_board(self):
         self.obs["entities"] = []
         self.ex.builder.ensure_plan.return_value = {"type": "build"}
