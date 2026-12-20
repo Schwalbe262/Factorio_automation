@@ -476,6 +476,11 @@ CAPABILITIES = {
         "requires": ["freighter_platform"],
         "effect": "deliver a paid defense kit to the separate freighter hub in Nauvis orbit",
     },
+    "freighter_battery": {
+        "parameters": {},
+        "requires": ["freighter_guard"],
+        "effect": "build four hub-fed gun turrets and verify their live ammunition",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

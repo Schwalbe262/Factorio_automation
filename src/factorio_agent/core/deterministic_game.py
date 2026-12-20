@@ -1128,6 +1128,10 @@ return success{status="running"}
             from ..magazine_logistics import RETIRE
 
             body += RETIRE
+        elif kind == "freighter_battery":
+            from ..freighter_battery import BUILD
+
+            body += BUILD
         elif kind == "freighter_guard_kit":
             from ..freighter_guard import SEND
 

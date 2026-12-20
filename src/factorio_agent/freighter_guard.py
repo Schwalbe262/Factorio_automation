@@ -23,6 +23,10 @@ local function inspect()
  local status="cargo"
  if trip and trip.ordered then
   status="succeeded"
+  local used=d.freighter_battery
+  if used and used.hub==p.hub.unit_number and used.platform==p.index and #used.orders>0 and f.rockets_launched>trip.baseline then
+   return success{status=status,platform_index=p.index,hub=p.hub.unit_number,launches=f.rockets_launched,commissioning=true}
+  end
   for _,q in ipairs({MANIFEST})do
    if not trip.loaded[q.name] or not trip.before[q.name] then return failure("guard_manifest_changed")end
    if f.rockets_launched<=trip.baseline or hub.get_item_count{name=q.name,quality="normal"}<trip.before[q.name]+q.count then
