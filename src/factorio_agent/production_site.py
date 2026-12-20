@@ -582,6 +582,11 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     # Remedy ladder rung "layout:next_variant" (remedy.RELAXATIONS): start with the next ranked candidate.
     chosen = options[(choice["index"] + int(remedy.option("layout_rotate", 0) or 0)) % len(options)]
     order = [chosen] + [o for o in options if o is not chosen]
+    processor = design.get("processor_probe")
+    if processor is not None:
+        variant, offset = processor
+        variant %= len(order)
+        order = [order[variant]]
     probe = remedy.option("ammo_layout_index")
     if probe is not None:
         # A background ammunition probe must yield to its foreground job.
@@ -590,6 +595,9 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     tried = []
     result = None
     for option in order:
+        candidate = _candidate_design(design, option["candidate"])
+        if processor is not None:
+            candidate = dict(candidate, processor_offset=offset)
         result = _place_one(
             game,
             builder,
@@ -597,7 +605,7 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
             catalog,
             site,
             board,
-            _candidate_design(design, option["candidate"]),
+            candidate,
             owner=owner,
             returns_to_bus=returns_to_bus,
         )
@@ -615,6 +623,11 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
             )
             return result
         tried.append({"variant": option["id"], "reason": result.get("reason")})
+    if processor is not None:
+        if result.pop("more_processor_sites", False):
+            result["next_processor_probe"] = (variant, offset + 1)
+        elif variant + 1 < len(options):
+            result["next_processor_probe"] = (variant + 1, 0)
     if probe is not None:
         following = probe + 1 if result.pop("more_ammo_sites", False) else (index + 1) * CANDIDATES
         result = dict(result, next_ammo_layout=following % (len(options) * CANDIDATES))
@@ -643,6 +656,15 @@ def _processor_approach(blue, header, band, limit):
         north=(x - 20, blue[1][1] - 5.5, 4),
         south_x=x - 60,
     )
+
+
+def _east_processor(blue, header, band, facing, size):
+    """Give the east-facing header a short approach outside the science district."""
+    x, y = header
+    w, h = size
+    if band and facing == 4 and band[2] <= blue[0][0] and band[1] <= y < blue[0][1] and x - blue[1][0] >= 4 * w:
+        return x + w + 6, y + 2 * h + 2
+    return None
 
 
 def _processing_origin(blue, header, band, limit):
@@ -844,6 +866,12 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None, s
         if isinstance(block, dict) and block.get("reserved_area")
     ]
     sites = list(fluid_sites(site, obs, probe, preferred, reserved=reserved))
+    if product == "processing-unit" and len(inputs) > 2 and not approach:
+        east = _east_processor(blue, anchor, band, found["source"].get("facing"), (w, h))
+        if east:
+            first = next(iter(fluid_sites(site, obs, probe, east, reserved=reserved)), None)
+            if first is not None and first not in sites:
+                sites.insert(0, first)
     if oil_approach and sites:
         first = min(sites, key=lambda p: abs(p[0] - oil_approach[0]) + abs(p[1] - oil_approach[1]))
         sites.insert(0, sites.pop(sites.index(first)))
@@ -1020,6 +1048,11 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     keepouts = foreign_keepouts(builder, obs, board, owner)
     probe = remedy.option("ammo_layout_index")
     more_sites = False
+    more_processors = False
+    if "processor_offset" in design:
+        offset = design["processor_offset"]
+        more_processors = offset + 1 < len(blocks)
+        blocks = blocks[offset : offset + 1]
     if probe is not None:
         offset = probe % CANDIDATES
         more_sites = offset + 1 < len(blocks)
@@ -1162,6 +1195,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         "candidates": len(blocks),
         "failures": failures[-6:],
         **({"more_ammo_sites": True} if more_sites else {}),
+        **({"more_processor_sites": True} if more_processors else {}),
     }
 
 

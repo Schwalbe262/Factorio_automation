@@ -327,7 +327,7 @@ class ProductionRows:
         usable.sort(key=lambda c: (selection.score(c["descriptor"], demand)[0], c["descriptor"]["id"]))
         return usable, found, demand
 
-    def prepare(self, obs, parameters: dict, *, key: str | None = None) -> dict:
+    def prepare(self, obs, parameters: dict, *, key: str | None = None, processor_probe=None) -> dict:
         validate_parameters(parameters)
         board = self._board(obs)
         if board is None:
@@ -354,6 +354,8 @@ class ProductionRows:
             layout_skipped=designed.get("layout_skipped"),
             fluid_source=parameters.get("fluid_source"),
         )
+        if processor_probe is not None:
+            design["processor_probe"] = processor_probe
         placed = place_line(
             self.game,
             self.builder,
@@ -675,7 +677,23 @@ class ProductionRows:
         key = key or row_key(parameters)
         state = self.state(key)
         if not state:
-            prepared = self.prepare(obs, parameters, key=key)
+            if item == "processing-unit" and self.site is not None:
+                # A failed site can take seconds. Yield before trying another
+                # so the rest of the factory can run between route searches.
+                path = self.root / "processor-search.json"
+                identity = dict(
+                    world_id=obs["world_id"], catalog=self.catalog.fingerprint, key=key, parameters=parameters
+                )
+                saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+                probe = saved["probe"] if saved.get("identity") == identity else (0, 0)
+                prepared = self.prepare(obs, parameters, key=key, processor_probe=probe)
+                following = prepared.get("next_processor_probe")
+                if following or saved:
+                    _atomic_json(path, dict(identity=identity, probe=following or (0, 0)))
+                if following:
+                    return dict(status="waiting", reason="checking next processor site", next_processor_probe=following)
+            else:
+                prepared = self.prepare(obs, parameters, key=key)
             if prepared.get("reason") == "production_row_needs_bus_tap":
                 return self._install_tap(obs, prepared["tap"])
             if not prepared.get("ok"):

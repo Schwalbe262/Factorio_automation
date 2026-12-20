@@ -210,6 +210,46 @@ class FluidRowTests(unittest.TestCase):
                 self.assertEqual(route.call_args.kwargs["ignored_units"], [91])
                 self.assertNotIn("bus_route", route.call_args.kwargs)
 
+    def test_east_processor_uses_outlet_and_scaled_frame_on_same_side(self):
+        from factorio_agent.production_site import _east_processor
+
+        for offset in (-100, 800):
+            blue = [[38 + offset, -270], [69 + offset, -254]]
+            band = (offset - 46, -384, offset - 18, -64)
+            header = (offset + 186.5, -311.5)
+            self.assertEqual(_east_processor(blue, header, band, 4, (14, 12)), (offset + 206.5, -285.5))
+            self.assertIsNone(_east_processor(blue, header, band, 12, (14, 12)))
+            self.assertIsNone(_east_processor(blue, (offset + 75.5, -311.5), band, 4, (14, 12)))
+
+    def test_processor_search_yields_between_sites_and_resumes_after_reload(self):
+        params = dict(item="processing-unit", rate_per_minute=4.5)
+        with tempfile.TemporaryDirectory() as root:
+            game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=root))
+            for world, expected in [("w", (0, 0)), ("w", (0, 1)), ("new", (0, 0))]:
+                rows = ProductionRows(game, Mock(), SimpleNamespace(fingerprint="c"), site=Mock())
+                rows.prepare = Mock(return_value=dict(ok=False, next_processor_probe=(0, 1)))
+                result = rows.step(dict(world_id=world), params)
+                self.assertEqual(result["status"], "waiting")
+                self.assertEqual(tuple(rows.prepare.call_args.kwargs["processor_probe"]), expected)
+
+    def test_processor_checks_all_sites_before_advancing_design(self):
+        from factorio_agent import production_site as ps
+
+        options = [dict(id=str(i), candidate=dict(i=i)) for i in range(2)]
+        with (
+            patch.object(ps, "_choose", return_value=(options, dict(index=0))),
+            patch.object(ps, "_candidate_design", side_effect=lambda d, c: c),
+            patch.object(ps, "_place_one") as place,
+        ):
+            for cursor, more, next_probe in [((0, 4), True, (0, 5)), ((0, 5), False, (1, 0)), ((1, 0), False, None)]:
+                place.return_value = dict(ok=False, reason="no_route", more_processor_sites=more)
+                result = ps.place_line(
+                    None, None, {}, None, Mock(), {}, dict(candidates=options, processor_probe=cursor), owner="pu"
+                )
+                self.assertEqual(result.get("next_processor_probe"), next_probe)
+                self.assertEqual(place.call_args.args[-1], dict(i=cursor[0], processor_offset=cursor[1]))
+            self.assertEqual(place.call_count, 3)
+
     def test_remote_acid_uses_header_and_bus_relative_origin(self):
         from factorio_agent.production_site import _processing_origin
 
