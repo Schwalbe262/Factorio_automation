@@ -68,7 +68,28 @@ def power_coal_feed_step(ex, obs, parameters):
         return early
     from ..power_coal_feed import publish_planned_feed
 
+    tap = getattr(ex, "power_coal_tap", None)
+    if tap and tap.state.get("direct") and tap.state.get("phase") != "done":
+        return tap.step(obs)
     result = ex.builder.ensure_coal_feed(obs)
+    if (
+        tap
+        and not tap.state
+        and result.get("status") == "blocked"
+        and result.get("reason")
+        in (
+            "no_boundary_coal_cell_with_complete_resource_avoiding_boiler_route",
+            "no_starter_coal_candidates",
+        )
+    ):
+        prepared = tap.prepare(obs, direct=True)
+        if prepared.get("ok"):
+            ex.builder.state["coal_feed_reservation_failed"] = result["reason"]
+            ex.builder._save()
+            tap.state = prepared
+            tap._save()
+            return tap.step(obs)
+        result.setdefault("evidence", {})["direct_coal"] = prepared.get("reason")
     return publish_planned_feed(ex, obs) or result
 
 

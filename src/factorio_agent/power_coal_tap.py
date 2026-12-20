@@ -39,7 +39,14 @@ import json
 from pathlib import Path
 
 from . import mine_trunk
-from .core.deterministic_builder import BELT_FED, _plan, coal_feed_mode, hand_fed_power_ready, power_flow_ready
+from .core.deterministic_builder import (
+    BELT_FED,
+    HAND_FED,
+    _plan,
+    coal_feed_mode,
+    hand_fed_power_ready,
+    power_flow_ready,
+)
 from .core.deterministic_state import _atomic_json
 from .transport import xy
 
@@ -251,7 +258,7 @@ class PowerCoalTap:
     def _mining(self):
         return _read(self.root / "mining-outposts.json")
 
-    def prepare(self, obs) -> dict:
+    def prepare(self, obs, *, direct=False) -> dict:
         from .board import blocks_without_bus, surface_conflict
         from .core.deterministic_builder import boiler_coal_per_minute
         from .planning import preflight
@@ -259,9 +266,13 @@ class PowerCoalTap:
 
         builder = self.builder.state or {}
         power, coal = builder.get("power_plan"), builder.get("coal_plan")
-        if builder.get("world_id") != obs["world_id"] or not power or not coal:
+        if builder.get("world_id") != obs["world_id"] or not power or (not direct and not coal):
             return {"ok": False, "reason": "power_coal_tap_requires_built_power_and_feed"}
-        if coal_feed_mode(builder) != BELT_FED:
+        if direct:
+            if "coal_plan" in builder or coal_feed_mode(builder) != HAND_FED or not self._boiler_fuelled(obs):
+                return {"ok": False, "reason": "direct_coal_requires_fuelled_hand_fed_plant"}
+            coal = {"entities": []}
+        elif coal_feed_mode(builder) != BELT_FED:
             return {"ok": False, "reason": "power_coal_tap_requires_belt_fed_boiler"}
         if coal.get("template") == TEMPLATE:
             return {"ok": False, "reason": "power_coal_tap_already_adopted"}
@@ -271,19 +282,29 @@ class PowerCoalTap:
         bank = mine_trunk.patch_bank(mining.get("banks"), "coal", mine_trunk.patch_seed(obs, "coal"))
         if bank is None:
             return {"ok": False, "reason": "power_coal_tap_no_coal_patch_bank"}
-        trace = feed_trace(coal, power)
-        if not trace.get("ok"):
-            return trace
-        rows = trace["entities"]
+        if direct:
+            ports = [p for p in power["ports"] if p.get("item") == "coal" and p.get("direction") == "input"]
+            if len(ports) != 1 or not bank.get("ready"):
+                return {"ok": False, "reason": "direct_coal_requires_ready_bank_and_boiler_input"}
+            rows = []
+        else:
+            trace = feed_trace(coal, power)
+            if not trace.get("ok"):
+                return trace
+            rows = trace["entities"]
         drills = [e for e in bank["plan"]["entities"] if e["name"] == "electric-mining-drill"]
         if not drills:
             return {"ok": False, "reason": "power_coal_tap_bank_has_no_electric_drill"}
         board = _read(self.root / "pcb-board.json")
+        if direct and (
+            board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != self.catalog.fingerprint
+        ):
+            return {"ok": False, "reason": "direct_coal_board_identity_changed"}
         blocks = blocks_without_bus(board) if board.get("world_id") == obs["world_id"] else {}
         reserved = list(power["entities"]) + list(coal["entities"])
         live = [e for e in obs.get("entities", []) if isinstance(e.get("position"), dict) and e.get("name")]
         occupied = self.builder._occupied_by_plan(reserved + live)
-        joins = join_candidates(rows, occupied)
+        joins = [{"port": ports[0], "index": 0}] if direct else join_candidates(rows, occupied)
         if not joins:
             return {"ok": False, "reason": "power_coal_tap_feed_has_no_straight_join"}
         boilers = sum(e["name"] == "boiler" for e in power["entities"]) or 1
@@ -311,6 +332,17 @@ class PowerCoalTap:
                     self.game, self.builder, obs, tap["port"], join["port"], reserved + list(tap["entities"])
                 )
                 if route.get("ok"):
+                    if direct:
+                        from .smelting import merge_entities
+
+                        whole = merge_entities(tap["entities"], route["entities"])
+                        if surface_conflict(self.builder, obs, blocks, whole) is not None:
+                            failures.append({"reason": "direct_coal_meets_planned_hardware"})
+                            continue
+                        check = preflight(self.game, self.builder, obs, whole, ignored_units=tuple(tap["remove_units"]))
+                        if not check.get("ok"):
+                            failures.append({"reason": check.get("reason"), "stage": "whole"})
+                            continue
                     chosen.update(tap=tap, route=route, join=join)
                     return True
                 failures.append({"reason": route.get("reason"), "stage": "route", "join": join["index"]})
@@ -351,6 +383,7 @@ class PowerCoalTap:
             "world_id": obs["world_id"],
             "catalog_fingerprint": getattr(self.catalog, "fingerprint", None),
             "phase": "build",
+            "direct": direct,
             "trunk": key,
             "tap": tap,
             "branch": branch,
@@ -392,6 +425,20 @@ class PowerCoalTap:
             self.state = prepared
             self._save()
         phase = self.state["phase"]
+        if self.state.get("direct"):
+            builder = self.builder.state
+            if (
+                self.state.get("catalog_fingerprint") != self.catalog.fingerprint
+                or builder.get("world_id") != obs["world_id"]
+            ):
+                return {"status": "blocked", "reason": "direct_coal_identity_changed"}
+            if phase in ("build", "verify"):
+                if "coal_plan" in builder or coal_feed_mode(builder) != HAND_FED:
+                    return {"status": "blocked", "reason": "direct_coal_feed_changed"}
+                if not self._boiler_fuelled(obs):
+                    return {"status": "waiting", "reason": "maintain hand fuel while building direct branch"}
+            if phase == "adopt":
+                return self._adopt_direct(obs)
         if phase == "build":
             return self._build(obs)
         if phase == "verify":
@@ -452,6 +499,14 @@ class PowerCoalTap:
         self._save()
         if tick - first < VERIFY_TICKS:
             return {"status": "waiting", "reason": "verifying trunk-fed boiler coal over 30 game seconds"}
+        if self.state.get("direct"):
+            if not mine_trunk.tap_standing(obs, self.state["tap"]) or any(
+                _find(obs, e) is None for e in self.state["branch"]["entities"]
+            ):
+                return {"status": "blocked", "reason": "direct_coal_branch_changed"}
+            self.state.update(phase="adopt", replacement_evidence=dict(evidence, tick=tick))
+            self._save()
+            return self._adopt_direct(obs)
         # The replacement is proven: the adopted plan is saved before anything old is mined.
         old = deepcopy(builder["coal_plan"])
         keep = list(self.state["kept"]) + list(self.state["branch"]["entities"])
@@ -475,6 +530,79 @@ class PowerCoalTap:
 
         release_block(self.root / "pcb-board.json", obs["world_id"], FEED_BLOCK)
         return self._retire(obs)
+
+    def _adopt_direct(self, obs):
+        """Resume safely across the two checkpoint writes without retiring any hardware."""
+        builder = self.builder.state
+        plan = adopted_plan(
+            {},
+            self.state["branch"],
+            [],
+            bank_drill=self.state["bank_drill"],
+            tap=self.state["tap"],
+            world_id=obs["world_id"],
+        )
+        if "coal_plan" not in builder and coal_feed_mode(builder) == HAND_FED:
+            if not self._boiler_fuelled(obs) or not mine_trunk.tap_standing(obs, self.state["tap"]):
+                return {"status": "blocked", "reason": "direct_coal_adoption_changed"}
+            builder.pop("coal_feed_reservation_failed", None)
+            builder.update(coal_plan=plan, power_mode=BELT_FED, coal_feed_started=True, power_verified_once=True)
+            self.builder._save()
+        elif builder.get("coal_plan") != plan or coal_feed_mode(builder) != BELT_FED:
+            return {"status": "blocked", "reason": "direct_coal_feed_changed"}
+        self.state.update(phase="done", retired_tick=obs["tick"])
+        self._save()
+        return self._done(obs)
+
+    def direct_electric_proof(self, obs, *, sample=False):
+        """The bank already has electric drills. Require live output from the adopted drill."""
+        from .electric_mining import drill_power
+
+        if (
+            not self.state.get("direct")
+            or not self.proof(obs)
+            or not obs.get("technologies", {}).get("electric-mining-drill")
+        ):
+            return None
+        spec = self.state["bank_drill"]
+        drill = _find(obs, spec)
+        if (
+            not drill
+            or drill.get("status_name") in ("no_minable_resources", "no_mineable_resources", "no_power")
+            or drill.get("direction") != spec.get("direction")
+            or drill_power(obs, drill) not in ("powered", "brownout")
+        ):
+            return None
+        dx, dy = VECTORS[spec["direction"]]
+        x, y = xy(spec)
+        receiver = _find(obs, {"name": "transport-belt", "position": {"x": x + 2 * dx, "y": y + 2 * dy}})
+        if not receiver or not receiver.get("unit_number") or not drill.get("unit_number"):
+            return None
+        coal = receiver.get("belt_inventory", {}).get("coal", 0)
+        # The coal can advance to the next belt before the executor re-observes the world.
+        # Match the dedicated upgrade's ten-second window and both live unit identities.
+        evidence = self.state.get("direct_output")
+        if coal:
+            evidence = dict(tick=obs["tick"], drill=drill["unit_number"], belt=receiver["unit_number"], coal=coal)
+            if sample:
+                self.state["direct_output"] = evidence
+                self._save()
+        if (
+            not evidence
+            or evidence["drill"] != drill["unit_number"]
+            or evidence["belt"] != receiver["unit_number"]
+            or not 0 <= obs["tick"] - evidence["tick"] <= 600
+        ):
+            return None
+        return {
+            "tick": obs["tick"],
+            "electric_drill_unit": drill["unit_number"],
+            "power_connected": True,
+            "observed_coal_on_direct_output": evidence["coal"],
+            "output_evidence_tick": evidence["tick"],
+            "coal_on_direct_output_now": coal,
+            "trunk": self.state["trunk"],
+        }
 
     def _retire(self, obs):
         from .obsolete import guarded_mine, room_action, slots_needed
@@ -501,6 +629,12 @@ class PowerCoalTap:
         proof = self.proof(obs)
         if proof is None:
             return {"status": "waiting", "reason": "waiting for the trunk-fed boiler feed to stand"}
+        if self.state.get("direct"):
+            sample = self.state["replacement_evidence"]
+            elapsed = sample["tick"] - self.state["sample_tick"]
+            if elapsed < VERIFY_TICKS or not power_flow_ready(sample):
+                return {"status": "blocked", "reason": "direct_coal_sample_changed"}
+            proof.update(sample, flow_verified=True, verification_ticks=elapsed)
         return {"status": "succeeded", "reason": "boiler coal comes from the coal patch trunk", "evidence": proof}
 
     def proof(self, obs, parameters=None):

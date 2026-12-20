@@ -10,6 +10,12 @@ def electric_coal_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "electric_coal")
     if early is not None:
         return early
+    tap = getattr(ex, "power_coal_tap", None)
+    if tap and tap.state.get("direct"):
+        proof = tap.direct_electric_proof(obs, sample=True)
+        if proof:
+            return {"status": "succeeded", "reason": "electric coal bank feeds boiler directly", "evidence": proof}
+        return {"status": "waiting", "reason": "verify electric bank coal on direct output"}
     # During cutover the old source may be absent for one observed
     # action. Do not run ensure_power here and rebuild that old drill.
     result = ex.electric_coal.step(obs)
@@ -19,6 +25,9 @@ def electric_coal_step(ex, obs, parameters):
 
 
 def electric_coal_proof(ex, obs, result, parameters):
+    tap = getattr(ex, "power_coal_tap", None)
+    if tap and tap.state.get("direct"):
+        return tap.direct_electric_proof(obs)
     return ex.electric_coal.proof(obs)
 
 

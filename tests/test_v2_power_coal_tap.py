@@ -128,6 +128,72 @@ class PowerCoalTapFlow(unittest.TestCase):
                 live.update(mine_trunk.tap_priorities(tap))
             self.obs["entities"].append(dict(live, unit_number=900 + i))
 
+    def test_failed_fringe_uses_direct_branch_and_keeps_hand_fuel_until_flow(self):
+        from factorio_agent.handlers.early import power_coal_feed_step
+        from factorio_agent.handlers.mining import electric_coal_proof
+
+        self.builder.state.pop("coal_plan")
+        self.builder.state["power_mode"] = "hand_fed"
+        self.obs["entities"] = [e for e in self.obs["entities"] if e not in self.old]
+        controller = self.controller()
+        ex = SimpleNamespace(builder=self.builder, power_coal_tap=controller)
+        self.builder.ensure_coal_feed = Mock(
+            return_value=dict(
+                status="blocked", reason="no_boundary_coal_cell_with_complete_resource_avoiding_boiler_route"
+            )
+        )
+        with patch("factorio_agent.handlers.early.shared_upkeep", return_value=(None, None)):
+            action = power_coal_feed_step(ex, self.obs, {})
+            self.assertEqual(action["type"], "mine")
+            self.assertEqual(controller.state["join"]["port"], POWER["ports"][1])
+            self.assertEqual(controller.state["kept"], [])
+            self.build_tap(controller)
+            ex.power_coal_tap = controller = self.controller()
+            self.assertEqual(power_coal_feed_step(ex, self.obs, {})["status"], "waiting")
+            self.builder.ensure_coal_feed.assert_called_once()
+        self.assertNotIn("coal_plan", self.builder.state)
+        self.assertEqual(self.builder.state["power_mode"], "hand_fed")
+        self.builder.power_evidence.return_value = dict(READY, tick=100 + pct.VERIFY_TICKS)
+        self.obs["tick"] = 100 + pct.VERIFY_TICKS
+        result = controller.step(self.obs)
+        self.assertEqual(result["status"], "succeeded", result)
+        self.assertTrue(result["evidence"]["flow_verified"])
+        self.assertEqual(result["evidence"]["verification_ticks"], pct.VERIFY_TICKS)
+        self.assertEqual(self.builder.state["power_mode"], BELT_FED)
+        self.assertEqual(self.builder.state["coal_plan"]["template"], pct.TEMPLATE)
+        self.obs["technologies"] = {"electric-mining-drill": True}
+        self.assertIsNone(electric_coal_proof(ex, self.obs, {}, {}))
+        drill = controller.state["bank_drill"]
+        self.obs["entities"].append(dict(drill, unit_number=881, energy=1000, electric_network_connected=True))
+        x, y = xy(drill)
+        dx, dy = pct.VECTORS[drill["direction"]]
+        self.obs["entities"].append(
+            dict(
+                name="transport-belt",
+                position=dict(x=x + dx * 2, y=y + dy * 2),
+                unit_number=882,
+                belt_inventory={"coal": 3},
+            )
+        )
+        self.assertEqual(electric_coal_proof(ex, self.obs, {}, {})["electric_drill_unit"], 881)
+        controller.direct_electric_proof(self.obs, sample=True)
+        ex.power_coal_tap = self.controller()
+        self.obs["entities"][-1]["belt_inventory"] = {}
+        self.obs["tick"] += 30
+        self.assertEqual(electric_coal_proof(ex, self.obs, {}, {})["observed_coal_on_direct_output"], 3)
+        self.obs["entities"][-1]["unit_number"] += 1
+        self.assertIsNone(electric_coal_proof(ex, self.obs, {}, {}))
+        self.obs["entities"][-1]["unit_number"] -= 1
+        self.obs["tick"] += 571
+        self.assertIsNone(electric_coal_proof(ex, self.obs, {}, {}))
+
+    def test_direct_requires_fuel_and_no_existing_feed(self):
+        self.assertFalse(self.controller().prepare(self.obs, direct=True)["ok"])
+        self.builder.state.pop("coal_plan")
+        self.builder.state["power_mode"] = "hand_fed"
+        self.obs["entities"][0]["inventory"] = {}
+        self.assertFalse(self.controller().prepare(self.obs, direct=True)["ok"])
+
     def test_the_tap_serves_the_boilers_first_and_the_old_feed_keeps_running(self):
         controller = self.controller()
         action = controller.step(self.obs)
