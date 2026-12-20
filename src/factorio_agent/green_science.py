@@ -931,7 +931,6 @@ class LogisticScience:
         stands powered. Never shrinks; a cluster or a full frame has no slot (``pack_growth`` names the
         next step).
         """
-        from .science import _built
         from .science_growth import _fingerprint
 
         pending = (self.state or {}).get("growth")
@@ -967,10 +966,11 @@ class LogisticScience:
                 return {"status": "blocked", "reason": "green_reserved_block_changed"}
             board["blocks"]["logistic_science"] = pending["plan"]
             _atomic_json(board_path, board)
-        result = self.builder.ensure_plan(obs, pending["plan"])
+        _, build = planned_tap.extension_build_view(self.path.parent, obs, self.state.get("taps", []), pending["plan"])
+        result = self.builder.ensure_plan(obs, build)
         if result.get("status") != "succeeded":
             return result
-        if _built(obs, pending["plan"]) is None:
+        if not self._growth_stands(obs, pending["plan"]):
             return {"status": "waiting", "reason": "waiting for grown green slots to be observed and powered"}
         core = dict(self.state["core"])
         built, machines = pending["built"], pending["machines"]
@@ -988,17 +988,24 @@ class LogisticScience:
         _atomic_json(self.path, self.state)
         return {"status": "succeeded", "reason": "reserved green pack slots built", "evidence": self.growth_proof(obs)}
 
+    def _growth_stands(self, obs, plan):
+        from .science import _built
+
+        _, verified = planned_tap.extension_build_view(
+            self.path.parent, obs, self.state.get("taps", []), plan, verify_replacements=True
+        )
+        return _built(obs, verified) is not None
+
     def growth_proof(self, obs, parameters=None):
         """Every planned entity stands powered and the block holds ``parameters["machines"]`` pack machines."""
         from .pack_growth import block_view
-        from .science import _built
 
         if not self.state or self.state.get("world_id") != obs["world_id"] or self.state.get("growth"):
             return None
         view = block_view(self.state, "logistic-science-pack")
         if view is None or (parameters and view["machines"] < int(parameters.get("machines") or 0)):
             return None
-        if _built(obs, self.state["plan"]) is None:
+        if not self._growth_stands(obs, self.state["plan"]):
             return None
         return {
             "tick": obs.get("tick"),

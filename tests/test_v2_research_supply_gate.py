@@ -36,6 +36,57 @@ def bus_state(built=True):
 
 
 class ReleasedTileTests(unittest.TestCase):
+    def test_growth_requires_commissioned_live_crossing_and_intact_pair(self):
+        from unittest.mock import Mock
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            green = LogisticScience.__new__(LogisticScience)
+            green.path = root / "logistic-science.json"
+            green.builder = Mock()
+            green.builder.ensure_plan.return_value = dict(status="succeeded")
+            row = dict(
+                name="logistic_science:copper-plate",
+                owner="logistic_science",
+                built=True,
+                extension={"2": 20},
+                entities=[TRUNK_BELT],
+            )
+            plan = dict(entities=[TRUNK_BELT])
+            green.state = dict(world_id="w", taps=[row], plan=plan, growth=dict(machines=5, plan=plan))
+            (root / "pcb-board.json").write_text(json.dumps(dict(world_id="w", blocks={"logistic_science": plan})))
+            bus = bus_state(False)
+            tap = bus["taps"][0]
+            bus["taps"].insert(0, row)
+            mouth = dict(TRUNK_BELT, name="underground-belt")
+            exit_belt = dict(mouth, position=dict(x=82.5, y=-121.5))
+            tap.update(
+                entities=[SPLITTER, mouth, exit_belt],
+                underground_pairs=[dict(input=[82.5, -119.5], output=[82.5, -121.5], direction=0, span=2)],
+            )
+            obs = dict(
+                world_id="w",
+                entities=[
+                    SPLITTER,
+                    dict(
+                        mouth, unit_number=5, underground_pair_verified=True, underground_neighbour=dict(unit_number=6)
+                    ),
+                    dict(exit_belt, unit_number=6, underground_pair_verified=True),
+                ],
+            )
+            path = root / planned_tap.STATE_FILE
+            path.write_text(json.dumps(bus))
+            self.assertEqual(green.grow(obs, dict(machines=5))["status"], "waiting")
+            self.assertEqual(green.builder.ensure_plan.call_args.args[1]["entities"], [])
+            self.assertIn("growth", green.state)
+            tap["built"] = True
+            path.write_text(json.dumps(bus))
+            self.assertTrue(green._growth_stands(obs, plan))
+            self.assertFalse(green._growth_stands(dict(obs, entities=obs["entities"][1:]), plan))
+            obs["entities"][1]["underground_neighbour"]["unit_number"] = 7
+            self.assertFalse(green._growth_stands(obs, plan))
+            self.assertEqual(plan["entities"], [TRUNK_BELT])
+
     def test_restarted_green_leaves_later_steel_cutover_alone_but_repairs_other_belts(self):
         from unittest.mock import Mock, patch
 

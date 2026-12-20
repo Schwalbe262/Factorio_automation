@@ -990,11 +990,11 @@ def released_crossing_stands(root, obs, wanted, live, splitter):
     return False
 
 
-def extension_build_view(root, obs, taps, plan):
+def extension_build_view(root, obs, taps, plan, *, verify_replacements=False):
     """Leave a commissioned extension's later cutovers to their owners, even after a restart.
 
-    Both cutover and ensure_plan must see the same filtered belts. Never change
-    the published plan or use this construction view as proof of delivery.
+    Construction defers pending cuts. Growth verification can omit old belts
+    only when the new tap stands and its underground pairs are connected.
     """
     if not taps:
         return taps, plan
@@ -1012,8 +1012,15 @@ def extension_build_view(root, obs, taps, plan):
                 belts = {xy(e) for e in original["entities"] if e["name"] == "transport-belt"}
                 extensions.update(xy(e) for e in peer["entities"] if e["name"] == "transport-belt" and xy(e) in belts)
             continue
-        if peer.get("splitter"):
-            released.update(_tile(p) for p in peer.get("remove", []) if _tile(p) in extensions)
+        cuts = extensions.intersection(_tile(p) for p in peer.get("remove", []))
+        if not cuts or not peer.get("splitter"):
+            continue
+        if verify_replacements:
+            from .transport import underground_proof
+
+            if not peer.get("built") or not _present(obs, [peer]) or not underground_proof(obs, peer):
+                continue
+        released.update(cuts)
     if not released:
         return taps, plan
 
