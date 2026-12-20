@@ -9,6 +9,22 @@ from factorio_agent.freighter_battery import SURVEY, BUILD
 
 
 class DriveTurnTests(unittest.TestCase):
+    def test_weapon_research_leaves_paid_shipyard_turns(self):
+        from factorio_agent.executors import StarterExecutors
+
+        ex = StarterExecutors.__new__(StarterExecutors)
+        jobs = dict(
+            lab=dict(capability="freighter_weapons", actions=2), ship=dict(capability="freighter_route", actions=1)
+        )
+        self.assertEqual(ex.research_turn({}, jobs, list(jobs)), "ship")
+        jobs["ship"]["actions"] += 1
+        self.assertEqual(ex.research_turn({}, jobs, ["ship", "lab"]), "lab")
+        jobs["ship"]["pending_action"] = {}
+        self.assertIsNone(ex.research_turn({}, jobs, list(jobs)))
+        del jobs["ship"]["pending_action"]
+        jobs["sweep"] = dict(capability="nest_sweep")
+        self.assertIsNone(ex.research_turn({}, jobs, list(jobs)))
+
     def test_only_landed_deck_steps_precede_a_site_search(self):
         from unittest.mock import Mock
         from factorio_agent.executors import StarterExecutors

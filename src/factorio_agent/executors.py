@@ -1025,6 +1025,18 @@ class StarterExecutors:
             ):
                 self.reserve_mine_iron = False
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
+        # Pack deliveries can consume every turn through all three upgrades.
+        # Interleave the shipyard while leaving sweep and material guards intact.
+        if len(owners) == 1 and jobs[owners[0]]["capability"] == "freighter_weapons":
+            route = next((k for k in order if jobs[k]["capability"] == "freighter_route"), None)
+            if (
+                route
+                and order[0] in (route, owners[0])
+                and not any(jobs[k]["capability"] in ("nest_sweep", "defense_perimeter") for k in order)
+                and not _unresolved_world_effect(jobs.values())
+            ):
+                turns = jobs[route]["actions"] + jobs[owners[0]]["actions"]
+                return route if turns % 3 == 0 else owners[0]
         # Once cargo lands, platform construction consumes only orbital stock.
         # Finish the bounded orders before a long terrestrial site search.
         if not owners and not any(jobs[k]["capability"] in ("nest_sweep", "defense_perimeter") for k in order):
