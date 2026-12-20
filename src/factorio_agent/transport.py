@@ -376,6 +376,7 @@ def _production_keepouts(
     released_unbuilt_receiver=None,
     bus_route=False,
     released_block=None,
+    corner_exit=False,
 ):
     """Whole producer reservations, with only their exact bounded port aprons.
 
@@ -510,6 +511,20 @@ def _production_keepouts(
             occupied = builder._occupied_by_plan(owner.get("entities", []))
             for step in range(1, 5):
                 p = {"x": port["position"]["x"] + step * dx, "y": port["position"]["y"] + step * dy}
+                if corner_exit and role == "output" and step == 3 and dx == 1 and not inside(p, owner["reserved_area"]):
+                    # Turn north one tile inside the boundary. Both cells must be empty,
+                    # and the blocked straight exit stays reserved.
+                    bend = {"x": p["x"] - 1, "y": p["y"] - 1}
+                    if inside(bend, owner["reserved_area"]):
+                        if any((q["x"], q["y"]) in actual for q in (points[-1], bend)):
+                            return {"ok": False, "reason": "production_source_apron_not_empty"}
+                        p = bend
+                        if (p["x"], p["y"]) in occupied:
+                            return {"ok": False, "reason": "production_port_apron_hits_producer_asset"}
+                        if any(i != index and inside(p, b["reserved_area"]) for i, b in enumerate(blocks)):
+                            return {"ok": False, "reason": "production_port_apron_hits_other_reservation"}
+                        points.append(p)
+                        break
                 same_input = role == "input" and any(
                     e["name"] == "transport-belt" and e["position"] == p and e.get("direction", 0) == port["facing"]
                     for e in owner.get("entities", [])
@@ -818,11 +833,13 @@ def waypoint_connection(
     """Join straight at a waypoint, optionally requiring a second turn on the remaining leg."""
     tried = 0
     choices = waypoints(source, destination) if via is None else via
+    first_options = dict(options)
+    options.pop("corner_exit", None)
     for x, y, facing in choices[:WAYPOINT_LIMIT]:
         tried += 1
         vx, vy = VECTORS[facing]
         end = {**destination, "direction": "input", "position": {"x": x, "y": y}, "facing": facing}
-        first = _plan_connection(game, builder, obs, source, end, reserved, **options)
+        first = _plan_connection(game, builder, obs, source, end, reserved, **first_options)
         if not first.get("ok"):
             continue
         start = {**source, "direction": "output", "position": {"x": x + vx, "y": y + vy}, "facing": facing}
@@ -884,6 +901,7 @@ def _plan_connection(
     released_block=None,
     short_legs=False,
     skeleton_turns=6,
+    corner_exit=False,
 ):
     """Route one belt from ``source`` to ``destination`` port.
 
@@ -942,6 +960,7 @@ def _plan_connection(
         released_unbuilt_receiver=released_unbuilt_receiver,
         bus_route=bus_route,
         released_block=released_block,
+        corner_exit=corner_exit,
     )
     if not production.get("ok"):
         return production
@@ -1116,6 +1135,8 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
         )
     except ValueError as exc:
         return {"ok": False, "reason": "invalid_native_mining_exit", "detail": str(exc)}
+    if corner_exit and production["source_prefix"] and len(prefix) == 4 and prefix[-1]["y"] < prefix[-2]["y"]:
+        prefix_directions[-2] = 0
     prefix_headings = {(p["x"], p["y"]): d for p, d in zip(prefix, prefix_directions)}
     shared_headings = dict(prefix_headings)
     shared_headings.update({(p["x"], p["y"]): destination["facing"] for p in production["destination_suffix"]})

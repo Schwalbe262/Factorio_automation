@@ -18,6 +18,7 @@ from factorio_agent.chemical_science import (
     audit_chemical_science_core,
     blue_lab_extension,
     _bus_turn,
+    _corner_routes,
     _engine_crossing_side,
     _outer_turns,
     _western_return,
@@ -217,6 +218,20 @@ class BlueCoreTests(unittest.TestCase):
         east = _outer_turns(band, board, sulfur, target)
         self.assertTrue(all(x > 153 and y > 84 and d == 0 for x, y, d in east["via"]))
         self.assertEqual(_outer_turns(band, board, port("sulfur", 53.5, -2.5, 4), target), {})
+
+    def test_corner_routes_reserve_return_and_cross_north_only_for_blocked_sulfur(self):
+        band = (-20, -240, 10, 30)
+        sources = {"engine-unit": port("engine-unit", 15.5, -110.5, 8), "sulfur": port("sulfur", -37.5, 33.5, 4)}
+        args = (
+            band,
+            sources,
+            port("chemical-science-pack", 15.5, -198.5, 12),
+            port("chemical-science-pack", 20.5, 3.5, 4),
+        )
+        self.assertEqual(_corner_routes(*args, []), {})
+        routes = _corner_routes(*args, [dict(name="small-electric-pole", position=dict(x=-34.5, y=33.5))])
+        self.assertLess(routes["sulfur"]["then_via"][0][1], band[1])
+        self.assertEqual(routes["chemical-science-pack"]["via"][0], (10.5, -118.5, 8))
 
     def test_northbound_engines_use_near_end_when_chemistry_and_labs_share_a_side(self):
         band = (-20, -240, 10, 30)

@@ -289,6 +289,38 @@ def _bus_turn(band, source, destination):
     return ((left + right) // 2 + 0.5, top - gap if north else bottom + gap, 4 if east else 12)
 
 
+def _corner_routes(band, sources, outlet, lab, entities):
+    """Reserve the narrow lab return before the engine feed when sulfur exits beside a pole."""
+    sulfur = sources["sulfur"]
+    x, y = xy(sulfur)
+    if not band or sulfur["facing"] != 4 or outlet["facing"] != 12:
+        return {}
+    left, top, right, bottom = band
+    engine_x, engine_y = xy(sources["engine-unit"])
+    if not (
+        bottom - top > right - left
+        and x + 7 < left
+        and y >= bottom
+        and min(engine_x, xy(lab)[0], xy(outlet)[0]) >= right
+        and xy(outlet)[1] < engine_y - 8 < xy(lab)[1]
+    ):
+        return {}
+    if not any(e["name"] == "small-electric-pole" and xy(e) == (x + 3, y) for e in entities):
+        return {}
+    middle = (left + right) // 2 + 0.5
+    return {
+        "chemical-science-pack": dict(via=[(right + 0.5, engine_y - 8, 8)], short_legs=True, skeleton_turns=4),
+        "sulfur": dict(
+            via=[(x + 6, y - 1, 4)],
+            then_via=[(middle, top - 7.5, 4)],
+            short_legs=True,
+            skeleton_turns=3,
+            corner_exit=True,
+            max_detour_ratio=1.6,
+        ),
+    }
+
+
 def _engine_crossing_side(band, sources, lab):
     """Keep both chemical inputs and the lab return on one side of a vertical bus."""
     left, _, right, _ = band
@@ -948,6 +980,13 @@ end;return {ok=true}""")
             feasible = True
             pairs = [(sources["sources"][p["item"]], p) for p in core["ports"][:-1]]
             pairs.append((core["ports"][-1], lab["extension"]["outside_port"]))
+            corners = (
+                _corner_routes(band, sources["sources"], *pairs[-1], obs["entities"])
+                if not outer_site and not western
+                else {}
+            )
+            if corners:
+                pairs.insert(0, pairs.pop())
             for source, destination in pairs:
                 if budget.expired() or attempts >= 12:
                     return budget.failure(failures=failures[-6:], route_attempts=attempts)
@@ -966,7 +1005,9 @@ end;return {ok=true}""")
                 if xy({"position": core["anchor"]}) in west_sites:
                     options = _western_turns(western, source, destination)
 
-                with remedy.applied({"route_relax": 2}) if outer_site else nullcontext():
+                if source["item"] in corners:
+                    options = corners[source["item"]]
+                with remedy.applied({"route_relax": 2}) if outer_site or source["item"] in corners else nullcontext():
                     route = (waypoint_connection if "via" in options else plan_connection)(
                         budget.game,
                         adapter,

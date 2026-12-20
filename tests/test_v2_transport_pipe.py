@@ -173,6 +173,16 @@ class ProductionReservationTests(unittest.TestCase):
         self.assertEqual(p["aprons"][0]["units"], {"1": 1})
         self.preflight.assert_not_called()
 
+    def test_corner_exit_only_opens_the_turn_and_preserves_the_straight_boundary(self):
+        self.owner["reserved_area"][1][0] = 4
+        self.obs["entities"].append(dict(entity("small-electric-pole", 4.5, 0.5, 0), unit_number=2))
+        result = self.keepouts(corner_exit=True)
+        self.assertEqual(result["source_prefix"][-1], {"x": 3.5, "y": -0.5})
+        self.assertIn((4.5, 0.5), result["hard"])
+        self.assertIn((2.5, -0.5), result["hard"])
+        self.owner["entities"].append(entity("small-electric-pole", 3.5, -0.5, 0))
+        self.assertEqual(self.keepouts(corner_exit=True)["reason"], "production_port_apron_hits_producer_asset")
+
     def test_only_witnessed_external_pipe_can_end_the_apron_early(self):
         self.owner["reserved_area"][1][0] = 4
         pipe = dict(entity("pipe", 4.5, 0.5, 0), unit_number=2)
