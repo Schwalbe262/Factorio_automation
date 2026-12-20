@@ -757,6 +757,29 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 choices.append((-hits, -min(ds), spec["name"]))
         return [name for _, _, name in sorted(choices)]
 
+    def _support_lost_post(self, obs):
+        """Cover a repeatedly overrun oil post from a second surveyed position."""
+        if not self.state.get("adaptive_policy") or obs["tick"] < getattr(self, "next_support_check", 0):
+            return None
+        for post in self.state["posts"]:
+            if len(set(post.get("lost_unit_numbers", []))) < 3 or not str(post.get("coverage_scope", "")).startswith(
+                ("oil-", "pipe-repair-")
+            ):
+                continue
+            x, y = post["position"]["x"], post["position"]["y"]
+            key = f"support-{x:g}-{y:g}"
+            prior = self.state.get("coverage_scopes", {}).get(key)
+            if (prior and prior.get("commissioned")) or (not prior and post.get("unit_number")):
+                continue
+            self.next_support_check = obs["tick"] + 180
+            result = self.ensure_coverage(obs, key, [[[x - 3.5, y - 3.5], [x + 3.5, y + 3.5]]])
+            if result and result.get("type"):
+                return result
+            if result and result.get("status") == "blocked":
+                self.next_support_check = obs["tick"] + 1800
+            return None
+        return None
+
     def step(self, obs, *, required_posts=None, background=False):
         """Plan, build and arm the current-risk posts.
 
@@ -776,6 +799,11 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             if self.state != prepared:
                 self.state = prepared
                 self._save()
+        # ensure_coverage delegates its exact deployment back to step.
+        if required_posts is None:
+            support = self._support_lost_post(obs)
+            if support:
+                return support
         report = self.inspect(obs)
         if not report.get("ok"):
             return _result("blocked", report.get("reason", "native_defense_status_failed"))
@@ -849,7 +877,9 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 "direction": 0,
                 **(
                     dict(load_replacement=True, world_id=obs["world_id"], expected_actor_unit=obs["actor_unit_number"])
-                    if spec.get("lost_unit_number") and obs.get("actor_unit_number") and goal >= AMMO_TARGET
+                    if (spec.get("lost_unit_number") or str(spec.get("coverage_scope", "")).startswith("support-"))
+                    and obs.get("actor_unit_number")
+                    and goal >= AMMO_TARGET
                     else {}
                 ),
                 "reason": "normally build proactive strategic perimeter post " + spec["name"],
@@ -1083,7 +1113,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         else:
             existing = deepcopy(self.state["posts"])
             candidates = native.get("candidates", [])
-        if scope_id.startswith("pipe-repair-"):
+        if scope_id.startswith(("pipe-repair-", "support-")):
             # Leave time to load a paid turret before the idle pack reaches it.
             (x0, y0), (x1, y1) = areas[0]
             candidates = [

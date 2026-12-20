@@ -203,6 +203,28 @@ class DefensePerimeterTests(unittest.TestCase):
         obs["inventory"]["gun-turret"] = 0
         self.assertEqual(c.step(obs)["recipe"], "gun-turret")
 
+    def test_oil_reinforcement_is_bounded_and_resumes_after_original_rebuild(self):
+        c, obs, _ = self.perimeter(missing=True)
+        c.state["adaptive_policy"] = {"active_posts": []}
+        spec = c.state["posts"][0]
+        spec.update(coverage_scope="oil-field", lost_unit_numbers=[9, 10, 10])
+        c.ensure_coverage = Mock(return_value={"type": "craft"})
+        self.assertIsNone(c._support_lost_post(obs))
+        spec["lost_unit_numbers"].append(11)
+        self.assertEqual(c._support_lost_post(obs), {"type": "craft"})
+        key = "support--50--26"
+        c.ensure_coverage.assert_called_once_with(obs, key, [[[-53.5, -29.5], [-46.5, -22.5]]])
+        self.assertIsNone(c._support_lost_post(obs))
+        c.state["coverage_scopes"] = {key: {"commissioned": False}}
+        spec["unit_number"] = 12
+        obs["tick"] += 180
+        self.assertEqual(c._support_lost_post(obs), {"type": "craft"})
+        c.state["coverage_scopes"][key]["commissioned"] = True
+        obs["tick"] += 180
+        spec.pop("unit_number")
+        self.assertIsNone(c._support_lost_post(obs))
+        self.assertEqual(c.ensure_coverage.call_count, 2)
+
     def test_paid_stock_emits_normal_build_at_native_checked_fixed_post(self):
         c, obs, _ = self.perimeter(missing=True)
         action = c.step(obs)
