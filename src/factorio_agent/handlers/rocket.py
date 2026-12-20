@@ -336,8 +336,9 @@ def return_proof(ex, obs, result, parameters):
 
 def orbital_research_step(ex, obs, parameters):
     from ..orbital_research import step
+    from ..orbital_resupply import during_research
 
-    return step(ex, obs)
+    return during_research(ex, obs, step(ex, obs))
 
 
 def orbital_research_proof(ex, obs, result, parameters):

@@ -8,6 +8,77 @@ from factorio_agent.jobs import RESEARCH_CAPABILITIES
 
 
 class OrbitalResearchTests(unittest.TestCase):
+    def test_funded_lab_wait_starts_only_one_low_iron_flight(self):
+        from factorio_agent import orbital_resupply as rr
+        from factorio_agent.handlers.rocket import orbital_research_step
+
+        self.obs["launch"].update(
+            status="succeeded",
+            ordered=True,
+            platform_hub_valid=True,
+            baseline=0,
+            rockets_launched=3,
+            silo_unit_number=8,
+        )
+        self.obs["inventory"] = {}
+        trip = dict(ok=True, platform=1, loaded=False, ordered=False, iron=19, previous=2, launches=3)
+        self.ex.game.query.side_effect = lambda body: trip if body == rr.SURVEY else self.now
+        silo = dict(unit_number=8, rocket_silo_status="building_rocket", position=dict(x=4, y=5))
+        self.ex._rocket_silo = Mock()
+        self.ex._rocket_silo.return_value.silo.return_value = (silo, None)
+        self.ex._rocket_parts = Mock()
+        parts = self.ex._rocket_parts.return_value.step
+        parts.return_value = dict(type="insert", item="rocket-fuel")
+
+        def run():
+            return orbital_research_step(self.ex, self.obs, {})
+
+        self.assertEqual(run()["type"], "research_queue")
+        self.obs["research_queue"].append(science.TECH)
+        self.assertEqual(run()["type"], "take")
+        for lab in self.obs["entities"]:
+            lab["inventory"][science.PACK] = 10
+        trip["iron"] = 20
+        self.assertEqual(run()["status"], "waiting")
+        parts.assert_not_called()
+        trip["iron"] = 19
+        self.assertEqual(run()["item"], "rocket-fuel")
+        silo["rocket_silo_status"] = "rocket_ready"
+        self.obs["inventory"]["iron-plate"] = 100
+        self.assertEqual(run()["type"], "orbital_resupply")
+        trip.update(loaded=True, ordered=True, baseline=3)
+        self.assertEqual(run()["status"], "waiting")
+        trip["launches"] = 4
+        self.assertEqual(run()["status"], "waiting")
+        self.assertIsNone(rr.proof(self.ex, self.obs))
+
+    def test_native_early_resupply_requires_queue_and_low_stock(self):
+        from test_v2_rocket_stages import LuaRuntime, _one_line
+        from factorio_agent import orbital_resupply as rr
+
+        if not LuaRuntime:
+            self.skipTest("Lua runtime required")
+        lua = LuaRuntime()
+        lua.execute("""
+function success(q) q.ok=true;return q end
+function failure(reason)return {ok=false,reason=reason}end
+defines={inventory={hub_main=1}}
+iron=19
+tech={name="speed-module-2",researched=false}
+f={rockets_launched=3,research_queue={},technologies={[tech.name]=tech}}
+hub={valid=true,get_inventory=function()return {get_item_count=function()return iron end}end}
+d={first_rocket_launch={platform={index=1,valid=true,hub=hub}},orbital_return={platform=1},
+ orbital_workshop={platform_index=1,ordered=true,baseline=2},orbital_science={platform=1}}
+""")
+        survey = _one_line(rr.SURVEY)
+        self.assertFalse(lua.execute(survey).ok)
+        lua.execute("f.research_queue={tech}")
+        self.assertTrue(lua.execute(survey).ok)
+        lua.execute("iron=20")
+        self.assertFalse(lua.execute(survey).ok)
+        lua.execute("tech.researched=true; f.research_queue={}")
+        self.assertTrue(lua.execute(survey).ok)
+
     def test_ammo_wait_only_allows_delivery_for_current_funded_owner(self):
         from unittest.mock import patch
         from factorio_agent import orbital_resupply as rr

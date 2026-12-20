@@ -16,7 +16,13 @@ local platform=d.first_rocket_launch and d.first_rocket_launch.platform
 if not platform or not platform.valid or not platform.hub or not platform.hub.valid
  or not w or not w.ordered or w.platform_index~=platform.index or f.rockets_launched<=w.baseline
  or not r or r.platform~=platform.index or not d.orbital_science or d.orbital_science.platform~=platform.index
- or not f.technologies["speed-module-2"].researched then return failure("resupply_workshop_changed")end
+ then return failure("resupply_workshop_changed")end
+if not f.technologies["speed-module-2"].researched then
+ local queued=false
+ for _,tech in pairs(f.research_queue)do if tech.name=="speed-module-2" then queued=true end end
+ if not queued or platform.hub.get_inventory(defines.inventory.hub_main).get_item_count{name="iron-plate",quality="normal"}>=20
+  then return failure("resupply_workshop_changed")end
+end
 """
 SEND = _BOUND + _CARGO.replace("PROJECT", "orbital_resupply").replace("MANIFEST", _manifest({IRON: COUNT}))
 SURVEY = (
@@ -74,6 +80,24 @@ def lab_delivery(ex, obs, capability):
     return None
 
 
+def during_research(ex, obs, result):
+    """Use funded lab waits for the first iron flight, retaining the same manifest across jobs."""
+    from .research_queue import native_queue
+
+    if (
+        result.get("reason") != "orbital_research_waiting_for_native_lab_progress"
+        or result.get("status") != "waiting"
+        or result.get("type")
+        or research.TECH not in native_queue(obs)
+    ):
+        return result
+    trip = _flight(ex, obs)
+    if not trip or trip["ordered"] or trip["iron"] >= 20:
+        return result
+    action = _prepare_flight(ex, obs, trip)
+    return action if action.get("type") else result
+
+
 def step(ex, obs):
     trip = _flight(ex, obs)
     if not trip:
@@ -82,6 +106,10 @@ def step(ex, obs):
         if not _sent(trip):
             return dict(status="waiting", reason="resupply_in_transit")
         return research.step(ex, obs, tech=TECH, file=FILE)
+    return _prepare_flight(ex, obs, trip)
+
+
+def _prepare_flight(ex, obs, trip):
     if not trip["loaded"] and trip["iron"] >= COUNT:
         return dict(status="waiting", reason="resupply_workshop_still_stocked")
     silo, _ = ex._rocket_silo().silo(obs)
