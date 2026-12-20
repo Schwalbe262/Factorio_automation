@@ -1156,6 +1156,10 @@ return success{status="running"}
             from ..freighter_solar import SEND
 
             body += SEND
+        elif kind == "solar_fill":
+            from ..freighter_solar import FILL_SEND
+
+            body += FILL_SEND
         elif kind == "freighter_solar":
             from ..freighter_solar import BUILD
 

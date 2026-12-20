@@ -618,12 +618,13 @@ engine.fluidbox[1]={name="thruster-fuel",amount=10}
         self.assertEqual(self.lua.execute(propellant).reason, "thruster_fluid_mismatch")
 
     def check_solar(self):
-        from factorio_agent.freighter_solar import BUILD, SEND, SURVEY, _SOLAR
+        from factorio_agent.freighter_solar import BUILD, FILL_SEND, SEND, SURVEY, _SOLAR
 
         self.lua.execute("""
 items={}
 x={world_id="w",platform_index=2,hub=101,launches=10,engine=engine.unit_number}
 held["electric-furnace"]=1
+game={tick=100}
 held["assembling-machine-2"]=1
 held["fast-inserter"]=3
 held["space-platform-foundation"]=45
@@ -650,7 +651,7 @@ stock["fast-inserter"]=(stock["fast-inserter"] or 0)+3
         self.lua.execute('tiles[key{x=h.position.x+.5,y=h.position.y-10.5}]="space-platform-foundation"')
         self.assertFalse(self.lua.execute(extend))
         self.lua.execute("tiles[key{x=h.position.x+.5,y=h.position.y-10.5}]=nil")
-        for stage, count in ((1, 54), (2, 6), (3, 0)):
+        for stage, count in ((1, 54), (4, 10), (2, 6), (3, 0)):
             q = self.lua.execute(SURVEY)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
@@ -659,6 +660,31 @@ stock["fast-inserter"]=(stock["fast-inserter"] or 0)+3
             self.assertTrue(result.ok, result.reason)
             self.assertEqual(self.lua.eval("#queued"), count)
             self.assertFalse(self.lua.execute(BUILD).ok)
+            if stage == 1:
+                self.lua.execute("stuck=table.remove(queued);finish_intake()")
+                self.assertEqual(self.lua.execute(SURVEY).reason, "platform_ghost_pending")
+                self.lua.execute("""
+game.tick=1100
+items={}
+held["space-platform-foundation"]=10
+held["piercing-rounds-magazine"]=50
+inv[1].count=50
+x={world_id="w",platform_index=2,hub=101,launches=11,engine=engine.unit_number}
+""")
+                self.assertEqual(self.lua.execute(SURVEY).status, "fill")
+                self.assertEqual(self.lua.execute(FILL_SEND).item, "space-platform-foundation")
+                self.lua.execute("inv[1].ammo=9")
+                self.assertEqual(self.lua.execute(FILL_SEND).reason, "solar_partial_magazine")
+                self.lua.execute("inv[1].ammo=10")
+                self.assertEqual(self.lua.execute(FILL_SEND).item, "piercing-rounds-magazine")
+                self.assertEqual(self.lua.execute(FILL_SEND).reason, "orbital_launch_ordered")
+                self.lua.execute("""
+f.rockets_launched=12
+stock["space-platform-foundation"]=11
+stock["piercing-rounds-magazine"]=stock["piercing-rounds-magazine"]+40
+""")
+            if stage == 4:
+                self.lua.execute("table.insert(queued,stuck)")
             self.lua.execute("finish_intake()")
             if stage == 2:
                 self.lua.execute("""
@@ -728,7 +754,7 @@ function ore_arm.get_filter()return ore_arm.filter end
 
         self.lua.execute("""
 items={}
-x={world_id="w",platform_index=2,hub=101,launches=11,engine=engine.unit_number}
+x={world_id="w",platform_index=2,hub=101,launches=12,engine=engine.unit_number}
 held["cargo-landing-pad"]=1
 p.paused=false
 """)
@@ -738,7 +764,7 @@ p.paused=false
         self.assertEqual(self.lua.eval('held["cargo-landing-pad"]'), 0)
         self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
         self.assertFalse(self.lua.execute(SEND).ok)
-        self.lua.execute("f.rockets_launched=12")
+        self.lua.execute("f.rockets_launched=13")
         self.assertEqual(self.lua.execute(SURVEY).status, "in_transit")
         self.lua.execute('stock["cargo-landing-pad"]=1')
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")

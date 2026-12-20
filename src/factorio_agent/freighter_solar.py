@@ -1,6 +1,7 @@
 """Extend the forward solar rows using panels already aboard the freighter."""
 
 from .crusher_deck import deliver
+from .freighter_guard import AMMO, RESERVE
 from .freighter_propellant import _PLAN
 from .freighter_resources import shipment
 from .platform_install import proposal
@@ -21,9 +22,41 @@ if not fuel.ok or fuel.status~="succeeded" then return failure("freighter_propel
 """
 )
 _CHECK, SEND = shipment(_READY, "solar_cargo", KIT, "solar_delivery")
+FILL = {"space-platform-foundation": 10, AMMO: 40}
+_FILL_CHECK, _FILL_SEND = shipment(_CHECK, "solar_fill", FILL, "fill_delivery")
+FILL_SEND = (
+    """
+local deck=d.freighter_solar
+if not deck or deck.complete or deck.orders[2] or deck.hub~=x.hub or deck.platform~=x.platform_index
+ or deck.engine~=x.engine then return failure("solar_fill_destination_changed")end
+local fill=d.solar_fill
+if fill and fill.loaded["space-platform-foundation"] and not fill.loaded["piercing-rounds-magazine"]then
+ local count=0
+ for i=1,#inv do
+  local st=inv[i]
+  if st.valid_for_read and st.name=="piercing-rounds-magazine" and st.quality.name=="normal"then
+   if st.ammo~=prototypes.item[st.name].magazine_size then return failure("solar_partial_magazine")end
+   count=count+st.count
+  end
+ end
+ if count<REQUIRED then return failure("solar_ammo_reserve_changed")end
+end
+""".replace("REQUIRED", str(FILL[AMMO] + RESERVE))
+    + _FILL_SEND
+)
 _SOLAR = (
-    _CHECK
+    _FILL_CHECK
     + """
+local function infill(h)
+ local parts={}
+ -- Work outward from the solid crusher deck to avoid sealing empty space.
+ for _,y in ipairs({-7.5,-8.5})do
+  for _,x in ipairs({-2.5,-1.5,.5,1.5,2.5})do
+   parts[#parts+1]={name=tile,position={x=h.position.x+x,y=h.position.y+y},direction=0}
+  end
+ end
+ return parts
+end
 local function arrays(h,row)
  local groups={{},{}}
  local offsets={-1.5,-7.5,7.5,-10.5,10.5}
@@ -58,6 +91,18 @@ local function solar()
   return failure("solar_destination_changed")
  end
  local q,built=inspect_rows(row,arrays(h),h,s)
+ if row and not row.orders[2] and (row.fill or d.solar_fill or
+  (q and q.reason=="platform_ghost_pending" and #row.orders[1]==#arrays(h)[1]
+   and game.tick-(row.started or 0)>900))then
+  local delivery=fill_delivery()
+  if not delivery.ok then return delivery end
+  if delivery.status~="succeeded" then return success{status="fill",reason="solar_infill_required"}end
+  local pending=inspect_rows(row.fill,{infill(h)},h,s)
+  if pending then
+   pending.stage,pending.hub,pending.platform,pending.engine=4,ticket.hub,p.index,ticket.engine
+   return pending
+  end
+ end
  if q then
   q.hub,q.platform,q.engine=ticket.hub,p.index,ticket.engine
   return q
@@ -88,11 +133,18 @@ if not q.ok or q.status~="ready" or x.world_id~=d.world_id or x.platform~=q.plat
  or x.engine~=q.engine or x.stage~=q.stage or x.index~=q.index then return failure("solar_order_changed")end
 local p=d.vulcanus_freighter.platform
 local row=d.freighter_solar or {hub=q.hub,platform=q.platform,engine=q.engine,orders={},extra=can_extend(p.hub,p.surface)}
-if q.stage==3 then
+if q.stage==4 then
+ local fill=row.fill or {orders={}}
+ local result=order_rows(fill,infill(p.hub),{stage=1,index=q.index},p.hub,p.surface)
+ if not result.ok then return result end
+ row.fill=fill
+ d.solar_fill.received=d.solar_fill.received or f.rockets_launched
+elseif q.stage==3 then
  bind_rows(row,built)
 else
  local result=order_rows(row,arrays(p.hub,row)[q.stage],q,p.hub,p.surface)
  if not result.ok then return result end
+ row.started=row.started or game.tick
  d.solar_cargo.received=d.solar_cargo.received or f.rockets_launched
  d.freighter_solar=row
 end
@@ -110,4 +162,8 @@ def step(ex, obs, parameters):
     action = proposal(ex, obs, SURVEY, "freighter_solar", "power the propellant grid")
     if action.get("status") == "shipment":
         return deliver(ex, obs, _CHECK + "return solar_delivery()", KIT, "solar_cargo", "solar deck and ammo workshop")
+    if action.get("status") == "fill":
+        return deliver(
+            ex, obs, _FILL_CHECK + "return fill_delivery()", FILL, "solar_fill", "deck infill and piercing rounds"
+        )
     return action
