@@ -307,6 +307,39 @@ def _arm_point(arm, distance):
     return dict(x=x + distance * dx, y=y + distance * dy)
 
 
+def _western_return(band, board, sources, lab):
+    """Keep both high-volume inputs north and reserve separate western paths for sulfur and packs."""
+    if not band or band[2] - band[0] <= band[3] - band[1] or lab["facing"] != 8:
+        return None
+    left, top, _, bottom = band
+    ex, ey = xy(sources["engine-unit"])
+    sx, sy = xy(sources["sulfur"])
+    if max(ey, xy(sources["advanced-circuit"])[1]) >= top or sy < bottom or sx >= left or xy(lab)[1] < bottom:
+        return None
+    smelt = board["blocks"].get("smelting_district", {}).get("reserved_area")
+    labs = board["blocks"].get("laboratories", {}).get("reserved_area")
+    if not smelt or not labs or smelt[1][0] > left:
+        return None
+    # Allow two bus widths above the trunk for the core and its future expansion.
+    return (ex + 2, top - 2 * (bottom - top) - 4.5), smelt, labs
+
+
+def _western_turns(context, source, destination):
+    _, smelt, labs = context
+    west, north = smelt[0]
+    if source["item"] == "sulfur":
+        via = [(west - 1.5, xy(destination)[1] - 12, 4)]
+        return dict(via=via, max_detour_ratio=4, short_legs=True)
+    if source["item"] == PRODUCT:
+        return dict(
+            via=[(west - 11.5, north - 12.5, 8)],
+            then_via=[(labs[0][0] - 24.5, labs[1][1] + 2.5, 4)],
+            max_detour_ratio=4,
+            short_legs=True,
+        )
+    return dict(max_detour_ratio=3)
+
+
 def _outer_turns(band, board, source, destination):
     left, top, right, bottom = band
     if source["item"] == "engine-unit":
@@ -776,6 +809,14 @@ class ChemicalScience:
 
             band = bus_band(self.path.parent, obs["world_id"])
             outer = set()
+            western = self.site is not None and _western_return(
+                band, board, sources["sources"], lab["extension"]["outside_port"]
+            )
+            west_sites = []
+            if western:
+                reserved = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+                west_sites = block_sites.fluid_sites(self.site, obs, footprint, western[0], reserved=reserved)[:1]
+                sited = [(p, None) for p in west_sites] + list(sited or [])
             if (
                 self.site is not None
                 and band
@@ -922,9 +963,11 @@ end;return {ok=true}""")
                     options = dict(via=turns, max_detour_ratio=1.6, short_legs=via == bypass or north)
                 if outer_site:
                     options = _outer_turns(band, board, source, destination)
+                if xy({"position": core["anchor"]}) in west_sites:
+                    options = _western_turns(western, source, destination)
 
                 with remedy.applied({"route_relax": 2}) if outer_site else nullcontext():
-                    route = (waypoint_connection if options else plan_connection)(
+                    route = (waypoint_connection if "via" in options else plan_connection)(
                         budget.game,
                         adapter,
                         obs,

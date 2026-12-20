@@ -812,8 +812,10 @@ def waypoints(source, destination) -> list[tuple[float, float, int]]:
     return found
 
 
-def waypoint_connection(game, builder, obs, source, destination, reserved=(), *, via=None, **options) -> dict:
-    """``source`` -> waypoint -> ``destination`` as two routes joined straight, or a failure with ``tried``."""
+def waypoint_connection(
+    game, builder, obs, source, destination, reserved=(), *, via=None, then_via=None, **options
+) -> dict:
+    """Join straight at a waypoint, optionally requiring a second turn on the remaining leg."""
     tried = 0
     choices = waypoints(source, destination) if via is None else via
     for x, y, facing in choices[:WAYPOINT_LIMIT]:
@@ -825,9 +827,11 @@ def waypoint_connection(game, builder, obs, source, destination, reserved=(), *,
             continue
         start = {**source, "direction": "output", "position": {"x": x + vx, "y": y + vy}, "facing": facing}
         start.pop("mining_resource", None)
-        second = _plan_connection(
-            game, builder, obs, start, destination, list(reserved) + list(first["entities"]), **options
-        )
+        occupied = list(reserved) + list(first["entities"])
+        if then_via is None:
+            second = _plan_connection(game, builder, obs, start, destination, occupied, **options)
+        else:
+            second = waypoint_connection(game, builder, obs, start, destination, occupied, via=then_via, **options)
         if not second.get("ok"):
             continue
         a, b = first["route_metrics"], second["route_metrics"]

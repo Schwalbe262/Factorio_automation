@@ -20,6 +20,8 @@ from factorio_agent.chemical_science import (
     _bus_turn,
     _engine_crossing_side,
     _outer_turns,
+    _western_return,
+    _western_turns,
     _engine_bypass,
     _cross_inlet_pipe,
 )
@@ -157,6 +159,47 @@ class BlueCoreTests(unittest.TestCase):
             self.assertEqual(len(arms), 8)
             self.assertEqual([_arm_point(e, -2) for e in arms], [lab["position"] for lab in ext["labs"]])
             self.assertTrue(all(tuple(_arm_point(e, 2).values()) in belts for e in arms))
+
+    def test_western_return_is_relative_to_smelters_and_labs(self):
+        board = {
+            "blocks": {
+                "smelting_district": {"reserved_area": [[-30, 10], [10, 42]]},
+                "laboratories": {"reserved_area": [[32, 67], [48, 99]]},
+            }
+        }
+        sources = {
+            "engine-unit": port("engine-unit", 165.5, 23.5, 4),
+            "advanced-circuit": port("advanced-circuit", 270.5, 22.5, 4),
+            "sulfur": port("sulfur", -13.5, 85.5, 4),
+        }
+        band = (22, 28, 302, 56)
+        lab = port(PRODUCT, 35.5, 66.5, 8)
+        ctx = _western_return(band, board, sources, lab)
+        self.assertEqual(ctx[0], (167.5, -32.5))
+        turns = _western_turns(ctx, lab, lab)
+        self.assertEqual(turns["via"], [(-41.5, -2.5, 8)])
+        self.assertEqual(turns["then_via"], [(7.5, 101.5, 4)])
+        self.assertIsNone(_western_return(band, {}, sources, dict(lab, facing=0)))
+        sources["sulfur"] = port("sulfur", 80.5, 85.5, 4)
+        self.assertIsNone(_western_return(band, board, sources, lab))
+
+    def test_three_legs_keep_both_previous_routes_reserved(self):
+        from factorio_agent import transport
+
+        start = port(PRODUCT, 1.5, 1.5, 8)
+        end = port(PRODUCT, 11.5, 11.5, 8)
+        legs = [
+            dict(ok=True, entities=[i], route_metrics=dict(length=6, turns=1), required_items={"transport-belt": 6})
+            for i in range(3)
+        ]
+        with patch.object(transport, "_plan_connection", side_effect=legs) as plan:
+            route = transport.waypoint_connection(
+                None, None, {}, start, end, via=[(1.5, 5.5, 8)], then_via=[(7.5, 8.5, 4)]
+            )
+        self.assertEqual(plan.call_args.args[5], [0, 1])
+        self.assertEqual(route["entities"], [0, 1, 2])
+        self.assertEqual(route["required_items"]["transport-belt"], 18)
+        self.assertEqual(route["ports"], [start, end])
 
     def test_horizontal_bus_routes_southern_inputs_around_opposite_ends(self):
         band = (-200, 10, 100, 38)
