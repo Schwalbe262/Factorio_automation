@@ -2657,6 +2657,20 @@ class Supervisor:
                 ]
                 rung = remedy.REPLAN
             options = remedy.merged(job.get("remedy"), rung)
+            # A remote field can become defensible after its first failed survey.
+            # Periodic replans must still reach it even after the check cap or
+            # history eviction. Respect the ladder's wait and item costs.
+            if capability == "oil_gathering" and rung == remedy.REPLAN and needs.get("kind") == "site":
+                sig = plan_needs.signature(needs)
+                if "site:wider_survey" in remedy.tried_for(state["tried"], sig) or state["checks"] >= REMEDY_MAX_CHECKS:
+                    wider, _ = remedy.choose(
+                        capability,
+                        needs,
+                        [{"rung": rung.name, "signature": sig}],
+                        claimed=self._critical_claims(context),
+                    )
+                    if wider and wider.name == "site:wider_survey":
+                        options.update(wider.options)
             # Routing a plant from the original short radius cannot reach a newly
             # freed site beyond it. Keep the wider survey for later dry runs and retries.
             if capability == "steam_expansion" and needs.get("kind") == "site":

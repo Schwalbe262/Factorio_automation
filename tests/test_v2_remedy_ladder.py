@@ -666,6 +666,26 @@ class SupervisorLadderTests(LadderFixture):
         self.cli.jobs["eng"]["evidence"]["producer"] = {"capability": "furnace_block", "parameters": {"item": "x"}}
         self.assertFalse(self.s._missing_producers(self.s._snapshot()))  # unregistered: logged, not queued
 
+    def test_oil_rechecks_retry_remote_field_after_defense_recovers(self):
+        self.s.max_seconds = None
+        attempts = []
+
+        def survey(rung, options):
+            attempts.append(options)
+            return dict(fits=len(attempts) == 27, reason="oil_well_defense_preflight_failed")
+
+        ladder = LadderCLI(self.cli, survey)
+        reason = "no_crude_field_within_survey_radius"
+        self.blocked("oil", "oil_gathering", reason)
+        self.cli.jobs["oil"]["needs"] = plan_needs.make("site", reason)
+        for _ in range(27):
+            self.clock.advance(REMEDY_RECHECK_SECONDS + 1)
+            self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(ladder.what_ifs[0], "site:wider_survey")
+        self.assertEqual(ladder.what_ifs[-1], "replan")
+        self.assertEqual([q.get("oil_survey_radius") for q in attempts], [1024] * 27)
+        self.assertEqual(self.cli.jobs["oil"]["remedy"]["options"]["oil_survey_radius"], 1024)
+
     def test_steam_site_rechecks_keep_the_wider_water_search(self):
         self.s.max_seconds = None
         attempts = []
