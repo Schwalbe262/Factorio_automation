@@ -183,6 +183,32 @@ class GasDistributionTests(unittest.TestCase):
         self.builder.ensure_plan.assert_not_called()
         self.handoff.assert_not_called()
 
+    def reserve_bus(self, bottom):
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        board["shared_main_bus"] = {"reservations": [{"area": [[120, -70], [190, bottom]], "item": "iron-plate"}]}
+        path.write_text(json.dumps(board))
+
+    def test_empty_bus_strip_forces_south_branch_even_if_only_the_outer_exit_cell_hits(self):
+        north = self.c.prepare(self.obs)["core"]
+        self.assertEqual(north["ports"][1]["facing"], 0)
+        top = north["reserved_area"][0][1]
+        for bottom in (top + 1, top):
+            with self.subTest(bottom=bottom):
+                self.reserve_bus(bottom)
+                result = self.c.prepare(self.obs)
+                self.assertTrue(result["ok"], result)
+                self.assertEqual(result["core"]["anchor"], north["anchor"])
+                self.assertEqual(result["core"]["ports"][1]["facing"], 8)
+
+    def test_new_bus_reservation_blocks_unpublished_header_before_spending(self):
+        self.c.state = self.c.prepare(self.obs)
+        self.reserve_bus(self.c.state["core"]["reserved_area"][0][1])
+        result = self.c.step(self.obs)
+        self.assertEqual(result["reason"], "gas_manifold_access_meets_reserved_block")
+        self.assertNotIn("gas_distribution", json.loads((self.root / "pcb-board.json").read_text())["blocks"])
+        self.builder.ensure_plan.assert_not_called()
+
     def test_an_unbuilt_external_plan_on_the_header_is_a_named_site_need(self):
         from factorio_agent import plan_needs
 

@@ -99,6 +99,24 @@ def gas_manifold_core(x, y, side=-1):
     )
 
 
+def _bus_areas(board):
+    return [r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")]
+
+
+def _reservation_conflict(core, areas):
+    if any(overlap(core["reserved_area"], area) for area in areas):
+        return "gas_manifold_area_meets_reserved_block"
+    # The first cell outside the header is mandatory for the downstream chemical route.
+    if any(
+        overlap([[p["x"] - 0.49, p["y"] - 0.49], [p["x"] + 0.49, p["y"] + 0.49]], area)
+        for path in core["alias_access"].values()
+        for p in path
+        for area in areas
+    ):
+        return "gas_manifold_access_meets_reserved_block"
+    return None
+
+
 def _edges(nodes, pairs):
     by = {xy(e): e for e in nodes}
     edges = []
@@ -225,12 +243,13 @@ class GasDistribution:
             (first_clear["x"] + dx, y, side)
             for y, dx, side in (
                 (sy, 0, -1),
+                (sy, 0, 1),
                 (sy, 4, -1),
+                (sy, 4, 1),
                 (north_y, 2, -1),
                 (north_y, 6, -1),
                 (south_y, 2, -1),
                 (south_y, 6, -1),
-                (sy, 0, 1),
                 (south_y, 6, 1),
             )
         ]
@@ -258,20 +277,14 @@ class GasDistribution:
         # Source-relative header at the refinery outlet, checked against every unbuilt external plan
         # (board blocks, the planned bus, unboarded plans) so it never claims another block's tile.
         planned = block_sites.planned_tiles(self.builder, obs, self.path.parent, board, exclude=("gas_distribution",))
+        areas = [b["reserved_area"] for b in blocks] + _bus_areas(board)
         for x, y, side in candidates:
             if budget.expired():
                 return budget.failure(candidate_failures=failures[-6:])
             core = gas_manifold_core(x, y, side)
-            if any(overlap(core["reserved_area"], b["reserved_area"]) for b in blocks):
-                failures.append({"anchor": core["anchor"], "reason": "gas_manifold_area_meets_reserved_block"})
-                continue
-            if any(
-                overlap([[p["x"] - 0.49, p["y"] - 0.49], [p["x"] + 0.49, p["y"] + 0.49]], b["reserved_area"])
-                for path in core["alias_access"].values()
-                for p in path
-                for b in blocks
-            ):
-                failures.append({"anchor": core["anchor"], "reason": "gas_manifold_access_meets_reserved_block"})
+            conflict = _reservation_conflict(core, areas)
+            if conflict:
+                failures.append({"anchor": core["anchor"], "reason": conflict})
                 continue
             clash = block_sites.first_clash(self.builder, core["entities"] + core["output_access"], planned)
             if clash is not None:
@@ -501,6 +514,9 @@ end;return{ok=true}"""
         ):
             return {"status": "blocked", "reason": "gas_manifold_reservation_conflict"}
         if not old:
+            conflict = _reservation_conflict(self.state["core"], _bus_areas(board))
+            if conflict:
+                return {"status": "blocked", "reason": conflict}
             board["blocks"]["gas_distribution"] = plan
             _atomic_json(path, board)
         return None
