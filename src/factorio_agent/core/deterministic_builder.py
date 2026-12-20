@@ -13,7 +13,7 @@ import math
 from pathlib import Path
 from typing import Any
 
-from .deterministic_game import BUILD_BATCH_LIMIT, BUILD_BATCH_NAMES
+from .deterministic_game import BUILD_BATCH_LIMIT, BUILD_BATCH_NAMES, GROUND_STACK_LUA
 from .deterministic_state import _atomic_json, stop_requested
 from .factory_templates import COAL_ENTRIES, DIRECTIONS, build_template, coal_entry_detour, route_orthogonal
 from .deterministic_underground import underground_fields
@@ -691,7 +691,8 @@ return {ok=true,world_id=d and d.world_id,emitter=emitter,ground=ground}
         """
         payload = json.dumps(json.dumps(entity, separators=(",", ":")))
         survey = self.game.query(
-            """
+            GROUND_STACK_LUA
+            + """
 local x=helpers.json_to_table("""
             + payload
             + """)
@@ -709,7 +710,7 @@ local top,bottom=x.position.y+math.min(y1,y2),x.position.y+math.max(y1,y2)
 local ground={}
 for _,e in pairs(s.find_entities_filtered{area={{left,top},{right,bottom}}}) do
  if e~=a and e.type~="resource" and e.type~="corpse" then
-  if e.type~="item-entity" or not e.stack.valid_for_read or e.stack.prototype.type~="item" then return {ok=false} end
+  if e.type~="item-entity" or not recoverable_ground_stack(e.stack) then return {ok=false} end
   ground[#ground+1]={name=e.name,position=pos(e.position),item=e.stack.name,quality=e.stack.quality.name,count=e.stack.count}
  end
 end

@@ -260,6 +260,65 @@ class GroundItemGame(Game):
 class ChestOrderTests(BuildAheadTests):
     """Seeds 1024125955 / 1188507449 (long-1114-0039): the magazine row's chest blocked for good."""
 
+    def test_ground_magazine_survey_and_paid_take_recheck_rounds(self):
+        from factorio_agent.core.deterministic_game import DeterministicGame
+        from test_v2_rocket_stages import LuaRuntime, _one_line
+
+        if not LuaRuntime:
+            self.skipTest("Lua runtime required")
+        lua = LuaRuntime()
+        lua.execute("""
+function success(t)t.ok=true return t end
+function failure(reason)return {ok=false,reason=reason}end
+function pos(p)return p end
+d={world_id="w"}
+defines={build_check_type={manual_ghost=1}}
+prototypes={entity={["iron-chest"]={collision_box={left_top={x=-.3,y=-.3},right_bottom={x=.3,y=.3}}}}}
+stack={valid_for_read=true,name="firearm-magazine",count=2,health=1,quality={name="normal"},
+ prototype={type="ammo",magazine_size=10},ammo=10}
+drop={type="item-entity",name="item-on-ground",position={x=1.3,y=1.5},stack=stack,
+ destroy=function()destroyed=true end}
+s={find_entities_filtered=function()return {drop}end,can_place_entity=function()return true end}
+function target(p,name)if name==drop.name then return drop end end
+held=0
+a={valid=true,get_main_inventory=function()return {insert=function(v)held=held+1 return 1 end}end}
+helpers={json_to_table=function()return args end}
+""")
+        builder = self.builder()
+        game = DeterministicGame.__new__(DeterministicGame)
+        game.backend = "assisted"
+        game._record_action = lambda action, result: result
+        game.query = lambda body: dict(lua.execute(_one_line(body)))
+        builder.game = game
+        chest = entity("iron-chest", 1.5, 1.5)
+        lua.globals().args = lua.table_from(chest, recursive=True)
+        for change in ("stack.ammo=9", "stack.health=.5", "stack.quality.name='rare'"):
+            lua.execute(change)
+            self.assertIsNone(builder._recover_ground_items(dict(world_id="w"), chest))
+            lua.execute("stack.ammo=10;stack.health=1;stack.quality.name='normal'")
+
+        # Capture the actual survey and convert its Lua result into a game response.
+        def survey(body):
+            result = lua.execute(_one_line(body))
+            return dict(ok=result.ok, world_id=result.world_id, ground=[dict(result.ground[1])])
+
+        game.query = survey
+        action = builder._recover_ground_items(dict(world_id="w"), chest)
+        action["position"] = dict(action["position"])
+        self.assertEqual(action["count"], 2)
+        lua.globals().args = lua.table_from(action, recursive=True)
+        game.query = lambda body: lua.execute(_one_line(body))
+        lua.execute("stack.ammo=7")
+        self.assertFalse(game.act(action).ok)
+        self.assertEqual(lua.eval("held"), 0)
+        lua.execute("stack.ammo=10")
+        self.assertEqual(game.act(action).moved, 1)
+        self.assertEqual(lua.eval("stack.count"), 1)
+        self.assertIsNone(lua.eval("destroyed"))
+        self.assertEqual(game.act(action).moved, 1)
+        self.assertTrue(lua.eval("destroyed"))
+        self.assertEqual(lua.eval("held"), 2)
+
     def row(self):
         arm = dict(entity("inserter", 97.5, -39.5), direction=8)
         chest = entity("iron-chest", 97.5, -40.5)

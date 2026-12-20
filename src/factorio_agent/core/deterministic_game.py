@@ -82,6 +82,20 @@ def counts_effect(method):
     return act
 
 
+# Ground pickup inserts by name and count. Never turn a partly used
+# magazine back into a full one, even if it changed since the survey.
+GROUND_STACK_LUA = r"""
+local function recoverable_ground_stack(stack)
+ if not stack or not stack.valid_for_read then return false end
+ local proto=stack.prototype
+ if proto.type=="item" then return true end
+ return proto.type=="ammo" and (stack.name=="firearm-magazine" or stack.name=="piercing-rounds-magazine"
+  or stack.name=="uranium-rounds-magazine") and stack.health==1 and stack.quality.name=="normal"
+  and proto.magazine_size and proto.magazine_size>0 and stack.ammo==proto.magazine_size
+end
+"""
+
+
 RECOVER_EQUIPPED_AMMO_LUA = r"""
 if not d or d.world_id~=x.expected_actor_world_id or a.unit_number~=x.expected_actor_unit_number
  or a.force~=f then return failure("equipped_ammo_actor_identity_changed") end
@@ -946,14 +960,17 @@ if inserted>0 then inv.remove{name=x.item,count=inserted} end
 return success{status=inserted>0 and "succeeded" or "waiting",moved=inserted}
 """
             else:
-                body += """
+                body += (
+                    GROUND_STACK_LUA
+                    + """
 if e.type=="item-entity" then
  local stack=e.stack
  if not stack or not stack.valid_for_read or stack.name~=x.item then return failure("ground_item_changed") end
- if stack.prototype.type~="item" then return failure("ground_stack_metadata_unsupported") end
+ if not recoverable_ground_stack(stack) then return failure("ground_stack_metadata_unsupported") end
  local quality=stack.quality.name
  if x.quality and x.quality~=quality then return failure("ground_item_quality_changed") end
 """
+                )
                 if self.backend == "character":
                     body += 'if (e.position.x-a.position.x)^2+(e.position.y-a.position.y)^2>a.item_pickup_distance^2 then return failure("out_of_pickup_reach") end; '
                 body += """
