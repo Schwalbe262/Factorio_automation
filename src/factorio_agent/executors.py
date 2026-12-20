@@ -1417,6 +1417,12 @@ class StarterExecutors:
         )
         if power:
             return power
+        if freight_offer and capability not in ("defense_perimeter", "nest_sweep"):
+            from .orbital_cycle import freight
+
+            delivery = freight(self, obs, freight_offer)
+            if delivery:
+                return delivery
         is_research = capability == "research"
         if is_research and getattr(self, "queue_turn", None) == (
             obs.get("tick"),
@@ -1536,12 +1542,10 @@ class StarterExecutors:
                     refill = refill_existing(self, obs)
                     if refill:
                         return refill
-                from .orbital_cycle import freight
                 from .parallel_density import supply_steel
                 from .pumped_well import grow as grow_well
 
-                delivery = freight(self, obs, freight_offer) if freight_offer else None
-                turn = delivery or supply_steel(self, obs) or grow_well(self, obs)
+                turn = supply_steel(self, obs) or grow_well(self, obs)
                 if turn:
                     return turn
                 if obs.get("enabled_recipes", {}).get("processing-unit"):
