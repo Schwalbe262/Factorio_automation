@@ -1,5 +1,6 @@
 """Receive space science via the native landing pad request and verify both inventories."""
 
+import json
 from pathlib import Path
 
 from . import petroleum as pet
@@ -83,6 +84,14 @@ return success{status="succeeded",received=received,tick=game.tick,unit=record.u
 )
 
 
+def _centers(x, y):
+    # Keep the 8x8 pad on the two-tile grid inside its 10x10 site.
+    for dx in (0, 1, -1):
+        for dy in (0, 1, -1):
+            if (x + dx) % 2 == 0 and (y + dy) % 2 == 0:
+                yield x + dx, y + dy
+
+
 def prepare(ex, obs, root):
     board = _read(root / "pcb-board.json")
     if (
@@ -95,8 +104,7 @@ def prepare(ex, obs, root):
     blocks = site.allocate_candidates(
         "production", 10, 10, name=BLOCK, count=8, returns_to_bus=False, world_id=obs["world_id"]
     )
-    for block in blocks:
-        x, y = block.rect.x0 + 5, block.rect.y0 + 5
+    for block, (x, y) in ((b, center) for b in blocks for center in _centers(b.rect.x0 + 5, b.rect.y0 + 5)):
         area = [[x - 4, y - 4], [x + 4, y + 4]]
         if any(overlap(area, b["reserved_area"]) for b in board["blocks"].values() if b.get("reserved_area")):
             continue
@@ -114,6 +122,7 @@ def prepare(ex, obs, root):
         )
         state = dict(
             plan=plan,
+            center=dict(x=block.rect.x0 + 5, y=block.rect.y0 + 5),
             world_id=obs["world_id"],
             catalog_fingerprint=ex.catalog.fingerprint,
             platform_index=obs["launch"]["platform_index"],
@@ -134,6 +143,8 @@ def inspect(ex, obs, state):
     pad = next((e for e in obs["entities"] if e["name"] == PAD and e["position"] == position), None)
     if not pad:
         return dict(status="build")
+    if state.get("paid_unit", pad["unit_number"]) != pad["unit_number"]:
+        return dict(status="blocked", reason="return_pad_changed")
     action = dict(
         type=BLOCK,
         unit=pad["unit_number"],
@@ -178,9 +189,10 @@ def _refit(ex, obs, state, root):
         return None
     board = _read(root / "pcb-board.json")
     old = state["plan"]
-    p = old["entities"][0]["position"]
-    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)):
-        x, y = p["x"] + dx, p["y"] + dy
+    p = state.get("center", old["entities"][0]["position"])
+    for x, y in _centers(p["x"], p["y"]):
+        if old["entities"][0]["position"] == dict(x=x, y=y):
+            continue
         area = [[x - 4, y - 4], [x + 4, y + 4]]
         if any(
             overlap(area, b["reserved_area"])
@@ -200,6 +212,92 @@ def _refit(ex, obs, state, root):
     return None
 
 
+def _paid_build(root, obs, spec, unit):
+    """Match an older, off-grid build to its world-bound intent and result."""
+    ledger = _read(root / "jobs.json")
+    path = root / "job-events.jsonl"
+    if ledger.get("world_id") != obs["world_id"] or ledger.get("rollback_tick") is not None or not path.exists():
+        return False
+    keys = {
+        k
+        for k, job in ledger["jobs"].items()
+        if job.get("world_id") == obs["world_id"] and job.get("capability") == BLOCK and not job.get("pending_action")
+    }
+    pending = {}
+    paid = False
+    with path.open("rb") as stream:
+        for raw in stream:
+            if b"action_intent" not in raw and b"action_result" not in raw:
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                return False
+            key = row.get("key")
+            if key not in keys:
+                continue
+            tick = row.get("tick")
+            if row.get("event") == "action_intent":
+                if key in pending:
+                    return False
+                action = row.get("action", {})
+                if action.get("type") == "build" and action.get("name") == PAD:
+                    if any(action.get(k) != spec[k] for k in ("position", "direction")):
+                        return False
+                    pending[key] = tick
+            elif row.get("event") == "action_result" and key in pending:
+                result = row.get("result", {})
+                if (
+                    type(tick) is not int
+                    or not 0 <= tick <= obs["tick"]
+                    or pending.pop(key) != tick
+                    or result.get("ok") is not True
+                    or result.get("status") != "succeeded"
+                    or result.get("unit_number") != unit
+                ):
+                    return False
+                paid = True
+    return paid and not pending
+
+
+def _recover_pad(ex, obs, state, root, live):
+    old = state["plan"]
+    spec = old["entities"][0]
+    center = state.get("center") or state.get("previous_plan", old)["entities"][0]["position"]
+    unit = live.get("unit_number")
+    x, y = live["position"]["x"], live["position"]["y"]
+    area = [[x - 4, y - 4], [x + 4, y + 4]]
+    board = _read(root / "pcb-board.json")
+    if (
+        type(unit) is not int
+        or state.get("paid_unit")
+        or spec["name"] != PAD
+        or (x, y) not in _centers(center["x"], center["y"])
+        or not pet._identity(obs, board, ex.catalog)
+        or board["blocks"].get(BLOCK) != old
+        or any(
+            overlap(area, b["reserved_area"])
+            for n, b in board["blocks"].items()
+            if n != BLOCK and b.get("reserved_area")
+        )
+        or not _paid_build(root, obs, spec, unit)
+    ):
+        return None
+    check = ex.game.query(
+        "local q=helpers.json_to_table("
+        + pet._payload(dict(position=live["position"], unit=unit, area=area))
+        + """)
+local e=s.find_entity("cargo-landing-pad",q.position)
+return {ok=e and e.force==f and e.unit_number==q.unit and s.count_entities_filtered{area=q.area,type="resource"}==0}"""
+    )
+    if not check.get("ok"):
+        return None
+    plan = dict(old, entities=[dict(spec, position=live["position"])], reserved_area=area, clear_obstacles=[])
+    updated = dict(state, plan=plan, previous_plan=old, paid_unit=unit)
+    pet._atomic_json(root / FILE, updated)
+    return updated if _publish_pad(ex, obs, updated, root) else None
+
+
 def step(ex, obs):
     root = Path(ex.game.cfg.runtime_dir)
     state = _read(root / FILE)
@@ -213,6 +311,10 @@ def step(ex, obs):
     result = inspect(ex, obs, state)
     if result.get("status") != "build":
         return result
+    pads = [e for e in obs.get("entities", []) if e["name"] == PAD]
+    if pads:
+        recovered = _recover_pad(ex, obs, state, root, pads[0]) if len(pads) == 1 else None
+        return inspect(ex, obs, recovered) if recovered else dict(status="blocked", reason="return_pad_changed")
     if obs["inventory"].get(PAD, 0) < 1:
         if any(q.get("recipe") == PAD for q in obs.get("crafting_queue") or []):
             return dict(status="waiting", reason="landing_pad_crafting")

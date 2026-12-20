@@ -5,6 +5,67 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 
 class Landing(unittest.TestCase):
+    def test_grid_centers_keep_entire_pad_in_allocation(self):
+        self.assertEqual(list(pad._centers(4, -6)), [(4, -6)])
+        self.assertEqual(set(pad._centers(-3, 5)), {(-4, 4), (-4, 6), (-2, 4), (-2, 6)})
+
+    def test_snapped_pad_requires_matching_paid_receipt_before_republishing(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ex = Mock()
+            ex.game.cfg.runtime_dir = root
+            ex.catalog.fingerprint = "c"
+            meta = dict(world_id="w", catalog_fingerprint="c")
+            spec = dict(name=pad.PAD, position=dict(x=2, y=-3), direction=0)
+            plan = dict(entities=[spec], reserved_area=[[-2, -7], [6, 1]])
+            state = dict(meta, plan=plan, platform_index=1)
+            board = dict(meta, blocks={pad.BLOCK: plan})
+            ledger = dict(world_id="w", jobs={"job": dict(world_id="w", capability=pad.BLOCK)})
+            for name, value in [(pad.FILE, state), ("pcb-board.json", board), ("jobs.json", ledger)]:
+                (root / name).write_text(json.dumps(value))
+            live = dict(spec, position=dict(x=2, y=-2), unit_number=17)
+            obs = dict(world_id="w", tick=500, launch=dict(platform_index=1), entities=[live], inventory={})
+            intent = dict(event="action_intent", key="job", tick=400, action=dict(spec, type="build"))
+            result = dict(
+                event="action_result", key="job", tick=400, result=dict(ok=True, status="succeeded", unit_number=17)
+            )
+            journal = root / "job-events.jsonl"
+
+            def receipts(*events):
+                journal.write_text("\n".join(map(json.dumps, events)))
+
+            for events in [
+                (intent,),
+                (intent, dict(result, tick=401)),
+                (intent, dict(result, result=dict(result["result"], unit_number=18))),
+            ]:
+                receipts(*events)
+                self.assertEqual(pad.step(ex, obs)["reason"], "return_pad_changed")
+            receipts(intent, result)
+            for invalid in (dict(ledger, world_id="other"), dict(ledger, rollback_tick=450)):
+                (root / "jobs.json").write_text(json.dumps(invalid))
+                self.assertEqual(pad.step(ex, obs)["reason"], "return_pad_changed")
+            (root / "jobs.json").write_text(json.dumps(ledger))
+            ex.game.query.assert_not_called()
+            ex.game.query.side_effect = [dict(ok=False), dict(ok=True), dict(ok=True, status="ready", available=15)]
+            self.assertEqual(pad.step(ex, obs)["reason"], "return_pad_changed")
+            self.assertEqual(pad._read(root / pad.FILE), state)
+            action = pad.step(ex, obs)
+            self.assertEqual((action["type"], action["unit"], action["position"]), (pad.BLOCK, 17, live["position"]))
+            fixed = pad._read(root / pad.FILE)
+            self.assertEqual(fixed["plan"]["reserved_area"], [[-2, -6], [6, 2]])
+            self.assertEqual(pad._read(root / "pcb-board.json")["blocks"][pad.BLOCK], fixed["plan"])
+            self.assertEqual(
+                pad.step(ex, dict(obs, entities=[dict(live, unit_number=18)]))["reason"], "return_pad_changed"
+            )
+            ex.bootstrap.ensure_item.assert_not_called()
+            ex.builder.ensure_plan.assert_not_called()
+
     def test_landing_pad_wait_services_verified_processor_only_after_stock_check(self):
         from unittest.mock import Mock, patch
 
@@ -111,7 +172,8 @@ f.technologies={next={enabled=true,prerequisites={},research_unit_count=300,
 
             def build(obs, plan):
                 self.assertEqual(json.loads(board.read_text())["blocks"][pad.BLOCK], plan)
-                self.assertEqual(plan["reserved_area"], [[1, 2], [9, 10]])
+                self.assertEqual(plan["entities"][0]["position"], dict(x=6, y=4))
+                self.assertEqual(plan["reserved_area"], [[2, 0], [10, 8]])
                 return dict(type="build")
 
             ex.builder.ensure_plan.side_effect = build
