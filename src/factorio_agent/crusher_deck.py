@@ -22,14 +22,18 @@ def proof(ex, obs, result, parameters):
 
 
 def step(ex, obs, parameters):
-    q = ex.game.query(SURVEY)
+    return deliver(ex, obs, SURVEY, KIT, "crusher_deck", "crusher deck and paired long arms")
+
+
+def deliver(ex, obs, survey, kit, capability, description):
+    q = ex.game.query(survey)
     if not q.get("ok"):
         return dict(status="blocked", reason=q.get("reason", "deck_survey_failed"))
     if q["status"] == "succeeded":
-        return dict(status="succeeded", reason="crusher deck kit delivered", evidence=q)
+        return dict(status="succeeded", reason=description + " delivered", evidence=q)
     if q["status"] != "cargo":
-        return dict(status="waiting", reason="crusher deck kit in transit")
-    action = load_kit(ex, obs, q, KIT, "crusher_deck", "ship crusher deck and paired long arms")
-    if action.get("type") == "crusher_deck":
+        return dict(status="waiting", reason=description + " in transit")
+    action = load_kit(ex, obs, q, kit, capability, "ship " + description)
+    if action.get("type") == capability:
         action["engine"] = q["engine"]
     return action

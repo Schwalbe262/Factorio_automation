@@ -380,10 +380,26 @@ stock["metallic-asteroid-chunk"]=0
 stock["iron-ore"]=20;stock.carbon=10
 """)
         self.assertEqual(self.lua.execute(mills).reason, "crusher_needs_ice")
+        from factorio_agent.freighter_chemistry import KIT, SEND, SURVEY as chemistry
+
+        self.assertEqual(self.lua.execute(chemistry).reason, "operating_crushers_required")
         self.lua.execute("stock.ice=5")
         self.assertEqual(self.lua.execute(mills).status, "succeeded")
         self.lua.execute('stock["space-platform-foundation"]=50')
         self.assertEqual(self.lua.execute(mills).status, "succeeded")
+        self.lua.execute('items={};x={world_id="w",platform_index=2,hub=101,launches=7,engine=engine.unit_number}')
+        for item, qty in KIT.items():
+            self.lua.globals().held[item] = qty
+            self.lua.globals().stock[item] = 0
+            self.assertEqual(self.lua.execute(SEND).item, item)
+            self.assertEqual(self.lua.globals().held[item], 0)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute("f.rockets_launched=8")
+        for item, qty in KIT.items():
+            self.assertEqual(self.lua.execute(chemistry).status, "in_transit")
+            self.lua.globals().stock[item] = qty
+        self.assertEqual(self.lua.execute(chemistry).status, "succeeded")
         self.lua.execute("input.use_filters=false")
         self.assertEqual(self.lua.execute(mills).reason, "crusher_control_changed")
 

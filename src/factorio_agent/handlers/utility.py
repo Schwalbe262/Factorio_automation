@@ -3,6 +3,7 @@
 from .. import (
     freighter,
     freighter_battery,
+    freighter_chemistry,
     crusher_deck,
     freighter_drive,
     freighter_guard,
@@ -138,3 +139,4 @@ register("freighter_resources", step=freighter_resources.step, proof=freighter_r
 register("freighter_intake", step=freighter_intake.step, proof=freighter_intake.proof, validate=_no_parameters)
 register("crusher_deck", step=crusher_deck.step, proof=crusher_deck.proof, validate=_no_parameters)
 register("freighter_mills", step=freighter_mills.step, proof=freighter_mills.proof, validate=_no_parameters)
+register("freighter_chemistry", step=freighter_chemistry.step, proof=freighter_chemistry.proof, validate=_no_parameters)

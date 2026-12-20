@@ -1385,33 +1385,12 @@ def receipt(
                                     after=["freighter_drive"],
                                 )
                             )
-                            if "freighter_intake" in capabilities:
-                                rows.append(
-                                    dict(
-                                        id="freighter_intake",
-                                        capability="freighter_intake",
-                                        parameters={},
-                                        after=["freighter_resources"],
-                                    )
-                                )
-                                if "crusher_deck" in capabilities:
-                                    rows.append(
-                                        dict(
-                                            id="crusher_deck",
-                                            capability="crusher_deck",
-                                            parameters={},
-                                            after=["freighter_intake"],
-                                        )
-                                    )
-                                    if "freighter_mills" in capabilities:
-                                        rows.append(
-                                            dict(
-                                                id="freighter_mills",
-                                                capability="freighter_mills",
-                                                parameters={},
-                                                after=["crusher_deck"],
-                                            )
-                                        )
+                            previous = "freighter_resources"
+                            for stage in ("freighter_intake", "crusher_deck", "freighter_mills", "freighter_chemistry"):
+                                if stage not in capabilities:
+                                    break
+                                rows.append(dict(id=stage, capability=stage, parameters={}, after=[previous]))
+                                previous = stage
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

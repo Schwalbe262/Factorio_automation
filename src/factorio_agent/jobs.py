@@ -511,6 +511,11 @@ CAPABILITIES = {
         "requires": ["crusher_deck"],
         "effect": "produce iron ore, carbon and ice in three stock-limited freighter crushers",
     },
+    "freighter_chemistry": {
+        "parameters": {},
+        "requires": ["freighter_mills"],
+        "effect": "deliver ice melting and propellant equipment to the freighter",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],
