@@ -199,6 +199,27 @@ class LayoutTests(unittest.TestCase):
             self.assertTrue(path)
             self.assertNotIn(xy(belt), path)
 
+    def test_inward_splitter_crosses_adjacent_belt_without_mining_it(self):
+        for direction in ("N", "E", "S", "W"):
+            view = pt.BusView(published(direction))
+            lane = view.lanes[view.items["iron-plate"]]
+            pos = view.world(22, lane.offset - 2)
+            belt = pt.entity("transport-belt", **pos, direction=view.facing)
+            tap = pt.layout(view, "iron-plate", "left", 20, span=SPAN, foreign=[belt])
+            self.assertTrue(tap["ok"], tap)
+            self.assertIn(lane.index, tap["dived_lanes"])
+            self.assertNotIn(pos, tap["remove"])
+            self.assertNotIn(xy(belt), GEOMETRY._occupied_by_plan(tap["entities"]))
+            branch = view.world(21, lane.offset + 1)
+            self.assertEqual(pb.tap_priorities(tap)["splitter_output_priority"], native_side(tap["splitter"], branch))
+            for start, end in [
+                (branch, tap["port"]["position"]),
+                (view.world(21, lane.offset), view.world(23, lane.offset)),
+            ]:
+                self.assertTrue(follow(tap["entities"], tap["underground_pairs"], pt._tile(start), pt._tile(end)))
+            occupied = pt.entity("transport-belt", **branch, direction=view.facing)
+            self.assertFalse(pt.layout(view, "iron-plate", "left", 20, span=SPAN, foreign=[belt, occupied])["ok"])
+
     def test_tap_does_not_replace_live_partner_or_cross_parallel_belt(self):
         view, plain = self.check("N", "copper-plate", "left")
         partner = plain["entities"][1]

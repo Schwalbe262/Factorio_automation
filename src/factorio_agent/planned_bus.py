@@ -161,6 +161,9 @@ def tap_priorities(tap: dict, peers=()) -> dict:
         return {k: tap["splitter"][k] for k in PRIORITY_KEYS}
     if shares_science_iron(tap, peers):
         return {k: "none" for k in PRIORITY_KEYS}
+    if tap.get("lane") in tap.get("dived_lanes", ()):
+        # The branch turns back over its own trunk toward the opposite edge.
+        return {k: tap["splitter"][k] for k in PRIORITY_KEYS}
     return branch_priorities(tap["splitter"], tap["port"]["position"])
 
 

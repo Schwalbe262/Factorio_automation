@@ -277,7 +277,9 @@ def _extension(view: BusView, lane, target: int, foreign, span: int) -> dict:
     return crossing
 
 
-def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreign=(), verified_head=False) -> dict:
+def layout(
+    view: BusView, item: str, side: str, along: int, *, span: int, foreign=(), verified_head=False, _inward=False
+) -> dict:
     """One tap of ``item`` at splitter row ``along`` towards ``side`` (module doc), or a failure."""
     bus = view.bus
     if item not in view.items:
@@ -291,12 +293,14 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
         return {"ok": False, "reason": "tap_row_too_close_to_head"}
     edge = bus.half if s > 0 else -bus.half - 1
     port_lateral = edge + s
-    partner = lane.offset + s
+    partner = lane.offset - s if _inward else lane.offset + s
     built = view.built_offsets()
     if partner in built:
         return {"ok": False, "reason": "tap_partner_tile_is_a_built_trunk"}
     lo, hi = sorted((partner, edge))
     dived = [built[off] for off in sorted(built) if lo < off < hi and off != lane.offset]
+    if _inward:
+        dived.append(lane.index)
     target = a + WINDOW_ROWS + EXTEND_MARGIN
     if target > bus.length:
         return {"ok": False, "reason": "tap_beyond_bus_length", "along": a, "bus_length": bus.length}
@@ -305,7 +309,7 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
     for index in dived:
         replaced.update({(index, a + 1), (index, a + 2), (index, a + 3)})
     entities, pairs, extension, remove = [], [], {}, []
-    for index in [lane.index, *dived]:
+    for index in dict.fromkeys([lane.index, *dived]):
         current = view.lanes[index]
         if view.lengths[index] < target:
             ext = _extension(view, current, target, foreign, span)
@@ -423,6 +427,14 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
                 branch = trial
                 break
     if not branch.get("ok"):
+        # A belt immediately outside the turn leaves no underground entrance.
+        # Move the branch to the inside and dive the continuing trunk under it.
+        if not _inward and edge_belts and partner == edge and span >= 2:
+            alternate = layout(
+                view, item, side, along, span=span, foreign=foreign, verified_head=verified_head, _inward=True
+            )
+            if alternate.get("ok"):
+                return alternate
         return {"ok": False, "reason": "tap_branch_cannot_tunnel_under_lanes", "detail": branch.get("reason")}
     entities += branch["entities"]
     pairs += branch["underground_pairs"]
@@ -442,7 +454,7 @@ def layout(view: BusView, item: str, side: str, along: int, *, span: int, foreig
         "direction": "output",
     }
     # Same dict as in ``entities``: the spec carries the wanted native priorities.
-    splitter.update(branch_priorities(splitter, port["position"]))
+    splitter.update(branch_priorities(splitter, view.world(a + 1, partner)))
     return {
         "ok": True,
         "item": item,
