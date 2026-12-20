@@ -965,6 +965,7 @@ return success{sites=out}
             "storage-tank": (3, 3),
             "rocket-silo": (9, 9),
             "cargo-landing-pad": (8, 8),
+            "roboport": (4, 4),
         }
         occupied = set()
         for e in entities:

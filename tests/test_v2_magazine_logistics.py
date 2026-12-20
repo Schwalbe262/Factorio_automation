@@ -48,3 +48,10 @@ class NetworkTests(unittest.TestCase):
             self.skipTest("requires Lua")
         for action in (CONFIG, DEPLOY):
             LuaRuntime().compile(action)
+
+    def test_roboport_clearance_checks_all_sixteen_tiles(self):
+        from factorio_agent.core.deterministic_builder import FactoryBuilder
+
+        cells = FactoryBuilder._occupied_by_plan(None, [entity("roboport", 0, 0)])
+        self.assertEqual(len(cells), 16)
+        self.assertIn((-1.5, 1.5), cells)

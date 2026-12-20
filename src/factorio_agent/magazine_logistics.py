@@ -337,7 +337,13 @@ def grow(ex, obs):
                 obs, item, 1, stage=OWNER, collect_top=True
             )
         else:
-            a = ex.builder.ensure_plan(obs, dict(plan, entities=[e]))
+            build = dict(plan, entities=[e])
+            if item == "roboport":
+                check = preflight(ex.game, ex.builder, obs, [e])
+                if not check.get("ok"):
+                    return None
+                build["clear_obstacles"] = check["clear_obstacles"]
+            a = ex.builder.ensure_plan(obs, build)
         return a if a.get("type") else None
     if not unlocked:
         return None
