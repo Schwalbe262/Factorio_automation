@@ -15,6 +15,7 @@ from .steam_layout import (
     plant_frame,
     reserved_area,
     variant,
+    water_tiles,
     world_point,
     tiles,
 )
@@ -420,8 +421,38 @@ def parallel_banks(core, feed, existing, *, live_poles=()):
                     yield dict(kind="feeder_bank", rotation=rotation, old_boiler=old), found
 
 
+def outlet_banks(core, feed, existing):
+    """Turn off the coal approach where a standard inlet reaches the parent boiler."""
+    old = next(e for e in core["entities"] if e["name"] == "boiler")
+    outlets = {(x + 0.5, y + 0.5) for x, y in water_tiles(old)}
+    for belt in feed:
+        if belt["name"] != "transport-belt":
+            continue
+        d = belt.get("direction", 0)
+        for rotation in ((d + 4) % 16, (d - 4) % 16):
+            frame = dict(anchor=belt["position"], rotation=rotation)
+            x, y = world_point(frame, 0, -3)
+            inlet = dict(anchor=dict(x=x, y=y), rotation=rotation)
+            reach = next((i for i in range(2, 5) if world_point(inlet, -i, 1) in outlets), None)
+            if reach is None:
+                continue
+            bank = bank_at(inlet, 0, "east")
+            if not bank.get("ok"):
+                continue
+            bank["entities"] = [e for e in bank["entities"] if e["name"] not in ("pipe", "transport-belt")]
+            bank["ports"] = [p for p in bank["ports"] if p["item"] != "water"]
+            link = [entity("pipe", *world_point(inlet, -i, 1)) for i in range(2, reach + 1)]
+            bank["coal_entry"] = "shared"
+            coal = next(p for p in bank["ports"] if p["item"] == "coal")
+            coal.update(position=dict(belt["position"]), facing=d)
+            found = variant(bank, link, old, existing)
+            if found:
+                yield dict(kind="feeder_bank", rotation=rotation, old_boiler=old), found
+
+
 def feeder_banks(core, feed, existing, *, live_poles=()):
     """Reach past a congested row along its proven coal feeder, crossing pipes underground."""
+    yield from outlet_banks(core, feed, existing)
     yield from corner_banks(core, feed, existing)
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     pipes = {xy(e) for e in core["entities"] if e["name"] == "pipe"}

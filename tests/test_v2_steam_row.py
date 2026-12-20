@@ -9,6 +9,21 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_turn_from_coal_approach_uses_short_boiler_outlet(self):
+        for rotation in DIRECTIONS:
+            frame = dict(anchor=dict(x=15.5, y=20.5), rotation=rotation)
+            core = build_template("steam_bank", **frame, coal_entry="east")
+            belt = steam_row.entity("transport-belt", *steam_row.world_point(frame, 0, 4), rotation)
+            rows = [e for e in core["entities"] if e["name"] != "transport-belt"] + [belt]
+            [(layout, found)] = steam_row.outlet_banks(core, [belt], rows)
+            self.assertEqual(found["coal_port"]["position"], belt["position"])
+            self.assertEqual(layout["rotation"], (rotation + 4) % 16)
+            pipes = [e for e in found["entities"] if e["name"] == "pipe"]
+            self.assertEqual(len(pipes), 2)
+            self.assertFalse(any(e["name"] == "transport-belt" for e in found["entities"]))
+            blocker = dict(pipes[0], name="small-electric-pole")
+            self.assertFalse(list(steam_row.outlet_banks(core, [belt], rows + [blocker])))
+
     def test_flush_reverse_bank_picks_up_from_a_downstream_turn(self):
         for rotation in DIRECTIONS:
             base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="east")
