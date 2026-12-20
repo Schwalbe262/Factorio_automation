@@ -55,6 +55,33 @@ def prepared(bank, power=None):
 
 
 class SteamExpansionTests(unittest.TestCase):
+    def test_only_unbuilt_flooded_shared_bank_moves_and_publishes_before_build(self):
+        obj, _, obs = self.fixture()
+        obj.stage = 2
+        obj.state.update(shared_coal_from="first", coal_source="trunk_tap", tap=dict(trunk="coal"))
+        old = dict(obj.state["plan"], reserved_area=obj.state["core"]["reserved_area"])
+        path = obj.path.parent / "pcb-board.json"
+        board = dict(world_id="w", blocks={obj.block: old})
+        path.write_text(json.dumps(board))
+        blocked = dict(status="blocked", reason="reserved block placement is obstructed")
+        new = dict(obj.state, ok=True, plan=steam_pair(), shared_coal_from="second")
+        obj.game.query.return_value = dict(ok=True, wet=True)
+        obj.prepare = Mock(return_value=new)
+        occupied = dict(obs, entities=obs["entities"] + old["entities"])
+        self.assertIsNone(obj._move_flooded(occupied, board, blocked))
+        obj.prepare.assert_not_called()
+        obj.game.query.return_value = dict(ok=True, wet=False)
+        self.assertIsNone(obj._move_flooded(obs, board, blocked))
+        obj.game.query.return_value = dict(ok=True, wet=True)
+        self.assertEqual(obj._move_flooded(obs, board, blocked)["status"], "waiting")
+        obj.prepare.assert_called_once_with(obs, replacing=old)
+        obj.state = json.loads(obj.path.read_text())
+        self.assertEqual(obj.state["previous_reservation"], old)
+        obj._cut_over_tap = Mock(return_value=None)
+        self.assertEqual(obj.step(obs)["type"], "build")
+        self.assertEqual(json.loads(path.read_text())["blocks"][obj.block], new["plan"])
+        self.assertNotIn("previous_reservation", json.loads(obj.path.read_text()))
+
     def test_shared_bank_can_connect_at_second_pole_without_skipping_clearance(self):
         obj = SteamExpansion.__new__(SteamExpansion)
         obj.game, obj.builder = Mock(), Mock()

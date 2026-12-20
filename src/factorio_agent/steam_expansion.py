@@ -11,8 +11,7 @@ Rules:
   water network; coal comes from a dedicated paired coal bank whose belt
   enters the coal stub variant facing it; the new poles join the running
   network through the shared pole planner.
-* A saved state is never re-planned: states from the old fixed layout keep
-  their core, plan and board block unchanged.
+* Only an untouched flooded shared row can move to a dry slot on the same coal trunk.
 """
 
 from __future__ import annotations
@@ -114,7 +113,25 @@ class SteamExpansion:
             for state in self._stage_states()
         )
 
-    def prepare(self, obs):
+    def _wet(self, plan):
+        from .petroleum import _payload
+
+        survey = """
+local rows=helpers.json_to_table(PAYLOAD)
+for _,v in ipairs(rows)do
+ local t=prototypes.entity[v.name]
+ local w,h=t.tile_width,t.tile_height
+ if v.direction==4 or v.direction==12 then w,h=h,w end
+ local x,y=v.position.x,v.position.y
+ local area={{x-w/2+.1,y-h/2+.1},{x+w/2-.1,y+h/2-.1}}
+ if s.count_tiles_filtered{area=area,collision_mask="water_tile"}>0 then return success{wet=true}end
+end
+return success{wet=false}
+"""
+        result = self.game.query(survey.replace("PAYLOAD", _payload(plan["entities"])))
+        return result.get("wet") if result.get("ok") else None
+
+    def prepare(self, obs, *, replacing=None):
         """Plan the pair, its paired coal bank, coal belt, water link and poles; no action."""
         engines = [e for e in obs["entities"] if e["name"] == "steam-engine"]
         if not engines or not any(generating(e) for e in engines):
@@ -124,9 +141,15 @@ class SteamExpansion:
         board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
         if board.get("world_id") != obs["world_id"]:
             return {"ok": False, "reason": "steam_board_world_changed"}
+        if replacing is not None and board["blocks"].pop(self.block, None) != replacing:
+            return {"ok": False, "reason": "steam_reservation_changed"}
         failures, rejected = [], {}
         for layout, result in self._options(obs, board, rejected):
+            if replacing is not None and not result.get("shared_coal_from"):
+                break
             if result.get("ok"):
+                if replacing is not None and result["tap"]["trunk"] != self.state["tap"]["trunk"]:
+                    continue
                 return dict(
                     result,
                     world_id=obs["world_id"],
@@ -171,7 +194,7 @@ class SteamExpansion:
                 )
                 route = dict(entities=links, underground_pairs=[])
                 result = self._finish_tap(obs, layout, found, core, tap, route, board)
-                if result.get("ok"):
+                if result.get("ok") and self._wet(result["plan"]) is False:
                     yield layout, dict(result, shared_coal_from=parent, coal_rate=rate)
                 else:
                     rejected["shared_row"] = rejected.get("shared_row", 0) + 1
@@ -362,6 +385,26 @@ class SteamExpansion:
         )
         return {"ok": True, "core": core, "bank": bank, "plan": plan, "power_wire_hops": power.get("wire_hops")}
 
+    def _move_flooded(self, obs, board, result):
+        if (
+            not self.state.get("shared_coal_from")
+            or self.state.get("samples")
+            or result.get("reason") != "reserved block placement is obstructed"
+        ):
+            return None
+        old = dict(self.state["plan"], reserved_area=self.state["core"]["reserved_area"])
+        if board["blocks"].get(self.block) != old or self._wet(old) is not True:
+            return None
+        live = {(e["name"], xy(e)) for e in obs["entities"]}
+        if any((e["name"], xy(e)) in live for e in old["entities"]):
+            return None
+        new = self.prepare(obs, replacing=old)
+        if not new.get("ok"):
+            return None
+        self.state = dict(new, previous_reservation=old)
+        _atomic_json(self.path, self.state)
+        return dict(status="waiting", reason="relocate unbuilt flooded boiler row")
+
     def step(self, obs):
         if not self.state:
             prepared = self.prepare(obs)
@@ -381,6 +424,14 @@ class SteamExpansion:
         board = json.loads(path.read_text(encoding="utf-8"))
         if board.get("world_id") != obs["world_id"]:
             return {"status": "blocked", "reason": "steam_expansion_board_world_changed"}
+        if previous := self.state.get("previous_reservation"):
+            new = dict(self.state["plan"], reserved_area=self.state["core"]["reserved_area"])
+            if board["blocks"].get(self.block) not in (previous, new):
+                return {"status": "blocked", "reason": "steam_reservation_changed"}
+            board["blocks"][self.block] = new
+            _atomic_json(path, board)
+            del self.state["previous_reservation"]
+            _atomic_json(self.path, self.state)
         if self.block not in board["blocks"]:
             core = self.state["core"]
             if core.get("template") == LEGACY_TEMPLATE and "startup_science" in board["blocks"]:
@@ -397,7 +448,7 @@ class SteamExpansion:
             if result.get("status") != "succeeded":
                 from .steam_shore import repair
 
-                return repair(self, obs, board, result) or result
+                return self._move_flooded(obs, board, result) or repair(self, obs, board, result) or result
             return self._sample_to_proof(obs)
         bank = self.state["bank"]
         if bank.get("layout_contract"):
