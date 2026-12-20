@@ -299,7 +299,7 @@ def _silo_reserve(rows, obs, blocks, processor):
     return ceil(2 * rate) * per_unit + missing * per_motor
 
 
-def feed_green(ex, obs, *, replenish=None, building=None, silo=False):
+def feed_green(ex, obs, *, replenish=None, building=None, silo=False, stalled_units=None):
     """Use buffered processor inputs to exceed the dedicated green assembler's rate."""
     from .circuit_split import UNIT, _commissioned_feed, processor_crafts_to_reserve
     from .construction_supply import COLLECT_BATCH, MAX_SOURCES
@@ -354,6 +354,10 @@ def feed_green(ex, obs, *, replenish=None, building=None, silo=False):
                 and inv.get("copper-cable", 0) >= 4
             ):
                 targets.append(e)
+    if stalled_units is not None:
+        targets = [e for e in targets if e["unit_number"] in stalled_units]
+        if len(targets) < 2:
+            return None
     if not targets:
         return None
     held = obs["inventory"].get(green, 0)

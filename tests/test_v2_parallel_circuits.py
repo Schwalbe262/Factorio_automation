@@ -233,6 +233,22 @@ class ParallelCircuits(unittest.TestCase):
         self.assertEqual(pc.feed_green(self.ex, self.obs, replenish=refill)["count"], 20)
         bindings = {_key(live): 90, _key(other): 89}
         (self.root / "parallel-circuits.json").write_text(json.dumps(dict(self.red, bindings=bindings)))
+        from factorio_agent.production_science import _restart_red_inputs
+
+        stalled = dict(self.obs, research="research-speed-6", inventory={green: 14})
+        self.ex.reserve_mine_iron = True
+        live["status_name"] = other["status_name"] = "item_ingredient_shortage"
+        self.assertIsNone(_restart_red_inputs(self.ex, stalled))
+        stalled["entities"].append(belts[-1])
+        other["inventory"] = {}
+        self.assertIsNone(_restart_red_inputs(self.ex, stalled))
+        other["inventory"] = live["inventory"]
+        pickup = _restart_red_inputs(self.ex, stalled)
+        validate_take_many(pickup)
+        self.assertEqual(pickup["count"], 26)
+        stalled["inventory"][green] += pickup["count"]
+        self.assertEqual(len(_restart_red_inputs(self.ex, stalled)["moves"]), 2)
+        stalled["entities"].pop()
         action = pc.feed_green(self.ex, self.obs, replenish=refill)
         self.assertEqual(action["type"], "science_round")
         self.assertEqual(

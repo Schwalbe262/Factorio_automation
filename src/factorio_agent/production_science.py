@@ -715,7 +715,7 @@ def _reserve_blue_lane(ex, obs, blue):
 
 
 def _restart_red_inputs(ex, obs):
-    """Restart stalled red production with held inputs or a full iron pickup."""
+    """Restart stalled red production with held inputs or buffered surplus."""
     from .construction_supply import COLLECT_BATCH, PLATE_BATCH
     from .parallel_circuits import feed_green
     from .science_engine_supply import circuit_iron
@@ -742,10 +742,12 @@ def _restart_red_inputs(ex, obs):
                 return action
             if action.get("type") == "take_many" and action.get("count") == PLATE_BATCH:
                 pickup = action
-    if held.get(green, 0) < 2 * COLLECT_BATCH:
-        return pickup
     stock = dict(held)
-    stock[green] -= COLLECT_BATCH
+    stock[green] = max(0, held.get(green, 0) - COLLECT_BATCH)
+    if stock[green] < COLLECT_BATCH:
+        if pickup or len(stalled) < 2:
+            return pickup
+        return feed_green(ex, dict(obs, inventory=stock), stalled_units=stalled)
     action = feed_green(ex, dict(obs, inventory=stock), replenish=lambda: None)
     if action and any(m.get("unit_number") in stalled for m in action.get("moves", [action])):
         return action
