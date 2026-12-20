@@ -1,23 +1,41 @@
 """Commission a native two-stop schedule and witness a loaded round trip."""
 
 from .freighter_payload import _CHECK
+from .freighter_resources import shipment
+from .crusher_deck import deliver
 from .platform_install import proposal
+
+SPARES = {"space-platform-foundation": 45, "repair-pack": 10}
+_SPARES, SEND = shipment(
+    _CHECK
+    + """
+local pad=payload_delivery()
+if not pad.ok or pad.status~="succeeded" then return failure("outbound_pad_required")end
+""",
+    "freighter_spares",
+    SPARES,
+    "spares_delivery",
+)
+SPARES_SURVEY = _SPARES + "return spares_delivery()"
 
 _ROUTE = (
     """
 local function departure()
 """
-    + _CHECK
+    + _SPARES
     + r"""
- local delivery=payload_delivery()
- if not delivery.ok or delivery.status~="succeeded" then return failure("outbound_pad_required")end
+ local delivery=spares_delivery()
+ if not delivery.ok then return delivery end
+ if delivery.status~="succeeded" then return success{status="supply",reason="freighter_spares_required"}end
  local fuel=propellant()
  if fuel.fuel<950 or fuel.oxidizer<950 then
   return success{status="waiting",reason="freighter_topping_up_thruster"}
  end
  return delivery
 end
-local reserves={{"firearm-magazine",120},{"iron-ore",60},{"carbon",20},{"ice",10}}
+local existing=d.freighter_route
+local minimum=existing and not existing.reserve and 120 or 600
+local reserves={{"firearm-magazine",minimum},{"iron-ore",60},{"carbon",20},{"ice",10}}
 local function stop(name)
  local waits={{type="time",ticks=7200,compare_type="and"}}
  for _,r in ipairs(reserves)do
@@ -104,7 +122,7 @@ if q.stage==1 then
   p.paused=true
   return failure("freighter_schedule_rejected")
  end
- d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick}
+ d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick,reserve=minimum}
  p.paused=false
 else
  d.freighter_route.visit=q.index
@@ -121,4 +139,9 @@ def proof(ex, obs, result, parameters):
 
 
 def step(ex, obs, parameters):
-    return proposal(ex, obs, SURVEY, "freighter_route", "commission and verify the native Vulcanus freight route")
+    result = proposal(ex, obs, SURVEY, "freighter_route", "commission and verify the native Vulcanus freight route")
+    if result.get("status") == "supply":
+        return deliver(
+            ex, obs, SPARES_SURVEY, SPARES, "freighter_spares", "freighter replacement tiles and repair packs"
+        )
+    return result

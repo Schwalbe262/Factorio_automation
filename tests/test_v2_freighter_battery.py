@@ -771,7 +771,7 @@ p.paused=false
         self.check_route()
 
     def check_route(self):
-        from factorio_agent.freighter_route import BUILD, SURVEY
+        from factorio_agent.freighter_route import BUILD, SEND, SPARES, SURVEY
 
         self.lua.execute("""
 game={tick=200}
@@ -779,12 +779,26 @@ f.technologies={["planet-discovery-vulcanus"]={researched=true}}
 p.damaged_tiles={}
 p.completed_trips=4
 function s.find_entities_filtered()return {}end
+items={}
+x.launches=13
 """)
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_spares_required")
+        for name, count in SPARES.items():
+            self.lua.globals().held[name] = count
+            self.assertEqual(self.lua.execute(SEND).item, name)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute("f.rockets_launched=14")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_spares_required")
+        for name, count in SPARES.items():
+            stock = self.lua.globals().stock
+            stock[name] = (stock[name] or 0) + count
         self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_topping_up_thruster")
         self.lua.execute("engine.fluidbox[1].amount=1000;engine.fluidbox[2].amount=1000")
+        self.lua.execute('stock["firearm-magazine"]=599')
         self.assertEqual(self.lua.execute(SURVEY).reason, "route_stock_firearm-magazine")
         self.lua.execute("""
-stock["firearm-magazine"]=120
+stock["firearm-magazine"]=600
 stock["iron-ore"]=60
 stock.carbon=20
 stock.ice=10
@@ -806,7 +820,7 @@ p.damaged_tiles={{}}
         self.lua.execute("p.schedule.records[2].wait_conditions[2].condition.constant=1")
         self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_schedule_changed")
         self.lua.execute("""
-p.schedule.records[2].wait_conditions[2].condition.constant=119
+p.schedule.records[2].wait_conditions[2].condition.constant=599
 p.space_location=nil
 """)
         self.assertEqual(self.lua.execute(SURVEY).status, "waiting")

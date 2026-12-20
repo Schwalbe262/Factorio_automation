@@ -65,7 +65,7 @@ local function workshop()
  local filter=feed.get_filter(1)
  local recipe=machine.get_recipe()
  if not wire or not wire.is_connected_to(h.get_wire_connector(id,false)) or not cb or not cb.circuit_enable_disable
-  or not c or not c.first_signal or c.first_signal.name~=ammo or c.comparator~="<" or c.constant~=150
+  or not c or not c.first_signal or c.first_signal.name~=ammo or c.comparator~="<" or c.constant~=650
   or not feed.use_filters or not filter or filter.name~="iron-ore" or not recipe or recipe.name~=ammo then
   return failure("workshop_control_changed")
  end
@@ -106,7 +106,7 @@ elseif q.stage==3 then
  feed.use_filters=true
  feed.set_filter(1,"iron-ore")
  local cb=feed.get_or_create_control_behavior()
- cb.circuit_condition={first_signal={type="item",name=ammo,quality="normal"},comparator="<",constant=150}
+ cb.circuit_condition={first_signal={type="item",name=ammo,quality="normal"},comparator="<",constant=650}
  cb.circuit_enable_disable=true
  bind_rows(row,built)
 else
