@@ -32,7 +32,10 @@ for i,v in ipairs(x.moves) do
    return failure("science_round_lab_changed") end
  elseif e.name=="chemical-plant" then
   local r=e.get_recipe()
-  if not r or r.name~="battery" or v.expected_recipe~=r.name or not take or v.inventory~="crafter_output" or v.item~=r.name then
+  if not r or r.name~="battery" or v.expected_recipe~=r.name or not (
+   (take and v.inventory=="crafter_output" and v.item==r.name) or
+   (v.type=="insert" and v.inventory=="crafter_input" and v.count<=20 and
+    (v.item=="iron-plate" or v.item=="copper-plate"))) then
    return failure("science_round_recipe_changed") end
  else
   local r=(e.name=="assembling-machine-2" or e.name=="assembling-machine-1") and e.get_recipe()

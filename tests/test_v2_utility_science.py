@@ -130,6 +130,41 @@ class UtilityScienceTests(TestCase):
         self.assertIsNone(run())
         self.assertEqual(supply.call_count, 2)
 
+    def test_partial_supply_shares_paid_inputs_and_reserves_module_circuits(self):
+        motor, green = "electric-engine-unit", "electronic-circuit"
+        self.ex.catalog.recipes = {
+            us.CELL: dict(
+                ingredients=[
+                    dict(name=us.ACID, type="fluid", amount=20),
+                    dict(name="iron-plate", amount=1),
+                    dict(name="copper-plate", amount=1),
+                ]
+            ),
+            us.FRAME: dict(
+                ingredients=[dict(name=motor, amount=1), dict(name=green, amount=3), dict(name=us.CELL, amount=2)]
+            ),
+            us.PACK: dict(ingredients=[dict(name=us.FRAME, amount=1)]),
+        }
+        machines = [
+            dict(
+                us.entity("chemical-plant" if item == us.CELL else us.purple.MACHINE, i + 0.5, 2.5, recipe=item),
+                unit_number=i,
+                inventory={},
+            )
+            for i, item in enumerate(us.BANK, 1)
+        ]
+        stock = {motor: 7, green: 16, "iron-plate": 40, "copper-plate": 8, us.ACID: 50}
+        self.obs.update(research=us.TECH, inventory=dict(stock))
+        action = us._parallel_supply(self.ex, self.obs, machines, [])
+        self.assertEqual(action["type"], "science_round")
+        self.assertEqual(
+            [(m["unit_number"], m["item"], m["count"]) for m in action["moves"]],
+            [(1, "iron-plate", 20), (1, "copper-plate", 8), (2, motor, 5), (2, green, 6), (3, motor, 2)],
+        )
+        self.assertEqual(self.obs["inventory"], stock)
+        self.ex.game.backend = "character"
+        self.assertEqual(us.feed(self.ex, self.obs, machines, [])["type"], "insert")
+
     def test_meter_plates_not_fluids_and_use_bound_lab(self):
         self.ex.catalog.recipes[us.CELL] = dict(
             ingredients=[dict(name=us.ACID, type="fluid", amount=20), dict(name="iron-plate", amount=1)]

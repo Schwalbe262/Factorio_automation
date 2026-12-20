@@ -150,6 +150,13 @@ def feed(ex, obs, machines, labs):
             and (m.get("status_name") != "working" or count >= batch)
         ):
             return transfer(obs, m, item, count, "crafter_output")
+    # A complete craft was unavailable. Stage the remaining paid inputs
+    # together, respecting any circuit reserve already deducted by the caller.
+    combine = (
+        obs.get("research") == TECH and tuple(m["recipe"] for m in machines) == BANK and ex.game.backend == "assisted"
+    )
+    held = dict(held)
+    moves = []
     missing = {}
     for m in sorted(machines, key=lambda q: (q["recipe"] != CELL, q.get("products_finished", 0))):
         product = m["recipe"]
@@ -165,9 +172,24 @@ def feed(ex, obs, machines, labs):
                 continue
             target = amount * (20 if product == CELL else 5) - have
             if held.get(item, 0) >= amount - have:
-                return transfer(obs, m, item, min(held[item], target), "crafter_input")
+                n = min(held[item], target)
+                move = transfer(obs, m, item, n, "crafter_input")
+                if not combine:
+                    return move
+                moves.append(move)
+                held[item] -= n
+                continue
             if item not in BANK:
                 missing.setdefault(item, max(10, target))
+    if len(moves) == 1:
+        return moves[0]
+    if moves:
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=moves,
+            reason="stage available utility inputs across parallel assemblers",
+        )
     for item, amount in missing.items():
         if item == "electronic-circuit":
             action = purple._processor_surplus(ex, obs, green=True) or purple._green_supply(ex, obs)
