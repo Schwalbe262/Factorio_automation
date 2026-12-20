@@ -1148,7 +1148,7 @@ return success{status="running"}
             from .deterministic_cargo import CARGO_LUA, WORKSHOP_LUA
 
             body += WORKSHOP_LUA if kind == "orbital_workshop" else CARGO_LUA
-        elif kind == "launch":
+        elif kind in ("launch", "freighter_launch"):
             from .deterministic_launch import LAUNCH_LUA
 
             body += LAUNCH_LUA

@@ -1,6 +1,6 @@
 """Utility science and subsequent orbital research."""
 
-from .. import utility_science
+from .. import freighter, utility_science
 from ..capability_registry import register
 from .rocket import _no_parameters
 from .upkeep import defense_upkeep_while_waiting
@@ -117,3 +117,5 @@ def military_proof(ex, obs, result, parameters):
 
 
 register("military_science", step=military_step, proof=military_proof, validate=_no_parameters)
+
+register("freighter_platform", step=freighter.step, proof=freighter.proof, validate=_no_parameters)

@@ -27,7 +27,19 @@ from .world_catalog import WorldCatalog
 LAUNCH_PAYLOAD = "space-platform-starter-pack"
 
 LAUNCH_LUA = r"""
-local state=d.first_rocket_launch
+local freight=x.type=="freighter_launch"
+local key=freight and "vulcanus_freighter" or "first_rocket_launch"
+local state=d[key]
+if freight then
+ local first=d.first_rocket_launch
+ local tech=f.technologies["planet-discovery-vulcanus"]
+ if not first or not first.ordered or not first.platform or not first.platform.valid
+  or not first.platform.hub or not first.platform.hub.valid or first.platform.index~=x.station
+  or d.world_id~=x.world_id or x.silo~=first.silo_unit_number or not tech or not tech.researched
+  or s.name~="nauvis" or x.name~="rocket-silo" then return failure("freighter_context_changed") end
+ if state and (state.silo_unit_number~=x.silo or state.platform==first.platform) then
+  return failure("freighter_identity_changed") end
+end
 if state and state.ordered then
  if not state.platform or not state.platform.valid then return failure("launch_platform_lost") end
  local hub=state.platform.hub
@@ -38,6 +50,7 @@ if state and state.ordered then
 end
 local silo=target(x.position,x.name or "rocket-silo")
 if not silo or silo.type~="rocket-silo" or silo.force~=f then return failure("rocket_silo_missing") end
+if freight and silo.unit_number~=x.silo then return failure("freighter_silo_changed") end
 if state and state.silo_unit_number~=silo.unit_number then return failure("launch_silo_changed") end
 if state and state.platform and not state.platform.valid then return failure("launch_platform_lost") end
 local tech=f.technologies["rocket-silo"]
@@ -63,11 +76,11 @@ if cargo.get_item_count(pack)<1 then
 end
 if not state then
  state={baseline=f.rockets_launched,silo_unit_number=silo.unit_number,created_tick=game.tick}
- d.first_rocket_launch=state
+ d[key]=state
 end
 if not state.platform then
  if not f.is_space_platforms_unlocked() then return failure("space_platforms_locked") end
- state.platform=f.create_space_platform{name=x.platform_name or "Autonomous first launch",planet=s.name,starter_pack=pack}
+ state.platform=f.create_space_platform{name=freight and "Vulcanus Freight 01" or x.platform_name or "Autonomous first launch",planet=s.name,starter_pack=pack}
  if not state.platform then return failure("platform_request_rejected") end
 end
 if state.platform.hub and state.platform.hub.valid then return failure("platform_hub_exists_before_delivery") end

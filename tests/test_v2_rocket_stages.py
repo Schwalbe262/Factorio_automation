@@ -1117,6 +1117,41 @@ end
         self.lua.execute("platform.index=5")
         self.assertIsNone(orbital_delivery.proof(observe()))
 
+    def test_freighter_pays_second_pack_and_keeps_station_and_order_identity(self):
+        from factorio_agent.freighter import SURVEY, _evidence
+
+        self.run_launch()
+        self.lua.execute("""
+platform.hub={valid=true,unit_number=200}
+f.rockets_launched=1
+cargo_items={}
+freighter={valid=true,index=5,space_location={name="nauvis"}}
+function f.create_space_platform(spec) calls.create=calls.create+1;return freighter end
+""")
+        unit = self.lua.eval("silo.unit_number")
+
+        def launch(world="w", station=4):
+            return self.run_launch("freighter_launch", world_id=world, station=station, silo=unit)
+
+        self.assertFalse(launch()["ok"])
+        self.lua.execute('f.technologies["planet-discovery-vulcanus"]={researched=true}')
+        self.assertFalse(launch("other")["ok"])
+        self.assertFalse(launch(station=5)["ok"])
+        self.assertEqual(launch()["reason"], "starter_pack_required")
+        self.lua.execute('carried["space-platform-starter-pack"]=1')
+        self.assertEqual(launch()["reason"], "launch_ordered")
+        self.assertEqual(self.lua.eval('carried["space-platform-starter-pack"]'), 0)
+        self.assertEqual(launch()["reason"], "starter_pack_in_transit")
+        obs = dict(launch=dict(platform_index=4, silo_unit_number=unit))
+        self.lua.execute("f.rockets_launched=2")
+        self.assertIsNone(_evidence(obs, self.decode(self.lua.execute(_one_line(SURVEY)))))
+        self.lua.execute("freighter.hub={valid=true,unit_number=201}")
+        self.assertEqual(_evidence(obs, self.decode(self.lua.execute(_one_line(SURVEY))))["platform"], 5)
+        self.assertEqual(launch()["status"], "succeeded")
+        self.assertEqual(self.lua.eval("calls.launch"), 2)
+        self.assertEqual(self.lua.eval("calls.create"), 2)
+        self.assertTrue(self.lua.eval("d.first_rocket_launch.platform==platform"))
+
     def test_the_pack_is_loaded_paid_the_platform_requested_and_the_launch_ordered(self):
         result = self.run_launch()
         self.assertEqual(result["reason"], "launch_ordered", result)
@@ -1145,6 +1180,39 @@ end
         self.lua.execute('carried["space-platform-starter-pack"]=0')
         self.assertEqual(self.run_launch()["reason"], "starter_pack_required")
         self.assertEqual(self.lua.eval("calls.create"), 0)
+
+
+class FreighterTests(unittest.TestCase):
+    def test_freighter_supplies_foundations_during_parts_wait_then_stops_after_order(self):
+        from factorio_agent import freighter
+
+        ex = Mock()
+        ex.game.query.return_value = dict(ok=True)
+        ex._rocket_silo.return_value.silo.return_value = (dict(unit_number=7, rocket_silo_status="building_rocket"), {})
+        ex._rocket_parts.return_value.step.return_value = dict(status="waiting")
+        obs = dict(
+            technologies={"planet-discovery-vulcanus": True},
+            launch=dict(
+                status="succeeded",
+                ordered=True,
+                platform_hub_valid=True,
+                baseline=0,
+                rockets_launched=1,
+                platform_index=4,
+                silo_unit_number=7,
+            ),
+        )
+        with patch("factorio_agent.handlers.rocket._foundation_steel", return_value=dict(type="take_many")) as steel:
+            self.assertEqual(freighter.step(ex, obs, {})["type"], "take_many")
+            ex._rocket_silo.return_value.silo.return_value[0]["rocket_silo_status"] = "rocket_ready"
+            obs["inventory"] = {}
+            self.assertEqual(freighter.step(ex, obs, {})["type"], "take_many")
+            ex._rocket_launch.assert_not_called()
+            obs["crafting_queue"] = [dict(recipe="space-platform-starter-pack")]
+            self.assertEqual(freighter.step(ex, obs, {})["reason"], "freighter_starter_pack_crafting")
+            ex.game.query.return_value = dict(ok=True, ordered=True, platform=5)
+            self.assertEqual(freighter.step(ex, obs, {})["reason"], "freighter_starter_in_transit")
+            self.assertEqual(steel.call_count, 2)
 
 
 class RocketLaunchTests(Base):

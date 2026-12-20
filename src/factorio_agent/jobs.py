@@ -466,6 +466,11 @@ CAPABILITIES = {
         "requires": ["utility_science"],
         "effect": "return space science and research the space platform thruster in commissioned labs",
     },
+    "freighter_platform": {
+        "parameters": {},
+        "requires": ["discover_vulcanus"],
+        "effect": "launch a separate freighter starter pack and verify its hub in Nauvis orbit",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],
