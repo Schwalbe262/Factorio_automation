@@ -1464,6 +1464,20 @@ class StarterExecutors:
                 if (
                     initial_defense.get("status") == "waiting"
                     and not initial_defense.get("type")
+                    and initial_defense.get("reason") == "waiting for drill-fed iron-plate production"
+                    and getattr(self, "registered_belt_autodetect", False)
+                ):
+                    # Fuel and iron recovery already ran. Only spend finished belts
+                    # while waiting for the turret's plates, never craft from them.
+                    belt = self._registered_belt_upkeep(obs, require_loss=True)
+                    if belt and (
+                        belt.get("type") in ("repair_registered_belts", "reconcile_registered_belts")
+                        or (belt.get("type") in ("take", "take_many") and belt.get("item") == "transport-belt")
+                    ):
+                        return belt
+                if (
+                    initial_defense.get("status") == "waiting"
+                    and not initial_defense.get("type")
                     and initial_defense.get("reason")
                     in ("waiting for normally assembled factory magazines", "engine crafting queue is busy")
                 ):

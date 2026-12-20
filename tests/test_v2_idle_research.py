@@ -345,6 +345,28 @@ class IdleActionTests(unittest.TestCase):
             self.assertEqual(ex.step("orbital_thruster", obs, {}), defense.return_value)
             self.assertEqual(delivery.call_count, 2)
 
+    def test_idle_turret_iron_wait_only_allows_finished_belt_recovery(self):
+        ex = self.executors
+        ex.registered_belt_autodetect = True
+        obs = self.obs(research="logistics-2")
+        wait = dict(status="waiting", reason="waiting for drill-fed iron-plate production")
+        with (
+            patch.object(ex, "_approved_initial_defense", return_value=wait) as defense,
+            patch.object(ex, "_registered_belt_upkeep") as upkeep,
+        ):
+            for action in (dict(type="take_many", item="transport-belt"), dict(type="repair_registered_belts")):
+                upkeep.return_value = action
+                self.assertEqual(ex.step("water_distribution", obs, {}), action)
+                self.assertTrue(upkeep.call_args.kwargs["require_loss"])
+            for action in (dict(type="take_many", item="iron-plate"), dict(type="craft"), None):
+                upkeep.return_value = action
+                self.assertEqual(ex.step("water_distribution", obs, {}), wait)
+            upkeep.reset_mock()
+            for result in (dict(wait, status="blocked"), dict(wait, type="insert"), dict(wait, reason="other")):
+                defense.return_value = result
+                self.assertEqual(ex.step("water_distribution", obs, {}), result)
+            upkeep.assert_not_called()
+
     def test_late_lab_and_mine_share_turns_across_slices_without_preempting_defense(self):
         ex = self.executors
         obs = self.obs(research="research-speed-6")
