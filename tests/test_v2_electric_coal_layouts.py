@@ -96,6 +96,7 @@ class FakeBuilder:
         }
         self.saves = 0
         self.ensured = []
+        self._recover_ground_items = mock.Mock(return_value=None)
 
     def _sync(self, obs):
         assert obs["world_id"] == "w"
@@ -235,6 +236,25 @@ class LayoutGeometryTests(unittest.TestCase):
 
 
 class BoundaryCutoverTests(unittest.TestCase):
+    def test_spilled_coal_is_picked_up_after_mining_before_building_the_replacement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            plan = boundary_plan()
+            h = Harness(directory, plan)
+            obs = world(plan)
+            self.assertEqual(h.step(obs)["type"], "mine")
+            recover = h.builder._recover_ground_items
+            recover.assert_not_called()
+            obs = without(obs, "burner-mining-drill")
+            pickup = {"type": "take", "name": "item-on-ground", "item": "coal", "count": 1}
+            recover.side_effect = [pickup, None]
+            self.assertEqual(h.step(obs), pickup)
+            recover.assert_called_once_with(obs, h.routine.state["replacement"])
+            self.assertEqual(h.routine.state["phase"], "replace")
+            self.assertIn("electric_coal_cutover", h.builder.state)
+            obs["tick"] += 1
+            self.assertEqual(h.step(obs)["type"], "build")
+            self.assertEqual(recover.call_count, 2)
+
     def test_boundary_layout_end_to_end(self):
         with tempfile.TemporaryDirectory() as directory:
             plan = boundary_plan()

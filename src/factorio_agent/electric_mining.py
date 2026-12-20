@@ -664,6 +664,10 @@ return {ok=true,drop=drop,remaining=amount}
                     "expected_entity_world_id": obs["world_id"],
                     "reason": "paid electric upgrade with ordinary reserve and prebuilt powered poles",
                 }
+            # The fuel inserter can drop coal after the burner is mined, even on a preflighted site.
+            pickup = self.builder._recover_ground_items(obs, new)
+            if pickup is not None:
+                return pickup
             return {
                 "type": "build",
                 **new,
