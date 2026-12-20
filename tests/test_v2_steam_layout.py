@@ -170,6 +170,21 @@ def fake_route(source, destination, name, reserved, margin=12):
 
 
 class FallbackTests(unittest.TestCase):
+    def test_water_route_exclusions_match_fluid_audit_for_all_plant_rotations(self):
+        from factorio_agent.steam_siting import _unsafe_water_tiles
+        from factorio_agent.steam_layout import water_tiles
+
+        for direction in DIRECTIONS:
+            _, power = plant(direction)
+            machines = [e for e in power["entities"] if e["name"] in ("boiler", "steam-engine", "offshore-pump")]
+            occupied = tiles(machines)
+            blocked = _unsafe_water_tiles(machines)
+            candidates = {(x + dx, y + dy) for x, y in occupied for dx, dy in DIRECTIONS.values()} - occupied
+            for x, y in candidates:
+                pipe = entity("pipe", x + 0.5, y + 0.5)
+                self.assertEqual((x, y) in blocked, bool(fluid_conflicts([pipe], machines)), (direction, x, y))
+            self.assertFalse(water_tiles(boiler(machines)) & blocked)
+
     def setUp(self):
         self.frame, self.power = plant(0, entry="east", inlet="west")
         self.feed = feed_from_east(self.frame)

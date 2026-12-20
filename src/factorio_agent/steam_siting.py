@@ -157,12 +157,33 @@ def water_sources(old_boilers, existing) -> list[tuple[dict, tuple[int, int]]]:
     return found
 
 
+def _unsafe_water_tiles(rows):
+    """Exclude side contacts that the bank's fluid audit would reject."""
+    from .steam_layout import DIRECTIONS, FLUID_MACHINES
+
+    blocked = set()
+    for machine in rows:
+        if machine["name"] not in FLUID_MACHINES:
+            continue
+        footprint = tiles([machine])
+        ring = {(x + dx, y + dy) for x, y in footprint for dx, dy in DIRECTIONS.values()} - footprint
+        if machine["name"] == "boiler":
+            ring -= water_tiles(machine)
+        blocked.update(ring)
+    return blocked
+
+
 def _water_run(builder, old_boilers, existing, banks, water_port, max_run=MAX_WATER_RUN):
     """Shortest surface pipe (``(old boiler, pipes)``) from the old water network to ``water_port``."""
     reserved = existing + [e for bank in banks for e in bank["entities"]]
     port = water_port["position"]
+    unsafe = _unsafe_water_tiles(reserved)
+    if (math.floor(port["x"]), math.floor(port["y"])) in unsafe:
+        return None, []
+    # Route-only occupied cells. They never enter the published bank.
+    reserved.extend(entity("reserved", x + 0.5, y + 0.5) for x, y in sorted(unsafe))
     sources = sorted(
-        water_sources(old_boilers, existing),
+        (row for row in water_sources(old_boilers, existing) if row[1] not in unsafe),
         key=lambda row: math.dist((row[1][0] + 0.5, row[1][1] + 0.5), (port["x"], port["y"])),
     )[:WATER_SOURCES]
     best = None
