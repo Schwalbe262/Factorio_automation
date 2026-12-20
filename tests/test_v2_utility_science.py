@@ -505,6 +505,37 @@ class UtilityScienceTests(TestCase):
         self.assertIs(step(), fuel.return_value)
         self.assertEqual(take.call_count, 3)
 
+    def test_carried_frames_size_one_pickup_per_ingredient_for_both_packers(self):
+        cpu, structure = "processing-unit", "low-density-structure"
+        self.ex.catalog.recipes[us.PACK] = dict(
+            ingredients=[dict(name=cpu, amount=2), dict(name=us.FRAME, amount=1), dict(name=structure, amount=3)]
+        )
+        self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=us.CELL, amount=2)])
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap._take_output.side_effect = lambda obs, item, n: dict(type="take", item=item, count=n)
+        bank = [
+            dict(us.entity("assembling-machine-2", i * 5 + 0.5, 1.5, recipe=us.PACK), inventory=stock, unit_number=i)
+            for i, stock in enumerate(({us.FRAME: 1}, {}), 1)
+        ]
+        held = self.obs["inventory"] = {us.FRAME: 7}
+        labs = [dict(unit_number=10, inventory={})]
+        for item, count in ((cpu, 12), (structure, 18)):
+            action = us._finish_staged_packs(self.ex, self.obs, bank, labs)
+            self.assertEqual((action["item"], action["count"]), (item, count))
+            held[item] = count
+        moves = us.utility_round(self.ex, self.obs, bank, labs)["moves"]
+        self.assertEqual([m["count"] for m in moves if m["item"] == us.FRAME], [2, 3])
+        self.assertEqual([m["count"] for m in moves if m["item"] == structure], [9, 9])
+        self.assertEqual(held[us.FRAME], 7)
+        # A single loose frame goes to the machine with matching staged stock.
+        bank[0]["inventory"] = {}
+        bank[1]["inventory"] = {cpu: 2, structure: 1}
+        self.obs["inventory"] = {us.FRAME: 1}
+        action = us._finish_staged_packs(self.ex, self.obs, bank, labs)
+        self.assertEqual((action["item"], action["count"]), (structure, 2))
+        self.obs["inventory"] = {}
+        self.assertIsNone(us._finish_staged_packs(self.ex, self.obs, bank, labs))
+
     def test_parallel_bank_shares_new_outputs_and_stages_both_frames_once(self):
         green = "electronic-circuit"
         self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=green, amount=3), dict(name=us.CELL, amount=2)])

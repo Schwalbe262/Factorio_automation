@@ -390,15 +390,29 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
 
 
 def _finish_staged_packs(ex, obs, machines, labs):
-    """Collect the remaining ingredients for frames already in the pack assemblers."""
+    """Collect one batch per ingredient for staged frames and those ready for delivery."""
     held = obs["inventory"]
     buffered = held.get(PACK, 0) + sum(lab["inventory"].get(PACK, 0) for lab in labs)
     if not labs or buffered >= 2 * purple.SCIENCE_COURIER_BATCH:
         return None
     packers = [m.get("inventory", {}) for m in machines if m["recipe"] == PACK]
-    if not any(stock.get(FRAME) for stock in packers):
+    carried = held.get(FRAME, 0)
+    if not packers or not (carried or any(stock.get(FRAME) for stock in packers)):
         return None
     recipe = {i["name"]: int(i["amount"]) for i in ex.catalog.recipes[PACK]["ingredients"]}
+    # Mirror utility_round's first craft per packer before topping up either.
+    # Project stock only. The paid round still checks and transfers each frame.
+    packers = [dict(stock) for stock in packers]
+    for runs in range(1, STAGED_RUNS + 1):
+
+        def gap(stock):
+            return sum(max(0, amount * runs - stock.get(item, 0)) for item, amount in recipe.items())
+
+        for stock in sorted(packers, key=gap):
+            missing = recipe[FRAME] * runs - stock.get(FRAME, 0)
+            if 0 < missing <= carried:
+                stock[FRAME] = stock.get(FRAME, 0) + missing
+                carried -= missing
     for item, amount in recipe.items():
         if item == FRAME:
             continue
