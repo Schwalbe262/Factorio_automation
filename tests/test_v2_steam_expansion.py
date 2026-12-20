@@ -55,6 +55,35 @@ def prepared(bank, power=None):
 
 
 class SteamExpansionTests(unittest.TestCase):
+    def test_shared_bank_can_connect_at_second_pole_without_skipping_clearance(self):
+        obj = SteamExpansion.__new__(SteamExpansion)
+        obj.game, obj.builder = Mock(), Mock()
+        core = steam_pair()
+        poles = [e["position"] for e in core["entities"] if e["name"] == "small-electric-pole"]
+        found = dict(bank=dict(ports=[dict(item="electricity", position=poles[0])]), boiler=core["entities"][0])
+        blocked = dict(ok=False, reason="power_target_footprint_obstructed")
+        clear = dict(ok=True, clear_obstacles=[dict(name="tree-04", position=poles[0])])
+        with (
+            patch(
+                "factorio_agent.steam_expansion.power_connection", side_effect=[blocked, dict(ok=True, entities=[])]
+            ) as wire,
+            patch("factorio_agent.steam_expansion.known_rows", return_value=[]),
+            patch("factorio_agent.steam_expansion.water_connected", return_value=True),
+            patch("factorio_agent.steam_expansion.preflight", return_value=clear),
+        ):
+            result = obj._finish_tap(
+                dict(world_id="w"),
+                dict(old_boiler={}),
+                found,
+                core,
+                dict(entities=[]),
+                dict(entities=[], underground_pairs=[]),
+                {},
+            )
+        self.assertEqual([c.args[3] for c in wire.call_args_list], poles[:2])
+        self.assertEqual(result["plan"]["clear_obstacles"], clear["clear_obstacles"])
+        self.assertEqual(result["plan"]["entities"], core["entities"])
+
     def fixture(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

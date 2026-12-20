@@ -251,13 +251,15 @@ class SteamExpansion:
         """Poles, water audit and preflight for a trunk-fed variant (the tap itself is preflighted)."""
         es = merge_entities(core["entities"], route["entities"])
         pole = next(p for p in found["bank"]["ports"] if p["item"] == "electricity")
-        power = power_connection(
-            self.game,
-            self.builder,
-            obs,
-            pole["position"],
-            [e for e in es if e["name"] != "small-electric-pole"] + list(tap["entities"]),
-        )
+        reserved = [e for e in es if e["name"] != "small-electric-pole"] + list(tap["entities"])
+        power = power_connection(self.game, self.builder, obs, pole["position"], reserved)
+        # A tree can block the first wire target until paid clearance. The
+        # whole bank still goes through preflight, including the original pole.
+        for other in core["entities"]:
+            if power.get("reason") != "power_target_footprint_obstructed":
+                break
+            if other["name"] == "small-electric-pole" and other["position"] != pole["position"]:
+                power = power_connection(self.game, self.builder, obs, other["position"], reserved)
         if not power.get("ok"):
             return {**power, "reason": power.get("reason", "steam_pair_power_unavailable")}
         es = _merge_new(es, power["entities"])

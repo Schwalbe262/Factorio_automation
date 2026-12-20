@@ -9,6 +9,28 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_flush_reverse_bank_picks_up_from_a_downstream_turn(self):
+        for rotation in DIRECTIONS:
+            base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="east")
+            frame = plant_frame(base)
+            base["layout"] = dict(kind="feeder_bank", coal_entry="shared")
+            base["entities"] = [e for e in base["entities"] if e["name"] not in ("transport-belt", "pipe")]
+            leg = [
+                steam_row.entity("transport-belt", *steam_row.world_point(frame, -i, 3), (rotation + 12) % 16)
+                for i in range(4)
+            ]
+            leg[-1]["direction"] = (rotation + 8) % 16
+            rows = base["entities"] + leg
+            layout, found = steam_row.compact_bank(frame, base, rows, shared_leg=leg, reverse=True)
+            self.assertEqual(found["coal_port"]["position"], leg[-1]["position"])
+            self.assertEqual(found["coal_port"]["facing"], leg[-1]["direction"])
+            self.assertFalse(overlaps(rows, found["entities"]))
+            self.assertTrue(water_connected(rows + found["entities"], layout["old_boiler"], found["boiler"]))
+            poles = {steam_row.xy(e) for e in found["entities"] if e["name"] == "small-electric-pole"}
+            self.assertEqual(poles, {steam_row.world_point(frame, -5, y) for y in (0, -4, -8)})
+            leg[1]["direction"] = rotation
+            self.assertIsNone(steam_row.compact_bank(frame, base, rows, shared_leg=leg, reverse=True))
+
     def test_transverse_water_link_shares_existing_poles_in_each_rotation(self):
         for rotation in DIRECTIONS:
             frame = dict(anchor=dict(x=20.5, y=10.5), rotation=rotation)

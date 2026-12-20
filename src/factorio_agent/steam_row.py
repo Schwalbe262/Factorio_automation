@@ -165,8 +165,10 @@ def mirrored_bank(frame, core, existing, *, sibling=None, return_feed=None):
     return layout, dict(found, fluid_underground_pairs=[pair])
 
 
-def compact_bank(frame, core, existing, *, shared_leg=None):
+def compact_bank(frame, core, existing, *, shared_leg=None, reverse=False):
     """Alternate two engines sharing the previous pole line and a flush boiler with its own poles."""
+    if reverse and shared_leg is None:
+        return None
     entry = core["layout"].get("coal_entry")
     if shared_leg is not None:
         if entry != "shared":
@@ -185,9 +187,10 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
     if world_point(frame, 0, 3) not in feed:
         return None
     poles = {xy(e) for e in core["entities"] if e["name"] == "small-electric-pole"}
-    shared = all(world_point(frame, 2, y) in poles for y in (0, -4, -8))
+    shared = not reverse and all(world_point(frame, 2, y) in poles for y in (0, -4, -8))
+    sign = -1 if reverse else 1
     pitch = 4 if shared else 3
-    x, y = world_point(frame, pitch, 0)
+    x, y = world_point(frame, sign * pitch, 0)
     bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, entry)
     if not bank.get("ok"):
         return None
@@ -196,7 +199,19 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
     if shared:
         skip.add("small-electric-pole")
     bank["entities"] = [e for e in bank["entities"] if e["name"] not in skip]
-    belts = [entity("transport-belt", *world_point(frame, i, 3), direction) for i in range(1, pitch + 1)]
+    belts = [entity("transport-belt", *world_point(frame, sign * i, 3), direction) for i in range(1, pitch + 1)]
+    if reverse and direction == (rotation + 12) % 16:
+        # The downstream pickup can use the elbow itself. The preceding
+        # straight belt must still deliver coal into this exact tile.
+        for e in fuel_rows:
+            if (
+                e["name"] == "transport-belt"
+                and xy(e) == xy(belts[-1])
+                and (e.get("direction", 0) - direction) % 16 in (4, 12)
+            ):
+                feed.add(xy(e))
+                belts[-1] = e
+                break
     if entry == "east" or shared_leg is not None:
         # The inlet already runs past the new arm. Keep the original belt and
         # its owner, and require a continuous feed back to the old boiler.
@@ -205,7 +220,7 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
             # short. Feed the near edge of the three-wide boiler instead.
             belts.pop()
             arm = next(e for e in bank["entities"] if e["name"] == "burner-inserter")
-            px, py = world_point(frame, pitch - 1, 2)
+            px, py = world_point(frame, sign * (pitch - 1), 2)
             arm["position"] = dict(x=px, y=py)
         if any(xy(e) not in feed for e in belts):
             return None
@@ -213,13 +228,22 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
     else:
         bank["entities"].extend(belts)
     power = next(p for p in bank["ports"] if p["item"] == "electricity")
+    if reverse:
+        # A flush pair has no aisle. Move the new poles to the outer edge,
+        # preserving the feed and the original engines on the inside.
+        for pole in bank["entities"]:
+            if pole["name"] == "small-electric-pole":
+                px, py = world_point(dict(anchor=pole["position"], rotation=rotation), -4, 0)
+                pole["position"] = dict(x=px, y=py)
+        px, py = world_point(frame, -pitch - 2, 0)
+        power = dict(power, position=dict(x=px, y=py))
     if shared:
         px, py = world_point(frame, 2, 0)
         power = dict(power, position=dict(x=px, y=py))
         bank["entities"].append(entity("pipe", *world_point(frame, 2, 1)))
     fuel = next(p for p in bank["ports"] if p["item"] == "coal")
     pickup = belts[-1] if bank["coal_entry"] == "shared" else belts[0]
-    bank["ports"] = [power, dict(fuel, position=pickup["position"])]
+    bank["ports"] = [power, dict(fuel, position=pickup["position"], facing=pickup.get("direction", 0))]
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     found = variant(bank, [], old, existing)
     if not found:
@@ -557,12 +581,12 @@ def candidates(stage, obs, board):
         leg = proven_feeds.get((owner, tap["trunk"], tap["name"]))
         if not leg:
             continue
-        for reverse in (False, True):
-            if reverse:
+        for design in ("compact", "reverse", "reverse_flush"):
+            if design == "reverse":
                 poles = {xy(e) for e in obs["entities"] if e["name"] == "small-electric-pole" and e.get("unit_number")}
                 option = reverse_bank(frame, core, existing, leg, poles)
             else:
-                option = compact_bank(frame, core, existing, shared_leg=leg)
+                option = compact_bank(frame, core, existing, shared_leg=leg, reverse=design == "reverse_flush")
             if not option:
                 continue
             layout, found = option
