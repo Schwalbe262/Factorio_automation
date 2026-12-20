@@ -8,6 +8,9 @@ KIT = {"space-platform-foundation": 50}
 _PLAN = (
     _CHECK
     + r"""
+local function deck_position(center,i)
+ return {x=center.x+({-.5,.5,-1.5,1.5})[(i-1)%4+1],y=center.y+math.floor((i-1)/4)-2}
+end
 local function mount()
  local delivery=inspect_drive()
  if not delivery.ok then return delivery end
@@ -29,7 +32,7 @@ local function mount()
  local engine
  for i=1,21 do
   local name=i==21 and "thruster" or tile
-  local pos=i==21 and center or {x=center.x+({-.5,.5,-1.5,1.5})[(i-1)%4+1],y=center.y+math.floor((i-1)/4)-2}
+  local pos=i==21 and center or deck_position(center,i)
   local order=row.orders and row.orders[i]
   local ground=s.get_tile(pos).name
   if i==21 then engine=s.find_entity(name,pos)end
@@ -37,10 +40,13 @@ local function mount()
    if (i<=20 and ground~="empty-space") or (i==21 and (engine or
     not s.can_place_entity{name=name,position=pos,direction=0,force=f}))then return failure("drive_footprint_changed")end
    if count(name)<1 then return failure("drive_stock_missing")end
-   return success{status="ready",slot=i,part=name,position=pos,before=count(name),platform_index=p.index,hub=h.unit_number}
+   return success{status="ready",slot=i,part=name,position=pos,center=center,before=count(name),platform_index=p.index,hub=h.unit_number}
   end
   if order.position.x~=pos.x or order.position.y~=pos.y then return failure("drive_layout_changed")end
   if (i<=20 and ground~=tile) or (i==21 and not engine) or (not row.unit and i==#row.orders and count(name)>=order.before) then
+   if i<=20 and row.batch and i>=row.batch and #row.orders<=20 and count(tile)>=row.orders[#row.orders].before then
+    return success{status="waiting",reason="drive_ghost_pending"}
+   end
    if row.unit or i<#row.orders then return failure("drive_equipment_lost")end
    return success{status="waiting",reason="drive_ghost_pending"}
   end
@@ -68,11 +74,20 @@ if q.status=="ready" and q.slot==x.slot and x.position.x==q.position.x and x.pos
   row.unit=q.unit
  else
   local s=d.vulcanus_freighter.platform.surface
-  local ghost=s.create_entity{name=q.slot<=20 and "tile-ghost" or "entity-ghost",inner_name=q.part,
-   position=q.position,direction=0,force=f,expires=false}
-  if not ghost then return failure("drive_ghost_rejected")end
-  row.orders=row.orders or {}
-  row.orders[q.slot]={position=q.position,before=q.before}
+  local last=q.slot==21 and 21 or math.min(20,q.slot+q.before-1)
+  for i=q.slot,last do
+   local pos=i==21 and q.position or deck_position(q.center,i)
+   if i<=20 and s.get_tile(pos).name~="empty-space" then break end
+   local ghost=s.create_entity{name=i<=20 and "tile-ghost" or "entity-ghost",inner_name=q.part,
+    position=pos,direction=0,force=f,expires=false}
+   if not ghost then
+    if i==q.slot then return failure("drive_ghost_rejected")end
+    break
+   end
+   row.orders=row.orders or {}
+   row.batch=q.slot
+   row.orders[i]={position=pos,before=q.before-(i-q.slot)}
+  end
  end
  return success{status="running",reason="drive_order_recorded"}
 end

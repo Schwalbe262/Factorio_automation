@@ -1025,6 +1025,16 @@ class StarterExecutors:
             ):
                 self.reserve_mine_iron = False
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
+        # Once cargo lands, platform construction consumes only orbital stock.
+        # Finish the bounded orders before a long terrestrial site search.
+        if not owners and not any(jobs[k]["capability"] in ("nest_sweep", "defense_perimeter") for k in order):
+            drive = next((k for k in order if jobs[k]["capability"] == "freighter_drive"), None)
+            if drive and drive != order[0] and not _unresolved_world_effect(jobs.values()):
+                from .freighter_drive import SURVEY
+
+                offer = self.game.query(SURVEY)
+                if offer.get("ok") and offer.get("status") in ("ready", "succeeded"):
+                    return drive
         # Long mine corridors and late science both need many consecutive
         # actions. Alternate first refusal across slices, retaining slack guards.
         if (

@@ -8,6 +8,21 @@ except ImportError:
 from factorio_agent.freighter_battery import SURVEY, BUILD
 
 
+class DriveTurnTests(unittest.TestCase):
+    def test_only_landed_deck_steps_precede_a_site_search(self):
+        from unittest.mock import Mock
+        from factorio_agent.executors import StarterExecutors
+
+        ex = StarterExecutors.__new__(StarterExecutors)
+        ex.game = Mock()
+        jobs = dict(steam=dict(capability="steam_expansion"), drive=dict(capability="freighter_drive"))
+        for status, expected in (("ready", "drive"), ("waiting", None), ("cargo", None), ("succeeded", "drive")):
+            ex.game.query.return_value = dict(ok=True, status=status)
+            self.assertEqual(ex.research_turn({}, jobs, list(jobs)), expected)
+        jobs["guard"] = dict(capability="nest_sweep")
+        self.assertIsNone(ex.research_turn({}, jobs, list(jobs)))
+
+
 @unittest.skipUnless(LuaRuntime, "optional Lua runtime")
 class BatteryTests(unittest.TestCase):
     def setUp(self):
@@ -134,7 +149,18 @@ x={world_id="w",hub=101,launches=3,platform_index=2}
         self.lua.execute('f.rockets_launched=5;stock["space-platform-foundation"]=49')
         self.assertEqual(self.lua.execute(deck).reason, "drive_deck_in_transit")
         self.lua.execute('stock["space-platform-foundation"]=50')
-        for i in range(1, 22):
+        self.lua.execute("""
+queued={}
+function s.create_entity(q)
+ if #queued==3 then return nil end
+ queued[#queued+1]=q
+ return true
+end
+function complete_batch()
+ while #queued>0 do pending=table.remove(queued);finish()end
+end
+""")
+        for i in (1, 4, 21):
             if i == 21:
                 self.lua.execute("function s.can_place_entity()return false end")
                 self.assertEqual(self.lua.execute(deck).reason, "drive_footprint_changed")
@@ -146,7 +172,14 @@ x={world_id="w",hub=101,launches=3,platform_index=2}
             self.assertTrue(self.lua.execute(ACT).ok)
             self.assertFalse(self.lua.execute(ACT).ok)
             self.assertEqual(self.lua.execute(deck).reason, "drive_ghost_pending")
-            self.lua.execute("finish()")
+            if i == 1:
+                self.assertEqual(self.lua.eval("#queued"), 3)
+                self.lua.execute("pending=table.remove(queued);finish()")
+                self.assertEqual(self.lua.execute(deck).reason, "drive_ghost_pending")
+                self.lua.execute("function s.create_entity(q)queued[#queued+1]=q;return true end")
+            elif i == 4:
+                self.assertEqual(self.lua.eval("#queued"), 17)
+            self.lua.execute("complete_batch()")
         self.lua.execute('engine=entities[key(x.position)];engine.quality={name="normal"}')
         q = self.lua.execute(deck)
         self.assertEqual(q.slot, 0)
