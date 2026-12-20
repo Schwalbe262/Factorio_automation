@@ -434,8 +434,8 @@ class PowerCoalTap:
             "demand_per_minute": round(demand, 3),
         }
 
-    def _block(self):
-        tap = self.state["tap"]
+    def _block(self, tap=None):
+        tap = tap or self.state["tap"]
         plan = mine_trunk.tap_plan(tap, self.state["branch"]["entities"])
         area = mine_trunk.tap_area([e for e in tap["entities"] if e["name"] != "splitter"] or tap["entities"])
         return BOARD_BLOCK, dict(plan, reserved_area=area, owner="power", trunk=self.state["trunk"])

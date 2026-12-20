@@ -1,4 +1,4 @@
-"""Share the commissioned coal bus with plastic while the boiler feed has a surplus."""
+"""Share buffered coal with downstream steam banks and plastic production."""
 
 from copy import deepcopy
 
@@ -45,6 +45,59 @@ def _block(tap):
     return dict(mine_trunk.tap_plan(tap), reserved_area=area, owner=OWNER)
 
 
+def _share_power(ex, obs):
+    power = ex.power_coal_tap
+    state = power.state
+    tap = state.get("tap") or {}
+    if (
+        state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or tap.get("name") != "power:coal"
+        or tap.get("owner") != "power"
+        or not tap.get("built")
+        or tap.get("serve") not in ("first", "balanced")
+        or tap.get("trunk") != state.get("trunk")
+    ):
+        return None
+    taps = mine_trunk.ledger(power.root, obs["world_id"])["trunks"].get(tap["trunk"], {}).get("taps", {})
+    downstream = any(
+        name.startswith("steam:coal:")
+        and row.get("built")
+        and row.get("along", -1) > tap["along"]
+        and mine_trunk.tap_standing(obs, row)
+        for name, row in taps.items()
+    )
+    # Open above seven loads and keep sharing down to four. Only the original
+    # boilers must be burning since a dry downstream boiler needs this split.
+    share = downstream and power._boiler_fuelled(obs) and tapped_surplus(ex, obs, plastic=tap["serve"] == "first")
+    desired = _variant(tap, "balanced" if share else "first")
+    other = _variant(tap, "first" if share else "balanced")
+    if not any(mine_trunk.tap_standing(obs, v) for v in (desired, other)):
+        return None
+    board = _read(power.root / "pcb-board.json")
+    name, block = power._block(desired)
+    recorded = taps.get(tap["name"])
+    if (
+        board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or board.get("blocks", {}).get(name) not in (block, power._block(other)[1])
+        or recorded not in [{k: v for k, v in row.items() if k != "frame"} for row in (desired, other)]
+    ):
+        return None
+    if (
+        desired == tap
+        and board["blocks"][name] == block
+        and recorded == {k: v for k, v in desired.items() if k != "frame"}
+    ):
+        return mine_trunk.configure(ex.builder, obs, desired)
+    if desired != tap:
+        state["tap"] = desired
+        power._save()
+    if mine_trunk.record_tap(power.root, obs["world_id"], desired, block=(name, block)) is None:
+        return mine_trunk.configure(ex.builder, obs, desired)
+    return None
+
+
 def balance(ex, obs):
     power = getattr(getattr(ex, "power_coal_tap", None), "state", None)
     if not isinstance(power, dict) or power.get("phase") != "done" or ex.game.backend != "assisted":
@@ -52,6 +105,9 @@ def balance(ex, obs):
     if obs["tick"] < getattr(ex, "next_coal_split", 0):
         return None
     ex.next_coal_split = obs["tick"] + 300
+    action = _share_power(ex, obs)
+    if action is not None:
+        return action
     lane = ex.bus_lane("coal")
     state = lane.state or {}
     source = state.get("source", {})

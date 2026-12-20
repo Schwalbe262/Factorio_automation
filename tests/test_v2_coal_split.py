@@ -7,6 +7,7 @@ from unittest import TestCase
 from factorio_agent import coal_split as cs, mine_trunk
 from factorio_agent.board import entity
 from factorio_agent.bus_lane import BusLane
+from factorio_agent.power_coal_tap import PowerCoalTap
 
 
 class CoalSplit(TestCase):
@@ -74,6 +75,59 @@ class CoalSplit(TestCase):
     def step(self):
         self.obs["tick"] += 300
         return cs.balance(self.ex, self.obs)
+
+    def power_branch(self):
+        power = PowerCoalTap(self.ex.game, self.ex.builder, self.ex.catalog)
+        power.state = self.ex.power_coal_tap.state
+        self.ex.power_coal_tap = power
+        steam = dict(self.lane.state["source"]["tap"], name="steam:coal:1", along=7)
+        mine_trunk.record_tap(self.root, "w", steam)
+        self.lane.state = {}
+        splitter = entity("splitter", -1.5, 2, 4)
+        belt = entity("transport-belt", -0.5, 1.5, 4)
+        tap = cs._variant(
+            dict(
+                steam,
+                name="power:coal",
+                owner="power",
+                along=2,
+                splitter=splitter,
+                entities=[splitter, belt],
+                port=dict(position=belt["position"]),
+            ),
+            "first",
+        )
+        power.state.update(tap=tap, branch=dict(entities=[]))
+        mine_trunk.record_tap(self.root, "w", tap, block=power._block())
+        boiler = entity("boiler", 45, 8.5)
+        self.ex.builder.state["power_plan"] = dict(entities=[boiler])
+        live = dict(tap["splitter"], unit_number=23)
+        self.obs["entities"].extend(
+            [live, dict(belt, unit_number=24), dict(boiler, unit_number=25, inventory={"coal": 2})]
+        )
+        return live
+
+    def test_share_with_downstream_steam_and_restore_when_reserve_falls(self):
+        live = self.power_branch()
+        action = self.step()
+        self.assertEqual((action["output_priority"], action["expected_splitter_unit"]), ("none", 23))
+        self.assertEqual(self.step(), action)
+        live["splitter_output_priority"] = "none"
+        del self.obs["entities"][3:16]
+        self.assertIsNone(self.step())
+        del self.obs["entities"][3:16]
+        self.assertEqual(self.step()["output_priority"], "left")
+
+    def test_require_live_downstream_and_fuelled_primary_and_bound_board(self):
+        self.power_branch()
+        self.splitter["direction"] = 0
+        self.assertIsNone(self.step())
+        self.splitter["direction"] = 4
+        self.obs["entities"][-1]["inventory"] = {}
+        self.assertIsNone(self.step())
+        self.obs["entities"][-1]["inventory"] = {"coal": 1}
+        self.ex.power_coal_tap.state["branch"]["entities"] = [self.plant]
+        self.assertIsNone(self.step())
 
     def test_share_and_restore_at_different_reserves_with_restart(self):
         action = self.step()
