@@ -124,6 +124,12 @@ def _surplus(obs, blocks, live):
     return None
 
 
+def recover_for_job(ex, obs, capability, parameters):
+    if capability == "mining_outpost" and (parameters or {}).get("resource") == ORE:
+        return recover(ex, obs)
+    return None
+
+
 def recover(ex, obs):
     state = getattr(getattr(ex, "outposts", None), "state", None)
     if (

@@ -1,10 +1,22 @@
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from factorio_agent.iron_restart import recover, BURNER, ORE
+from factorio_agent.iron_restart import recover, recover_for_job, BURNER, ORE
 
 
 class ReliefTests(TestCase):
+    @patch("factorio_agent.iron_restart.recover")
+    def test_only_iron_outpost_requests_relief(self, relief):
+        for job, params in (
+            ("research", {"resource": ORE}),
+            ("mining_outpost", None),
+            ("mining_outpost", {"resource": "coal"}),
+        ):
+            self.assertIsNone(recover_for_job(self.ex, {}, job, params))
+        relief.assert_not_called()
+        self.assertIs(recover_for_job(self.ex, {}, "mining_outpost", {"resource": ORE}), relief.return_value)
+        relief.assert_called_once_with(self.ex, {})
+
     def setUp(self):
         self.ex = ex = Mock()
         ex.next_iron_relay = 0

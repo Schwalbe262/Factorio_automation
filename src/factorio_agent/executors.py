@@ -1417,6 +1417,7 @@ class StarterExecutors:
         if adjustment:
             return adjustment
         from .iron_recovery import emergency_coal, post_launch_coal
+        from .iron_restart import recover_for_job
         from .district_restart import restart as restart_district
         from .mine_restore import restore as restore_mine
         from .steam_restore import restart
@@ -1429,14 +1430,10 @@ class StarterExecutors:
             or recover_steam_feed(self, obs)
             or post_launch_coal(self, obs, capability)
             or restart_district(self, obs)
+            or recover_for_job(self, obs, capability, parameters)
         )
         if power:
             return power
-        if capability == "mining_outpost" and (parameters or {}).get("resource") == "iron-ore":
-            from .iron_restart import recover
-
-            if relief := recover(self, obs):
-                return relief
         if (
             obs.get("enabled_recipes", {}).get("piercing-rounds-magazine")
             and getattr(self, "piercing_path", None)
