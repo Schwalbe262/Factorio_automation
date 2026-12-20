@@ -182,6 +182,54 @@ class OilGatheringTests(unittest.TestCase):
         self.assertEqual(action, {"type": "craft", "recipe": "pumpjack", "count": 1})
         self.assertFalse(self.c.sources_path.exists())
 
+    def test_parallel_claim_excludes_well_before_the_pump_is_built(self):
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        pump = self.c.prepare(self.obs)["core"]["pumpjack"]
+        board["blocks"]["parallel_oil"] = dict(entities=[pump])
+        path.write_text(json.dumps(board))
+        self.assertFalse(self.c.prepare(self.obs)["ok"])
+
+    def test_unbound_duplicate_moves_only_after_verified_parallel_ownership(self):
+        def intake():
+            return OilGathering(self.game, self.builder, self.catalog, self.perimeter, source_key="advanced-crude")
+
+        h = intake()
+        h.step(self.obs)
+        pipe = h.state["core"]["pipes"][0]
+        pump = dict(h.state["core"]["pumpjack"], direction=4)
+        h.state["bindings"][_key(pipe)] = 7
+        self.obs["entities"] = [dict(pipe, unit_number=7), dict(pump, unit_number=18)]
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        plan = dict(entities=[pump])
+        board["blocks"]["parallel_oil"] = plan
+        path.write_text(json.dumps(board))
+        other = dict(
+            world_id="w",
+            catalog_fingerprint=self.catalog.fingerprint,
+            plan=plan,
+            complete=True,
+            bindings={_key(pump): 19},
+        )
+        (self.root / "parallel-oil.json").write_text(json.dumps(other))
+        self.assertEqual(h.step(self.obs)["reason"], "oil_parallel_claim_unverified")
+        self.obs["entities"][1]["unit_number"] = 19
+        self.game.query.side_effect = lambda body: {
+            "ok": True,
+            "wells": [dict(position=dict(x=60.5, y=-20.5), amount=1000)],
+        }
+        with patch("factorio_agent.parallel_oil.valid", return_value=True):
+            self.assertIsNone(h._move_unbound_well(self.obs))
+        self.assertEqual(json.loads(path.read_text()), board)
+        resumed = intake()
+        self.assertEqual(resumed.step(self.obs)["type"], "craft")
+        blocks = json.loads(path.read_text())["blocks"]
+        self.assertEqual(blocks["parallel_oil"], plan)
+        self.assertEqual(blocks[h.block_id + "_retained"]["entities"], [pipe])
+        self.assertEqual(resumed.state["core"]["pumpjack"]["position"]["x"], 60.5)
+        self.assertNotIn("well_move", resumed.state)
+
     def test_changed_registered_oil_layout_is_not_overwritten(self):
         self.c.step(self.obs)
         board = json.loads((self.root / "pcb-board.json").read_text())

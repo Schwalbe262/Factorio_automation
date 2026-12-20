@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from copy import deepcopy
+from copy import copy, deepcopy
 import hashlib
 import json
 import math
@@ -221,6 +221,14 @@ class OilGathering:
             if registry.get("sources", {}).get(self.source_key):
                 return {"ok": False, "reason": "oil_source_exists_without_intake_checkpoint"}
         reserved = [b["reserved_area"] for b in board.get("blocks", {}).values() if b.get("reserved_area")]
+        # A parallel branch publishes its trunk before installing its pump.
+        # Its individual mining footprints are reserved even without a block rectangle.
+        reserved.extend(
+            e["mining_footprint"]
+            for block in board.get("blocks", {}).values()
+            for e in block.get("entities", [])
+            if e["name"] == "pumpjack" and e.get("mining_footprint")
+        )
         reserved += [r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")]
         # Connection length is measured to the crude consumer: the refinery site petroleum seeks.
         ox, oy = refinery_origin(board)
@@ -472,6 +480,51 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
             self._save()
         return None
 
+    def _move_unbound_well(self, obs):
+        """Recover a pre-existing double claim without turning a commissioned pump."""
+        from . import parallel_oil
+
+        state = self.state
+        if self.source_key != "advanced-crude" or state.get("phase") != "build":
+            return None
+        pump = state["core"]["pumpjack"]
+        key = _key(pump)
+        if key in state["bindings"]:
+            return None
+        board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
+        parallel = board["blocks"].get(parallel_oil.NAME, {})
+        if not any(_key(e) == key for e in parallel.get("entities", [])):
+            return None
+        old = dict(state["plan"], defense_scope_id=state["defense_scope_id"])
+        path = self.path.parent / "parallel-oil.json"
+        other = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        live = {_key(e): e.get("unit_number") for e in obs["entities"]}
+        if (
+            not self._identity(obs, board)
+            or board["blocks"].get(self.block_id) != old
+            or not self._identity(obs, other)
+            or not other.get("complete")
+            or other.get("plan") != parallel
+            or not live.get(key)
+            or any(not live.get(k) or live[k] != u for k, u in state["bindings"].items())
+            or any(
+                not live.get(_key(e)) or live[_key(e)] != other["bindings"].get(_key(e)) for e in parallel["entities"]
+            )
+            or not parallel_oil.valid(self.game, other, other["bindings"])
+        ):
+            return {"status": "blocked", "reason": "oil_parallel_claim_unverified"}
+        planner = copy(self)
+        planner.state = {}
+        with remedy.applied({"oil_survey_radius": OIL_SURVEY_RADIUS_MAX}):
+            replacement = planner.prepare(obs)
+        if not replacement.get("ok"):
+            return {"status": "blocked", **replacement}
+        retained = [e for e in old["entities"] if _key(e) in state["bindings"] and _key(e) not in other["bindings"]]
+        replacement["well_move"] = dict(previous=old, retained=retained, parallel=parallel, unit=live[key])
+        self.state = replacement
+        self._save()
+        return None
+
     def _reserve(self, obs):
         path = self.path.parent / "pcb-board.json"
         board = json.loads(path.read_text(encoding="utf-8"))
@@ -480,6 +533,23 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
         name = self.block_id
         area = self.state["core"]["reserved_area"]
         old = board["blocks"].get(name)
+        move = self.state.get("well_move")
+        if move:
+            pump = next(e for e in move["previous"]["entities"] if e["name"] == "pumpjack")
+            if (
+                not old
+                or board["blocks"].get("parallel_oil") != move["parallel"]
+                or not any(e.get("unit_number") == move["unit"] and _key(e) == _key(pump) for e in obs["entities"])
+            ):
+                return {"status": "blocked", "reason": "oil_parallel_claim_changed"}
+        if move and old == move["previous"]:
+            # The saved intent survives interruption before this atomic board swap.
+            retired = name + "_retained"
+            if retired in board["blocks"]:
+                return {"status": "blocked", "reason": "oil_retained_block_conflict"}
+            if move["retained"]:
+                board["blocks"][retired] = _plan(move["retained"], [])
+            old = None
         if old and old.get("defense_scope_id") != self.state["defense_scope_id"]:
             return {"status": "blocked", "reason": "oil_gathering_reservation_identity_changed"}
         if old and any(
@@ -495,6 +565,9 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
             return {"status": "blocked", "reason": "oil_gathering_reservation_conflict"}
         board["blocks"][name] = dict(self.state["plan"], defense_scope_id=self.state["defense_scope_id"])
         _atomic_json(path, board)
+        if move:
+            del self.state["well_move"]
+            self._save()
         return None
 
     def step(self, obs):
@@ -508,6 +581,9 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
             self._save()
         if not self._identity(obs, self.state):
             return {"status": "blocked", "reason": "oil_gathering_world_or_catalog_changed"}
+        result = self._move_unbound_well(obs)
+        if result:
+            return result
         result = self._bind(obs)
         if result:
             return result
