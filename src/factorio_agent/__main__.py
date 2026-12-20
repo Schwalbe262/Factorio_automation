@@ -329,12 +329,20 @@ def execute(argv=None, services=None):
             try:
                 jobs_list = list(Ledger(root).data["jobs"].values())
                 if any(
-                    j["capability"] == "piercing_ammo" and j["status"] == "succeeded" for j in jobs_list
+                    j["capability"] == "ammo_production" and j["status"] == "succeeded" for j in jobs_list
                 ) and not any(j["capability"] == "nest_sweep" and j["status"] != "succeeded" for j in jobs_list):
                     from .nest_sweep import NearbyThreats, pollution_node
 
-                    report = NearbyThreats(game, services.catalog(root, game)).survey(obs, stationary=True)
-                    obs["pollution_sweep"] = pollution_node(report)
+                    stamp = (obs["world_id"], obs["tick"] // 1800)
+                    if getattr(services, "pollution_scan_stamp", None) != stamp:
+                        report = NearbyThreats(game, services.catalog(root, game)).survey(obs, stationary=True)
+                        if not report.get("ok") or report.get("truncated"):
+                            obs["pollution_sweep_error"] = report.get("detail") or report.get("reason") or "truncated"
+                        else:
+                            services.pollution_scan_node = pollution_node(report)
+                            services.pollution_scan_stamp = stamp
+                    if getattr(services, "pollution_scan_stamp", None) == stamp:
+                        obs["pollution_sweep"] = services.pollution_scan_node
             except (OSError, KeyError, ValueError, TypeError, RuntimeError) as exc:
                 obs["pollution_sweep_error"] = str(exc)[:200]
             from .progression import bulk_item_demand

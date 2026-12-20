@@ -605,7 +605,9 @@ class NestSweep(NestAssault):
         if getattr(self.game, "backend", None) != "assisted":
             return {"ok": False, "reason": "sweep_requires_normal_assisted_execution"}
         requested = getattr(self, "polluted_spawner", None)
-        report = self.threats.survey(obs, stationary=True) if requested else self.threats.survey(obs)
+        report = (
+            self.threats.survey(obs, stationary=True, requested=requested) if requested else self.threats.survey(obs)
+        )
         if not report.get("ok"):
             return report
         if report.get("gun", {}).get("range") != 18:
@@ -974,7 +976,8 @@ class NestSweep(NestAssault):
         if stock:
             return stock
         if not self.state.get("funded_geometry_refresh_tick"):
-            report = self.threats.survey(obs)
+            unit = self.state.get("polluted_spawner")
+            report = self.threats.survey(obs, stationary=True, requested=unit) if unit else self.threats.survey(obs)
             if not report.get("ok"):
                 return {"status": "blocked", **report}
             selected = self._choose_wave(obs, report, self.state["targets"], self.state["id"])

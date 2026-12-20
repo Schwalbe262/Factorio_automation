@@ -30,7 +30,7 @@ PRODUCTIVE_NAMES = frozenset(
         "offshore-pump",
     }
 )
-MAX_REFERENCES = 256
+MAX_REFERENCES = 768
 MAX_CHUNKS = 512
 
 
@@ -224,7 +224,9 @@ class NearbyThreats:
     def __init__(self, game, catalog):
         self.game, self.catalog = game, catalog
 
-    def survey(self, obs, *, maximum_distance=96, maximum_entities=128, danger_distance=48, stationary=False):
+    def survey(
+        self, obs, *, maximum_distance=96, maximum_entities=128, danger_distance=48, stationary=False, requested=None
+    ):
         validate_survey(maximum_distance, maximum_entities, danger_distance)
         if not obs.get("ok", True) or not isinstance(obs.get("world_id"), str) or not obs["world_id"]:
             return {"ok": False, "reason": "nearby_threats_observed_world_required"}
@@ -240,6 +242,7 @@ class NearbyThreats:
             "maximum_entities": maximum_entities,
             "maximum_chunks": MAX_CHUNKS,
             "stationary": stationary,
+            "requested": requested,
         }
         result = self.game.query(NEARBY_THREATS_SURVEY_LUA.replace("PAYLOAD", _payload(args)))
         if not result.get("ok"):
@@ -258,7 +261,7 @@ class NearbyThreats:
                 or q.get("type") not in ("unit", "unit-spawner", "turret")
                 or type(q.get("factory_distance")) not in (int, float)
                 or not math.isfinite(q["factory_distance"])
-                or not 0 <= q["factory_distance"] <= maximum_distance
+                or not 0 <= q["factory_distance"] <= (maximum_distance if not stationary else 512 + maximum_distance)
                 for q in result.get("targets", [])
             )
         ):
@@ -376,7 +379,44 @@ for _,q in ipairs(args.references)do local e=target(q.position,q.name)
 end
 if #references==0 then return {ok=false,reason="nearby_threats_no_confirmed_original_factory_assets"}end
 local chunks={};local radius=args.maximum_distance
-for _,q in ipairs(references)do local p=q.position
+local focus=nil
+if args.stationary then
+ local best,wet=nil,false
+ local scanned=0
+ for c in s.get_chunks()do
+  if chunk_charted(c.x,c.y)then
+   scanned=scanned+1
+   if scanned>8192 then return {ok=false,reason="pollution_chart_budget_exceeded"}end
+   local x,y=c.x*32,c.y*32
+   local box={{x,y},{x+32,y+32}}
+   for _,e in pairs(s.find_entities_filtered{area=box,type="unit-spawner",force=enemy})do
+    local p=e.position
+    if (not args.requested or args.requested==e.unit_number)and math.floor(p.x/32)==c.x and math.floor(p.y/32)==c.y then
+     local direct=s.get_pollution(p)>0
+     local edge=false
+     if not direct and not wet then
+      for dx=-1,1 do for dy=-1,1 do
+       if chunk_charted(c.x+dx,c.y+dy) and s.get_pollution({p.x+32*dx,p.y+32*dy})>0 then edge=true end
+      end end
+     end
+     if direct or edge then
+      for _,q in ipairs(references) do
+       local dist=(p.x-q.position.x)^2+(p.y-q.position.y)^2
+       if dist<=512^2 and (not best or (direct and not wet) or (direct==wet and (dist<best or (dist==best and e.unit_number<focus.unit_number)))) then
+        best,wet,focus=dist,direct,e
+       end
+      end
+     end
+    end
+   end
+  end
+ end
+end
+local function within(p,distance)
+ if not focus then return distance<=radius end
+ return (p.x-focus.position.x)^2+(p.y-focus.position.y)^2<=radius^2
+end
+for _,q in ipairs(focus and {focus} or references)do local p=q.position
  for cx=math.floor((p.x-radius)/32),math.floor((p.x+radius)/32)do
   for cy=math.floor((p.y-radius)/32),math.floor((p.y+radius)/32)do
    local dx=math.max(cx*32-p.x,0,p.x-(cx+1)*32);local dy=math.max(cy*32-p.y,0,p.y-(cy+1)*32)
@@ -417,7 +457,7 @@ for _,chunk in ipairs(chunk_list)do
    if #found>args.maximum_entities then truncated=true end
    for _,e in ipairs(found)do if e.valid and e.unit_number and not seen[e.unit_number]then seen[e.unit_number]=true
     local distance,reference=nearest(e.position)
-    if distance<=radius then
+    if within(e.position,distance)then
      if #targets>=args.maximum_entities then truncated=true else
       local pollution,edge=nil,nil
       if args.stationary and e.type=="unit-spawner" then
@@ -440,7 +480,7 @@ for _,chunk in ipairs(chunk_list)do
   local friendly=s.find_entities_filtered{area=box,force=f,name="gun-turret",limit=args.maximum_entities+1}
   if #friendly>args.maximum_entities then truncated=true end
   for _,e in ipairs(friendly)do if e.valid and e.unit_number and not seen_guns[e.unit_number]then seen_guns[e.unit_number]=true
-   if nearest(e.position)<=radius then
+   if within(e.position,nearest(e.position))then
     if #guns>=args.maximum_entities then truncated=true else
      guns[#guns+1]={name=e.name,position=e.position,unit_number=e.unit_number,world_id=d.world_id,
       surface_index=s.index,force_index=f.index,health=e.health,max_health=e.max_health,quality=e.quality.name,

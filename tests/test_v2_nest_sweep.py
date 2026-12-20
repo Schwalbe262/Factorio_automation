@@ -26,6 +26,23 @@ except ImportError:
 
 
 class SweepTests(unittest.TestCase):
+    def test_autopilot_commissions_piercing_before_first_sweep(self):
+        from factorio_agent.progression import autopilot_nodes
+
+        jobs = [dict(capability=k, status="succeeded", parameters={}) for k in ("ammo_production", "defense_perimeter")]
+        caps = {"piercing_ammo", "nest_sweep"}
+        obs = dict(technologies=["circuit-network"], enabled_recipes=["fast-inserter", "piercing-rounds-magazine"])
+        self.assertFalse(autopilot_nodes(jobs, [], dict(obs, technologies=[]), caps))
+        self.assertFalse(autopilot_nodes(jobs, [], dict(obs, enabled_recipes=[]), caps))
+        self.assertFalse(autopilot_nodes(jobs[:1], [], obs, caps))
+        rows = autopilot_nodes(jobs, [], obs, caps)
+        self.assertEqual([q["capability"] for q in rows], ["piercing_ammo"])
+        self.assertFalse(autopilot_nodes(jobs, [dict(rows[0], status="pending")], obs, caps))
+        target = dict(role="spawner", unit_number=42, pollution=1, factory_distance=75)
+        obs["pollution_sweep"] = pollution_node(dict(ok=True, targets=[target]))
+        jobs.append(dict(rows[0], status="succeeded"))
+        self.assertEqual(autopilot_nodes(jobs, [], obs, caps), [obs["pollution_sweep"]])
+
     def test_pollution_front_prefers_exposed_spawners_and_skips_truncated_reports(self):
         edge = dict(role="spawner", unit_number=41, factory_distance=65, edge_pollution=3)
         wet = dict(edge, pollution=0.1, unit_number=42, factory_distance=91)

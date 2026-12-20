@@ -811,6 +811,24 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     steps = _by_id(roadmap)
     queued_ids = {node.get("id") for node in queue_nodes}
     proposed: list[dict] = capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit)]
+    if (
+        len(proposed) < limit
+        and "piercing_ammo" in capabilities
+        and {"ammo_production", "defense_perimeter"} <= succeeded
+        and "circuit-network" in _names(observation.get("technologies"))
+        and {"piercing-rounds-magazine", "fast-inserter"} <= _names(observation.get("enabled_recipes"))
+        and not any(j.get("capability") == "piercing_ammo" for j in (*jobs, *queue_nodes))
+    ):
+        proposed.append(
+            dict(
+                id="auto_piercing_ammo",
+                capability="piercing_ammo",
+                parameters={},
+                priority=84,
+                depends_on=[],
+                reason="commission batch piercing rounds before pollution sweeps need them",
+            )
+        )
     sweep = observation.get("pollution_sweep")
     if (
         sweep
