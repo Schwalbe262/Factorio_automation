@@ -37,6 +37,49 @@ def catalog():
 
 
 class LaunchUpkeep(unittest.TestCase):
+    def test_foundation_refill_prefers_idle_then_stages_only_unfunded_crafts(self):
+        from factorio_agent.handlers.rocket import _foundation_steel
+
+        item = "space-platform-foundation"
+        chest = dict(name="steel-chest", position=dict(x=1, y=1), unit_number=1, inventory={item: 24})
+        main = dict(
+            name="assembling-machine-2",
+            position=dict(x=2, y=3),
+            unit_number=2,
+            recipe=item,
+            inventory={"copper-cable": 40},
+            status_name="working",
+            electric_network_connected=True,
+        )
+        extra = dict(main, position=dict(x=6, y=7), unit_number=3, status_name="item_ingredient_shortage")
+        obs = dict(
+            world_id="w",
+            inventory={"steel-plate": 50},
+            launch={},
+            technologies={"rocket-silo": True},
+            entities=[chest, main, extra],
+        )
+        ex = Mock()
+        ex.catalog.fingerprint = "c"
+        ex.production_rows.state.return_value = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            item=item,
+            line=dict(entities=[main], tail=dict(chest=chest)),
+        )
+        with patch("factorio_agent.parallel_foundation.extend", return_value=(None, extra)):
+            action = _foundation_steel(ex, obs, orbital=True)
+            self.assertEqual((action["unit_number"], action["count"]), (3, 40))
+            extra.update(status_name="working")
+            action = _foundation_steel(ex, obs, orbital=True)
+            self.assertEqual((action["unit_number"], action["count"], action["expected_recipe"]), (2, 20, item))
+            main["inventory"]["steel-plate"] = 20
+            self.assertIsNone(_foundation_steel(ex, obs, orbital=True))
+            main["inventory"].clear()
+            chest["inventory"][item] = 25
+            self.assertIsNone(_foundation_steel(ex, obs, orbital=True))
+
     def test_foundation_steel_leaves_payload_reserve_and_stops_at_target(self):
         from factorio_agent.handlers.rocket import _foundation_steel
 

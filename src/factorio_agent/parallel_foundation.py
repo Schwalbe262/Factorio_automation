@@ -15,6 +15,29 @@ OWNER = "production_row_" + ITEM
 NAME = "parallel_foundation"
 
 
+def steel_targets(row, extra, live, missing):
+    """Count unfunded foundations and rank idle assemblers before active ones."""
+    candidates = []
+    for spec in row["line"]["entities"] + ([extra] if extra else []):
+        if spec.get("recipe") != ITEM:
+            continue
+        machine = live.get((spec["name"], xy(spec)), {})
+        inv = machine.get("inventory", {})
+        if machine.get("recipe") != ITEM or not machine.get("electric_network_connected"):
+            continue
+        status = machine.get("status_name")
+        if status not in ("item_ingredient_shortage", "working"):
+            continue
+        # Count both the craft in progress and buffered complete recipes.
+        # Restart idle machines before staging steel for the next cycle.
+        working = status == "working"
+        plates, cable = inv.get("steel-plate", 0), inv.get("copper-cable", 0)
+        missing -= int(working) + min(plates, cable) // 20
+        if plates < 20 and cable >= 20:
+            candidates.append((working, plates, machine))
+    return missing, candidates
+
+
 def layout(line):
     main = [m for m in line["entities"] if m.get("recipe") == ITEM]
     cables = [m for m in line["entities"] if m.get("recipe") == "copper-cable"]

@@ -51,24 +51,16 @@ def _foundation_steel(ex, obs, *, orbital=False):
     missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
     if missing <= 0:
         return None
-    from ..parallel_foundation import cable_supply, extend
+    from ..parallel_foundation import cable_supply, extend, steel_targets
 
     action, extra = extend(ex, obs, row, missing)
     if action:
         return action
-    for spec in row["line"]["entities"] + ([extra] if extra else []):
-        if spec.get("recipe") != item:
-            continue
-        machine = live.get((spec["name"], xy(spec)), {})
-        inv = machine.get("inventory", {})
-        if (
-            machine.get("recipe") != item
-            or machine.get("status_name") != "item_ingredient_shortage"
-            or not machine.get("electric_network_connected")
-            or inv.get(steel, 0) >= 20
-            or inv.get("copper-cable", 0) < 20
-        ):
-            continue
+    missing, candidates = steel_targets(row, extra, live, missing)
+    if missing <= 0:
+        return None
+    if candidates:
+        working, _, machine = min(candidates, key=lambda candidate: candidate[:2])
         spare = obs["inventory"].get(steel, 0) - needs.get(steel, 0)
         if spare < 20:
             action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
@@ -81,8 +73,13 @@ def _foundation_steel(ex, obs, *, orbital=False):
             count=min(spare, 50, missing * 20),
             name=machine["name"],
             position=machine["position"],
+            world_id=obs["world_id"],
+            unit_number=machine["unit_number"],
+            expected_recipe=item,
             inventory="crafter_input",
-            reason="supply steel for the launch foundation row",
+            reason="stage steel for the next foundation cycle"
+            if working
+            else "supply steel for the launch foundation row",
         )
     return cable_supply(ex, obs, row, missing)
 
