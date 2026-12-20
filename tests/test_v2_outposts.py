@@ -6,6 +6,69 @@ from factorio_agent.outposts import MiningOutposts, mining_bank, validate_parame
 
 
 class AlignedMiningBankTests(unittest.TestCase):
+    @patch("factorio_agent.outpost_crossing.preflight", return_value={"ok": True})
+    def test_pending_corner_moves_only_after_publication_and_never_mines_foreign_belts(self, check):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from factorio_agent.outpost_crossing import detour, replace_corner
+        from factorio_agent.board import entity
+        from factorio_agent.core.deterministic_state import _atomic_json
+
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        mine = MiningOutposts.__new__(MiningOutposts)
+        mine.path = root / "mining-outposts.json"
+        mine.game = Mock()
+        mine.game.query.return_value = {"span": 5}
+        mine.builder = Mock()
+
+        def belt(x, y, d):
+            return entity("transport-belt", x + 0.5, y + 0.5, d)
+
+        mouth = dict(entity("underground-belt", 0.5, 0.5, 8), belt_to_ground_type="input")
+        outlet = dict(entity("underground-belt", 0.5, 2.5, 8), belt_to_ground_type="output")
+        specs = [belt(2, -1, 12), belt(1, -1, 12), belt(0, -1, 8), mouth, outlet, belt(0, 3, 12)]
+        pair = dict(input=[0.5, 0.5], output=[0.5, 2.5], direction=8, span=2)
+        plan = dict(entities=specs, ports=[], underground_pairs=[pair], resource="iron-ore", paired=True)
+        bank = dict(
+            world_id="w", plan=plan, consumer_connection=dict(item="iron-ore"), reserved_area=[[40, 40], [44, 44]]
+        )
+        mine.state = dict(world_id="w", banks=[bank])
+        crossing = [belt(0, 0, 4), belt(0, 1, 12)]
+        board = dict(world_id="w", blocks=dict(coal_mining=dict(entities=crossing)))
+        _atomic_json(root / "pcb-board.json", board)
+        obs = dict(
+            world_id="w",
+            entities=[dict(q, unit_number=i + 1, belt_inventory={}) for i, q in enumerate(specs[:3] + crossing)],
+        )
+        self.assertIsNone(mine.publish_reservations(obs))
+        self.assertIsNone(detour(mine, obs, dict(bank, ready=True), mouth))
+        obs["entities"][1]["belt_inventory"] = {"iron-ore": 1}
+        self.assertIsNone(detour(mine, obs, bank, mouth))
+        obs["entities"][1]["belt_inventory"] = {}
+        revised, old = detour(mine, obs, bank, mouth)
+        self.assertEqual(check.call_args.kwargs["ignored_units"], [2, 3])
+        self.assertEqual(revised["underground_pairs"][0]["span"], 3)
+        self.assertEqual(revised["required_items"]["transport-belt"], 5)
+        self.assertEqual(plan["underground_pairs"][0]["span"], 2)
+        bank.update(plan=revised, crossing_repair=dict(old=old))
+        self.assertEqual(replace_corner(mine, obs, bank)["status"], "blocked")
+        self.assertIsNone(mine.publish_reservations(obs))
+        obs["entities"][1]["unit_number"] = 91
+        self.assertEqual(replace_corner(mine, obs, bank)["status"], "blocked")
+        obs["entities"][1]["unit_number"] = 2
+        for unit in (2, 3):
+            action = replace_corner(mine, obs, bank)
+            self.assertEqual(
+                (action["type"], action["expected_entity_unit"], action["expected_entity_world_id"]),
+                ("mine", unit, "w"),
+            )
+            obs["entities"].pop(1)
+        self.assertIsNone(replace_corner(mine, obs, bank))
+        self.assertTrue(bank["crossing_repair"]["cleared"])
+        self.assertEqual([q["unit_number"] for q in obs["entities"]], [1, 4, 5])
+
     @patch("factorio_agent.outposts._atomic_json")
     def test_construction_defense_shares_remote_iron_only_while_building(self, save):
         mine = MiningOutposts.__new__(MiningOutposts)

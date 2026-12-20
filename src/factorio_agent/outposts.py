@@ -1674,7 +1674,21 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
             return coverage
         if resource == "iron-ore" and pending.get("consumer_connection") and pending["plan"].get("other_patch"):
             obs = dict(obs, connecting_remote_iron=True)
+        from .outpost_crossing import detour, replace_corner
+
+        repair = replace_corner(self, obs, pending)
+        if repair:
+            return repair
         result = self.builder.ensure_plan(obs, pending["plan"], **({"defer": defer} if defer else {}))
+        if result.get("status") == "blocked" and result.get("reason") == OBSTRUCTED:
+            changed = detour(self, obs, pending, (result.get("evidence") or {}).get("entity") or {})
+            if changed:
+                pending["plan"], old = changed
+                pending["crossing_repair"] = dict(old=old)
+                _atomic_json(self.path, self.state)
+                return self.publish_reservations(obs, resource) or dict(
+                    status="waiting", reason="widened pending mine crossing"
+                )
         recovered = self._recover_obstructed_bridge(obs, pending, result, defer)
         if recovered is not None:
             result = recovered
