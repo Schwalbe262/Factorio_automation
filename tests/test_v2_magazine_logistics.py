@@ -55,3 +55,15 @@ class NetworkTests(unittest.TestCase):
         cells = FactoryBuilder._occupied_by_plan(None, [entity("roboport", 0, 0)])
         self.assertEqual(len(cells), 16)
         self.assertIn((-1.5, 1.5), cells)
+
+    def test_robot_growth_only_for_low_stock_and_bounded_batches(self):
+        from factorio_agent.magazine_logistics import robot_demand
+
+        chest = entity("requester-chest", 0.5, 0.5)
+        plan = dict(requests=[dict(chest=chest, item="steel-plate", count=10)])
+        live = {(chest["name"], xy(chest)): dict(inventory={"steel-plate": 5})}
+        self.assertTrue(robot_demand(0, plan, live))
+        self.assertFalse(robot_demand(4, plan, live))
+        next(iter(live.values()))["inventory"].clear()
+        self.assertTrue(robot_demand(12, plan, live))
+        self.assertFalse(robot_demand(16, plan, live))

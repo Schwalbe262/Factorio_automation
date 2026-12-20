@@ -249,14 +249,17 @@ return success{status="succeeded",reason="native_magazine_network_connected"}
 DEPLOY = r"""
 local p=target(x.position,"roboport")
 local t=d.magazine_logistics
-if not t or not t.ready or t.deployed or not p or p.force~=f or p.unit_number~=x.unit or d.world_id~=x.world_id then return failure("ammo_port_changed")end
+if not t or not t.ready or not p or p.force~=f or p.unit_number~=x.unit or d.world_id~=x.world_id then return failure("ammo_port_changed")end
+local count=t.paid or (t.deployed and 4 or 0)
+if count~=x.expected_paid or count>=16 or not p.logistic_network or p.logistic_network.all_logistic_robots>12 then return failure("ammo_robot_count_changed")end
 local stack={name="logistic-robot",quality="normal",count=4}
 local dest=p.get_inventory(defines.inventory.roboport_robot)
 if not dest.can_insert(stack) or inv.get_item_count{name=stack.name,quality="normal"}<4 then return failure("robot_stock_missing")end
 if inv.remove(stack)~=4 then return failure("robot_payment")end
 local n=dest.insert(stack)
 if n<4 then inv.insert{name=stack.name,count=4-n} return failure("robot_delivery")end
-t.deployed=game.tick
+t.deployed=t.deployed or game.tick
+t.paid=count+4
 return success{status="succeeded",reason="four_paid_logistic_robots_deployed"}
 """
 
@@ -284,6 +287,42 @@ def spare_circuits(ex, obs, count):
         and blue["bindings"].get(belt_key(e)) == e["unit_number"]
     ]
     return _collect_surplus(obs, belts, item, 60, "use spare red circuits for paid logistics construction")
+
+
+def frame_supply(ex, obs, live):
+    from .utility_science import FRAME, CELL, feed
+    from .advanced_circuits import _key as machine_key
+
+    state = _read(Path(ex.game.cfg.runtime_dir) / "utility-science.json")
+    if (
+        not state.get("verified_tick")
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return None
+    machines = [
+        e
+        for e in live.values()
+        if e.get("recipe") in (CELL, FRAME)
+        and e.get("electric_network_connected")
+        and state["bindings"].get(machine_key(e)) == e["unit_number"]
+    ]
+    if sorted(m["recipe"] for m in machines) != sorted((CELL, FRAME, FRAME)):
+        return None
+    action = feed(ex, obs, machines, [])
+    if action.get("type"):
+        return dict(action, reason="stage paid frame components for ammunition logistics")
+
+
+def robot_demand(paid, plan, live):
+    if paid >= 16:
+        return False
+    if not paid:
+        return True
+    return any(
+        (live[(q["chest"]["name"], xy(q["chest"]))].get("inventory") or {}).get(q["item"], 0) < q["count"] // 2
+        for q in plan["requests"]
+    )
 
 
 def grow(ex, obs):
@@ -348,7 +387,7 @@ def grow(ex, obs):
     if not unlocked:
         return None
     status = ex.game.query(
-        "local t=d.magazine_logistics return success{tick=game.tick,ready=t and t.ready,done=t and t.deployed,started=t and t.tick}"
+        "local t=d.magazine_logistics return success{tick=game.tick,ready=t and t.ready,done=t and t.deployed,paid=t and (t.paid or (t.deployed and 4 or 0)),started=t and t.tick}"
     )
     if not status.get("ok"):
         return None
@@ -364,8 +403,10 @@ def grow(ex, obs):
                 },
             )
             _atomic_json(path, state)
-        ex.next_ammo_network = obs["tick"] + 3600
-        return None
+        if not robot_demand(status["paid"], plan, live):
+            ex.next_ammo_network = obs["tick"] + 3600
+            return None
+        ex.next_ammo_network = obs["tick"] + 480
     if status.get("ready"):
         if obs["inventory"].get("logistic-robot", 0) < 4:
             if obs.get("crafting_queue"):
@@ -381,10 +422,20 @@ def grow(ex, obs):
                             transfer(obs, machine, FRAME, min(missing, stock), "crafter_output"),
                             reason="collect finished frames for logistics",
                         )
+                action = frame_supply(ex, obs, live)
+                if action:
+                    return action
+            from .production_science import _processor_surplus
+
+            if obs["inventory"].get("electronic-circuit", 0) < 8:
+                action = _processor_surplus(ex, obs, green=True)
+                if action:
+                    return action
             a = ex._rocket_launch().supply.next(obs, "logistic-robot", 4, stage=OWNER, collect_top=True)
             return a if a.get("type") else None
         return dict(
             type="deploy_ammo_robots",
+            expected_paid=status["paid"],
             world_id=obs["world_id"],
             position=ports[0]["position"],
             unit=ports[0]["unit"],
