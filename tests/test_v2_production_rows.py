@@ -468,6 +468,33 @@ class FluidRowTests(unittest.TestCase):
             _fluid_route(game, None, {}, None, design, [], design, "concrete", dedicated=True)
             self.assertEqual(route.call_args.args[-1], intake["source"])
 
+    def test_remote_concrete_handles_kilns_between_intakes_only_after_unlock(self):
+        from factorio_agent.production_site import _fluid_blocks
+
+        design = dict(
+            inputs=[dict(kind="item", item=n) for n in ("stone-brick", "iron-ore")]
+            + [dict(kind="fluid", item="water")],
+            fluid_source="concrete-water",
+            spec=dict(product="concrete"),
+            reserved_area=[[0, 0], [9, 11]],
+        )
+        game = SimpleNamespace(backend="assisted", cfg=SimpleNamespace(runtime_dir="test"))
+
+        def feed(x, name):
+            return dict(ok=True, kind="board_port", block=name, source=dict(position=dict(x=x, y=0.5)))
+
+        for unlocked, ore_x, expected in ((True, -225, True), (False, -225, False), (True, -192, False)):
+            with (
+                patch("factorio_agent.production_fluids.source", side_effect=[feed(-298, "west"), feed(262, "east")]),
+                patch(SITE + "resolve", side_effect=[feed(0, "kilns"), feed(ore_x, "mine")]),
+                patch("factorio_agent.block_sites.fluid_sites", return_value=[(-292, -5)]),
+            ):
+                obs = {"technologies": {"rocket-silo": unlocked}}
+                blocks = _fluid_blocks(game, obs, None, Mock(), design, board={"blocks": {}})
+                self.assertEqual(bool(blocks[0].assisted_inputs), expected)
+                if expected:
+                    self.assertEqual(blocks[0].assisted_inputs, {"iron-ore": "mine", "stone-brick": "kilns"})
+
     def test_south_tap_skips_protected_pole_before_routing(self):
         from factorio_agent.production_site import _concrete_tap
         from factorio_agent import mine_trunk as mt

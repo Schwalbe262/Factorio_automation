@@ -809,9 +809,9 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None, s
             and getattr(game, "backend", None) == "assisted"
             and obs.get("technologies", {}).get("rocket-silo")
             and ore.get("kind") == "board_port"
-            and min(x, xy(shore["source"])[0], xy(ore["source"])[0]) - bx > 192
+            and all(abs(px - bx) > 192 for px in (x, xy(shore["source"])[0], xy(ore["source"])[0]))
         ):
-            # Both intakes and the mine lie far beyond the kilns. Keep the
+            # Both intakes and the mine are remote, even on opposite sides of the kilns. Keep the
             # pipe short and deliver bulk materials to separate buffers.
             preferred = (x + 6, y - h // 2)
             south_concrete = True
