@@ -42,7 +42,10 @@ THRUSTER = "space-platform-thruster"
 THRUSTER_FILE = "orbital-thruster-research.json"
 VULCANUS = "planet-discovery-vulcanus"
 VULCANUS_FILE = "vulcanus-discovery.json"
+LOGISTICS = "logistic-system"
+LOGISTICS_FILE = "orbital-logistics.json"
 ORBITAL_TARGETS = {
+    "orbital_logistics": (LOGISTICS, LOGISTICS_FILE),
     "orbital_thruster": (THRUSTER, THRUSTER_FILE),
     "discover_vulcanus": (VULCANUS, VULCANUS_FILE),
 }
@@ -78,3 +81,24 @@ def vulcanus_proof(ex, obs, result, parameters):
 
 
 register("discover_vulcanus", step=vulcanus_step, proof=vulcanus_proof, validate=_no_parameters)
+
+
+def logistics_step(ex, obs, parameters):
+    from ..orbital_intake import install
+
+    wiring = install(ex, obs)
+    if wiring:
+        return wiring
+    from ..orbital_research import step
+
+    result = step(ex, obs, tech=LOGISTICS, file=LOGISTICS_FILE)
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def logistics_proof(ex, obs, result, parameters):
+    from ..orbital_research import proof
+
+    return proof(ex, obs, tech=LOGISTICS, file=LOGISTICS_FILE)
+
+
+register("orbital_logistics", step=logistics_step, proof=logistics_proof, validate=_no_parameters)

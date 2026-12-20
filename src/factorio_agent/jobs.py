@@ -466,6 +466,11 @@ CAPABILITIES = {
         "requires": ["utility_science"],
         "effect": "return space science and research the space platform thruster in commissioned labs",
     },
+    "orbital_logistics": {
+        "parameters": {},
+        "requires": ["discover_vulcanus"],
+        "effect": "research logistic-system with orbital science for native requester supply and freight",
+    },
     "discover_vulcanus": {
         "parameters": {},
         "requires": ["orbital_thruster"],
@@ -749,6 +754,7 @@ RESEARCH_CAPABILITIES = frozenset(
         "utility_science",
         "orbital_thruster",
         "discover_vulcanus",
+        "orbital_logistics",
     }
 )
 

@@ -1,7 +1,7 @@
 import unittest
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from factorio_agent import orbital_research as science
 from factorio_agent.jobs import RESEARCH_CAPABILITIES
@@ -160,6 +160,19 @@ d={first_rocket_launch={platform={index=1,valid=true,hub=hub}},orbital_return={p
                 for i in (3, 4, 5)
             ],
         )
+
+    def test_logistics_research_uses_its_own_orbital_consumption(self):
+        from factorio_agent.handlers.utility import logistics_step, logistics_proof
+        from factorio_agent.orbital_intake import BUILD, SURVEY
+
+        self.assertIn("orbital_logistics", RESEARCH_CAPABILITIES)
+        self.assertIn("circuit_set_filters=true", BUILD)
+        self.assertIn("row.intake", SURVEY)
+        self.now.update(stock=500, needed=500, requested=1000)
+        with patch("factorio_agent.orbital_intake.install", return_value=None):
+            self.assertEqual(logistics_step(self.ex, self.obs, {})["technologies"], ["logistic-system"])
+        self.now.update(done=True, tick=30, consumed=503)
+        self.assertEqual(logistics_proof(self.ex, self.obs, {}, {})["consumed"], 500)
 
     def test_discovery_raises_pad_request_and_requires_separate_native_consumption(self):
         from factorio_agent.handlers.utility import VULCANUS, thruster_proof, vulcanus_proof, vulcanus_step
