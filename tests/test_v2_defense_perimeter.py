@@ -212,6 +212,57 @@ class DefensePerimeterTests(unittest.TestCase):
         c.game.query.assert_called_once()
         c.bootstrap.ensure_item.assert_not_called()
 
+    def test_replacement_loads_only_paid_full_normal_magazines_on_build(self):
+        from factorio_agent.core.deterministic_game import DeterministicGame
+
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("Lua runtime unavailable")
+        c, obs, _ = self.perimeter(missing=True)
+        obs["actor_unit_number"] = 5
+        c.state["posts"][0]["lost_unit_number"] = 73
+        action = c.step(obs)
+        self.assertTrue(action["load_replacement"])
+        game = DeterministicGame(None)
+        game.query = lambda body: body
+        game._record_action = lambda action, result: result
+        body = game.act(action)
+        lua = LuaRuntime()
+        setup = """
+local function mag(n,ammo,quality)
+ return {valid_for_read=true,name="firearm-magazine",count=n,ammo=ammo,prototype={magazine_size=10},quality={name=quality}}
+end
+local inv={mag(8,3,"normal"),mag(10,10,"rare"),mag(stock,10,"normal")}
+local paid=0
+inv.get_item_count=function() return 1 end
+inv.remove=function() paid=paid+1 return 1 end
+local dest={valid=true,get_item_count=function()return 0 end,insert=function(q)return q.count end}
+local a={unit_number=5,valid=true,get_main_inventory=function()return inv end}
+local d={world_id="w"}
+local defines={inventory={turret_ammo=1}}
+local prototypes={entity={["gun-turret"]={items_to_place_this={{name="gun-turret"}}}}}
+local helpers={json_to_table=function()return action end}
+local function target()return nil end
+local s={can_place_entity=function()return true end,create_entity=function()
+ return {unit_number=74,get_inventory=function()return dest end}end}
+local function success(q)return q.loaded_magazines end
+local function failure(q)return q end
+local function run()
+"""
+        run = lua.eval(
+            "function(action,stock) "
+            + setup
+            + body
+            + " end return run(),paid,inv[1].count,inv[2].count,inv[3].count end"
+        )
+        self.assertEqual(run(lua.table_from(action, recursive=True), 5), (10, 1, 1, 10, 2))
+        self.assertEqual(run(lua.table_from(action, recursive=True), 2), ("replacement_magazines_changed", 0, 8, 10, 2))
+        self.assertEqual(
+            run(lua.table_from(dict(action, world_id="other"), recursive=True), 5),
+            ("replacement_post_changed", 0, 8, 10, 5),
+        )
+
     def test_initial_loading_reaches_ten_even_if_refill_threshold_is_already_met(self):
         c, obs, _ = self.perimeter(ammo=7, commissioned=False)
         action = c.step(obs)

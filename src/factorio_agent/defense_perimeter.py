@@ -786,7 +786,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         rows = list(zip(self.state["posts"], report["posts"]))
         empty = [s["name"] for s, p in rows if s["name"] in intercept and not p.get("missing")]
         # Reserve the carried batch for an immediately buildable intercept.
-        # Arm it first on the next observation, even if attackers have closed in.
+        # Exposed rebuilds load a paid batch in the placement tick.
         deploy = (
             intercept
             and not empty
@@ -847,6 +847,11 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 "name": "gun-turret",
                 "position": spec["position"],
                 "direction": 0,
+                **(
+                    dict(load_replacement=True, world_id=obs["world_id"], expected_actor_unit=obs["actor_unit_number"])
+                    if spec.get("lost_unit_number") and obs.get("actor_unit_number") and goal >= AMMO_TARGET
+                    else {}
+                ),
                 "reason": "normally build proactive strategic perimeter post " + spec["name"],
             }
         proof = self._proof(report)

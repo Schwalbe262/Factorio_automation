@@ -856,6 +856,18 @@ for _,cost in pairs(proto.items_to_place_this or {}) do if cost.name==item then 
 if not valid_item then return failure("invalid_placement_item") end
 if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
 """
+            if "load_replacement" in action:
+                body += """
+if x.load_replacement~=true or x.name~="gun-turret" or not d or d.world_id~=x.world_id
+ or not a.unit_number or a.unit_number~=x.expected_actor_unit then return failure("replacement_post_changed") end
+local function full_magazines(st)
+ if not st.valid_for_read or st.name~="firearm-magazine" or st.quality.name~="normal" then return 0 end
+ return st.count-(st.ammo<st.prototype.magazine_size and 1 or 0)
+end
+local available=0
+for i=1,#inv do available=available+full_magazines(inv[i]) end
+if available<10 then return failure("replacement_magazines_changed") end
+"""
             if self.backend == "character":
                 body += 'if ((x.position.x-a.position.x)^2+(x.position.y-a.position.y)^2)^0.5>a.build_distance then return failure("out_of_reach") end; '
             elif (
@@ -899,8 +911,28 @@ if x.acid_repair and x.previous_unit then
  d.acid_replacements=d.acid_replacements or {}
  d.acid_replacements[tostring(x.previous_unit)]=e.unit_number
 end
-return success{status="succeeded",unit_number=e.unit_number}
 """
+            if "load_replacement" in action:
+                body += """
+local dest=e.get_inventory(defines.inventory.turret_ammo)
+local loaded=0
+if dest and dest.valid and dest.get_item_count()==0 then
+ for i=1,#inv do
+  local st=inv[i]
+  local n=math.min(10-loaded,full_magazines(st))
+  if n>0 then
+   local before=st.count
+   local moved=dest.insert{name="firearm-magazine",quality="normal",count=n}
+   st.count=before-moved
+   loaded=loaded+moved
+   if loaded==10 then break end
+  end
+ end
+end
+return success{status="succeeded",unit_number=e.unit_number,loaded_magazines=loaded}
+"""
+            else:
+                body += 'return success{status="succeeded",unit_number=e.unit_number}'
         elif kind in {"insert", "take"}:
             body += """
 local e=target(x.position,x.name)
