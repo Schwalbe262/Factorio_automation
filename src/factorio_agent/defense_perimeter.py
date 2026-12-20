@@ -577,6 +577,31 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             "sizing": risk.get("sizing"),
         }
 
+    def _replacement_interior(self, obs, spec, scope_id, scope):
+        """Recover the original interior survey only for a guard deployed by this exact block."""
+        from .advanced_circuits import OWNER, SCOPE_ID
+
+        if scope_id != SCOPE_ID or spec.get("coverage_scope") != scope_id or spec["name"] not in scope["new_posts"]:
+            return None
+        root = self.path.parent
+        path = root / "advanced-circuits.json"
+        if not path.exists():
+            return None
+        state = json.loads(path.read_text(encoding="utf-8"))
+        if not state.get("guard_space"):
+            return None
+        board = json.loads((root / "pcb-board.json").read_text(encoding="utf-8"))
+        if (
+            state.get("phase") != "verified"
+            or state.get("prepared_tick", math.inf) > obs["tick"]
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != self.catalog.fingerprint
+            or not state.get("plan")
+            or state["plan"] != board["blocks"].get(OWNER)
+        ):
+            raise ValueError("defense_interior_owner_changed")
+        return OWNER, state["guard_space"]
+
     def _replacement_site(self, obs, spec):
         """Revalidate lost industrial guards and previously paid adaptive steam guards."""
         if not spec.get("lost_unit_number"):
@@ -585,15 +610,16 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         # Their coverage scope has no industrial candidate survey.
         if spec.get("coverage_scope", "").startswith("hardening:"):
             return False
-        for scope in self.state.get("coverage_scopes", {}).values():
+        for scope_id, scope in self.state.get("coverage_scopes", {}).items():
             if not scope.get("commissioned") or spec["name"] not in scope["covering_posts"]:
                 continue
             if scope.get("survey_bounds") is None:
                 continue
             areas = scope["areas"]
             try:
-                reserved = self._coverage_reservations(obs, areas)
-            except ValueError:
+                interior = self._replacement_interior(obs, spec, scope_id, scope)
+                reserved = self._deployment_reservations(obs, scope_id, areas, interior)
+            except (ValueError, OSError, KeyError, TypeError):
                 return False
             # A radar's service margin can include a pre-existing commissioned
             # guard. Keep the actual radar hardware and all other reservations.

@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -215,6 +216,54 @@ class AdditivePlanningTests(unittest.TestCase):
             self.assertTrue(p._replacement_site({}, spec))
             scope["commissioned"] = False
             self.assertFalse(p._replacement_site({}, spec))
+
+    def test_lost_interior_guard_uses_verified_plan_keepouts_and_preserves_foreign_area(self):
+        from factorio_agent.advanced_circuits import OWNER, SCOPE_ID
+
+        p = DefensePerimeter.__new__(DefensePerimeter)
+        p.game = Mock()
+        p.catalog = SimpleNamespace(fingerprint="f")
+        obs = dict(world_id="w", tick=110)
+        area, hardware = [[0, 0], [20, 20]], [[1, 1], [4, 4]]
+        foreign = [[8, 8], [12, 12]]
+        scope = dict(commissioned=True, covering_posts=["post"], new_posts=["post"], areas=[area], survey_bounds=[])
+        p.state = dict(coverage_scopes={SCOPE_ID: scope})
+        spec = dict(name="post", coverage_scope=SCOPE_ID, lost_unit_number=42, position=dict(x=6, y=6))
+        p._coverage_reservations = Mock(side_effect=lambda *_: [area, area, area, foreign])
+        plan = dict(reserved_area=area, entities=[])
+        board = dict(world_id="w", catalog_fingerprint="f", blocks={OWNER: plan})
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="f",
+            phase="verified",
+            prepared_tick=100,
+            plan=plan,
+            guard_space=[hardware],
+        )
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch("factorio_agent.defense_perimeter.native_candidate_survey") as survey,
+        ):
+            p.path = Path(tmp) / "perimeter.json"
+            (Path(tmp) / "pcb-board.json").write_text(json.dumps(board), encoding="utf-8")
+            path = Path(tmp) / "advanced-circuits.json"
+            path.write_text(json.dumps(state), encoding="utf-8")
+            survey.return_value = dict(ok=True, candidates=[dict(position=spec["position"])])
+            self.assertTrue(p._replacement_site(obs, spec))
+            self.assertEqual(survey.call_args.args[3], [foreign, hardware])
+            survey.return_value = dict(ok=True, candidates=[])
+            self.assertFalse(p._replacement_site(obs, spec))
+            survey.reset_mock()
+            for change in (
+                dict(world_id="other"),
+                dict(prepared_tick=111),
+                dict(phase="build"),
+                dict(plan=dict(plan, revision=2)),
+                dict(catalog_fingerprint="other"),
+            ):
+                path.write_text(json.dumps(dict(state, **change)), encoding="utf-8")
+                self.assertFalse(p._replacement_site(obs, spec))
+            survey.assert_not_called()
 
     def test_intercept_uses_reserved_post_outside_melee_and_skips_covered_attackers(self):
         perimeter = DefensePerimeter.__new__(DefensePerimeter)
