@@ -281,6 +281,22 @@ class ChemicalGeometryTests(unittest.TestCase):
 
 
 class ChemicalApronTests(unittest.TestCase):
+    def test_concrete_water_turn_follows_header_on_either_side_of_each_shore(self):
+        from factorio_agent.chemical_production import VECTORS, _water_corner
+
+        for facing, (dx, dy) in VECTORS.items():
+            path = [dict(x=0.5 + i * dx, y=0.5 + i * dy) for i in range(5)]
+            source = dict(item="water", facing=facing, position=path[0])
+            apron = dict(owner_index=1, path=path[:4])
+            live = [dict(name="pipe", position=path[4])]
+            for side in (-1, 1):
+                dest = dict(x=0.5 + side * dy * 20, y=0.5 - side * dx * 20)
+                self.assertEqual(
+                    _water_corner(source, apron, live, dest),
+                    dict(x=0.5 + 2 * dx + side * dy, y=0.5 + 2 * dy - side * dx),
+                )
+                self.assertIsNone(_water_corner(source, apron, [], dest))
+
     def test_water_turn_needs_a_bound_straight_exit_and_adjacent_pipe(self):
         from factorio_agent.chemical_production import _water_corner
 

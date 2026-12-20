@@ -419,17 +419,24 @@ def distribution_apron(builder, source, blocks, root, board, obs):
     return result
 
 
-def _water_corner(source, apron, entities):
-    """Turn inside a west-facing intake to stay one clear tile from an existing pipe."""
+def _water_corner(source, apron, entities, destination=None):
+    """Turn toward the consumer before the intake would touch another pipe."""
     path = apron.get("path", [])
-    if source.get("item") != "water" or source.get("facing") != 12 or len(path) != 4 or not apron.get("owner_index"):
+    facing = source.get("facing")
+    if source.get("item") != "water" or facing not in VECTORS or len(path) != 4 or not apron.get("owner_index"):
         return None
+    if destination is None and facing != 12:
+        return None
+    dx, dy = VECTORS[facing]
     x, y = xy(source)
-    if path != [dict(x=x - i, y=y) for i in range(4)]:
+    if path != [dict(x=x + dx * i, y=y + dy * i) for i in range(4)]:
         return None
-    if not any(e["name"] == "pipe" and xy(e) == (x - 4, y) for e in entities):
+    if not any(e["name"] == "pipe" and xy(e) == (x + 4 * dx, y + 4 * dy) for e in entities):
         return None
-    return dict(x=x - 2, y=y + 1)
+    tx, ty = dy, -dx
+    if destination and (destination["x"] - x) * tx + (destination["y"] - y) * ty < 0:
+        tx, ty = -tx, -ty
+    return dict(x=x + 2 * dx + tx, y=y + 2 * dy + ty)
 
 
 def _header_exit(source, apron, hard):
@@ -1043,7 +1050,11 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     apron = distribution_apron(builder, source, blocks, game.cfg.runtime_dir, board, obs)
     if not apron.get("ok"):
         return apron
-    corner = _water_corner(source, apron, obs["entities"]) if corner_water else None
+    corner = (
+        _water_corner(source, apron, obs["entities"], b if corner_water == "toward_header" else None)
+        if corner_water
+        else None
+    )
     if corner:
         owner = blocks[apron["owner_index"] - 1]
         if (corner["x"], corner["y"]) in builder._occupied_by_plan(owner["entities"]):

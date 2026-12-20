@@ -109,6 +109,8 @@ def route(game, builder, obs, line: dict, entities: list[dict], port: dict, foun
     options = {"acid_feed": True} if fluid == "sulfuric-acid" else {}
     if fluid == "lubricant":
         options["lubricant_crossing"] = True
+    if fluid == "water" and line.get("spec", {}).get("product") == "concrete":
+        options["corner_water"] = "toward_header"
     if fluid == "water" and sum(abs(i - j) for i, j in zip(xy(found), xy(port))) > 128:
         options["remote_water"] = True
     result = plan_typed_fluid_connection(game, builder, obs, found, destination, core, **options)
