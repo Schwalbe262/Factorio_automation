@@ -229,6 +229,21 @@ class RoadmapStepTests(unittest.TestCase):
         power = next(step for step in progression.ROADMAP if step.id == "power")
         self.assertFalse(progression._natively_queued(power, {"research_queue": ["a"]}))
 
+    def test_all_labs_starved_gives_only_current_native_research_a_supply_job(self):
+        from factorio_agent.jobs import summary
+
+        step = next(s for s in progression.ROADMAP if s.id == "research_oil_gathering")
+        later = next(s for s in progression.ROADMAP if s.id == "research_steel_processing")
+        obs = dict(
+            world_id="w", tick=100, research="oil-gathering", research_queue=["oil-gathering", "steel-processing"]
+        )
+        ledger = SimpleNamespace(data={"jobs": {}})
+        for statuses in ([], ["working", "missing_science_packs"], ["no_power"], ["missing_science_packs"] * 4):
+            obs["entities"] = [dict(name="lab", status_name=status) for status in statuses]
+            receipt = summary(obs, ledger)
+            self.assertEqual(progression._natively_queued(step, receipt), len(statuses) != 4)
+            self.assertTrue(progression._natively_queued(later, receipt))
+
     def test_silo_supply_job_only_when_the_native_queue_reaches_it(self):
         step = progression.Step("research_rocket_silo", "research", {"technology": "rocket-silo"})
         obs = dict(research="logistics-2", research_queue=["logistics-2", "rocket-silo"])

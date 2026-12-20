@@ -621,6 +621,7 @@ class Ledger:
 
 
 def summary(obs: dict, ledger: Ledger) -> dict:
+    labs = [e for e in obs.get("entities", []) if e["name"] == "lab"]
     return {
         "world_id": obs["world_id"],
         "tick": obs["tick"],
@@ -632,6 +633,7 @@ def summary(obs: dict, ledger: Ledger) -> dict:
         "enabled_recipes": sorted(k for k, v in obs.get("enabled_recipes", {}).items() if v),
         "research": obs.get("research"),
         "research_queue": obs.get("research_queue"),
+        "labs_missing_packs": bool(labs) and all(e.get("status_name") == "missing_science_packs" for e in labs),
         "enemies_near_start": obs.get("enemies"),
         "research_progress": obs.get("research_progress"),
         "electricity": obs.get("electricity"),

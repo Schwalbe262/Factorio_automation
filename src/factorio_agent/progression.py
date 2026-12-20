@@ -588,7 +588,13 @@ def _natively_queued(step: Step, observation: Mapping) -> bool:
     # During the long silo research, the research handler grows pack lines,
     # supplies engines and stages silo materials. Future queue entries still
     # wait their turn. Normal admission enforces one research owner.
-    if observation.get("research") == step.parameters.get("technology") == "rocket-silo":
+    # A native queue cannot replenish an empty science line on its own.
+    current = observation.get("research")
+    if (
+        current
+        and current == step.parameters.get("technology")
+        and (current == "rocket-silo" or observation.get("labs_missing_packs") is True)
+    ):
         return False
     queue = observation.get("research_queue")
     names = set(queue) if isinstance(queue, list) else set()
