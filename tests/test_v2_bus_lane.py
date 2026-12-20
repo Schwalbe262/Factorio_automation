@@ -363,6 +363,30 @@ class LaneBuild(unittest.TestCase):
 
 
 class RouteTaps(unittest.TestCase):
+    def test_long_free_port_feed_surveys_both_flanks_only_at_maximum_detour(self):
+        from factorio_agent import remedy
+
+        lane = bus_lane.BusLane.__new__(bus_lane.BusLane)
+        lane.game = lane.builder = None
+        lane.route = Mock()
+        source = dict(position=dict(x=57.5, y=-2.5), facing=4)
+        head = dict(position=dict(x=72.5, y=93.5), facing=4)
+
+        def guide(start, end, ignored=()):
+            lane._feed_route({}, start, end, [], ignored)
+            return lane.route.call_args.kwargs.get("guide")
+
+        for level in (0, 1):
+            with remedy.applied({"route_relax": level}):
+                self.assertIsNone(guide(source, head))
+        with remedy.applied({"route_relax": 2}):
+            self.assertEqual(guide(source, head), (17, -3, 113, 94))
+            self.assertIsNone(guide(source, head, (12,)))
+            self.assertIsNone(guide(source, dict(position=dict(x=66.5, y=-8.5))))
+            self.assertEqual(
+                guide(dict(position=dict(x=93.5, y=72.5)), dict(position=dict(x=-2.5, y=57.5))), (-3, 17, 94, 113)
+            )
+
     def test_only_relaxed_outward_feed_widens_the_survey(self):
         from factorio_agent import remedy
 

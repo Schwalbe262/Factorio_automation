@@ -91,6 +91,25 @@ def detour_guide(source, end):
     return x, y, x + 1, y + 1
 
 
+def port_guide(source, end):
+    """Survey both sides of a long feed from a free port on the final detour setting."""
+    if remedy.option("route_relax", 0) != 2:
+        return None
+    x, y = xy(source)
+    u, v = xy(end)
+    dx, dy = abs(u - x), abs(v - y)
+    reach = min(40, int((dx + dy) / 2))
+    if reach <= 16:
+        return None
+    # The normal survey adds 16 tiles around both ends. A nearly straight
+    # route may need to go around a whole production block on either side.
+    left, right = sorted((int(x // 1), int(u // 1)))
+    top, bottom = sorted((int(y // 1), int(v // 1)))
+    if dx < dy:
+        return left - reach, top, right + reach + 1, bottom + 1
+    return left, top - reach, right + 1, bottom + reach + 1
+
+
 def state_file(item: str) -> str:
     return "bus-lane-%s.json" % item
 
@@ -424,7 +443,7 @@ class BusLane:
 
     def _feed_route(self, obs, source, end, reserved, ignored) -> dict:
         """Source -> lane head or a head approach's waypoint (a bus route)."""
-        guide = detour_guide(source, end) if ignored else None
+        guide = detour_guide(source, end) if ignored else port_guide(source, end)
         return self.route(
             self.game,
             self.builder,
