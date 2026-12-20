@@ -936,6 +936,24 @@ class WhatIfTests(unittest.TestCase):
         factory = lambda game, catalog: SimpleNamespace(planned_bus=bus)  # noqa: E731
         return remedy.what_if(self.root, self.live, None, job, {}, executors_factory=factory), calls, state
 
+    def test_processor_can_repair_its_source_before_a_route_exists(self):
+        from types import SimpleNamespace
+
+        job = dict(capability="produce", parameters=dict(item="processing-unit"), status="blocked")
+        rows = SimpleNamespace(state=lambda key: {})
+        with patch("factorio_agent.electric_engine_supply.restore_processor_feed", return_value=dict(type="build")):
+            out = remedy.what_if(
+                self.root,
+                self.live,
+                None,
+                job,
+                {},
+                executors_factory=lambda game, catalog: SimpleNamespace(production_rows=rows),
+            )
+        self.assertTrue(out["fits"])
+        self.assertEqual(out["reason"], "saved_state_continues:build")
+        self.assertEqual(self.live.writes, [])
+
     def test_a_saved_build_answers_with_its_next_step_not_a_fresh_prepare(self):
         build = {"type": "build", "name": "transport-belt", "position": {"x": -82.5, "y": 56.5}}
         out, calls, _ = self.saved_bus(lambda obs: build)

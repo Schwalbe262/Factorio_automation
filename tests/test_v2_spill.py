@@ -8,6 +8,34 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 
 class Spill(unittest.TestCase):
+    @unittest.skipUnless(LuaRuntime, "Lua runtime required")
+    def test_circuit_rebuild_validates_entire_mixed_spill_before_pickup(self):
+        from factorio_agent.core.deterministic_spill import CIRCUIT_PICKUP
+
+        lua = LuaRuntime()
+        lua.execute("""
+function failure(reason)return {ok=false,reason=reason}end
+function success(q)q.ok=true;return q end
+item="assembling-machine-1"
+proto={type="assembling-machine"}
+d={world_id="w"}
+x={world_id="w",name=item,position={x=0,y=0}}
+moved=0
+function stack(name)
+ return {type="item-entity",position={x=1,y=1},destroy=function()end,
+ stack={name=name,count=1,quality={name="normal"},valid_for_read=true}}
+end
+rows={stack("copper-cable"),stack("coal")}
+s={find_entities_filtered=function(q)return rows end}
+inv={get_insertable_count=function()return 10 end,insert=function(st)moved=moved+st.count;return st.count end}
+""")
+        body = _one_line(CIRCUIT_PICKUP + "return success{}")
+        self.assertFalse(lua.execute(body).ok)
+        self.assertEqual(lua.eval("moved"), 0)
+        lua.execute('rows[2]=stack("iron-plate")')
+        self.assertTrue(lua.execute(body).ok)
+        self.assertEqual(lua.eval("moved"), 2)
+
     @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
     def test_restore_only_verified_dry_plant_with_same_feed_and_world(self, check):
         from factorio_agent.power_layout import restore_starter_steam

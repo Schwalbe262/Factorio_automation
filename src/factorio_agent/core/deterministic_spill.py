@@ -55,6 +55,9 @@ for _,row in pairs(s.find_entities_filtered{area={{p.x-.49,p.y-.49},{p.x+.49,p.y
  elseif row.type~="corpse" and not ((x.steam_ghost or x.mine_ghost) and row.type=="entity-ghost" and row.unit_number==(x.steam_ghost or x.mine_ghost))
   then return failure("cable_site_obstructed") end
 end
+"""
+
+_COLLECT = r"""
 for name,n in pairs(counts) do
  if inv.get_insertable_count(name)<n then return success{status="waiting",reason="spill_inventory_full"} end
 end
@@ -68,6 +71,31 @@ for _,row in ipairs(ground) do
  end
 end
 """
+
+CABLE_PICKUP += _COLLECT
+
+CIRCUIT_PICKUP = (
+    r"""
+local allowed={["assembling-machine-1"]=true,["assembling-machine-2"]=true,
+ ["transport-belt"]=true,["long-handed-inserter"]=true,["fast-inserter"]=true,["small-electric-pole"]=true}
+if not d or d.world_id~=x.world_id or item~=x.name or not allowed[item] then return failure("invalid_circuit_site") end
+local p=x.position
+local r=proto.type=="assembling-machine" and 1.49 or .49
+local ground,counts={},{}
+local cargo={["electronic-circuit"]=true,["iron-plate"]=true,["copper-cable"]=true,["copper-plate"]=true}
+for _,row in pairs(s.find_entities_filtered{area={{p.x-r,p.y-r},{p.x+r,p.y+r}}}) do
+ if row.type=="item-entity" then
+  if math.abs(row.position.x-p.x)<r+.01 and math.abs(row.position.y-p.y)<r+.01 then
+   local st=row.stack
+   if not st.valid_for_read or st.quality.name~="normal" or not cargo[st.name] then return failure("unexpected_circuit_spill") end
+   counts[st.name]=(counts[st.name] or 0)+st.count
+   ground[#ground+1]=row
+  end
+ elseif row.type~="corpse" then return failure("circuit_site_obstructed") end
+end
+"""
+    + _COLLECT
+)
 
 PICKUP = r"""
 local spill=x.pickup_spill

@@ -869,6 +869,10 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
                 from .deterministic_spill import CABLE_PICKUP
 
                 body += CABLE_PICKUP
+            elif action.get("circuit_spill"):
+                from .deterministic_spill import CIRCUIT_PICKUP
+
+                body += CIRCUIT_PICKUP
             elif action.get("pickup_spill"):
                 from .deterministic_spill import PICKUP
 

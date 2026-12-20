@@ -131,6 +131,88 @@ def _copper_inlet(src, live, owner):
     return None
 
 
+def restore_processor_feed(rows, obs):
+    """Repair a verified green row before planning a route from its missing outlet."""
+    from .core.deterministic_builder import _plan
+    from .planned_tap import released_tiles
+    from .planning import preflight
+
+    if rows.game.backend != "assisted" or rows.state("processing-unit"):
+        return None
+    key = CIRCUIT + "__belt"
+    src = rows.state(key) or {}
+    if (
+        src.get("phase") != "verified"
+        or src.get("key") != key
+        or src.get("item") != CIRCUIT
+        or src.get("world_id") != obs["world_id"]
+        or src.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or not src.get("plan")
+        or not src.get("line", {}).get("reserved_area")
+    ):
+        return None
+    owner = "production_row_" + key
+    blocks = (rows._board(obs) or {}).get("blocks", {})
+    if blocks.get(owner) != src["plan"]:
+        return None
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
+    (left, top), (right, bottom) = src["line"]["reserved_area"]
+    missing = []
+    for q in src["line"]["entities"]:
+        x, y = xy(q)
+        if not (left <= x < right and top <= y < bottom) or q not in src["plan"]["entities"]:
+            continue
+        if q["name"] not in (
+            "transport-belt",
+            "fast-inserter",
+            "long-handed-inserter",
+            "small-electric-pole",
+            "assembling-machine-1",
+            "assembling-machine-2",
+        ):
+            continue
+        e = live.get((x, y))
+        if e:
+            if e["name"] != q["name"]:
+                return None
+            if q.get("recipe") and not e.get("recipe"):
+                return rows.builder.ensure_plan(obs, _plan([q], []))
+        else:
+            missing.append(q)
+    if not missing:
+        return None
+    cells = set(rows.builder._occupied_by_plan(missing))
+    if cells.intersection(released_tiles(rows.root, obs["world_id"], include_pending=True)):
+        return None
+    if any(
+        cells.intersection(rows.builder._occupied_by_plan(b.get("entities", [])))
+        for k, b in blocks.items()
+        if k != owner
+    ):
+        return None
+    q = missing[0]
+    check = preflight(rows.game, rows.builder, obs, [q])
+    if check.get("clear_obstacles"):
+        return None
+    if check.get("ok"):
+        return rows.builder.ensure_plan(obs, _plan([q], []))
+    if check.get("reason") != "block_protected_entity_obstruction" or check.get("entity") != "item-on-ground":
+        return None
+    name = q["name"]
+    if not obs["inventory"].get(name):
+        return rows.builder.bootstrap.ensure_item(obs, name, sum(m["name"] == name for m in missing))
+    return dict(
+        type="build",
+        name=name,
+        item=name,
+        position=q["position"],
+        direction=q.get("direction", 0),
+        world_id=obs["world_id"],
+        circuit_spill=True,
+        reason="restore published processor circuit feed",
+    )
+
+
 def restore_circuit_line(rows, obs, src):
     """Restore internal belts or a witnessed copper inlet, excluding released cells."""
     from .core.deterministic_builder import _plan

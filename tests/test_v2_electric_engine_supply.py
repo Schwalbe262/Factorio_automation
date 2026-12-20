@@ -67,6 +67,28 @@ class ElectricSupply(unittest.TestCase):
         self.states["pipe"]["world_id"] = "old"
         self.assertIs(step(), wait)
 
+    @patch("factorio_agent.planned_tap.released_tiles", return_value=set())
+    @patch("factorio_agent.planning.preflight")
+    def test_restore_green_outlet_before_processor_layout(self, check, released):
+        from factorio_agent.electric_engine_supply import restore_processor_feed
+
+        key = CIRCUIT + "__belt"
+        src = self.states[key]
+        belt = entity("transport-belt", 5.5, 15.5, 4)
+        src.update(key=key, line=dict(entities=[belt], reserved_area=[[5, 15], [6, 16]]), plan=dict(entities=[belt]))
+        self.rows.root = "."
+        self.rows._board = lambda obs: dict(blocks={"production_row_" + key: src["plan"]})
+        self.rows.builder = SimpleNamespace(_occupied_by_plan=lambda specs: {(5.5, 15.5)})
+        self.obs["inventory"]["transport-belt"] = 1
+        check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground")
+        self.assertTrue(restore_processor_feed(self.rows, self.obs)["circuit_spill"])
+        released.return_value = {(5.5, 15.5)}
+        self.assertIsNone(restore_processor_feed(self.rows, self.obs))
+        released.return_value = set()
+        src["world_id"] = "stale"
+        self.assertIsNone(restore_processor_feed(self.rows, self.obs))
+        check.assert_called_once()
+
     def test_paid_circuit_repair_only_on_published_free_internal_cells(self):
         from unittest.mock import Mock, patch
         from factorio_agent.electric_engine_supply import restore_circuit_line

@@ -458,6 +458,13 @@ def what_if(
                         # re-planned to planned_bus_trunk_blocked 25 min while its saved plan
                         # would have continued).
                         return _resume_answer(capability, spec.step(executors, obs, parameters), started)
+                if capability == "produce" and parameters.get("item") == "processing-unit":
+                    # A missing outlet cannot be routed until the producer is rebuilt.
+                    from .electric_engine_supply import restore_processor_feed
+
+                    repair = restore_processor_feed(executors.production_rows, obs)
+                    if repair and repair.get("type"):
+                        return _resume_answer(capability, repair, started)
                 result = planner(executors, obs, parameters)
         except RouteBudgetExpired:
             # None would authorize a live retry. Leave the original needs intact.
