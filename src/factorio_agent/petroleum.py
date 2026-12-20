@@ -287,6 +287,38 @@ def refinery_origin(board):
     return base_x, base_y
 
 
+def _single_segment_sites(site, obs, build, board, source, reserved, sited):
+    """When every district slot needs pumps, try a plant between the field and the smelters."""
+    from . import block_sites
+
+    district = board.get("blocks", {}).get("smelting_district", {}).get("reserved_area")
+    box, limit = source.get("extent"), source.get("limit")
+    if site is None or not district or not box or not limit:
+        return []
+
+    def fits(point):
+        return pipeline_extent(box, build(*point)["crude_pipes"], limit)["ok"]
+
+    if any(fits(point) for point, _ in sited or ()):
+        return []
+    width, height, dx, dy = block_sites.footprint(build)
+    # Leave a refinery bay for pipe turns. Clamp each axis independently
+    # because the native segment limit applies to the bounding rectangle.
+    preferred = []
+    for axis, size, target in (
+        ("x", width, district[0][0] - width + dx - 1),
+        ("y", height, district[0][1] - height + dy - 1),
+    ):
+        reach = limit - size - 8
+        low = box["right_bottom"][axis] - reach
+        high = box["left_top"][axis] + reach
+        if low > high:
+            return []
+        preferred.append(math.floor(min(high, max(low, target))) + 0.5)
+    candidates = block_sites.fluid_sites(site, obs, build, tuple(preferred), reserved=reserved)
+    return [(point, None) for point in candidates if fits(point)][:2]
+
+
 def _survey_strips(bounds):
     width = bounds["max_x"] - bounds["min_x"] + 1
     rows = max(1, PIPE_SURVEY_CELLS // width)
@@ -747,7 +779,12 @@ return {ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototyp
         # Planned world: district blocks of the refinery's size from the site service (rung
         # site:more_blocks probes more); the development map keeps the anchors relative to the
         # industrial district's west edge (refinery_origin), never a well-specific waypoint.
-        sited = block_sites.anchors(self.site, obs, OWNER, lambda x, y: refinery_core(self.catalog, x, y))
+        def build(x, y):
+            return refinery_core(self.catalog, x, y)
+
+        sited = block_sites.anchors(self.site, obs, OWNER, build)
+        if sited is not None:
+            sited = _single_segment_sites(self.site, obs, build, board, source, reserved, sited) + list(sited)
         self._allocations = {anchor: name for anchor, name in sited or ()}
         if sited == []:
             return {

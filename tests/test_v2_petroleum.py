@@ -12,6 +12,7 @@ from factorio_agent.petroleum import (
     BasicPetroleum,
     PETROLEUM_PROOF_LUA,
     _key,
+    _single_segment_sites,
     basic_petroleum_rates,
     compile_pipe_crossings,
     fluid_plan_isolation,
@@ -130,6 +131,25 @@ class PetroleumGeometryTests(unittest.TestCase):
             "pipeline_requires_explicit_pump_segment",
         )
         self.assertFalse(pipeline_extent(None, [entity("pipe", 1, 1)], 320)["ok"])
+
+    @patch("factorio_agent.block_sites.fluid_sites")
+    def test_far_field_prefers_surveyed_single_segment_before_pumped_district(self, survey):
+        def build(x, y):
+            return refinery_core(catalog(), x, y)
+
+        board = {"blocks": {"smelting_district": {"reserved_area": [[4, 40], [36, 88]]}}}
+        box = dict(left_top=dict(x=-355.8, y=156), right_bottom=dict(x=-355.2, y=159))
+        source = dict(extent=box, limit=320)
+        reserved = [[[4, 40], [36, 88]]]
+        far = [((26.5, -84.5), "district")]
+        close = (-73.5, 67.5)
+        survey.return_value = [far[0][0], close]
+        args = (object(), {}, build, board, source, reserved)
+        self.assertEqual(_single_segment_sites(*args, far), [(close, None)])
+        self.assertEqual(survey.call_args.args[3], (-73.5, 32.5))
+        self.assertEqual(survey.call_args.kwargs["reserved"], reserved)
+        self.assertEqual(_single_segment_sites(*args, far + [(close, "slot")]), [])
+        survey.assert_called_once()
 
     def test_prospective_gas_crude_contact_is_rejected_before_native_io(self):
         core = refinery_core(catalog(), 0.5, 0.5)
