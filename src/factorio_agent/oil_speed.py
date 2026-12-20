@@ -1,4 +1,4 @@
-"""Retrofit the commissioned basic crude well when plastic is short of gas."""
+"""Retrofit commissioned oil and fuel lines at the stage limiting supply."""
 
 from .construction_supply import MAX_RED_PROBES, MAX_SOURCES
 from .oil_gathering import _key
@@ -67,7 +67,7 @@ def _extension(ex, obs, *, fuel=False):
 
 
 def fuel_upgrade(ex, obs, result):
-    """Spend a fuel wait on the advanced crude well only when both stages lack feed."""
+    """Spend a fuel wait on extraction, refining or downstream production."""
     from .parallel_oil import grow_fuel
 
     if result.get("status") != "waiting" or (result.get("evidence") or {}).get("item") != "rocket-fuel":
@@ -95,7 +95,7 @@ def fuel_upgrade(ex, obs, result):
             if action.get("type") == "insert":
                 return dict(action, reason="increase crude extraction on the parallel rocket fuel well")
             return action
-    if obs.get("enabled_recipes", {}).get(MODULE) and (action := _fuel_line(ex, obs)):
+    if obs.get("enabled_recipes", {}).get(MODULE) and (action := _fuel_line(ex, obs, gas_short=shortage in solid)):
         return action
     if shortage not in solid or shortage not in crude:
         return grow_fuel(ex, obs, shortage=False)
@@ -110,7 +110,7 @@ def fuel_upgrade(ex, obs, result):
     return action or grow_fuel(ex, obs, shortage=True)
 
 
-def _fuel_line(ex, obs):
+def _fuel_line(ex, obs, *, gas_short=False):
     """Spend on a working machine with a full next batch on a verified row."""
     rows = getattr(ex, "production_rows", None)
     blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
@@ -138,17 +138,29 @@ def _fuel_line(ex, obs):
         elif e.get("recipe") == "solid-fuel-from-petroleum-gas" and e.get("name") == "chemical-plant":
             if fluids.get("petroleum-gas", 0) >= 20:
                 candidates.append(("solid-fuel__belt", e))
+        elif gas_short and e.get("recipe") == "advanced-oil-processing" and e.get("name") == "oil-refinery":
+            if fluids.get("crude-oil", 0) >= 200 and fluids.get("water", 0) >= 100:
+                candidates.append(("advanced_petroleum", e))
     if not candidates:
         return None
     board = rows._board(obs) or {}
     for key, e in sorted(candidates, key=lambda pair: -pair[1]["free_speed_slots"]):
-        state = rows.state(key) or {}
+        if key == "advanced_petroleum":
+            from .advanced_petroleum import _key as refinery_key
+
+            state = ex._advanced_petroleum().state or {}
+            if state.get("bindings", {}).get(refinery_key(e)) != e["unit_number"]:
+                continue
+            block = key
+        else:
+            state = rows.state(key) or {}
+            block = "production_row_" + key
         plan = state.get("plan") or {}
         if (
             state.get("phase") != "verified"
             or state.get("world_id") != obs["world_id"]
             or state.get("catalog_fingerprint") != ex.catalog.fingerprint
-            or board.get("blocks", {}).get("production_row_" + key) != plan
+            or board.get("blocks", {}).get(block) != plan
             or not any(
                 all(spec.get(k) == e[k] for k in ("name", "position", "recipe", "direction"))
                 for spec in plan.get("entities", ())

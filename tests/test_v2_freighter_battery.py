@@ -646,14 +646,15 @@ for _,e in pairs(entities)do if e.name=="chemical-plant" then e.electric_network
             if stage == 2:
                 self.lua.execute("""
 for _,e in pairs(entities)do if e.name=="solar-panel" then
- last_panel=e
  e.electric_network_id=72
  e.status=1
  function e.is_connected_to_electric_network()return true end
 end end
 """)
         self.assertEqual(self.lua.execute(SURVEY).panels, 5)
-        self.lua.execute("last_panel.electric_network_id=99")
+        self.lua.execute(
+            's.find_entity("solar-panel",{x=h.position.x+10.5,y=h.position.y-10.5}).electric_network_id=99'
+        )
         self.assertEqual(self.lua.execute(SURVEY).reason, "solar_panel_disconnected")
 
     def test_reject_short_shipment_and_foreign_order(self):

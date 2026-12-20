@@ -62,6 +62,41 @@ class OilSpeedTests(unittest.TestCase):
             self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
             row.update(before)
 
+    def test_refine_faster_only_with_gas_shortage_and_two_input_batches(self):
+        from factorio_agent.oil_speed import fuel_upgrade
+
+        wait = dict(status="waiting", evidence=dict(item="rocket-fuel"))
+        spec = dict(name="oil-refinery", recipe="advanced-oil-processing", position=self.pump["position"], direction=0)
+        machine = dict(
+            spec,
+            unit_number=9,
+            electric_network_connected=True,
+            free_speed_slots=3,
+            fluids={"water": 100, "crude-oil": 200},
+            status_name="working",
+        )
+        solid = dict(recipe="solid-fuel-from-petroleum-gas", status_name="fluid_ingredient_shortage")
+        self.obs["entities"] = [machine, self.belt, solid]
+        plan = dict(entities=[spec])
+        state = dict(self.ex.blue.state, plan=plan, bindings={"oil-refinery:1.5:2.5": 9})
+        self.ex._advanced_petroleum = lambda: NS(state=state)
+        blocks = dict(advanced_petroleum=plan)
+        self.ex.production_rows = NS(_board=lambda obs: dict(blocks=blocks))
+        validate_take_many(fuel_upgrade(self.ex, self.obs, wait))
+        self.obs["inventory"]["speed-module"] = 1
+        action = fuel_upgrade(self.ex, self.obs, wait)
+        self.assertEqual((action["unit_number"], action["expected_recipe"]), (9, spec["recipe"]))
+        for row, changes in (
+            (solid, dict(status_name="working")),
+            (machine, dict(unit_number=10)),
+            (machine["fluids"], {"crude-oil": 199}),
+            (machine["fluids"], {"water": 99}),
+            (state, dict(world_id="other")),
+            (blocks, dict(advanced_petroleum={})),
+        ):
+            with patch.dict(row, changes), patch("factorio_agent.parallel_oil.grow_fuel", return_value=None):
+                self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+
     def test_fuel_machines_require_verified_plan_next_batch_and_power(self):
         from factorio_agent.oil_speed import fuel_upgrade
 
