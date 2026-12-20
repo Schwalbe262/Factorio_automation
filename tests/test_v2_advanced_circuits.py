@@ -10,6 +10,7 @@ from factorio_agent.core.deterministic_builder import FactoryBuilder, _plan
 from factorio_agent.advanced_circuits import (
     _plate_approach,
     _plastic_bypass,
+    _plastic_exit,
     AdvancedCircuitProduction,
     ADVANCED_CIRCUIT_PROOF_LUA,
     _key,
@@ -50,6 +51,19 @@ def catalog():
 
 
 class AdvancedCoreTests(unittest.TestCase):
+    def test_plastic_outlet_crosses_only_past_bus_end_towards_consumer(self):
+        def via(band, start, end, facing):
+            a, b = ({"position": {"x": x, "y": y}} for x, y in (start, end))
+            return _plastic_exit(band, dict(a, facing=facing), b)
+
+        vertical = (-110, -352, -82, -64)
+        a, b = (-130.5, -21.5), (-49.5, -251.5)
+        self.assertEqual(via(vertical, a, b, 4)[-1], (-19.5, -21.5, 4))
+        self.assertEqual(via(vertical, a, b, 12), [])
+        self.assertEqual(via(vertical, (-130.5, -64.5), b, 4), [])
+        self.assertEqual(via(vertical, a, (-120.5, -250.5), 4), [])
+        self.assertEqual(via((0, 0, 200, 20), (-2.5, 25.5), (90.5, -8.5), 0)[0], (-2.5, -14.5, 0))
+
     def test_plastic_bypass_faces_consumer_and_stays_outside_nearer_bus_end(self):
         def via(band, start, end):
             a, b = ({"position": {"x": x, "y": y}} for x, y in (start, end))

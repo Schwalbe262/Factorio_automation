@@ -481,6 +481,24 @@ def _plastic_bypass(band, source, destination):
     return [(mid, y1 + d if south else y0 - d, 4 if tx > sx else 12) for d in (4.5, 8.5)]
 
 
+def _plastic_exit(band, source, destination):
+    """When the outlet already clears the bus end, cross there and turn beyond the receiver."""
+    if not _plastic_bypass(band, source, destination):
+        return []
+    x0, y0, x1, y1 = band
+    sx, sy = xy(source)
+    tx, ty = xy(destination)
+    if x1 - x0 >= y1 - y0:
+        facing = 8 if ty > sy else 0
+        if x0 <= sx < x1 or source.get("facing") != facing:
+            return []
+        return [(sx, ty + VECTORS[facing][1] * d, facing) for d in (6, 16, 30)]
+    facing = 4 if tx > sx else 12
+    if y0 <= sy < y1 or source.get("facing") != facing:
+        return []
+    return [(tx + VECTORS[facing][0] * d, sy, facing) for d in (6, 16, 30)]
+
+
 def _plate_approach(band, ports):
     """Leave three rows at the bus edge for plate taps to exit and turn."""
     if not band:
@@ -982,6 +1000,15 @@ class AdvancedCircuitProduction:
             plastic_route = plan_connection(*args, keep_clear=approach) if approach else plan_connection(*args)
             if approach and not plastic_route.get("ok") and not budget.expired():
                 plastic_route = plan_connection(*args)
+            if plastic_route.get("reason") == "no_clean_trunk_corridor" and not budget.expired():
+                via = _plastic_exit(band, plastic["source"], ports["plastic-bar"])
+                if via:
+                    from . import remedy
+
+                    with remedy.applied({"route_relax": 2}):
+                        plastic_route = waypoint_connection(
+                            *args, via=via, keep_clear=approach, max_detour_ratio=2.8, short_legs=True, skeleton_turns=3
+                        )
             if plastic_route.get("reason") == "no_clean_trunk_corridor" and not budget.expired():
                 via = _plastic_bypass(band, plastic["source"], ports["plastic-bar"])
                 if via:
