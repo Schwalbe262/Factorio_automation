@@ -1322,6 +1322,56 @@ s.find_entities_filtered=function(q)local rows={};if e and inside(e,q.area)then 
             self.lua.execute("e.direction=0;e.unit_number=6440")
             self.assertFalse(guard())
 
+    def test_blue_build_can_prove_its_sulfur_source_only_with_bound_surface_belt(self):
+        from factorio_agent.advanced_circuits import _hash
+
+        self.lua.execute('e.quality={name="normal"}')
+        self.obs["tick"] = 150
+        self.plan.update(layout_policy="permanent-typed-chemistry-v1", preserved_fluid_crossings=[])
+        spec = entity("transport-belt", 93.5, -25.5)
+        block = dict(entities=[spec], clearance_world_id="w")
+        board = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            blocks=dict(chemical_sulfur=self.plan, chemical_science_production=block),
+        )
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="build",
+            plan=block,
+            construction_authorized=True,
+            prepared_tick=100,
+            source_plan_revisions={"sulfur": _hash(self.plan)},
+            bindings={_key(spec): 6439},
+        )
+        with tempfile.TemporaryDirectory() as root:
+            self.game.cfg = SimpleNamespace(runtime_dir=root)
+            Path(root, "pcb-board.json").write_text(json.dumps(board))
+
+            def guard(**changes):
+                Path(root, "chemical-science.json").write_text(json.dumps(dict(state, **changes)))
+                return fluid_crossing_proof(self.game, self.obs, self.plan)["ok"]
+
+            self.assertTrue(guard())
+            self.assertTrue(guard(phase="verified"))
+            for change in (
+                dict(world_id="other"),
+                dict(catalog_fingerprint="other"),
+                dict(phase="planning"),
+                dict(prepared_tick=151),
+                dict(construction_authorized=False),
+                dict(plan={}),
+                dict(source_plan_revisions={"sulfur": "old"}),
+                dict(bindings={}),
+                dict(bindings={_key(spec): 6440}),
+            ):
+                self.assertFalse(guard(**change), change)
+            self.lua.execute("e.direction=4")
+            self.assertFalse(guard())
+            self.lua.execute("e.direction=0;e.unit_number=6440")
+            self.assertFalse(guard())
+
     def test_own_iron_belt_over_acid_tunnel_requires_exact_binding_and_native_direction(self):
         self.lua.execute('e.quality={name="normal"}')
         self.plan.update(

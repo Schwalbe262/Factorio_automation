@@ -611,19 +611,36 @@ def _commissioned_row_crossings(game, obs, plan, cells, actual):
         return []
     accepted = []
     for name, block in board["blocks"].items():
-        if not name.startswith(BLOCK_PREFIX):
+        blue = name == "chemical_science_production"
+        if not blue and not name.startswith(BLOCK_PREFIX):
             continue
         matches = [e for e in block.get("entities", []) if e["name"] == "transport-belt" and xy(e) in pending]
         if not matches:
             continue
-        key = name[len(BLOCK_PREFIX) :]
-        if not key or not all(c.isalnum() or c in "-_" for c in key):
-            continue
-        row = json.loads((root / f"{STATE_PREFIX}{key}.json").read_text(encoding="utf-8"))
+        if blue:
+            # Blue commissioning itself requires a fresh sulfur proof. Its
+            # authorized build already records each installed belt's unit.
+            from .advanced_circuits import _hash
+
+            row = json.loads((root / "chemical-science.json").read_text(encoding="utf-8"))
+            if (
+                row.get("phase") not in ("build", "verified")
+                or row.get("construction_authorized") is not True
+                or type(row.get("prepared_tick")) is not int
+                or not 0 <= row["prepared_tick"] <= obs["tick"]
+                or block.get("clearance_world_id") != obs["world_id"]
+                or row.get("source_plan_revisions", {}).get("sulfur") != _hash(plan)
+            ):
+                continue
+        else:
+            key = name[len(BLOCK_PREFIX) :]
+            if not key or not all(c.isalnum() or c in "-_" for c in key):
+                continue
+            row = json.loads((root / f"{STATE_PREFIX}{key}.json").read_text(encoding="utf-8"))
+            if row.get("key") != key or row.get("phase") != "verified":
+                continue
         if (
-            row.get("key") != key
-            or row.get("phase") != "verified"
-            or row.get("world_id") != obs["world_id"]
+            row.get("world_id") != obs["world_id"]
             or row.get("catalog_fingerprint") != board["catalog_fingerprint"]
             or row.get("plan") != block
         ):
@@ -631,6 +648,8 @@ def _commissioned_row_crossings(game, obs, plan, cells, actual):
         for spec in matches:
             live = pending[xy(spec)]
             unit = live.get("unit_number")
+            if blue and row.get("bindings", {}).get(_key(spec)) != unit:
+                continue
             if type(unit) is int and unit > 0 and live.get("direction") == spec["direction"]:
                 accepted.append(dict(position=spec["position"], direction=spec["direction"], unit_number=unit))
     return accepted
