@@ -70,7 +70,7 @@ def survey_rings(radius):
 OIL_SURVEY_LUA = r"""
 local x=helpers.json_to_table(PAYLOAD);local c=x.center;local R=x.radius;local wells={}
 for _,e in pairs(s.find_entities_filtered{position=c,radius=R,name="crude-oil"})do local d=math.abs(e.position.x-c.x)+math.abs(e.position.y-c.y)
- if e.amount>0 and d<=R then wells[#wells+1]={position=pos(e.position),amount=e.amount,distance=d}end end
+ if e.amount>0 and d<=R and (not x.safe or s.count_entities_filtered{position=e.position,radius=40,force="enemy",type={"unit-spawner","turret"}}==0) then wells[#wells+1]={position=pos(e.position),amount=e.amount,distance=d}end end
 table.sort(wells,function(p,q)if p.distance~=q.distance then return p.distance<q.distance end;if p.position.x~=q.position.x then return p.position.x<q.position.x end;return p.position.y<q.position.y end)
 local selected={};for i=1,math.min(x.limit,#wells)do selected[#selected+1]=wells[i]end
 local skip={};for _,k in ipairs(x.abandoned or{})do skip[k]=true end
@@ -195,7 +195,7 @@ class OilGathering:
             and value.get("catalog_fingerprint") == self.catalog.fingerprint
         )
 
-    def prepare(self, obs):
+    def prepare(self, obs, *, safe=False):
         """Read-only: at most eight wells, four rotations and four service poles."""
         if not obs.get("ok", True) or not isinstance(obs.get("world_id"), str) or not obs["world_id"]:
             return {"ok": False, "reason": "oil_gathering_requires_valid_world_observation"}
@@ -237,6 +237,7 @@ class OilGathering:
         abandoned = self._scout_state(obs).get("abandoned", [])
         args = {
             "center": center,
+            "safe": safe,
             "radius": radius,
             "limit": OIL_SURVEY_WELL_LIMIT,
             "abandoned": abandoned,
@@ -260,7 +261,7 @@ class OilGathering:
             ring = [w for w in rows if _xy(w) not in seen and w.get("distance", 0) <= outer][:OIL_WELLS_PER_RING]
             for well in ring:
                 seen.add(_xy(well))
-                found = self._candidate(obs, well, reserved, failures)
+                found = self._candidate(obs, well, reserved, failures, safe=safe)
                 if found is not None:
                     return found
         survey = {
@@ -308,8 +309,25 @@ class OilGathering:
             ),
         }
 
-    def _candidate(self, obs, well, reserved, failures):
+    def _candidate(self, obs, well, reserved, failures, *, safe=False):
         """The first fitting rotation / service pole of one well (a plan or an error), else None."""
+        avoid = []
+        if safe:
+            payload = json.dumps(json.dumps(well["position"]))
+            threats = self.game.query(
+                """local p=helpers.json_to_table("""
+                + payload
+                + """)
+local areas={}
+for _,e in pairs(s.find_entities_filtered{position=p,radius=260,force="enemy",type={"unit-spawner","turret"}})do
+ local q=e.position
+ areas[#areas+1]={{q.x-18,q.y-18},{q.x+18,q.y+18}}
+end
+return {ok=true,areas=areas}"""
+            )
+            if not threats.get("ok"):
+                return threats
+            avoid = threats["areas"]
         for direction in VECTORS:
             for offset in ((0, 2), (-2, 0), (2, 0), (0, -2)):
                 try:
@@ -341,6 +359,7 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
                     obs,
                     core["power_port"]["position"],
                     [e for e in core["entities"] if e["name"] != "small-electric-pole"],
+                    keep_out=avoid,
                 )
                 if not power.get("ok"):
                     failures.append(power.get("reason"))
@@ -525,6 +544,35 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
         self._save()
         return None
 
+    def _replace_exposed(self, obs, result):
+        """Only abandon an empty secondary claim whose own unfinished guard was destroyed."""
+        state = self.state
+        if (
+            self.source_key != "advanced-crude"
+            or state["phase"] != "build"
+            or state["bindings"]
+            or result.get("reason") != "existing_defense_post_missing_requires_explicit_repair"
+        ):
+            return result
+        name = result.get("evidence", {}).get("post")
+        scope_id = state["defense_scope_id"]
+        scope = self.perimeter.state["coverage_scopes"].get(scope_id)
+        if not scope or scope["commissioned"] or name not in scope["new_posts"]:
+            return result
+        report = self.perimeter.inspect(obs)
+        if not report.get("ok") or report.get("changed") or name not in report["missing"]:
+            return result
+        planner = copy(self)
+        planner.state = {}
+        with remedy.applied({"oil_survey_radius": OIL_SURVEY_RADIUS_MAX}):
+            replacement = planner.prepare(obs, safe=True)
+        if not replacement.get("ok") or replacement["defense_scope_id"] == scope_id:
+            return result
+        replacement["empty_claim"] = dict(state["plan"], defense_scope_id=scope_id)
+        self.state = replacement
+        self._save()
+        return {"status": "waiting", "reason": "oil_replacing_exposed_empty_claim"}
+
     def _reserve(self, obs):
         path = self.path.parent / "pcb-board.json"
         board = json.loads(path.read_text(encoding="utf-8"))
@@ -533,6 +581,15 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
         name = self.block_id
         area = self.state["core"]["reserved_area"]
         old = board["blocks"].get(name)
+        previous = self.state.get("empty_claim")
+        if previous:
+            if old == previous:
+                live = {_key(e) for e in obs["entities"]}
+                if any(_key(e) in live for e in previous["entities"]):
+                    return {"status": "blocked", "reason": "oil_previous_claim_no_longer_empty"}
+                old = None
+            elif old != dict(self.state["plan"], defense_scope_id=self.state["defense_scope_id"]):
+                return {"status": "blocked", "reason": "oil_previous_claim_changed"}
         move = self.state.get("well_move")
         if move:
             pump = next(e for e in move["previous"]["entities"] if e["name"] == "pumpjack")
@@ -565,6 +622,9 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
             return {"status": "blocked", "reason": "oil_gathering_reservation_conflict"}
         board["blocks"][name] = dict(self.state["plan"], defense_scope_id=self.state["defense_scope_id"])
         _atomic_json(path, board)
+        if previous:
+            del self.state["empty_claim"]
+            self._save()
         if move:
             del self.state["well_move"]
             self._save()
@@ -594,7 +654,7 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
             obs, self.state["defense_scope_id"], [self.state["core"]["reserved_area"]]
         )
         if result is not None:
-            return result
+            return self._replace_exposed(obs, result)
         result = self.builder.ensure_plan(obs, self.state["plan"])
         if result.get("status") != "succeeded":
             return result

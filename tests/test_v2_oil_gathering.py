@@ -182,6 +182,47 @@ class OilGatheringTests(unittest.TestCase):
         self.assertEqual(action, {"type": "craft", "recipe": "pumpjack", "count": 1})
         self.assertFalse(self.c.sources_path.exists())
 
+    def test_lost_guard_replans_only_empty_secondary_claim_and_rechecks_board_on_resume(self):
+        def intake():
+            return OilGathering(self.game, self.builder, self.catalog, self.perimeter, source_key="advanced-crude")
+
+        h = intake()
+        self.perimeter.ensure_coverage.return_value = {"type": "craft"}
+        h.step(self.obs)
+        scope = h.state["defense_scope_id"]
+        old = h.state["core"]["pumpjack"]
+        lost = dict(
+            status="blocked",
+            reason="existing_defense_post_missing_requires_explicit_repair",
+            evidence={"post": "guard"},
+        )
+        self.perimeter.ensure_coverage.return_value = lost
+        self.perimeter.state = dict(coverage_scopes={scope: dict(commissioned=False, new_posts=["other"])})
+        self.assertEqual(h.step(self.obs), lost)
+        self.perimeter.state["coverage_scopes"][scope]["new_posts"] = ["guard"]
+        self.perimeter.inspect = Mock(return_value=dict(ok=True, missing=["guard"], changed=[]))
+        self.game.query.side_effect = lambda body: dict(
+            ok=True, areas=[[[2, 2], [4, 4]]], wells=[dict(position=dict(x=60.5, y=-20.5), amount=1000)]
+        )
+        self.assertEqual(h.step(self.obs)["reason"], "oil_replacing_exposed_empty_claim")
+        self.assertEqual(self.power.call_args.kwargs["keep_out"], [[[2, 2], [4, 4]]])
+        resumed = intake()
+        self.obs["entities"] = [dict(old, unit_number=45)]
+        self.assertEqual(resumed.step(self.obs)["reason"], "oil_previous_claim_no_longer_empty")
+        self.obs["entities"] = []
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        path.write_text(json.dumps(self.board))
+        self.assertEqual(resumed.step(self.obs)["reason"], "oil_previous_claim_changed")
+        path.write_text(json.dumps(board))
+        self.perimeter.ensure_coverage.return_value = {"type": "craft"}
+        self.assertEqual(resumed.step(self.obs)["type"], "craft")
+        self.assertNotIn("empty_claim", intake().state)
+        self.assertEqual(
+            json.loads(path.read_text())["blocks"][h.block_id]["defense_scope_id"], h.state["defense_scope_id"]
+        )
+        self.builder.ensure_plan.assert_not_called()
+
     def test_parallel_claim_excludes_well_before_the_pump_is_built(self):
         path = self.root / "pcb-board.json"
         board = json.loads(path.read_text())
