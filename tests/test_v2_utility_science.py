@@ -144,6 +144,26 @@ class UtilityScienceTests(TestCase):
         self.assertTrue(action["utility_science"])
         self.assertEqual((action["item"], action["inventory"], action["count"]), (us.PACK, "lab_input", 5))
 
+    @patch.object(us, "utility_round", return_value=None)
+    @patch.object(us, "_labs")
+    @patch.object(us, "purple_feed", return_value=dict(type="science_round"))
+    @patch.object(us.purple, "plastic_fuel", return_value=dict(type="take_many", item="coal"))
+    def test_backlog_yields_to_upstream_and_preserves_coal_delivery(self, fuel, delivery, labs, round_):
+        labs.return_value = [dict(name="lab", electric_network_connected=True, inventory={us.PACK: 10})]
+        self.obs.update(research=us.TECH, entities=labs.return_value)
+        bank = [dict(recipe=name) for name in us.BANK]
+
+        def step():
+            return us.operate(self.ex, self.obs, {}, self.board, bank)
+
+        for _ in range(3):
+            self.assertIs(step(), delivery.return_value)
+        self.assertIs(step(), fuel.return_value)
+        self.obs["inventory"]["coal"] = 50
+        self.assertIs(step(), fuel.return_value)
+        self.assertEqual(delivery.call_count, 3)
+        self.assertTrue(delivery.call_args.kwargs["delivery_only"])
+
     @patch("factorio_agent.science_steel.support", return_value=dict(type="insert", item="coal", count=8))
     @patch.object(us.purple, "_plastic_surplus")
     @patch.object(us, "utility_round", return_value=None)

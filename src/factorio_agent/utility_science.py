@@ -480,6 +480,18 @@ def operate(ex, obs, state, board, machines):
         action = utility_round(ex, obs, machines, labs)
         if action:
             return action
+        # Give a backed-up lab bank up to three delivery turns, then let
+        # upstream production run. Never divert a full plastic fuel pickup.
+        if purple.paired_backlog(obs) and obs["inventory"].get("coal", 0) < 50:
+            turns = getattr(ex, "purple_delivery_turns", 0)
+            if turns < 3:
+                queued = [lab for lab in labs if lab["inventory"].get(PACK, 0) > lab["inventory"].get(purple.PACK, 0)]
+                if queued:
+                    action = purple_feed(ex, obs, board, queued, delivery_only=True)
+                    if action:
+                        ex.purple_delivery_turns = turns + 1
+                        return action
+        ex.purple_delivery_turns = 0
         action = purple.plastic_fuel(ex, obs)
         if action:
             return action

@@ -503,6 +503,29 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
             self.assertEqual([(q["unit_number"], q["count"]) for q in action["moves"]], expected)
         iron.assert_not_called()
 
+    def test_yellow_backlog_balances_four_furnaces_with_four_modules(self):
+        red = "advanced-circuit"
+        lab = dict(name="lab", inventory={"utility-science-pack": 10}, electric_network_connected=True)
+        self.obs.update(research="research-speed-6", entities=[lab], inventory={red: 40, "stone-brick": 45})
+        self.ex.catalog.recipes = {
+            ps.FURNACE: dict(ingredients=[dict(name=red, amount=5), dict(name="stone-brick", amount=10)]),
+            ps.MODULE: dict(ingredients=[dict(name=red, amount=5)]),
+        }
+        bank = [
+            dict(self.m, unit_number=i, recipe=name, output_inventory={})
+            for i, name in enumerate((ps.MODULE, ps.FURNACE, ps.MODULE))
+        ]
+        result = ps._bank_round(self.ex, self.obs, bank, [])
+        self.assertEqual(
+            {(q["unit_number"], q["item"]): q["count"] for q in result["moves"]},
+            {(0, red): 10, (1, red): 20, (2, red): 10, (1, "stone-brick"): 40},
+        )
+        lab["inventory"][ps.PACK] = 1
+        self.assertFalse(ps.paired_backlog(self.obs))
+        lab["inventory"][ps.PACK] = 0
+        lab["electric_network_connected"] = False
+        self.assertFalse(ps.paired_backlog(self.obs))
+
     def test_red_pickup_covers_active_bank_and_uses_staged_inputs(self):
         red = "advanced-circuit"
         self.ex.catalog.recipes = {p: dict(ingredients=[dict(name=red, amount=5)]) for p in (ps.MODULE, ps.FURNACE)}

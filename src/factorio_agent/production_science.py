@@ -22,6 +22,24 @@ RAIL = "rail"
 # Two pack assemblers, backed by enough module machines for 12 packs/min.
 BANK = (STICK, RAIL, FURNACE, MODULE, MODULE, PACK, PACK)
 BATCH = {STICK: 25, RAIL: 50, FURNACE: 2, MODULE: 3, PACK: 2}
+# One furnace assembler and two module assemblers supply four matched
+# pack crafts for the same 40 advanced circuits as the normal load.
+PAIRED_BATCH = {**BATCH, FURNACE: 4, MODULE: 2}
+
+
+def paired_backlog(obs):
+    if obs.get("research") == "research-speed-6":
+        waiting = sum(
+            max(0, lab["inventory"].get("utility-science-pack", 0) - lab["inventory"].get(PACK, 0))
+            for lab in obs.get("entities", [])
+            if lab.get("name") == "lab" and lab.get("electric_network_connected") and lab.get("inventory")
+        )
+        return waiting >= 2 * SCIENCE_COURIER_BATCH
+    return False
+
+
+def batch_sizes(obs):
+    return PAIRED_BATCH if paired_backlog(obs) else BATCH
 
 
 def prepare(game, builder, obs, board, *, bank=BANK, occupied=()):
@@ -218,7 +236,7 @@ def _rail_stone(ex, obs, count):
     if available < min(count, MAX_ITEMS) and count >= COLLECT_BATCH:
         approach = _brick_stone_sources(ex, obs)
         # Reserve ten bricks per electric furnace, with two stone per brick.
-        surplus = sum(n for n, _ in approach) - 2 * 10 * BATCH[FURNACE]
+        surplus = sum(n for n, _ in approach) - 2 * 10 * batch_sizes(obs)[FURNACE]
         if surplus >= COLLECT_BATCH and surplus // COLLECT_BATCH > available // COLLECT_BATCH:
             sources, available = approach, surplus
     batch = min(count, available, MAX_ITEMS) // COLLECT_BATCH * COLLECT_BATCH
@@ -296,7 +314,7 @@ def _finish_furnaces(ex, obs, machines):
     have = staged.get(item, 0)
     if held.get(item, 0) >= amount - have:
         return None
-    action = ex.bootstrap.ensure_item(obs, item, BATCH[FURNACE] * amount - have)
+    action = ex.bootstrap.ensure_item(obs, item, batch_sizes(obs)[FURNACE] * amount - have)
     if action and action.get("type") in ("take", "take_many") and action.get("item") == item:
         return action
     return None
@@ -373,6 +391,7 @@ def _bank_round(ex, obs, machines, labs, missing=None):
         return (0, sum(gap > 0 for gap in gaps))
 
     # A second module assembler must not take the reds left for a furnace.
+    batches = batch_sizes(obs)
     # Keep the existing stock priority for the first of each recipe.
     ordered = []
     deferred = []
@@ -417,9 +436,9 @@ def _bank_round(ex, obs, machines, labs, missing=None):
                         gap = max(0, amount - peer["inventory"].get(item, 0))
                         if available >= amount - staged + gap:
                             available -= gap
-                move(m, item, min(available, amount * BATCH[product] - staged), "crafter_input")
+                move(m, item, min(available, amount * batches[product] - staged), "crafter_input")
             elif staged < amount and item not in BANK and missing is not None:
-                deficit = amount * BATCH[product] - staged
+                deficit = amount * batches[product] - staged
                 if item == "advanced-circuit" and product in (MODULE, FURNACE):
                     # A single trip can supply the whole commissioned bank.
                     missing[item] = missing.get(item, 0) + deficit
