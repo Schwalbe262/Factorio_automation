@@ -395,6 +395,69 @@ def tapped_surplus(ex, obs, *, plastic=False):
     )
 
 
+def _shared_intake(ex, obs, stages, idle, starved):
+    """Restore an uninterrupted, previously paid water row up to a surviving idle bank."""
+    base = getattr(ex.builder, "state", None)
+    if not isinstance(base, dict) or not (
+        base.get("world_id") == obs["world_id"]
+        and base.get("catalog_fingerprint") == ex.catalog.fingerprint
+        and base.get("power_verified_once") is True
+        and base.get("power_mode") == "belt_fed"
+        and base.get("last_tick", 0) <= obs["tick"]
+    ):
+        return None
+    specs = base.get("power_plan", {}).get("entities", [])
+    pumps = [q for q in specs if q["name"] == "offshore-pump"]
+    if len(pumps) != 1:
+        return None
+    pump = pumps[0]
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("position") and e.get("unit_number")}
+    intake = live.get(("offshore-pump", xy(pump)))
+    if not intake or not _aligned(pump, intake) or set(intake.get("fluids") or {}) - {"water"}:
+        return None
+    x, y = xy(pump)
+    row = {}
+    targets = set()
+    for plan, pair in [(specs, set()), *stages]:
+        for q in plan:
+            px, py = xy(q)
+            if q["name"] == "pipe" and py == y:
+                row[px] = q
+            elif (
+                q["name"] == "boiler" and q["direction"] in (0, 8) and py + (0.5 if q["direction"] == 0 else -0.5) == y
+            ):
+                for col in (px - 1, px, px + 1):
+                    row[col] = q
+                if pair and pair <= idle and xy(q) in starved:
+                    targets.add(px)
+    for end in sorted(targets, key=lambda col: abs(col - x)):
+        missing = []
+        sign = 1 if end > x else -1
+        for offset in range(1, int(abs(end - x)) + 1):
+            q = row.get(x + offset * sign)
+            if not q:
+                break
+            found = live.get((q["name"], xy(q)))
+            if found:
+                if not _aligned(q, found) or set(found.get("fluids") or {}) - {"water", "steam"}:
+                    break
+            elif q not in missing:
+                missing.append(q)
+        else:
+            if not missing:
+                continue
+            check = preflight(ex.game, ex.builder, obs, missing)
+            spill = (
+                check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground"
+            )
+            if (not check.get("ok") and not spill) or check.get("clear_obstacles"):
+                continue
+            action = ex.builder.ensure_plan(obs, _plan(missing, []))
+            if action and action.get("type") in ("take", "take_many", "craft", "build", "build_many"):
+                return action
+    return None
+
+
 def restart(ex, obs):
     """Restart a dry expansion before waiting on an electrically powered defense line."""
     steam = getattr(ex, "steam_expansion", None)
@@ -426,6 +489,30 @@ def restart(ex, obs):
         if e["name"] == "steam-engine" and e.get("status_name") == "no_input_fluid"
     }
     stages = list(_commissioned(steam, obs, ex.catalog.fingerprint, board["blocks"]))
+    if starved and idle:
+        action = _shared_intake(ex, obs, stages, idle, starved)
+        if action:
+            return action
+    if dry and any(pair <= idle for _, pair in stages):
+        # The starter may have recovered on a separate island. Join the unpowered
+        # production network before spending its last stock on another boiler.
+        from .power_grid import reconnect_network, supplied_networks
+
+        supplied = supplied_networks(obs) - {None}
+        if supplied and obs.get("tick", 0) >= getattr(ex, "next_steam_join", 0):
+            for machine in obs["entities"]:
+                if (
+                    machine.get("type") == "assembling-machine"
+                    and machine.get("status_name") == "no_power"
+                    and machine.get("electric_network_id")
+                    and machine["electric_network_id"] not in supplied
+                    and machine.get("unit_number")
+                ):
+                    ex.next_steam_join = obs["tick"] + 180
+                    join = reconnect_network(ex.game, ex.builder, obs, machine["name"], unit=machine["unit_number"])
+                    if join:
+                        return join
+                    break
     for specs, pair in stages:
         if not pair <= engines:
             # Rebuilt engines have new unit numbers. Require both live sites

@@ -8,6 +8,46 @@ from factorio_agent.steam_restore import restore
 
 
 class SteamRestore(TestCase):
+    @patch("factorio_agent.steam_restore.preflight", return_value={"ok": True})
+    def test_dry_expansion_restores_contiguous_original_water_feed_after_starter_engines_lost(self, check):
+        from factorio_agent.steam_restore import _shared_intake
+
+        def part(name, x, y=0.5):
+            return dict(name=name, position=dict(x=x, y=y), direction=0)
+
+        pump = part("offshore-pump", 0.5)
+        pipe = part("pipe", 1.5)
+        old = part("boiler", 3.5, 0)
+        gap = part("pipe", 5.5)
+        bank = part("boiler", 7.5, 0)
+        self.ex.builder.state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            power_verified_once=True,
+            power_mode="belt_fed",
+            last_tick=9,
+            power_plan=dict(entities=[pump, pipe, old]),
+        )
+        self.ex.builder.ensure_plan.return_value = dict(type="build_many")
+        obs = dict(world_id="w", tick=10, entities=[dict(pump, unit_number=1), dict(bank, unit_number=2)])
+
+        def repair():
+            return _shared_intake(self.ex, obs, [([gap, bank], {3, 4})], {3, 4}, {(7.5, 0)})
+
+        self.assertEqual(repair(), dict(type="build_many"))
+        self.assertEqual(check.call_args.args[-1], [pipe, old, gap])
+        check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="assembling-machine-1")
+        self.assertIsNone(repair())
+        check.return_value = dict(ok=True)
+        obs["tick"] = 8
+        self.assertIsNone(repair())
+        obs["tick"] = 11
+        gap["position"]["x"] = 8.5
+        self.assertIsNone(repair())
+        gap["position"]["x"] = 5.5
+        obs["entities"][0]["fluids"] = {"crude-oil": 2}
+        self.assertIsNone(repair())
+
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -36,6 +76,35 @@ class SteamRestore(TestCase):
         )
         ex.game.query.return_value = dict(ok=True, matched=True)
         ex.builder.ensure_plan.return_value = dict(self.spec, type="build", item="transport-belt")
+
+    @patch("factorio_agent.steam_restore._commissioned", return_value=[([], {1, 2})])
+    @patch("factorio_agent.power_grid.reconnect_network", return_value=dict(type="build"))
+    def test_dry_expansion_rejoins_live_starter_network_once(self, join, stages):
+        from factorio_agent.steam_restore import restart
+
+        ex, obs = self.ex, self.obs
+        ex.next_steam_join = 0
+        ex.production_rows._board.return_value = dict(world_id="w", catalog_fingerprint="c", blocks={})
+        for engine in obs["entities"][:2]:
+            engine.update(status_name="no_input_fluid")
+        obs["entities"].extend(
+            [
+                dict(name="steam-engine", unit_number=4, electric_network_id=1, status_name="working"),
+                dict(
+                    name="boiler", unit_number=5, position=dict(x=2, y=3), status_name="no_fuel", fluids=dict(water=1)
+                ),
+                dict(
+                    name="assembling-machine-1",
+                    type="assembling-machine",
+                    unit_number=6,
+                    electric_network_id=2,
+                    status_name="no_power",
+                ),
+            ]
+        )
+        self.assertEqual(restart(ex, obs), dict(type="build"))
+        self.assertIsNone(restart(ex, obs))
+        join.assert_called_once_with(ex.game, ex.builder, obs, "assembling-machine-1", unit=6)
 
     def test_extended_coal_trunk_stays_on_original_lane(self):
         from factorio_agent.steam_restore import _coal_trunk
