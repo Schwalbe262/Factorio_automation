@@ -460,9 +460,9 @@ def what_if(
                         return _resume_answer(capability, spec.step(executors, obs, parameters), started)
                 if capability == "produce" and parameters.get("item") == "processing-unit":
                     # A missing outlet cannot be routed until the producer is rebuilt.
-                    from .electric_engine_supply import restore_processor_feed
+                    from .electric_engine_supply import processor_prerequisite
 
-                    repair = restore_processor_feed(executors.production_rows, obs)
+                    repair = processor_prerequisite(executors, obs)
                     if repair and repair.get("type"):
                         return _resume_answer(capability, repair, started)
                 result = planner(executors, obs, parameters)

@@ -131,6 +131,16 @@ def _copper_inlet(src, live, owner):
     return None
 
 
+def processor_prerequisite(ex, obs):
+    """Reopen the circuit outlet and the water route beside it before siting processors."""
+    from .late_water import restore
+
+    repair = restore_processor_feed(ex.production_rows, obs)
+    if repair or ex.production_rows.state("processing-unit"):
+        return repair
+    return restore(ex, obs)
+
+
 def restore_processor_feed(rows, obs):
     """Repair a verified green row before planning a route from its missing outlet."""
     from .core.deterministic_builder import _plan

@@ -1566,10 +1566,10 @@ class StarterExecutors:
                 if obs.get("enabled_recipes", {}).get("processing-unit") and obs["tick"] >= getattr(
                     self, "next_processor_feed_repair", 0
                 ):
-                    from .electric_engine_supply import restore_processor_feed
+                    from .electric_engine_supply import processor_prerequisite
 
                     self.next_processor_feed_repair = obs["tick"] + 90
-                    repair = restore_processor_feed(self.production_rows, obs)
+                    repair = processor_prerequisite(self, obs)
                     if repair and repair.get("type"):
                         return repair
                 from .parallel_density import supply_steel

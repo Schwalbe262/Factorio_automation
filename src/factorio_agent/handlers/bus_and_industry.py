@@ -200,9 +200,9 @@ def produce_step(ex, obs, parameters):
         coverage = _protect_lost_stock(ex, obs)
         if coverage is not None:
             return coverage
-        from ..electric_engine_supply import restore_processor_feed
+        from ..electric_engine_supply import processor_prerequisite
 
-        if repair := restore_processor_feed(ex.production_rows, obs):
+        if repair := processor_prerequisite(ex, obs):
             return repair
     # Finish paid launch-material rows even when quiet maintenance is continuous.
     if not (

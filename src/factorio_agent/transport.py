@@ -539,12 +539,13 @@ def _production_keepouts(
                     return {"ok": False, "reason": "production_port_apron_hits_other_reservation"}
                 if (
                     role == "output"
-                    and step >= 3
+                    and step >= 2
                     and not inside(p, owner["reserved_area"])
                     and (p["x"], p["y"]) in pipes
                 ):
-                    # Leave the external pipe to the native crossing survey and
-                    # compile_crossings. The last internal tile can host the mouth.
+                    # A live output belt can feed an underground input directly.
+                    # Keep one empty internal tile for the mouth. The external
+                    # pipe still needs a native witness and a straight crossing.
                     crossing_port = matches[0]
                     break
                 if role == "output" and (p["x"], p["y"]) in actual:

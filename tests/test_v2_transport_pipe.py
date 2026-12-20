@@ -183,6 +183,19 @@ class ProductionReservationTests(unittest.TestCase):
         self.owner["entities"].append(entity("small-electric-pole", 3.5, -0.5, 0))
         self.assertEqual(self.keepouts(corner_exit=True)["reason"], "production_port_apron_hits_producer_asset")
 
+    def test_one_empty_tile_between_output_and_external_pipe_holds_the_mouth(self):
+        pipe = witness(3.5)
+        self.obs["entities"].append(pipe)
+        plan = self.keepouts()
+        self.assertEqual(plan["source_prefix"], [dict(x=1.5, y=0.5), dict(x=2.5, y=0.5)])
+        self.assertNotIn((3.5, 0.5), plan["hard"])
+        route = route_trunks((1.5, 0.5), (10.5, 0.5), start_direction=4, end_direction=4)
+        crossing = compile_crossings(route, [pipe], verified_pipes=[pipe])
+        self.assertTrue(crossing["ok"], crossing)
+        self.assertEqual(crossing["entities"][0]["name"], "transport-belt")
+        self.assertEqual(crossing["entities"][1]["belt_to_ground_type"], "input")
+        self.assertFalse(compile_crossings(route, [pipe])["ok"])
+
     def test_only_witnessed_external_pipe_can_end_the_apron_early(self):
         self.owner["reserved_area"][1][0] = 4
         pipe = dict(entity("pipe", 4.5, 0.5, 0), unit_number=2)

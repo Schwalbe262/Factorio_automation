@@ -41,6 +41,19 @@ class LateWater(TestCase):
         self.board = dict(world_id="w", catalog_fingerprint="c", blocks=dict(advanced_petroleum=self.plan))
         self.ex.production_rows._board.return_value = self.board
 
+    @patch("factorio_agent.electric_engine_supply.restore_processor_feed", return_value=None)
+    @patch.object(late_water, "preflight", return_value=dict(ok=True))
+    def test_processor_planning_reopens_commissioned_water_before_siting(self, check, circuits):
+        from factorio_agent.electric_engine_supply import processor_prerequisite
+
+        self.ex.production_rows.state.return_value = {}
+        action = processor_prerequisite(self.ex, self.obs)
+        self.assertEqual(action["previous_unit"], 12)
+        self.assertEqual(action["water_peers"], {"11": True})
+        self.ex.production_rows.state.return_value = {"phase": "build"}
+        self.assertIsNone(processor_prerequisite(self.ex, self.obs))
+        check.assert_called_once()
+
     @patch.object(late_water, "preflight", return_value=dict(ok=True))
     def test_reconcile_only_native_replacement_then_continue_from_it(self, check):
         action = late_water.restore(self.ex, self.obs)
