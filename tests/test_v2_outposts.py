@@ -6,6 +6,29 @@ from factorio_agent.outposts import MiningOutposts, mining_bank, validate_parame
 
 
 class AlignedMiningBankTests(unittest.TestCase):
+    @patch("factorio_agent.outpost_crossing._published")
+    @patch("factorio_agent.outpost_crossing.preflight", return_value={"ok": True})
+    def test_pending_mine_tunnels_only_under_registered_radar_with_empty_approaches(self, check, published):
+        from factorio_agent.outpost_crossing import detour
+        from factorio_agent.board import entity
+
+        mine = Mock()
+        mine.game.query.return_value = dict(span=5)
+        specs = [entity("transport-belt", x + 0.5, 0.5, 4) for x in range(7)]
+        bank = dict(consumer_connection=True, plan=dict(entities=specs, ports=[], underground_pairs=[]))
+        radar = dict(entity("radar", 3.5, 0.5), _width=3, _height=3)
+        obs = dict(entities=[dict(specs[i], unit_number=i + 1) for i in (0, 1, 5, 6)] + [dict(radar, unit_number=9)])
+        published.return_value = []
+        self.assertIsNone(detour(mine, obs, bank, specs[2]))
+        published.return_value = [dict(entities=[radar])]
+        result, old = detour(mine, obs, bank, specs[2])
+        self.assertEqual([q["unit_number"] for q in old], [2, 6])
+        self.assertEqual(result["underground_pairs"], [dict(input=[1.5, 0.5], output=[5.5, 0.5], direction=4, span=4)])
+        self.assertEqual(len(bank["plan"]["entities"]), 7)
+        obs["entities"][1]["belt_inventory"] = {"iron-ore": 1}
+        self.assertIsNone(detour(mine, obs, bank, specs[2]))
+        check.assert_called_once()
+
     @patch("factorio_agent.outpost_crossing.preflight", return_value={"ok": True})
     def test_pending_corner_moves_only_after_publication_and_never_mines_foreign_belts(self, check):
         from tempfile import TemporaryDirectory

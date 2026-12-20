@@ -2002,6 +2002,8 @@ class Supervisor:
         jobs = context[1]["jobs"]
         for node in self.work.data["nodes"]:
             marker = "yielded_to_power" if node.get("yielded_to_power") else "yielded_to_furnace"
+            if node.get("yielded_to_iron"):
+                marker = "yielded_to_iron"
             target = node.get(marker)
             if not target:
                 continue
@@ -2015,7 +2017,11 @@ class Supervisor:
                 if not self._control_command("resume", key):
                     continue
                 self._event(
-                    "retirement_resumed_after_power" if marker == "yielded_to_power" else "mine_resumed_after_furnaces",
+                    {
+                        "yielded_to_power": "retirement_resumed_after_power",
+                        "yielded_to_iron": "consumer_resumed_after_iron",
+                        "yielded_to_furnace": "mine_resumed_after_furnaces",
+                    }[marker],
                     key=key,
                     target=target,
                 )
@@ -2126,6 +2132,64 @@ class Supervisor:
             return active
         return None
 
+    def _give_iron_slot(self, context, used):
+        """Let a blocked iron mine repair its collector when all lanes wait for its plates."""
+        if len(used) != MAX_ACTIVE_JOBS or not slots_added(used, "mining_outpost") or self._stop_requested():
+            return None
+        jobs = context[1]["jobs"]
+        active = [j for j in jobs.values() if j["status"] in ACTIVE]
+        if not all(
+            j["status"] == "waiting"
+            and j.get("reason") == "waiting for drill-fed iron-plate production"
+            and j.get("world_id") == self.world
+            and not _unknown(j)
+            and not j.get("pending_action")
+            for j in active
+        ):
+            return None
+        consumer = next(
+            (
+                j
+                for j in active
+                if j["capability"] == "produce" and j["parameters"].get("item") == "space-platform-foundation"
+            ),
+            None,
+        )
+        if not consumer:
+            return None
+        key = consumer["key"]
+        node = self.work.node_for_job(key)
+        if not node or node.get("paused") or node.get("yielded_to_iron"):
+            return None
+        targets = [
+            j
+            for j in jobs.values()
+            if j["capability"] == "mining_outpost"
+            and j.get("world_id") == self.world
+            and j["parameters"].get("resource") == "iron-ore"
+            and j.get("reason") == "reserved block placement is obstructed"
+            and remedy.eligible(j)
+            and not _unknown(j)
+        ]
+        if not targets:
+            return None
+        target = min(targets, key=lambda j: j["parameters"]["rate_per_minute"])
+        if node.get("iron_attempt") == target["key"]:
+            return None
+        self._fresh_tick(context[3])
+        node["yielded_to_iron"] = target["key"]
+        self.work.save()
+        if not self._control_command("pause", key):
+            node.pop("yielded_to_iron")
+            self.work.save()
+            return None
+        keys = [j["key"] for j in active if j["key"] != key]
+        if self._remedy_retry(target, dict(rung=remedy.REPLAN.name, kind=remedy.REPLAN.kind, options={})):
+            node["iron_attempt"] = target["key"]
+            self.work.save()
+            keys.append(target["key"])
+        return keys
+
     def _dispatch(self, context):
         """Submit ready nodes, highest priority first, while fewer than MAX_ACTIVE_JOBS are active.
 
@@ -2144,6 +2208,8 @@ class Supervisor:
         switched = self._give_power_slot(context, used, busy)
         if switched is None:
             switched = self._give_furnaces_slot(context, used, busy)
+        if switched is None:
+            switched = self._give_iron_slot(context, used)
         if switched is not None:
             return switched
 

@@ -25,6 +25,67 @@ def _published(controller, obs, bank):
     return [v for k, v in blocks.items() if k != owners[0]]
 
 
+def _radar_tunnel(controller, obs, bank, blocked):
+    """Pass under a published radar on an unfinished, empty straight collector."""
+    plan = bank["plan"]
+    specs = plan["entities"]
+    if blocked not in specs or blocked.get("direction") not in VECTORS:
+        return None
+    i = specs.index(blocked)
+    if i < 2 or i + 4 >= len(specs):
+        return None
+    d = blocked["direction"]
+    dx, dy = VECTORS[d]
+    x, y = xy(blocked)
+    line = [(x + n * dx, y + n * dy) for n in range(-2, 5)]
+    if any(
+        q["name"] != "transport-belt" or q.get("direction") != d or xy(q) != p
+        for q, p in zip(specs[i - 2 : i + 5], line)
+    ):
+        return None
+    foreign = _published(controller, obs, bank)
+    if not foreign or not any(
+        q["name"] == "radar" and xy(q) == line[3] and q.get("_width") == q.get("_height") == 3
+        for b in foreign
+        for q in b.get("entities", [])
+    ):
+        return None
+    live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
+    if live.get(line[3], {}).get("name") != "radar" or any(p in live for p in (line[2], line[4])):
+        return None
+    for p in (line[0], line[1], line[-2], line[-1]):
+        e = live.get(p, {})
+        if e.get("name") != "transport-belt" or e.get("direction") != d or e.get("belt_inventory"):
+            return None
+    old = [live[line[1]], live[line[-2]]]
+    mouths = [xy(e) for e in old]
+    others = [q for b in foreign for q in b.get("entities", [])]
+    if any(xy(q) in mouths for q in others + plan["ports"] + specs[: i - 1] + specs[i + 4 :]):
+        return None
+    span = controller.game.query('return {span=prototypes.entity["underground-belt"].max_underground_distance}').get(
+        "span", 0
+    )
+    if span < 4:
+        return None
+    for q in others + specs + list(live.values()):
+        if q["name"] == "underground-belt" and q.get("direction") == d:
+            a, b = xy(q)
+            if any((a - u) * dy == (b - v) * dx and abs(a - u) + abs(b - v) <= span for u, v in mouths):
+                return None
+    new = [
+        dict(entity("underground-belt", *p, d), belt_to_ground_type=role)
+        for p, role in zip(mouths, ("input", "output"))
+    ]
+    check = preflight(controller.game, controller.builder, obs, new, ignored_units=[e["unit_number"] for e in old])
+    if not check.get("ok") or check.get("clear_obstacles"):
+        return None
+    revised = deepcopy(plan)
+    revised["entities"][i - 1 : i + 4] = new
+    revised["underground_pairs"].append(dict(input=list(mouths[0]), output=list(mouths[1]), direction=d, span=4))
+    revised["required_items"] = _plan(revised["entities"], [])["required_items"]
+    return revised, [dict(position=e["position"], direction=d, unit_number=e["unit_number"]) for e in old]
+
+
 def detour(controller, obs, bank, blocked):
     """Move a right-angle approach back one row, keeping both foreign lanes live."""
     if (
@@ -32,9 +93,11 @@ def detour(controller, obs, bank, blocked):
         or bank.get("ready")
         or not bank.get("consumer_connection")
         or bank.get("crossing_repair")
-        or blocked.get("name") != "underground-belt"
-        or blocked.get("belt_to_ground_type") != "input"
     ):
+        return None
+    if blocked.get("name") == "transport-belt":
+        return _radar_tunnel(controller, obs, bank, blocked)
+    if blocked.get("name") != "underground-belt" or blocked.get("belt_to_ground_type") != "input":
         return None
     plan = bank["plan"]
     specs = plan["entities"]

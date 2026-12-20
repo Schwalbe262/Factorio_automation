@@ -154,6 +154,18 @@ class ChunkTests(unittest.TestCase):
 
 
 class CoverTests(unittest.TestCase):
+    def test_radar_cannot_cover_pending_external_mine_belt(self):
+        radar = RadarCoverage.__new__(RadarCoverage)
+        radar.builder = geometry()
+        radar.state = {}
+        mine = dict(
+            resource="iron-ore",
+            reserved_area=[[30, 40], [44, 55]],
+            entities=[entity("electric-mining-drill", 32.5, 42.5), entity("transport-belt", 1.5, 0.5, 8)],
+        )
+        result = radar._geometry(dict(entities=[]), dict(blocks=dict(mine=mine)), [], radar_core(catalog(), 0.5, 0.5))
+        self.assertEqual(result["reason"], "radar_coverage_future_transport_or_fixed_exit_conflict")
+
     def test_deterministic_cover_prefers_gain_then_short_power_and_removes_redundancy(self):
         candidates = [
             dict(position={"x": 0, "y": 0}, chunks=[(0, 0)], power_distance=1),

@@ -496,6 +496,15 @@ class RadarCoverage:
     def _keepouts(self, obs, board, sources, *, ignore=None, belt_margin=True):
         blocks = {k: v for k, v in board["blocks"].items() if k != ignore}
         cells = unbuilt_external_keepouts(self.builder, obs, blocks, belt_margin=belt_margin)
+        # Mining trunks extend beyond the drill field. The transport router
+        # handles mines separately, but a radar cannot occupy a planned belt.
+        for block in blocks.values():
+            if block.get("resource"):
+                cells.update(
+                    xy(e)
+                    for e in block.get("entities", [])
+                    if e["name"] in ("transport-belt", "underground-belt", "splitter")
+                )
         areas = [q["reserved_area"] for q in blocks.values() if q.get("reserved_area")]
         bus = board.get("shared_main_bus", {})
         areas += [q["area"] for q in bus.get("reservations", []) if q.get("area")]

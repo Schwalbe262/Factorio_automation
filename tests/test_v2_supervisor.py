@@ -836,6 +836,36 @@ class MultiJobTests(Fixture):
         )
         return key
 
+    def test_iron_deadlock_yields_only_foundation_then_restores_same_job(self):
+        reason = "waiting for drill-fed iron-plate production"
+        params = dict(item="space-platform-foundation", rate_per_minute=1)
+        with patch.dict(CAPS, {"produce": {"requires": []}, "mining_outpost": {"requires": []}}):
+            self.s.work.merge(
+                [dict(node("foundation", "produce"), parameters=params)], CAPS, self.cli.validate_requests, 1
+            )
+            key = self.s.work.data["nodes"][0]["job_key"]
+            self.cli.jobs[key] = dict(job(key, "produce", reason=reason), parameters=params)
+            for k in ("c1", "c2", "c3"):
+                self.cli.jobs[k] = job(k, k, reason=reason)
+            self.cli.jobs["iron"] = dict(
+                job(
+                    "iron",
+                    "mining_outpost",
+                    "blocked",
+                    reason="reserved block placement is obstructed",
+                    needs={"kind": "plan", "reason": "obstruction", "change": "tunnel", "block": "mining_outpost"},
+                ),
+                parameters=dict(resource="iron-ore", rate_per_minute=270),
+            )
+            self.cli.jobs["c1"]["reason"] = "working"
+            self.assertIn(key, self.s._dispatch(self.s._snapshot()))
+            self.cli.jobs["c1"]["reason"] = reason
+            self.assertEqual(set(self.s._dispatch(self.s._snapshot())), {"c1", "c2", "c3", "iron"})
+            self.assertEqual(self.cli.jobs[key]["status"], "paused")
+            self.cli.jobs["iron"]["status"] = "succeeded"
+            self.assertTrue(self.s._return_mine_slot(self.s._snapshot()))
+            self.assertEqual(self.cli.jobs[key]["status"], "waiting")
+
     def test_slack_mine_yields_and_resumes_with_unchanged_key_after_reload(self):
         key = self._congested()
         active = self.s._dispatch(self.s._snapshot())
