@@ -1326,10 +1326,19 @@ def receipt(
         rows
         and rows[-1]["id"] == "discover_vulcanus"
         and "orbital_logistics" in capabilities
-        and "logistic-system" not in researched
+        and ("logistic-system" not in researched or "military_science" in capabilities)
     ):
         rows.append(
             dict(id="orbital_logistics", capability="orbital_logistics", parameters={}, after=["discover_vulcanus"])
+        )
+    if (
+        rows
+        and rows[-1]["id"] == "orbital_logistics"
+        and "military_science" in capabilities
+        and "physical-projectile-damage-4" not in researched
+    ):
+        rows.append(
+            dict(id="military_science", capability="military_science", parameters={}, after=["orbital_logistics"])
         )
     result = {
         "minutes": bill["minutes"],

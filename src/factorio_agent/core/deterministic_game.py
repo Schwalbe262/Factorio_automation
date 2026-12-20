@@ -911,7 +911,7 @@ if x.production_science then
  if not d or x.world_id~=d.world_id or not x.unit_number or e.unit_number~=x.unit_number
   or e.force~=f or not e.is_connected_to_electric_network() then return failure("production_science_target_changed") end
  if e.name=="lab" then
-  local pack=x.utility_science and "utility-science-pack" or "production-science-pack"
+  local pack=x.military_science and "military-science-pack" or x.utility_science and "utility-science-pack" or "production-science-pack"
   if x.type~="insert" or x.inventory~="lab_input" or x.item~=pack then
    return failure("production_science_lab_changed") end
  else

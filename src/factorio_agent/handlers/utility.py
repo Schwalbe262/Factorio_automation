@@ -102,3 +102,18 @@ def logistics_proof(ex, obs, result, parameters):
 
 
 register("orbital_logistics", step=logistics_step, proof=logistics_proof, validate=_no_parameters)
+
+
+def military_step(ex, obs, parameters):
+    from ..military_science import step
+
+    return defense_upkeep_while_waiting(ex, obs, step(ex, obs))
+
+
+def military_proof(ex, obs, result, parameters):
+    from ..military_science import proof
+
+    return proof(ex, obs)
+
+
+register("military_science", step=military_step, proof=military_proof, validate=_no_parameters)
