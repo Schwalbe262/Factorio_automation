@@ -60,6 +60,33 @@ items["space-platform-foundation"]=7
         self.lua.globals().x = self.lua.execute(cycle.SURVEY)
         return self.lua.globals().x
 
+    def test_orbital_smelter_uses_equipment_only_and_requires_original_devices(self):
+        from factorio_agent import orbital_smelting as iron
+
+        self.assertNotIn("iron-plate", iron.KIT)
+        self.assertIn("electric-furnace", iron.KIT)
+        for body in (iron.SURVEY, iron.SEND, iron.BUILD):
+            self.lua.compile(body)
+        self.assertFalse(self.lua.execute(iron.SURVEY).ok)
+        self.lua.execute("""
+items["space-platform-foundation"]=2
+d.orbital_controls={wired=20,orders={{x=2.5,y=-5},{x=3.5,y=-5},{x=-4.5,y=-5},{x=-5.5,y=-5}},units={10,11,12,13}}
+local old=surface.find_entity
+surface.find_entity=function(n,p)
+ if n=="decider-combinator" then
+  for i,q in ipairs(d.orbital_controls.orders)do if q.x==p.x then return {force=f,unit_number=i+9}end end
+ end
+ return old(n,p)
+end
+""")
+        offer = self.lua.execute(iron.SURVEY)
+        self.assertEqual(offer.status, "cargo")
+        self.assertTrue(offer.smelting)
+        self.lua.globals().x = offer
+        self.assertEqual(self.lua.execute(iron.SEND).item, "electric-furnace")
+        self.lua.execute("d.orbital_controls.units[3]=42")
+        self.assertFalse(self.lua.execute(iron.SURVEY).ok)
+
     def test_no_external_filter_changes_and_no_second_kit(self):
         self.assertEqual(self.survey().status, "cargo")
         self.lua.execute("d.orbital_controls={wired=1}")

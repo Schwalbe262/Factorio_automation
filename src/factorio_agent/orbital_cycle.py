@@ -198,11 +198,21 @@ def control(ex, obs):
     if not state.get("ok") or state.get("platform_index") != obs["launch"].get("platform_index"):
         return None, None
     if state.get("status") == "succeeded":
-        ex.next_orbital_turn = tick + 36000
+        if not obs.get("enabled_recipes", {}).get("electric-furnace"):
+            ex.next_orbital_turn = tick + 36000
+            return None, None
+        from .orbital_smelting import SURVEY as iron_survey
+
+        state = ex.game.query(iron_survey)
+        if not state.get("ok") or state.get("platform_index") != obs["launch"]["platform_index"]:
+            return None, None
+        if state.get("status") in ("succeeded", "commissioning"):
+            ex.next_orbital_turn = tick + 36000
+            return None, None
     if state.get("status") == "ready":
         ex.next_orbital_turn = tick + 30
         return dict(
-            type="orbital_controls",
+            type="orbital_smelter" if state.get("smelting") else "orbital_controls",
             **{k: state[k] for k in ("platform_index", "hub", "position", "slot")},
             reason="install paid native asteroid circuit",
         ), None
@@ -216,13 +226,24 @@ def freight(ex, obs, state):
     if silo.get("rocket_silo_status") != "rocket_ready":
         result = ex._rocket_parts().step(obs, {})
         return result if result and result.get("type") else None
-    for item, n in KIT.items():
+    from .orbital_smelting import KIT as iron_kit
+
+    smelting = state.get("smelting")
+    for item, n in (iron_kit if smelting else KIT).items():
         if (state.get("loaded") or {}).get(item):
             continue
         if obs["inventory"].get(item, 0) < n:
             if any(row.get("recipe") == item for row in obs.get("crafting_queue") or ()):
                 return None
-            result = ex._rocket_launch().supply.next(obs, item, n, stage="orbital_controls", collect_top=True)
+            if smelting and item == "space-platform-foundation":
+                from .handlers.rocket import _foundation_steel
+
+                action = _foundation_steel(ex, obs, orbital="orbital_smelter")
+                if action:
+                    return action
+            result = ex._rocket_launch().supply.next(
+                obs, item, n, stage="orbital_smelter" if smelting else "orbital_controls", collect_top=True
+            )
             if result.get("type"):
                 ex.next_orbital_turn = obs["tick"]
                 return result
@@ -230,10 +251,12 @@ def freight(ex, obs, state):
         break
     ex.next_orbital_turn = obs["tick"]
     return dict(
-        type="orbital_controls_kit",
+        type="orbital_smelter_kit" if smelting else "orbital_controls_kit",
         name="rocket-silo",
         position=silo["position"],
         platform_index=state["platform_index"],
         launches=state["launches"],
-        reason="deliver the one-time circuit kit and commissioning iron",
+        reason="deliver the orbital smelter and its circuits"
+        if smelting
+        else "deliver the one-time circuit kit and commissioning iron",
     )

@@ -1124,6 +1124,14 @@ return success{status="running"}
             from .deterministic_collector import BUILD_SOLAR
 
             body += BUILD_SOLAR
+        elif kind == "orbital_intake":
+            from ..orbital_intake import BUILD
+
+            body += BUILD
+        elif kind in ("orbital_smelter", "orbital_smelter_kit"):
+            from ..orbital_smelting import BUILD, SEND
+
+            body += BUILD if kind == "orbital_smelter" else SEND
         elif kind in ("orbital_controls", "orbital_controls_kit"):
             from ..orbital_cycle import BUILD, SEND
 
