@@ -582,6 +582,11 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     # Remedy ladder rung "layout:next_variant" (remedy.RELAXATIONS): start with the next ranked candidate.
     chosen = options[(choice["index"] + int(remedy.option("layout_rotate", 0) or 0)) % len(options)]
     order = [chosen] + [o for o in options if o is not chosen]
+    probe = remedy.option("ammo_layout_index")
+    if probe is not None:
+        # A background ammunition probe must yield to its foreground job.
+        index = (probe // CANDIDATES) % len(order)
+        order = [order[index]]
     tried = []
     result = None
     for option in order:
@@ -610,6 +615,9 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
             )
             return result
         tried.append({"variant": option["id"], "reason": result.get("reason")})
+    if probe is not None:
+        following = probe + 1 if result.pop("more_ammo_sites", False) else (index + 1) * CANDIDATES
+        result = dict(result, next_ammo_layout=following % (len(options) * CANDIDATES))
     return dict(result, layout_failures=tried[-6:])
 
 
@@ -1010,6 +1018,12 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     build = builder_for(catalog, design)
     failures = []
     keepouts = foreign_keepouts(builder, obs, board, owner)
+    probe = remedy.option("ammo_layout_index")
+    more_sites = False
+    if probe is not None:
+        offset = probe % CANDIDATES
+        more_sites = offset + 1 < len(blocks)
+        blocks = blocks[offset : offset + 1]
     for block in blocks:
         wants = block_wants(block, lambda plan: plan["inputs"], lambda plan: [_output_facing(plan)])
         placements = orientations(build, size, block.rect, wants, allowed=lambda t: t.mirror is None)[:2]
@@ -1147,6 +1161,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         "reason": "no_production_row_site_with_complete_connections",
         "candidates": len(blocks),
         "failures": failures[-6:],
+        **({"more_ammo_sites": True} if more_sites else {}),
     }
 
 

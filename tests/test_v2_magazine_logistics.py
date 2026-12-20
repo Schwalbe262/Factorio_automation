@@ -1,10 +1,70 @@
 import unittest
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from factorio_agent.magazine_logistics import RETIRE, YELLOW, RED, bus_step
 
 
 class NetworkTests(unittest.TestCase):
+    def test_probe_advances_through_sites_then_layouts_then_wraps(self):
+        from factorio_agent import production_site as ps, remedy
+
+        options = [dict(id=str(i), candidate=dict(i=i)) for i in range(2)]
+        choice = dict(index=0)
+        cursor = 0
+        seen = []
+        with (
+            patch.object(ps, "_choose", return_value=(options, choice)),
+            patch.object(ps, "_candidate_design", side_effect=lambda d, c: c),
+            patch.object(ps, "_place_one") as place,
+        ):
+            for more in (True, False, False):
+                place.return_value = dict(ok=False, reason="no_route", more_ammo_sites=more)
+                with remedy.applied({"ammo_layout_index": cursor}):
+                    result = ps.place_line(None, None, {}, None, Mock(), {}, {"candidates": options}, owner="ammo")
+                seen.append((place.call_args.args[-1]["i"], cursor % ps.CANDIDATES))
+                cursor = result["next_ammo_layout"]
+            self.assertEqual(seen, [(0, 0), (0, 1), (1, 0)])
+            self.assertEqual(cursor, 0)
+            self.assertEqual(place.call_count, 3)
+
+    def test_failed_background_search_yields_and_rechecks_changed_feeds(self):
+        from factorio_agent import remedy
+
+        obs = dict(world_id="w", tick=100, enabled_recipes={RED["item"]: True})
+        rows = Mock()
+        rows._board.return_value = {"shared_main_bus": {"frame": True}}
+        rows.state.side_effect = lambda key: {} if key == RED["item"] else {"phase": "verified"}
+        ex = NS(production_rows=rows, builder=Mock(), _piercing_factory=lambda: NS(commissioned=True))
+        attempts = []
+
+        def fail(obs, params):
+            attempts.append(remedy.option("ammo_layout_index"))
+            clock.return_value += 36
+            obs["tick"] += 2160
+            return dict(status="blocked", next_ammo_layout=int(len(attempts) == 1))
+
+        rows.step.side_effect = fail
+        with (
+            patch("time.monotonic", return_value=10) as clock,
+            patch("factorio_agent.production_sources.resolve", return_value=dict(kind="route_tap")) as resolve,
+        ):
+            bus_step(ex, obs)
+            bus_step(ex, obs)
+            self.assertEqual(attempts, [0])
+            obs["tick"] += 1800
+            clock.return_value += 31
+            bus_step(ex, obs)
+            clock.return_value += 31
+            bus_step(ex, obs)
+            self.assertEqual(attempts, [0, 1])
+            obs["enabled_recipes"]["electric-furnace"] = True
+            obs["tick"] += 90
+            bus_step(ex, obs)
+            resolve.return_value = dict(kind="planned_bus_tap")
+            bus_step(ex, obs)
+            self.assertEqual(attempts, [0, 1, 0, 0])
+            self.assertIsNone(remedy.option("ammo_layout_index"))
+
     def test_local_smelter_across_rotations(self):
         from factorio_agent.magazine_logistics import local_steel
         from factorio_agent.routing import VECTORS

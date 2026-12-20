@@ -100,7 +100,21 @@ def local_steel(line, port):
     return dict(line, inputs=inputs, entities=line["entities"] + entities), entities
 
 
+def _probe_key(obs, board, params):
+    from .production_sources import resolve
+
+    items = ("copper-plate", "steel-plate", YELLOW["item"]) if params == RED else ("iron-plate",)
+    feeds = []
+    for item in items:
+        feed = resolve(board, params["item"], item, owner="production_row_" + params["item"])
+        source = feed.get("source") or {}
+        feeds.append((feed.get("kind"), feed.get("block"), source.get("position"), source.get("facing")))
+    return obs.get("world_id"), params["item"], bool(obs["enabled_recipes"].get("electric-furnace")), feeds
+
+
 def bus_step(ex, obs):
+    import time
+    from . import remedy
     from .production_rows import row_key
 
     if obs.get("tick", 0) < getattr(ex, "next_ammo_bus", 0):
@@ -113,10 +127,25 @@ def bus_step(ex, obs):
         state = rows.state(row_key(params))
         if state and state.get("phase") == "verified":
             continue
-        if not state and not (rows._board(obs) or {}).get("shared_main_bus"):
-            return None
+        if not state:
+            board = rows._board(obs) or {}
+            if not board.get("shared_main_bus"):
+                return None
+            prior, index, until = getattr(ex, "ammo_probe", (None, 0, 0))
+            if prior is None or prior != _probe_key(obs, board, params):
+                index = 0
+            elif time.monotonic() < until:
+                return None
         ex.builder._sync(obs)
-        a = rows.step(obs, params)
+        # Do not inherit the interrupted job's route or layout remedies.
+        with remedy.applied({"ammo_layout_index": index} if not state else {}):
+            a = rows.step(obs, params)
+        if not state and a.get("status") == "blocked" and not rows.state(row_key(params)):
+            # Measure from completion: a failed search can outlast a tick-based retry.
+            following = a.get("next_ammo_layout", 0)
+            ex.ammo_probe = (_probe_key(obs, board, params), following, time.monotonic() + (30 if following else 300))
+            return None
+        ex.ammo_probe = None, 0, 0
         if a.get("type"):
             return a
         if a.get("status") == "blocked":
