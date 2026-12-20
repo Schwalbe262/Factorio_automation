@@ -24,6 +24,13 @@ local function inspect_drive()
   status="in_transit"
   local spare=hub.get_item_count{name="piercing-rounds-magazine",quality="normal"}
   local drive=hub.get_item_count{name="thruster",quality="normal"}
+  local deck=d.freighter_deck
+  if deck and deck.hub==defense.hub and deck.platform_index==defense.platform and deck.orders and deck.orders[21] then
+   local engine=d.vulcanus_freighter.platform.surface.find_entity("thruster",deck.orders[21].position)
+   if engine and engine.force==f and (not deck.unit or deck.unit==engine.unit_number) and drive<deck.orders[21].before then
+    drive=drive+1
+   end
+  end
   if f.rockets_launched>trip.baseline and drive>=trip.before.thruster+1 and
    spare+guns>=trip.before["piercing-rounds-magazine"]+trip.guns+AMOUNT then status="succeeded" end
  end

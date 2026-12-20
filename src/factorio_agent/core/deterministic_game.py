@@ -1136,6 +1136,10 @@ return success{status="running"}
             from ..freighter_battery import BUILD
 
             body += BUILD
+        elif kind == "freighter_drive":
+            from ..freighter_drive import ACT
+
+            body += ACT
         elif kind == "freighter_thruster":
             from ..freighter_thruster import SEND
 

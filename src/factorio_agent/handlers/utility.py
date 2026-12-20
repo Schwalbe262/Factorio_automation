@@ -1,6 +1,6 @@
 """Utility science and subsequent orbital research."""
 
-from .. import freighter, freighter_battery, freighter_guard, freighter_thruster, utility_science
+from .. import freighter, freighter_battery, freighter_drive, freighter_guard, freighter_thruster, utility_science
 from ..capability_registry import register
 from .rocket import _no_parameters
 from .upkeep import defense_upkeep_while_waiting
@@ -122,3 +122,4 @@ register("freighter_platform", step=freighter.step, proof=freighter.proof, valid
 register("freighter_guard", step=freighter_guard.step, proof=freighter_guard.proof, validate=_no_parameters)
 register("freighter_battery", step=freighter_battery.step, proof=freighter_battery.proof, validate=_no_parameters)
 register("freighter_thruster", step=freighter_thruster.step, proof=freighter_thruster.proof, validate=_no_parameters)
+register("freighter_drive", step=freighter_drive.step, proof=freighter_drive.proof, validate=_no_parameters)

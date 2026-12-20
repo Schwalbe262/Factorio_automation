@@ -126,6 +126,38 @@ x={world_id="w",hub=101,launches=3,platform_index=2}
         self.assertEqual(self.lua.execute(inspect).status, "in_transit")
         self.lua.execute("stock[ammo]=40")
         self.assertEqual(self.lua.execute(inspect).status, "succeeded")
+        from factorio_agent.freighter_drive import ACT, SURVEY as deck
+
+        self.lua.execute('items={};held["space-platform-foundation"]=50;x.launches=4')
+        self.assertEqual(self.lua.execute(ACT).item, "space-platform-foundation")
+        self.assertEqual(self.lua.execute(ACT).reason, "orbital_launch_ordered")
+        self.lua.execute('f.rockets_launched=5;stock["space-platform-foundation"]=49')
+        self.assertEqual(self.lua.execute(deck).reason, "drive_deck_in_transit")
+        self.lua.execute('stock["space-platform-foundation"]=50')
+        for i in range(1, 22):
+            if i == 21:
+                self.lua.execute("function s.can_place_entity()return false end")
+                self.assertEqual(self.lua.execute(deck).reason, "drive_footprint_changed")
+                self.lua.execute("function s.can_place_entity()return true end")
+            q = self.lua.execute(deck)
+            self.assertEqual(q.slot, i, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            self.assertTrue(self.lua.execute(ACT).ok)
+            self.assertFalse(self.lua.execute(ACT).ok)
+            self.assertEqual(self.lua.execute(deck).reason, "drive_ghost_pending")
+            self.lua.execute("finish()")
+        self.lua.execute('engine=entities[key(x.position)];engine.quality={name="normal"}')
+        q = self.lua.execute(deck)
+        self.assertEqual(q.slot, 0)
+        q.world_id = "w"
+        self.lua.globals().x = q
+        self.assertTrue(self.lua.execute(ACT).ok)
+        self.assertEqual(self.lua.execute(deck).status, "succeeded")
+        self.assertEqual(self.lua.execute(inspect).status, "succeeded")
+        self.assertEqual(self.lua.eval('stock["space-platform-foundation"]'), 30)
+        self.lua.execute("engine.unit_number=999")
+        self.assertFalse(self.lua.execute(deck).ok)
         self.lua.execute("p.index=1")
         self.assertFalse(self.lua.execute(inspect).ok)
 

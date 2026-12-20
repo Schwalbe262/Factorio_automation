@@ -486,6 +486,11 @@ CAPABILITIES = {
         "requires": ["freighter_battery"],
         "effect": "deliver a paid thruster and spare magazines to the armed freighter at Nauvis",
     },
+    "freighter_drive": {
+        "parameters": {},
+        "requires": ["freighter_thruster"],
+        "effect": "land deck material and install the freighter thruster",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],
