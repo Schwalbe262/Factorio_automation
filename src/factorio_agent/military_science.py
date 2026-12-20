@@ -96,11 +96,14 @@ def wall_bricks(ex, obs):
     if not h or not h._current(obs):
         return None
     state = h.state
-    if state.get("phase") == "growing" and state.get("capacity_target"):
-        target = state["capacity_target"]
-    elif state.get("phase") == "verified":
-        if (h._board(obs) or {}).get("blocks", {}).get(h.kind.owner) != state["plan"]:
-            return None
+    growing = state.get("phase") == "growing" and bool(state.get("capacity_target"))
+    if not growing and state.get("phase") != "verified":
+        return None
+    published = (h._board(obs) or {}).get("blocks", {}).get(h.kind.owner) == state["plan"]
+    if not published and not growing:
+        return None
+    action = None
+    if published:
         live = h._live(obs)
         belts = [
             e
@@ -112,6 +115,14 @@ def wall_bricks(ex, obs):
             and set(e.get("belt_inventory") or {}) == {"stone-brick"}
         ]
         action = _collect_surplus(obs, belts, "stone-brick", 3, "supply military walls from the dedicated brick bank")
+    if growing:
+        target = state["capacity_target"]
+        # Alternate collection with construction. The original output belt
+        # still supplies walls during clearing, crafting and proof retries.
+        if action and getattr(ex, "collect_during_brick_growth", True):
+            ex.collect_during_brick_growth = False
+            return action
+    else:
         if action:
             return action
         growth = pf.growth_evidence(state, obs)
@@ -133,13 +144,12 @@ def wall_bricks(ex, obs):
                     return result
             return None
         target = 2 * growth["per_row"] * pf.furnace_rate(state)
-    else:
-        return None
     if obs["tick"] < getattr(ex, "next_brick_growth", 0):
-        return None
+        return action
     result = h.capacity_step(obs, target)
+    ex.collect_during_brick_growth = True
     ex.next_brick_growth = obs["tick"] + (1800 if result.get("status") == "blocked" else 180)
-    return result if result.get("type") else None
+    return result if result.get("type") else action
 
 
 def feed(ex, obs, machines, labs):
