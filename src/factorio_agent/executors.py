@@ -1417,6 +1417,12 @@ class StarterExecutors:
         )
         if power:
             return power
+        if obs.get("launch") and obs.get("technologies", {}).get("planet-discovery-vulcanus"):
+            from .magazine_logistics import grow as grow_magazines
+
+            delivery = grow_magazines(self, obs)
+            if delivery:
+                return delivery
         if freight_offer and capability not in ("defense_perimeter", "nest_sweep"):
             from .orbital_cycle import freight
 

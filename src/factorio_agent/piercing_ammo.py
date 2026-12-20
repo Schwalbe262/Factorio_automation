@@ -447,6 +447,15 @@ class PiercingAmmo:
         )
 
     def _supply(self, obs, native):
+        from .gas_link_build import _read
+
+        network = _read(self.path.parent / "magazine-logistics.json")
+        if (
+            network.get("deployed")
+            and network.get("world_id") == obs.get("world_id")
+            and network.get("catalog_fingerprint") == self.catalog.fingerprint
+        ):
+            return None
         if native["output_full_magazines"] >= TARGET:
             return None
         rows = {xy(q): q for q in native["input_buffers"]}
@@ -700,6 +709,14 @@ for _,edge in ipairs(x.core.wire_edges)do local first=live[key(edge.a)];local la
  if not ca.can_wire_reach(cb)then return reject("piercing_wire_native_reach_changed")end
  expected[ka]=expected[ka]or{};expected[kb]=expected[kb]or{};expected[ka][kb]=true;expected[kb][ka]=true
  all_edges[#all_edges+1]={a=ca,b=cb}
+end
+local logistics=d.magazine_logistics
+if logistics and logistics.ready then
+ for arm,chest in pairs(logistics.connections)do
+  local k=chest..":green"
+  expected[k]=expected[k] or {}
+  expected[k][arm..":green"]=true
+ end
 end
 for k,conn in pairs(connectors)do for _,link in pairs(conn.connections)do
  local other=link.target;local color=other.wire_connector_id==defines.wire_connector_id.circuit_red and"red"or"green"
