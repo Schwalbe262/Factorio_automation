@@ -76,18 +76,18 @@ class CoalSplit(TestCase):
         self.obs["tick"] += 300
         return cs.balance(self.ex, self.obs)
 
-    def power_branch(self):
+    def power_branch(self, downstream="steam:coal:1", along=7):
         power = PowerCoalTap(self.ex.game, self.ex.builder, self.ex.catalog)
         power.state = self.ex.power_coal_tap.state
         self.ex.power_coal_tap = power
-        steam = dict(self.lane.state["source"]["tap"], name="steam:coal:1", along=7)
-        mine_trunk.record_tap(self.root, "w", steam)
+        branch = dict(self.lane.state["source"]["tap"], name=downstream, along=along)
+        mine_trunk.record_tap(self.root, "w", branch)
         self.lane.state = {}
         splitter = entity("splitter", -1.5, 2, 4)
         belt = entity("transport-belt", -0.5, 1.5, 4)
         tap = cs._variant(
             dict(
-                steam,
+                branch,
                 name="power:coal",
                 owner="power",
                 along=2,
@@ -106,6 +106,17 @@ class CoalSplit(TestCase):
             [live, dict(belt, unit_number=24), dict(boiler, unit_number=25, inventory={"coal": 2})]
         )
         return live
+
+    def test_share_with_built_coal_bus_before_first_delivery_and_stop_when_boiler_drains(self):
+        live = self.power_branch("bus_lane:coal")
+        self.assertEqual(self.step()["output_priority"], "none")
+        live["splitter_output_priority"] = "none"
+        self.obs["entities"][-1]["inventory"] = {}
+        self.assertEqual(self.step()["output_priority"], "left")
+
+    def test_upstream_bus_cannot_divert_primary_coal(self):
+        self.power_branch("bus_lane:coal", along=1)
+        self.assertIsNone(self.step())
 
     def test_share_with_downstream_steam_and_restore_when_reserve_falls(self):
         live = self.power_branch()

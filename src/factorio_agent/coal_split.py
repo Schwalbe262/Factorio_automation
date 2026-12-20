@@ -61,7 +61,7 @@ def _share_power(ex, obs):
         return None
     taps = mine_trunk.ledger(power.root, obs["world_id"])["trunks"].get(tap["trunk"], {}).get("taps", {})
     downstream = any(
-        name.startswith("steam:coal:")
+        (name.startswith("steam:coal:") or name == block_name("coal"))
         and row.get("built")
         and row.get("along", -1) > tap["along"]
         and mine_trunk.tap_standing(obs, row)
