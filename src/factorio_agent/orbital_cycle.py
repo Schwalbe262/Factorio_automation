@@ -238,7 +238,7 @@ def freight(ex, obs, state):
             if smelting and item == "space-platform-foundation":
                 from .handlers.rocket import _foundation_steel
 
-                action = _foundation_steel(ex, obs, orbital="orbital_smelter")
+                action = _foundation_steel(ex, obs, orbital=iron_kit)
                 if action:
                     return action
             result = ex._rocket_launch().supply.next(

@@ -36,8 +36,8 @@ def _foundation_steel(ex, obs, *, orbital=False):
     pack = "space-platform-starter-pack"
     if not chest:
         return None
-    if orbital == "orbital_smelter":
-        from ..orbital_smelting import KIT as needs
+    if isinstance(orbital, dict):
+        needs = orbital
     elif orbital:
         from ..core.deterministic_cargo import PAYLOAD, WORKSHOP
 

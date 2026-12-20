@@ -1348,6 +1348,10 @@ def receipt(
         rows.append(
             dict(id="freighter_platform", capability="freighter_platform", parameters={}, after=["discover_vulcanus"])
         )
+        if "freighter_guard" in capabilities:
+            rows.append(
+                dict(id="freighter_guard", capability="freighter_guard", parameters={}, after=["freighter_platform"])
+            )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

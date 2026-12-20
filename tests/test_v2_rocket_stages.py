@@ -1011,6 +1011,54 @@ function target(p,name) return silo end
         game.act({**fields, "type": kind, "position": {"x": 1.5, "y": 1.5}, "name": "rocket-silo"})
         return self.decode(self.lua.execute(_one_line(captured["body"])))
 
+    def test_guard_kit_keeps_ground_reserve_and_needs_exact_freighter_delivery(self):
+        from factorio_agent.freighter_guard import SURVEY, KIT
+
+        self.assertEqual(sum(KIT.values()), 50)
+        self.lua.execute("""
+defines.inventory.hub_main=6
+defines.cargo_destination.station=1
+d.first_rocket_launch={platform=platform}
+guard={valid=true,index=5,space_location={name="nauvis"},hub={valid=true,unit_number=12,force=f}}
+d.vulcanus_freighter={ordered=true,baseline=1,platform=guard,silo_unit_number=9}
+f.rockets_launched=2
+stock={}
+function guard.hub.get_inventory(i) return {valid=true,get_item_count=function(v) return stock[v.name] or 0 end} end
+ammo="piercing-rounds-magazine"
+prototypes={item={[ammo]={magazine_size=10}}}
+inv[1]={valid_for_read=true,name=ammo,quality={name="normal"},count=26,ammo=9}
+carried={["space-platform-foundation"]=25,["gun-turret"]=4,["fast-inserter"]=4,["solar-panel"]=1,[ammo]=26}
+function inv.get_item_count(v) return carried[v.name] or 0 end
+function cargo.get_item_count(v) return cargo_items[v.name] or 0 end
+function cargo.get_contents()
+ local out={}
+ for k,n in pairs(cargo_items) do table.insert(out,{name=k,count=n,quality="normal"}) end
+ return out
+end
+""")
+
+        def send(hub=12):
+            return self.run_launch("freighter_guard_kit", world_id="w", hub=hub, platform_index=5, launches=2)["reason"]
+
+        self.assertEqual(send(13), "guard_order_changed")
+        for _ in range(4):
+            self.assertEqual(send(), "orbital_item_loaded")
+        self.assertEqual(send(), "guard_partial_magazine")
+        self.lua.execute("inv[1].ammo=10;inv[1].count=25")
+        self.assertEqual(send(), "guard_reserve_changed")
+        self.lua.execute("inv[1].count=26")
+        self.assertEqual(send(), "orbital_item_loaded")
+        self.assertEqual(self.lua.eval("carried[ammo]"), 10)
+        self.assertEqual(send(), "orbital_launch_ordered")
+        self.assertTrue(self.lua.eval("calls.dest.station==guard.hub"))
+        self.assertEqual(send(), "guard_order_changed")
+        self.lua.execute("f.rockets_launched=3;stock=cargo_items;stock[ammo]=15")
+        self.assertEqual(self.lua.execute(SURVEY)["status"], "in_transit")
+        self.lua.execute("stock[ammo]=16")
+        self.assertEqual(self.lua.execute(SURVEY)["status"], "succeeded")
+        self.lua.execute("guard.hub.unit_number=13")
+        self.assertEqual(self.lua.execute(SURVEY)["reason"], "guard_hub_changed")
+
     def test_orbital_delivery_pays_once_and_needs_both_hub_deltas(self):
         from factorio_agent import orbital_delivery
 
@@ -1183,6 +1231,30 @@ function f.create_space_platform(spec) calls.create=calls.create+1;return freigh
 
 
 class FreighterTests(unittest.TestCase):
+    def test_guard_only_replenishes_from_verified_bus_with_a_ground_reserve(self):
+        from factorio_agent import freighter_guard as guard
+
+        ex = Mock()
+        loaded = {item: True for item in guard.KIT if item != guard.AMMO}
+        state = dict(ok=True, status="cargo", loaded=loaded, platform_index=2, hub=21, launches=3)
+        ex.game.query.return_value = state
+        silo = dict(unit_number=7, position=dict(x=1.5, y=2.5), rocket_silo_status="rocket_ready")
+        ex._rocket_silo.return_value.silo.return_value = silo, {}
+        obs = dict(world_id="w", launch=dict(silo_unit_number=7), inventory={guard.AMMO: 10})
+        with (
+            patch("factorio_agent.factory_ammo_transfer.bus_stock", return_value=115) as stock,
+            patch("factorio_agent.factory_ammo_transfer.factory_magazine_action") as take,
+        ):
+            self.assertEqual(guard.step(ex, obs, {})["reason"], "guard_preserving_ground_ammo")
+            take.assert_not_called()
+            stock.return_value = 116
+            self.assertIs(guard.step(ex, obs, {}), take.return_value)
+            take.assert_called_once_with(ex.game, obs, 16, [1, 2], bus=True)
+        obs["inventory"][guard.AMMO] = 26
+        self.assertEqual(guard.step(ex, obs, {})["type"], "freighter_guard_kit")
+        state["status"] = "in_transit"
+        self.assertEqual(guard.step(ex, obs, {})["reason"], "guard_in_transit")
+
     def test_freighter_supplies_foundations_during_parts_wait_then_stops_after_order(self):
         from factorio_agent import freighter
 

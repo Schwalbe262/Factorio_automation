@@ -1,0 +1,122 @@
+"""First paid defense shipment to the dedicated freighter, while still at Nauvis."""
+
+from .core.deterministic_cargo import _CARGO, _manifest
+from .freighter import proof as platform_proof
+
+AMMO = "piercing-rounds-magazine"
+KIT = {"space-platform-foundation": 25, "gun-turret": 4, "fast-inserter": 4, "solar-panel": 1, AMMO: 16}
+RESERVE = 10
+
+_CHECK = r"""
+local function inspect()
+ local starter=d.vulcanus_freighter
+ local p=starter and starter.platform
+ local science=d.first_rocket_launch and d.first_rocket_launch.platform
+ if not starter or not starter.ordered or not p or not p.valid or not science or not science.valid or
+  p.index==science.index or not p.space_location or p.space_location.name~="nauvis" or not p.hub or not p.hub.valid or
+  p.hub.force~=f or f.rockets_launched<=starter.baseline then return failure("guard_destination_changed") end
+ local trip=d.freighter_guard_kit
+ local hub=p.hub.get_inventory(defines.inventory.hub_main)
+ if not hub or not hub.valid or (trip and (trip.platform_index~=p.index or trip.hub~=p.hub.unit_number)) then
+  return failure("guard_hub_changed")
+ end
+ local status="cargo"
+ if trip and trip.ordered then
+  status="succeeded"
+  for _,q in ipairs({MANIFEST})do
+   if not trip.loaded[q.name] or not trip.before[q.name] then return failure("guard_manifest_changed")end
+   if f.rockets_launched<=trip.baseline or hub.get_item_count{name=q.name,quality="normal"}<trip.before[q.name]+q.count then
+    status="in_transit"
+   end
+  end
+ end
+ return success{status=status,platform_index=p.index,hub=p.hub.unit_number,launches=f.rockets_launched,
+  loaded=trip and trip.loaded or {}}
+end
+""".replace("MANIFEST", _manifest(KIT))
+SURVEY = _CHECK + "return inspect()"
+SEND = (
+    _CHECK
+    + r"""
+local offer=inspect()
+if not offer.ok or offer.status~="cargo" or d.world_id~=x.world_id or x.hub~=offer.hub or x.launches~=offer.launches then
+ return failure("guard_order_changed")
+end
+if offer.loaded["solar-panel"] and not offer.loaded["piercing-rounds-magazine"] then
+ local count=0
+ for i=1,#inv do
+  local v=inv[i]
+  if v.valid_for_read and v.name=="piercing-rounds-magazine" and v.quality.name=="normal" then
+   if v.ammo~=prototypes.item[v.name].magazine_size then return failure("guard_partial_magazine")end
+   count=count+v.count
+  end
+ end
+ if count<REQUIRED then return failure("guard_reserve_changed")end
+end
+""".replace("REQUIRED", str(KIT[AMMO] + RESERVE))
+    + _CARGO.replace("d.first_rocket_launch", "d.vulcanus_freighter")
+    .replace("PROJECT", "freighter_guard_kit")
+    .replace("MANIFEST", _manifest(KIT))
+    .replace("trip or {loaded={}", "trip or {hub=x.hub,loaded={}")
+)
+
+
+def proof(ex, obs, result, parameters):
+    if platform_proof(ex, obs, result, parameters):
+        state = ex.game.query(SURVEY)
+        if state.get("ok") and state.get("status") == "succeeded":
+            return state
+    return None
+
+
+def step(ex, obs, parameters):
+    state = ex.game.query(SURVEY)
+    if not state.get("ok"):
+        return dict(status="blocked", reason=state.get("reason", "guard_survey_failed"))
+    if state["status"] == "succeeded":
+        return dict(status="succeeded", reason="freighter defense kit delivered", evidence=state)
+    if state["status"] != "cargo":
+        return dict(status="waiting", reason="guard_in_transit")
+    silo, _ = ex._rocket_silo().silo(obs)
+    if not silo or silo.get("unit_number") != obs["launch"]["silo_unit_number"]:
+        return dict(status="blocked", reason="freighter_silo_changed")
+    loaded = state.get("loaded") or {}
+    if silo.get("rocket_silo_status") != "rocket_ready":
+        result = ex._rocket_parts().step(obs, {})
+        if result.get("status") == "waiting" and not loaded:
+            from .handlers.rocket import _foundation_steel
+
+            return _foundation_steel(ex, obs, orbital=KIT) or result
+        return result
+    for item, n in KIT.items():
+        if loaded.get(item):
+            continue
+        held = obs["inventory"].get(item, 0)
+        if item == AMMO:
+            if held < n + RESERVE:
+                from .factory_ammo_transfer import bus_stock, factory_magazine_action
+
+                need = n + RESERVE - held
+                if bus_stock(ex._piercing_factory(), obs) < 100 + need:
+                    return dict(status="waiting", reason="guard_preserving_ground_ammo")
+                return factory_magazine_action(ex.game, obs, need, [1, 2], bus=True)
+        elif held < n:
+            if any(q.get("recipe") == item for q in obs.get("crafting_queue") or ()):
+                return dict(status="waiting", reason="guard_equipment_crafting")
+            if item == "space-platform-foundation":
+                from .handlers.rocket import _foundation_steel
+
+                if feed := _foundation_steel(ex, obs, orbital=KIT):
+                    return feed
+            return ex._rocket_launch().supply.next(obs, item, n, stage="freighter_guard", collect_top=True)
+        break
+    return dict(
+        type="freighter_guard_kit",
+        name="rocket-silo",
+        position=silo["position"],
+        world_id=obs["world_id"],
+        platform_index=state["platform_index"],
+        hub=state["hub"],
+        launches=state["launches"],
+        reason="supply freighter defenses",
+    )

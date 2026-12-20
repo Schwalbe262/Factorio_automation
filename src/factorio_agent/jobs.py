@@ -471,6 +471,11 @@ CAPABILITIES = {
         "requires": ["discover_vulcanus"],
         "effect": "launch a separate freighter starter pack and verify its hub in Nauvis orbit",
     },
+    "freighter_guard": {
+        "parameters": {},
+        "requires": ["freighter_platform"],
+        "effect": "deliver a paid defense kit to the separate freighter hub in Nauvis orbit",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],
