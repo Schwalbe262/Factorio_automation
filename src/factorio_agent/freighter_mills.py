@@ -32,7 +32,7 @@ end
 local products={"iron-ore","carbon","ice"}
 local recipes={"metallic-asteroid-crushing","carbonic-asteroid-crushing","oxide-asteroid-crushing"}
 local limits={100,60,50}
-local function mills()
+local function mills(consuming)
  local ticket=deck_delivery()
  if not ticket.ok or ticket.status~="succeeded" then return failure("crusher_deck_required")end
  local p=d.vulcanus_freighter.platform
@@ -82,7 +82,7 @@ local function mills()
     or not cb or not cb.circuit_enable_disable or not c or not c.first_signal or c.first_signal.name~=n
     or c.comparator~="<" or c.constant~=limits[i] or not wire or not wire.is_connected_to(h.get_wire_connector(id,false))
     then return failure("crusher_control_changed")end
-   if machine.products_finished<=row.baseline[i] or stock(n)<=row.stock[i] then waiting="crusher_needs_"..n end
+   if machine.products_finished<=row.baseline[i] or (not consuming and stock(n)<=row.stock[i]) then waiting="crusher_needs_"..n end
   end
  end
  if not row.complete then return ready(4,0),units end

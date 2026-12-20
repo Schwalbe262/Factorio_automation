@@ -1386,7 +1386,13 @@ def receipt(
                                 )
                             )
                             previous = "freighter_resources"
-                            for stage in ("freighter_intake", "crusher_deck", "freighter_mills", "freighter_chemistry"):
+                            for stage in (
+                                "freighter_intake",
+                                "crusher_deck",
+                                "freighter_mills",
+                                "freighter_chemistry",
+                                "freighter_water",
+                            ):
                                 if stage not in capabilities:
                                     break
                                 rows.append(dict(id=stage, capability=stage, parameters={}, after=[previous]))

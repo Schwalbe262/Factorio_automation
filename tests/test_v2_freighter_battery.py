@@ -400,8 +400,56 @@ stock["iron-ore"]=20;stock.carbon=10
             self.assertEqual(self.lua.execute(chemistry).status, "in_transit")
             self.lua.globals().stock[item] = qty
         self.assertEqual(self.lua.execute(chemistry).status, "succeeded")
+        self.check_water()
         self.lua.execute("input.use_filters=false")
         self.assertEqual(self.lua.execute(mills).reason, "crusher_control_changed")
+
+    def check_water(self):
+        from factorio_agent.freighter_water import BUILD, SURVEY as water
+
+        self.lua.execute("""
+f.recipes["ice-melting"]={enabled=true}
+function equip_water()
+ for _,e in pairs(entities)do
+  if e.name=="chemical-plant" then
+   melter=e
+   e.products_finished=0
+   function e.set_recipe(n)e.recipe={name=n}end
+   function e.get_recipe()return e.recipe end
+  elseif e.name=="pipe-to-ground" and e.direction==4 then
+   east=e
+   east.fluidbox={}
+  elseif e.name=="long-handed-inserter" and e.position.x<h.position.x and e.direction==4 then
+   feed=e
+   function e.set_filter(_,n)e.filter={name=n}end
+   function e.get_filter()return e.filter end
+  end
+ end
+ feed.pickup_target=h
+ feed.drop_target=melter
+end
+""")
+        for stage, count in ((1, 20), (2, 11), (3, 1), (4, 0)):
+            q = self.lua.execute(water)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(BUILD)
+            self.assertTrue(result.ok, result.reason)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+            self.lua.execute("finish_intake()")
+            if stage == 3:
+                self.lua.execute("equip_water()")
+        self.lua.execute("stock.ice=0;melter.products_finished=1")
+        self.assertEqual(self.lua.execute(water).status, "waiting")
+        self.lua.execute('east.fluidbox[1]={name="water",amount=10}')
+        self.assertEqual(self.lua.execute(water).status, "succeeded")
+        self.lua.execute('east.fluidbox[1].name="steam"')
+        self.assertEqual(self.lua.execute(water).reason, "water_header_contamination")
+        self.lua.execute("feed.unit_number=9999")
+        self.assertEqual(self.lua.execute(water).reason, "platform_device_changed")
+        self.lua.execute("stock.ice=5")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)

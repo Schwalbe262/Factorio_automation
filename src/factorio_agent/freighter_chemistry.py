@@ -14,7 +14,7 @@ KIT = {
 _READY = (
     _PLAN
     + """
-local verified=mills()
+local verified=mills(d.freighter_water and d.freighter_water.complete)
 if not verified.ok or verified.status~="succeeded" then return failure("operating_crushers_required")end
 """
 )

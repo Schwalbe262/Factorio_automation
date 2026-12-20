@@ -516,6 +516,11 @@ CAPABILITIES = {
         "requires": ["freighter_mills"],
         "effect": "deliver ice melting and propellant equipment to the freighter",
     },
+    "freighter_water": {
+        "parameters": {},
+        "requires": ["freighter_chemistry"],
+        "effect": "melt freighter ice and deliver water across the platform",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],
