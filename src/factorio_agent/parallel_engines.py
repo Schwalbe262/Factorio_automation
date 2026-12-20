@@ -121,6 +121,10 @@ def _interfaces(obs, plan, state, board=None):
         k = _key(q)
         if any(index.get(k, {}).get("direction") != q["direction"] for index in (live, published)):
             return None
+        if q["name"] == "small-electric-pole":
+            network = source.get("electric_network_id")
+            if not network or live[k].get("electric_network_id") != network:
+                return None
         units[k] = live[k]["unit_number"]
     return units
 
@@ -129,6 +133,18 @@ def prepare(game, builder, obs, board, state, *, outlet=False, mirror=False):
     plan = layout(state["line"]["main"], outlet=outlet, mirror=mirror)
     if not plan:
         return None
+    # The row may already own the exact pole at the inlet. Bind it like a
+    # feed belt and charge only for the new hardware.
+    if plan["layout_policy"] == NAME:
+        pole = next(e for e in plan["entities"] if e["name"] == "small-electric-pole")
+        if pole in board["blocks"].get(OWNER, {}).get("entities", []):
+            plan = _plan(
+                [e for e in plan["entities"] if e != pole],
+                [],
+                interfaces=[*plan["interfaces"], pole],
+                source=plan["source"],
+                layout_policy=NAME,
+            )
     units = _interfaces(obs, plan, state, board)
     if not units:
         return None

@@ -25,6 +25,34 @@ def main(d):
 
 
 class EngineGrowth(unittest.TestCase):
+    @patch.object(pe, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_inlet_reuses_only_its_own_powered_pole(self, check):
+        for d in pe.VECTORS:
+            m = main(d)
+            layout = pe.layout(m)
+            pole = layout["entities"][0]
+            headers = [*m["entities"], *layout["interfaces"], pole]
+            row = dict(line=dict(main=m), plan=dict(entities=headers))
+            board = dict(blocks={pe.OWNER: row["plan"]})
+            live = [
+                dict(e, unit_number=i, products_finished=1, electric_network_connected=True, electric_network_id=7)
+                for i, e in enumerate(headers, 1)
+            ]
+            obs = dict(world_id="w", entities=live)
+            builder = FactoryBuilder.__new__(FactoryBuilder)
+            ready = pe.prepare(None, builder, obs, board, row)
+            self.assertNotIn(pole, ready["entities"])
+            self.assertNotIn("small-electric-pole", ready["required_items"])
+            self.assertEqual(ready["interface_units"][pe._key(pole)], live[-1]["unit_number"])
+            live[-1]["unit_number"] += 1
+            self.assertNotEqual(pe._interfaces(obs, ready, row, board), ready["interface_units"])
+            live[-1]["electric_network_id"] = 8
+            self.assertIsNone(pe.prepare(None, builder, obs, board, row))
+            live[-1]["electric_network_id"] = 7
+            headers.pop()
+            board["blocks"]["other"] = dict(entities=[pole])
+            self.assertIsNone(pe.prepare(None, builder, obs, board, row))
+
     def test_steel_cleanup_is_scoped_to_bound_science_units(self):
         from factorio_agent.construction_supply import validate_take_many
 
