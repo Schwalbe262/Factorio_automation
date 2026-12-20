@@ -411,6 +411,47 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.ex.bootstrap._trunk_fuel_sources.return_value = sources[:3]
         self.assertIsNone(ps._rail_stone(self.ex, self.obs, 50))
 
+    def test_rail_stone_uses_only_surplus_outside_verified_brick_bank(self):
+        from factorio_agent.construction_supply import validate_take_many
+
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap._trunk_fuel_sources.return_value = []
+        belts = [dict(name="transport-belt", position=dict(x=i + 0.5, y=0.5), direction=4) for i in range(16)]
+        plan = dict(entities=belts, clearance_world_id="w", raw="stone", product="stone-brick")
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="fp",
+            phase="verified",
+            owner="brick_production",
+            plan=plan,
+            bank=dict(reserved_area=[[0, 0], [1, 1]]),
+        )
+        path = self.ex.production_rows.root / "planned-brick.json"
+        _atomic_json(path, state)
+        self.ex.production_rows._board = lambda obs: dict(blocks=dict(brick_production=plan))
+        live = [dict(e, unit_number=i + 1, belt_inventory={"stone": 8}) for i, e in enumerate(belts)]
+        live[1]["direction"] = 0
+        live[2]["belt_inventory"]["coal"] = 1
+        live[3]["belt_inventory"]["stone"] = 1
+        self.obs["entities"] = live + [dict(live[-1], position=dict(x=17.5, y=0.5), unit_number=100)]
+        action = ps._rail_stone(self.ex, self.obs, 50)
+        validate_take_many(action)
+        self.assertEqual(action["count"], 50)
+        self.assertEqual([s["unit_number"] for s in action["sources"]], list(range(5, 17)))
+        self.obs["entities"] = live[:11]
+        self.assertEqual(ps._rail_stone(self.ex, self.obs, 50)["count"], 10)
+        self.obs["entities"] = live[:10]
+        self.assertIsNone(ps._rail_stone(self.ex, self.obs, 50))
+        self.obs["entities"] = live
+        for overrides in (
+            dict(phase="build"),
+            dict(world_id="other"),
+            dict(catalog_fingerprint="stale"),
+            dict(plan=dict(plan, entities=belts[:-1])),
+        ):
+            _atomic_json(path, dict(state, **overrides))
+            self.assertIsNone(ps._rail_stone(self.ex, self.obs, 50))
+
     def test_rail_shortage_stops_funding_already_buffered_intermediates(self):
         machines = [dict(self.m, recipe=k) for k in (ps.MODULE, ps.FURNACE, ps.RAIL)]
         stock = {ps.FURNACE: 4, ps.MODULE: 4}

@@ -172,12 +172,55 @@ def _work_order(machines, held):
         yield m
 
 
+def _brick_stone_sources(ex, obs):
+    """Use backed-up stone on the published approach, outside the furnace bank."""
+    from .construction_supply import MAX_SOURCES, TRUNK_FUEL_TILE_MIN
+
+    rows = ex.production_rows
+    state = _read(rows.root / "planned-brick.json")
+    plan = state.get("plan") or {}
+    area = (state.get("bank") or {}).get("reserved_area")
+    if (
+        state.get("phase") != "verified"
+        or state.get("owner") != "brick_production"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or plan.get("clearance_world_id") != obs["world_id"]
+        or plan.get("raw") != "stone"
+        or plan.get("product") != "stone-brick"
+        or not area
+        or (rows._board(obs) or {}).get("blocks", {}).get("brick_production") != plan
+    ):
+        return []
+    (left, top), (right, bottom) = area
+    tiles = {xy(e): e["direction"] for e in plan["entities"] if e["name"] == "transport-belt" and "direction" in e}
+    sources = []
+    for e in obs["entities"]:
+        stock = e.get("belt_inventory") or {}
+        if e["name"] != "transport-belt" or not e.get("unit_number") or set(stock) != {"stone"}:
+            continue
+        x, y = xy(e)
+        if (left <= x < right and top <= y < bottom) or tiles.get((x, y)) != e.get("direction", 0):
+            continue
+        if stock["stone"] >= TRUNK_FUEL_TILE_MIN:
+            source = dict(kind="belt", name=e["name"], unit_number=e["unit_number"], position=e["position"])
+            sources.append((stock["stone"], source))
+    sources.sort(key=lambda row: (-row[0], row[1]["unit_number"]))
+    return sources[:MAX_SOURCES]
+
+
 def _rail_stone(ex, obs, count):
-    """One bulk trip from the proven stone lane, leaving two collection batches for bricks."""
+    """Prefer the mining lane when it can supply the same number of batches."""
     from .construction_supply import MAX_ITEMS, COLLECT_BATCH
 
     sources = ex.bootstrap._trunk_fuel_sources(obs, "stone")
     available = sum(n for n, _ in sources) - 2 * COLLECT_BATCH
+    if available < min(count, MAX_ITEMS) and count >= COLLECT_BATCH:
+        approach = _brick_stone_sources(ex, obs)
+        # Reserve ten bricks per electric furnace, with two stone per brick.
+        surplus = sum(n for n, _ in approach) - 2 * 10 * BATCH[FURNACE]
+        if surplus >= COLLECT_BATCH and surplus // COLLECT_BATCH > available // COLLECT_BATCH:
+            sources, available = approach, surplus
     batch = min(count, available, MAX_ITEMS) // COLLECT_BATCH * COLLECT_BATCH
     if batch < COLLECT_BATCH:
         return None

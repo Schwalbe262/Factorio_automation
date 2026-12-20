@@ -260,6 +260,11 @@ class UtilityScienceTests(TestCase):
         self.assertEqual([(q["type"], q["count"]) for q in action["moves"]], [("take", 3), ("insert", 5)])
         self.assertEqual(self.obs["inventory"]["iron-plate"], 40)
         machines[-1]["output_inventory"] = {}
+        self.ex.catalog.recipes[us.purple.RAIL]["ingredients"] = [dict(name="stone", amount=1)]
+        with patch.object(us.purple, "_rail_stone", return_value=dict(type="take_many", item="stone")) as stone:
+            self.assertIs(us.ammo_wait_delivery(self.ex, self.obs), stone.return_value)
+            self.assertEqual(stone.call_args.args[2], 50)
+        self.ex.catalog.recipes[us.purple.RAIL]["ingredients"] = []
         self.ex.catalog.recipes[us.purple.MODULE]["ingredients"] = [dict(name="electronic-circuit", amount=5)]
         self.ex.catalog.recipes[us.purple.STICK]["ingredients"] = []
         with patch.object(us.purple, "_green_supply") as green:

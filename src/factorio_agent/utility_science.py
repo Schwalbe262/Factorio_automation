@@ -348,6 +348,10 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
                 return action
         for item in ("stone-brick", "stone", "steel-plate"):
             if item in missing:
+                if item == "stone":
+                    batch = purple._rail_stone(ex, obs, missing[item])
+                    if batch:
+                        return batch
                 action = ex.bootstrap.ensure_item(obs, item, missing[item])
                 if action and action.get("type") in ("take", "take_many"):
                     return action
