@@ -277,7 +277,7 @@ class FluidRowTests(unittest.TestCase):
             patch("factorio_agent.production_fluids.source", return_value=source),
             patch(SITE + "resolve", return_value=engine),
             patch("factorio_agent.transport.bus_band", return_value=(-60, 0, -30, 320)) as band,
-            patch("factorio_agent.block_sites.fluid_sites", return_value=[(-128.5, 244.5)]),
+            patch("factorio_agent.block_sites.fluid_sites", return_value=[(-128.5, 244.5)]) as sites,
         ):
             args = game, {"world_id": "w"}, None, site, design
             (block,) = _fluid_blocks(*args, board=board)
@@ -286,6 +286,19 @@ class FluidRowTests(unittest.TestCase):
             band.return_value = None
             self.assertEqual(_fluid_blocks(*args, board=board), [])
             site.refresh.assert_called_once()
+            band.return_value = (-60, 0, -30, 320)
+            source["source"]["position"] = dict(x=40.5, y=100.5)
+            engine["source"]["position"] = dict(x=-70.5, y=110.5)
+            self.assertEqual(_fluid_blocks(*args, board=board), [])
+            sites.return_value = [(68.5, 124.5)]
+            self.assertTrue(_fluid_blocks(*args, board=board, strip_full=True))
+            self.assertGreater(site.refresh.call_args.args[0].x0, -30)
+            band.return_value = (0, 130, 320, 160)
+            self.assertEqual(_fluid_blocks(*args, board=board, strip_full=True), [])
+            engine["source"]["position"]["y"] = 180.5
+            sites.return_value = [(68.5, 76.5)]
+            self.assertTrue(_fluid_blocks(*args, board=board, strip_full=True))
+            self.assertLess(site.refresh.call_args.args[0].y1, 130)
 
     def test_concrete_uses_brick_approach_only_with_a_published_secondary_intake(self):
         from factorio_agent.production_site import _fluid_blocks

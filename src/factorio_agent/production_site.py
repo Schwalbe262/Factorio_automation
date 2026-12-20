@@ -513,7 +513,14 @@ def _choose(
         product = design["spec"]["product"]
         if not blocks and board and game is not None and design.get("fluid_source"):
             blocks = _fluid_blocks(
-                game, obs, catalog, site, _candidate_design(design, candidate), board=board, owner=owner
+                game,
+                obs,
+                catalog,
+                site,
+                _candidate_design(design, candidate),
+                board=board,
+                owner=owner,
+                strip_full=True,
             )
         if (
             not blocks
@@ -675,7 +682,7 @@ def _brick_intake_failed(root, obs):
     )
 
 
-def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
+def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None, strip_full=False):
     """Site a pipe-fed row near its outlet or a nearby dedicated belt. Bus taps need a district."""
     from pathlib import Path
     from types import SimpleNamespace
@@ -787,11 +794,18 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None):
             from .transport import bus_band
 
             band = bus_band(game.cfg.runtime_dir, obs["world_id"])
-            if distance <= 256 or not band or not (x < band[0] and xy(engine)[0] >= band[2]):
+            if not band or (distance <= 256 and not strip_full):
+                return []
+            ex, ey = xy(engine)
+            x0, y0, x1, y1 = band
+            if y1 - y0 > x1 - x0 and (x < x0 <= x1 <= ex or ex < x0 <= x1 <= x):
+                preferred = (x + (-2 if x < x0 else 2) * w, y + 2 * h)
+            elif strip_full and x1 - x0 >= y1 - y0 and (y < y0 <= y1 <= ey or ey < y0 <= y1 <= y):
+                preferred = (x + 2 * w, y + (-2 if y < y0 else 2) * h)
+            else:
                 return []
             # Keep the cell on the lubricant side and survey beyond the old
             # district boundary, away from the bus and the refinery apron.
-            preferred = (x - 2 * w, y + 2 * h)
             left, top = int(preferred[0] - 0.5), int(preferred[1] - 0.5)
             site.refresh(Rect(left - 8, top - 6, left + w + 8, top + h + 8), obs["world_id"])
         assisted = True
@@ -978,6 +992,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         )
     except Exception as exc:  # noqa: BLE001 - the allocator reports, never crashes the job
         return {"ok": False, "reason": "production_row_site_allocation_failed", "detail": str(exc)[:200]}
+    if not blocks and product == "electric-engine-unit":
+        blocks = _fluid_blocks(game, obs, catalog, site, design, board=board, owner=owner, strip_full=True)
     if not blocks and product == "electronic-circuit" and returns_to_bus:
         blocks = _circuit_blocks(site, obs, board, owner, size)
     if product in ("low-density-structure", "space-platform-foundation") and not returns_to_bus:
