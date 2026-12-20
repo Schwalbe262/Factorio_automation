@@ -166,6 +166,32 @@ class WaterGatheringTests(unittest.TestCase):
         self.assertFalse(acid_intake_nodes(jobs, nodes, caps))
         self.assertFalse(acid_intake_nodes(jobs[1:], [], caps))
 
+    def test_direct_refinery_supply_allows_only_a_closer_acid_intake(self):
+        from factorio_agent.progression import acid_intake_nodes
+        from factorio_agent.water_gathering import _remote_acid_water
+
+        jobs = [
+            dict(capability="water_gathering", status="succeeded", parameters={"source_key": "acid-water"}),
+            dict(
+                capability="fluid_product",
+                status="blocked",
+                parameters={"product": "sulfuric-acid"},
+                reason="fluid_product_no_site_allocation",
+            ),
+        ]
+        self.assertEqual(
+            acid_intake_nodes(jobs, [], {"water_gathering"})[0]["parameters"], {"source_key": "acid-intake"}
+        )
+        water = dict(world_id="w", item="water", position=dict(x=260, y=0))
+        ports = {"acid-water": water, "acid-gas": dict(world_id="w", item="petroleum-gas", position=dict(x=0, y=0))}
+        self.assertTrue(_remote_acid_water(ports, "w", 320))
+        ports["acid-intake"] = water
+        self.assertFalse(_remote_acid_water(ports, "w", 320))
+        ports["acid-intake"] = dict(water, position=dict(x=2, y=9))
+        self.assertTrue(_remote_acid_water(ports, "w", 320))
+        ports["acid-intake"]["world_id"] = "wrong"
+        self.assertFalse(_remote_acid_water(ports, "w", 320))
+
     def test_distant_acid_water_needs_a_closer_bound_refinery_shore(self):
         from factorio_agent.water_gathering import _remote_acid_water
 

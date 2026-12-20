@@ -494,8 +494,8 @@ class FluidProducts:
             if "acid-intake" not in ports or not _remote_acid_water(ports, obs["world_id"], limit):
                 return None
         local_intake = False
-        if self.source_keys["sulfuric-acid"] == SOURCE_KEYS["sulfuric-acid"] and "refinery-water" in registry.get(
-            "sources", {}
+        if self.source_keys["sulfuric-acid"] == SOURCE_KEYS["sulfuric-acid"] and any(
+            k in registry.get("sources", {}) for k in ("refinery-water", "acid-intake")
         ):
             key = "acid-intake" if "acid-intake" in registry["sources"] else "advanced-water"
             alternate = self._sources(obs, "sulfuric-acid", water_key=key)

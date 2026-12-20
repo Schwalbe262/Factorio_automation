@@ -1166,14 +1166,16 @@ def acid_intake_nodes(jobs, queue_nodes, capabilities):
         j.get("capability") == "fluid_product"
         and j.get("parameters") == {"product": "sulfuric-acid"}
         and j.get("status") == "blocked"
-        and j.get("reason") == "no_complete_resource_clear_fluid_product_site"
+        and j.get("reason") in ("no_complete_resource_clear_fluid_product_site", "fluid_product_no_site_allocation")
         for j in jobs
     ):
         return []
     intakes = [j for j in (*jobs, *queue_nodes) if j.get("capability") == "water_gathering"]
     params = {"source_key": "acid-intake"}
     if any(j.get("parameters") == params for j in intakes) or not any(
-        j.get("status") == "succeeded" and j.get("parameters") == {"source_key": "refinery-water"} for j in intakes
+        j.get("status") == "succeeded"
+        and j.get("parameters") in ({"source_key": "refinery-water"}, {"source_key": "acid-water"})
+        for j in intakes
     ):
         return []
     return [

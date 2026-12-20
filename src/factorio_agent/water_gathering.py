@@ -112,6 +112,15 @@ def _remote_acid_water(ports, world_id, limit):
         return max(dx, dy), (dx + 25) * (dy + 25)
 
     old, local = distance("acid-water"), distance("refinery-water")
+    if "refinery-water" not in ports:
+        # The advanced refinery may use advanced-water directly. A second
+        # shore is useful only for distant, independently registered feeds.
+        if not old or old[0] <= limit / 2:
+            return False
+        if "acid-intake" not in ports:
+            return True
+        new = distance("acid-intake")
+        return bool(new and new[0] < min(old[0], limit * 0.85))
     if not old or not local or local[0] > limit * 0.85:
         return False
     return old[0] > limit * 0.85 or (local[0] < old[0] and local[1] <= PIPE_SURVEY_CELLS < old[1])
@@ -189,7 +198,7 @@ class WaterGathering:
             from .site.busframe import Bus
 
             ports = registry.get("sources", {})
-            water, gas = ports.get("refinery-water", {}), ports.get("acid-gas", {})
+            water, gas = ports.get("refinery-water", ports.get("acid-water", {})), ports.get("acid-gas", {})
             if any(
                 p.get("world_id") != obs["world_id"] or p.get("item") != item or not p.get("position")
                 for p, item in ((water, "water"), (gas, "petroleum-gas"))
@@ -212,6 +221,8 @@ class WaterGathering:
                 along + round(-along / 8) + 0.5, lateral + round((gas_lateral - lateral) / 4) + 0.5
             )
             goal = dict(x=x, y=y)
+            if "refinery-water" not in ports:
+                goal = gas["position"]
         elif self.source_key == "sulfur-intake":
             gas = registry.get("sources", {}).get("sulfur-gas", {})
             if gas.get("world_id") != obs["world_id"] or gas.get("item") != "petroleum-gas" or not gas.get("position"):
@@ -250,6 +261,7 @@ class WaterGathering:
                         "offsets": offsets,
                         "local_intake": local_intake,
                         "refinery": self.source_key == "refinery-water",
+                        "acid": self.source_key == "acid-intake" and "refinery-water" not in ports,
                         "sulfur": self.source_key == "sulfur-intake",
                     }
                 ),
@@ -272,6 +284,10 @@ class WaterGathering:
                 core = water_core(self.catalog, site["position"], site["direction"])
             except (KeyError, TypeError, ValueError) as exc:
                 return {"ok": False, "reason": "unsupported_native_water_intake", "detail": str(exc)}
+            if self.source_key == "acid-intake" and "refinery-water" not in ports:
+                candidate = dict(core["ports"][0], world_id=obs["world_id"])
+                if not _remote_acid_water(dict(ports, **{"acid-intake": candidate}), obs["world_id"], native["limit"]):
+                    continue
             if any(overlap(core["reserved_area"], a) for a in areas):
                 continue
             legal = budget.game.query(
@@ -495,7 +511,7 @@ for _,e in pairs(pumps)do local peers={};for _,p in pairs(e.get_fluid_box_neighb
  preserved[#preserved+1]={name=e.name,position=pos(e.position),direction=e.direction,unit_number=e.unit_number,peers=peers};anchors[#anchors+1]=e.position end
 if #anchors==0 then anchors={{x=0,y=0}}end
 local radius=32
-if args.local_intake then anchors={args.goal};radius=args.refinery and 160 or args.sulfur and 128 or 64 end
+if args.local_intake then anchors={args.goal};radius=args.acid and 200 or args.refinery and 160 or args.sulfur and 128 or 64 end
 local seen={};local rows={};local vectors={{0,-1,0},{1,0,4},{0,1,8},{-1,0,12}}
 for _,origin in ipairs(anchors)do for _,tile in pairs(s.find_tiles_filtered{area={{origin.x-radius,origin.y-radius},{origin.x+radius,origin.y+radius}},name={"water","deepwater","water-green","deepwater-green"},limit=5000})do
  for _,v in ipairs(vectors)do local p={x=tile.position.x+.5-v[1],y=tile.position.y+.5-v[2]};local key=p.x..":"..p.y..":"..v[3]
