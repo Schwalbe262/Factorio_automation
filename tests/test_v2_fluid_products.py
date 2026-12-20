@@ -405,6 +405,20 @@ class FluidProductControllerTests(unittest.TestCase):
             sources["sources"]["water"]["position"]["x"] = 170.5
             self.assertIsNone(plan(*args, []))
 
+    def test_facing_acid_headers_leave_room_for_the_gas_pipe_and_iron_approach(self):
+        from factorio_agent.fluid_products import _facing_header_site
+
+        gas = dict(facing=4, position=dict(x=10.5, y=-7.5))
+        water = dict(facing=12, position=dict(x=59.5, y=-34.5))
+
+        def build(x, y):
+            return dict(reserved_area=[[x - 6.5, y - 7.5], [x + 16.5, y + 4.5]])
+
+        self.assertEqual(_facing_header_site(gas, water, build), (40.5, 16.5))
+        self.assertIsNone(_facing_header_site(dict(gas, facing=12), water, build))
+        self.assertIsNone(_facing_header_site(gas, dict(water, position=dict(x=32.5, y=-34.5)), build))
+        self.assertIsNone(_facing_header_site(gas, dict(water, position=dict(x=59.5, y=3.5)), build))
+
     def test_remote_acid_routes_from_a_confirmed_closer_intake_on_the_gas_side(self):
         from factorio_agent import block_sites
 

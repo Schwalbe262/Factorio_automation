@@ -145,6 +145,22 @@ def _plant_binding(catalog, recipe_name, item, side):
     return dict(fluidbox_index=box["index"], offset={"x": p["x"] + dx, "y": p["y"] + dy})
 
 
+def _facing_header_site(gas, water, build):
+    """Keep the gas inlet east of the outlet and the cell clear of the header corridor."""
+    if gas.get("facing") != 4 or water.get("facing") != 12:
+        return None
+    gx, gy = xy(gas)
+    wx, wy = xy(water)
+    if wx <= gx or wy >= gy:
+        return None
+    from .block_sites import footprint
+
+    width, height, dx, _ = footprint(build)
+    if wx - gx < 2 * width:
+        return None
+    return gx + width + math.ceil(dx), gy + 2 * height
+
+
 def fluid_product_core(catalog, product, x, y):
     rated = fluid_product_rates(catalog, product)
     if any(type(n) not in (int, float) or not math.isfinite(n) or n % 1 != 0.5 for n in (x, y)):
@@ -529,7 +545,19 @@ class FluidProducts:
                 local_intake=True,
                 shore_detour=before_bus,
             )
-            return sources, [(a, allocation) for a in anchors]
+            sites = [(a, allocation) for a in anchors]
+            if not before_bus:
+                preferred = _facing_header_site(gas, sources["sources"]["water"], build)
+                if preferred:
+                    areas = [
+                        b["reserved_area"]
+                        for b in self._read("pcb-board.json")["blocks"].values()
+                        if b.get("reserved_area")
+                    ]
+                    nearby = block_sites.fluid_sites(self.site, obs, build, preferred, reserved=areas)[:2]
+                    gas_first = SimpleNamespace(**vars(allocation), gas_first=True)
+                    sites = [(a, gas_first) for a in nearby] + [(a, b) for a, b in sites if a not in nearby]
+            return sources, sites
         # With a local fill both pipes approach from upstream. Use the other
         # bus edge to leave the original crude corridor clear of splitters.
         if local_intake:
@@ -725,7 +753,15 @@ class FluidProducts:
                 networks = {}
                 prior = []
                 handoffs = {}
-                for fluid, destination in core["input_fluid_ports"].items():
+                ports = core["input_fluid_ports"]
+                # Route the constrained outlet first. Water can cross its witnessed underground span.
+                order = (
+                    sorted(ports, key=lambda name: name != "petroleum-gas")
+                    if getattr(blocks.get((x, y)), "gas_first", False)
+                    else ports
+                )
+                for fluid in order:
+                    destination = ports[fluid]
                     options = {"remote_acid": True} if remote else {}
                     if remote and getattr(blocks.get((x, y)), "local_intake", False):
                         options["remote_water"] = True
