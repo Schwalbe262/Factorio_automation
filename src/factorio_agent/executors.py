@@ -1417,6 +1417,11 @@ class StarterExecutors:
         )
         if power:
             return power
+        if capability == "mining_outpost" and (parameters or {}).get("resource") == "iron-ore":
+            from .iron_restart import recover
+
+            if relief := recover(self, obs):
+                return relief
         if (
             obs.get("enabled_recipes", {}).get("piercing-rounds-magazine")
             and getattr(self, "piercing_path", None)
