@@ -49,6 +49,28 @@ def obs(**extra):
 
 
 class PlanTests(unittest.TestCase):
+    def test_solar_panels_follow_silo_before_full_queue_of_optional_upgrades(self):
+        self.catalog.technologies["rocket-silo"] = tech()
+        self.catalog.technologies["solar-energy"] = tech(prerequisites=["base"], ingredients=(RED, GREEN))
+        state = obs(
+            research="rocket-silo",
+            technologies={"base": True},
+            research_queue=["rocket-silo", "liked", "cheap", "green", "wanted", "x", "y"],
+        )
+
+        def order():
+            return self.plan(state, preferences=["liked"], supplied_packs={RED["name"], GREEN["name"]})
+
+        self.assertEqual(order()[1], "liked")
+        self.catalog.recipes = {"space-platform-starter-pack": {}}
+        self.assertEqual(order()[:3], ["rocket-silo", "solar-energy", "liked"])
+        self.assertEqual(refinery_queue_action(state, order())["technologies"], ["solar-energy"])
+        self.assertIsNone(refinery_queue_action(dict(state, research_queue=order()), order()))
+        self.assertNotIn("solar-energy", self.plan(state))
+        self.assertEqual(self.plan(state, size=1), ["rocket-silo"])
+        state["technologies"] = {}
+        self.assertEqual(order()[1], "liked")
+
     def test_full_working_lab_row_promotes_supplied_speed_upgrade(self):
         self.catalog.technologies["research-speed-2"] = tech(ingredients=(RED, GREEN))
         state = obs(

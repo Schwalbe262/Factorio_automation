@@ -81,6 +81,15 @@ def plan_queue(
     current = obs.get("research")
     if isinstance(current, str) and current not in done:
         plan.append(current)
+    # Solar panels are needed for the first platform shipment. Start their
+    # research while the silo is being built, before optional blue upgrades.
+    if (
+        current == "rocket-silo"
+        and len(plan) < size
+        and "space-platform-starter-pack" in getattr(catalog, "recipes", {})
+        and _queueable(catalog, "solar-energy", done, plan, supplied)
+    ):
+        plan.append("solar-energy")
     if "advanced-oil-processing" in done and "circuit-network" in done and "rocket-silo" not in native_queue(obs):
         from .oil_speed import gas_limited
 
@@ -128,6 +137,18 @@ def refinery_queue_action(obs, plan):
     queue = native_queue(obs)
     current = obs.get("research")
     from .oil_speed import gas_limited
+
+    if (
+        current == "rocket-silo"
+        and (plan or [])[:2] == [current, "solar-energy"]
+        and queue[:1] == [current]
+        and queue[1:2] != ["solar-energy"]
+    ):
+        return dict(
+            type="research_queue",
+            technologies=["solar-energy"],
+            reason="unlock solar panels during silo construction for the first orbital shipment",
+        )
 
     if (
         current

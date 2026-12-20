@@ -589,6 +589,40 @@ class ProductionRowsTests(unittest.TestCase):
         obs["entities"][3]["belt_inventory"] = {}
         self.assertEqual(_target(state, obs, dict(serve="after")), "balanced")
 
+    def test_orbital_blue_research_uses_processor_stock_with_one_rocket_in_reserve(self):
+        from types import SimpleNamespace
+        from factorio_agent.circuit_split import _target
+
+        output = dict(name="steel-chest", item="processing-unit", direction="output", position=dict(x=1.5, y=2.5))
+        state = dict(plan=dict(entities=[], ports=[output]), line=dict(output=output))
+        chest = dict(output, unit_number=4, inventory={"processing-unit": 200})
+        launch = dict(status="succeeded", ordered=True, platform_hub_valid=True, baseline=0, rockets_launched=1)
+        obs = dict(entities=[chest], research="blue", launch=launch)
+        catalog = SimpleNamespace(
+            technologies={"blue": dict(ingredients=[dict(name="chemical-science-pack")])},
+            entities={"rocket-silo": dict(rocket_parts_required=50)},
+            recipes={"rocket-part": dict(ingredients=[dict(name="processing-unit", amount=2)])},
+        )
+
+        def target(serve="balanced"):
+            return _target(state, obs, dict(serve=serve), catalog)
+
+        self.assertEqual(target(), "after")
+        chest["inventory"]["processing-unit"] = 101
+        self.assertEqual(target(), "balanced")
+        self.assertEqual(target("after"), "after")
+        chest["inventory"]["processing-unit"] = 100
+        self.assertEqual(target("after"), "balanced")
+        chest["inventory"]["processing-unit"] = 200
+        launch["platform_hub_valid"] = False
+        self.assertEqual(target(), "balanced")
+        launch["platform_hub_valid"] = True
+        obs["research"] = "other"
+        self.assertEqual(target(), "balanced")
+        obs["research"] = "blue"
+        state["plan"]["ports"] = []
+        self.assertEqual(target(), "balanced")
+
     def test_stocked_silo_prioritises_labs_only_while_researching(self):
         from types import SimpleNamespace
         from factorio_agent.circuit_split import _target

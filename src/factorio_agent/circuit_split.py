@@ -142,9 +142,44 @@ def surplus_for_science(ex, obs):
 
 
 def _target(state, obs, tap, catalog=None):
+    from .rocket_feed import launch_verified
+
     # Once the silo itself is funded, fill the lab branch first until the
     # research ends. Surplus can still reach the processor branch.
     output = state.get("line", {}).get("output") or {}
+    if (
+        catalog
+        and launch_verified(obs)
+        and output.get("item") == UNIT
+        and output.get("direction") == "output"
+        and output in state["plan"].get("ports", [])
+        and output.get("name") in ("wooden-chest", "iron-chest", "steel-chest")
+    ):
+        tech = catalog.technologies.get(obs.get("research")) or {}
+        if any(i["name"] == "chemical-science-pack" for i in tech.get("ingredients", [])):
+            # Let the science line take reds first once two more launches
+            # are funded. Restore sharing at one launch to avoid oscillation.
+            parts = catalog.entities.get("rocket-silo", {}).get("rocket_parts_required", 0)
+            cost = sum(
+                i["amount"] for i in catalog.recipes.get("rocket-part", {}).get("ingredients", []) if i["name"] == UNIT
+            )
+            stock = next(
+                (
+                    e["inventory"].get(UNIT, 0)
+                    for e in obs["entities"]
+                    if e["name"] == output["name"]
+                    and e.get("unit_number")
+                    and e["position"] == output["position"]
+                    and e.get("inventory")
+                ),
+                0,
+            )
+            if (
+                parts > 0
+                and cost > 0
+                and (stock >= 2 * parts * cost or (tap["serve"] == "after" and stock > parts * cost))
+            ):
+                return "after"
     if obs.get("research") == "rocket-silo" and output.get("item") == UNIT and catalog:
         recipe = catalog.recipes.get("rocket-silo", {})
         needed = sum(i["amount"] for i in recipe.get("ingredients", []) if i["name"] == UNIT)
