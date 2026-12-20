@@ -25,6 +25,28 @@ except ImportError:
 
 
 class BastionGeometryTests(unittest.TestCase):
+    def test_repeated_losses_trigger_paid_bastions_once(self):
+        from factorio_agent.defense_perimeter import growth_receipt
+        from factorio_agent.progression import autopilot_nodes
+
+        obs = dict(
+            world_id="w",
+            adaptive_defense_risk=dict(minimum_posts=2),
+            enabled_recipes=["gun-turret", "stone-wall", "firearm-magazine"],
+        )
+        jobs = [dict(capability="defense_perimeter", status="succeeded", parameters={})]
+        caps = {"defense_hardening"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for world, lost, expected in (("other", [1, 2], False), ("w", [1, 1], False), ("w", [1, 2], True)):
+                state = dict(world_id=world, posts=[dict(lost_unit_numbers=lost)])
+                (Path(tmp) / "defense-perimeter.json").write_text(json.dumps(state))
+                obs["defense_growth"] = growth_receipt(tmp, obs)
+                nodes = autopilot_nodes(jobs, [], obs, caps)
+                self.assertEqual(bool(nodes), expected)
+        self.assertEqual(nodes[0]["capability"], "defense_hardening")
+        self.assertFalse(autopilot_nodes(jobs, [dict(nodes[0], status="pending")], obs, caps))
+        self.assertFalse(autopilot_nodes(jobs, [], dict(obs, enabled_recipes=[]), caps))
+
     def test_three_sides_have_eight_walls_and_open_rear_in_every_direction(self):
         geometry = FactoryBuilder.__new__(FactoryBuilder)
         for facing in (0, 4, 8, 12):

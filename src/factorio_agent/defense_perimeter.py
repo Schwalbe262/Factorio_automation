@@ -100,7 +100,16 @@ def growth_receipt(root, obs):
         return None
     active = len(state.get("adaptive_policy", {}).get("active_posts", []))
     target = risk["minimum_posts"]
+    repeated = max(
+        (
+            len(set(p.get("lost_unit_numbers", [])))
+            for p in state.get("posts", [])
+            if not p.get("coverage_scope", "").startswith(("hardening:", "pollution:"))
+        ),
+        default=0,
+    )
     return {
+        "repeated_losses": repeated,
         "grow": target > active,
         "target_posts": target,
         "active_posts": active,
