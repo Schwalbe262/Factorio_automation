@@ -108,3 +108,24 @@ class SteamBridge(TestCase):
         self.assertIsNone(self.step())
         self.check.assert_called_once()
         self.assertFalse((self.root / "pcb-board.json").exists())
+
+    def test_parallel_arm_keeps_original_and_needs_same_flow_and_drop_belt(self):
+        self.builder.ensure_plan.return_value = dict(status="succeeded")
+        self.step()
+        plan = self.board["blocks"]["steam_expansion_coal_bridge"]
+        second = dict(self.source, position=dict(x=1.5, y=0.5), unit_number=24)
+
+        def extend(p=plan):
+            return sb.second_arm(None, self.builder, self.obs, self.board, p, [self.source, second])
+
+        extra = extend()
+        self.assertEqual(extra["entities"][:-1], plan["entities"])
+        self.assertEqual(xy(extra["entities"][-1]), (1.5, 1.5))
+        self.assertEqual(extra["second_unit"], 24)
+        self.assertIsNone(extend(extra))
+        self.assertIsNone(extend(dict(plan, entities=plan["entities"][1:])))
+        second["direction"] = 8
+        self.assertIsNone(extend())
+        second["direction"] = 4
+        self.board["blocks"]["other"] = dict(growth_entities=[extra["entities"][-1]])
+        self.assertIsNone(extend())

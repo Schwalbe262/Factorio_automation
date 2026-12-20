@@ -61,6 +61,53 @@ def prepare(game, builder, obs, board, sources, targets):
     return None
 
 
+def second_arm(game, builder, obs, board, plan, sources):
+    """Share the existing drop belt. Only draw farther downstream on the same mine lane."""
+    arms = [e for e in plan["entities"] if e["name"] == ARM]
+    if len(arms) != 1:
+        return None
+    arm = arms[0]
+    source = next((e for e in sources if e["unit_number"] == plan["source_unit"]), None)
+    if not source:
+        return None
+    dx, dy = VECTORS[source.get("direction", 0)]
+    x, y = xy(source)
+    second = next(
+        (e for e in sources if xy(e) == (x + dx, y + dy) and e.get("direction", 0) == source.get("direction", 0)), None
+    )
+    if not second:
+        return None
+    i, j = xy(arm)
+    new = entity(ARM, i + dx, j + dy, arm["direction"])
+    ax, ay = VECTORS[arm["direction"]]
+    if (i + dx - ax, j + dy - ay) not in {xy(e) for e in plan["entities"] if e["name"] == BELT}:
+        return None
+    if any(
+        xy(new) in builder._occupied_by_plan(block.get(field, []))
+        for block in board["blocks"].values()
+        for field in ("entities", "growth_entities")
+    ):
+        return None
+    for reservation in (board.get("shared_main_bus") or {}).get("reservations", []):
+        if reservation.get("area"):
+            (l, t), (r, b) = reservation["area"]
+            if l <= i + dx < r and t <= j + dy < b:
+                return None
+    check = preflight(game, builder, obs, [new])
+    if not check.get("ok") or check.get("clear_obstacles"):
+        return None
+    return _plan(
+        [*plan["entities"], new],
+        [],
+        layout_policy=plan["layout_policy"],
+        source_unit=plan["source_unit"],
+        target_unit=plan["target_unit"],
+        second_unit=second["unit_number"],
+        clearance_world_id=obs["world_id"],
+        clear_obstacles=[],
+    )
+
+
 def _belts(specs, live):
     for spec in specs:
         if spec["name"] == BELT:
@@ -102,6 +149,7 @@ def recover(ex, obs):
     drills = {xy(e): e for e in obs["entities"] if e["name"] == "electric-mining-drill" and e.get("unit_number")}
     dead = set()
     active = []
+    strong = {}
     for bank in mines.get("banks", []):
         plan = bank.get("plan") or {}
         if not current(bank) or not bank.get("ready") or plan.get("resource") != "coal" or not plan.get("ports"):
@@ -109,8 +157,12 @@ def recover(ex, obs):
         statuses = _drills(bank, drills)
         if set(statuses) == {"no_minable_resources"}:
             dead.add(trunk_key(bank))
-        elif sum(s in ("working", "waiting_for_space_in_destination") for s in statuses) >= 3:
-            active.extend(plan["entities"])
+        else:
+            productive = sum(s in ("working", "waiting_for_space_in_destination") for s in statuses)
+            if productive >= 3:
+                active.extend(plan["entities"])
+            if productive >= 4:
+                strong.update({xy(e): trunk_key(bank) for e in plan["entities"] if e["name"] == BELT})
     if not dead or not active:
         return None
     board = ex.production_rows._board(obs)
@@ -161,6 +213,7 @@ def recover(ex, obs):
             or plan.get("layout_policy") != "steam_coal_bridge"
             or not any(e["unit_number"] == plan.get("source_unit") for e in sources)
             or not any(e["unit_number"] == plan.get("target_unit") for e in targets.values())
+            or ("second_unit" in plan and not any(e["unit_number"] == plan["second_unit"] for e in sources))
         ):
             continue
         check = preflight(ex.game, ex.builder, obs, plan["entities"])
@@ -170,4 +223,30 @@ def recover(ex, obs):
         if action.get("type"):
             ex.next_steam_bridge = obs["tick"] + 90
             return action
+        if action.get("status") != "succeeded" or "second_unit" in plan:
+            continue
+        donor = next((strong.get(xy(e)) for e in sources if e["unit_number"] == plan["source_unit"]), None)
+        if not donor or not any(e.get("belt_inventory") for e in _belts(specs, live)):
+            continue
+        # Count commissioned boilers on the same feed, including chained extensions.
+        served = {name}
+        for peer in steam._stage_states():
+            if not peer or not current(peer) or peer.get("shared_coal_from") not in served:
+                continue
+            assets = peer.get("plan", {}).get("entities")
+            if any(row == assets for row, _ in stages):
+                served.update(
+                    k for k, b in blocks.items() if k.startswith("steam_expansion") and b.get("entities") == assets
+                )
+        if len(served) < 3:
+            continue
+        extra = ex.site.second_steam_arm(
+            ex.builder, obs, board, plan, [e for e in sources if strong.get(xy(e)) == donor]
+        )
+        if extra:
+            blocks[key] = extra
+            _atomic_json(ex.production_rows.root / "pcb-board.json", board)
+            ex.next_steam_bridge = obs["tick"] + 90
+            build = ex.builder.ensure_plan(obs, extra)
+            return build if build.get("type") else None
     return None

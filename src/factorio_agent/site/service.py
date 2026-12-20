@@ -91,6 +91,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, sources, targets)
 
+    def second_steam_arm(self, builder, obs, board, plan, sources):
+        from ..steam_bridge import second_arm
+
+        return second_arm(self.game, builder, obs, board, plan, sources)
+
     def science_power_gap(self, builder, obs, machines):
         from ..science_restore import power_gap
 
