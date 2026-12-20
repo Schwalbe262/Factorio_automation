@@ -508,6 +508,38 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         stock = {ps.FURNACE: 4, ps.MODULE: 4}
         self.assertEqual([m["recipe"] for m in ps._work_order(machines, stock)], [ps.RAIL])
 
+    @patch.object(ps, "_rail_stone")
+    @patch.object(ps, "paired_red_supply")
+    def test_staged_pack_prioritizes_rail_inputs_over_replacement_furnace(self, red, stone):
+        steel = "steel-plate"
+        self.ex.catalog.recipes = {
+            ps.PACK: dict(
+                ingredients=[dict(name=k, amount=n) for k, n in ((ps.RAIL, 30), (ps.MODULE, 1), (ps.FURNACE, 1))]
+            ),
+            ps.RAIL: dict(ingredients=[dict(name=k, amount=1) for k in ("stone", steel)]),
+            ps.FURNACE: dict(ingredients=[dict(name=steel, amount=10), dict(name="advanced-circuit", amount=5)]),
+        }
+        self.obs.update(research="research-speed-6")
+        pack = dict(self.m, output_inventory={}, inventory={ps.RAIL: 18, ps.MODULE: 1, ps.FURNACE: 1})
+        rail = dict(self.m, recipe=ps.RAIL, unit_number=8, output_inventory={})
+        furnace = dict(self.m, recipe=ps.FURNACE, unit_number=9, output_inventory={})
+        machines = [pack, furnace, rail]
+        stone.return_value = dict(type="take_many", item="stone", count=40)
+        self.assertEqual(ps.feed(self.ex, self.obs, machines, []), stone.return_value)
+        stone.assert_called_once_with(self.ex, self.obs, 50)
+        red.assert_not_called()
+        rail["inventory"] = {"stone": 40}
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap.ensure_item.return_value = dict(type="take_many", item=steel, count=50)
+        self.assertEqual(ps.feed(self.ex, self.obs, machines, [])["item"], steel)
+        self.ex.bootstrap.ensure_item.assert_called_once_with(self.obs, steel, 50)
+        self.ex.bootstrap.ensure_item.return_value = dict(type="craft", item=steel)
+        self.assertEqual(ps.feed(self.ex, self.obs, machines, []), red.return_value)
+        self.obs["inventory"] = {steel: 20}
+        self.assertEqual(ps.feed(self.ex, self.obs, machines, [])["expected_recipe"], ps.RAIL)
+        pack["inventory"].pop(ps.MODULE)
+        self.assertEqual(ps.feed(self.ex, self.obs, machines, [])["expected_recipe"], ps.FURNACE)
+
     def test_two_crafts_of_rail_per_batch(self):
         self.ex.catalog.recipes = {ps.PACK: dict(ingredients=[dict(name=ps.RAIL, amount=30)])}
         self.obs["inventory"][ps.RAIL] = 95

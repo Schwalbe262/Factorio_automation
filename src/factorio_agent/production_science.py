@@ -386,11 +386,27 @@ def _bank_round(ex, obs, machines, labs, missing=None):
                 break
             move(lab, PACK, SCIENCE_COURIER_BATCH, "lab_input")
 
+    # A staged furnace and module can wait indefinitely while their
+    # replacements take the steel needed by the rail assembler.
+    rail_wait = False
+    if obs.get("research") == "research-speed-6" and any(m["recipe"] == RAIL for m in machines):
+        for m in machines:
+            if m["recipe"] != PACK:
+                continue
+            gaps = {
+                i["name"]
+                for i in ex.catalog.recipes[PACK]["ingredients"]
+                if m["inventory"].get(i["name"], 0) + held.get(i["name"], 0) < i["amount"]
+            }
+            if gaps == {RAIL}:
+                rail_wait = True
+                break
+
     # Prefer a pack assembler that can finish with this load. Otherwise two
     # partially filled machines can each wait for the other's component.
     def priority(m):
         if m["recipe"] != PACK:
-            return (1, 0)
+            return (1 if rail_wait and m["recipe"] == RAIL else 2, 0)
         gaps = [
             max(0, int(i["amount"]) - m["inventory"].get(i["name"], 0) - held.get(i["name"], 0))
             for i in ex.catalog.recipes[PACK]["ingredients"]
@@ -411,6 +427,7 @@ def _bank_round(ex, obs, machines, labs, missing=None):
             first.add(recipe)
             ordered.append(machine)
     ordered.extend(deferred)
+    rail_inputs = {}
     for index, m in enumerate(ordered):
         product = m["recipe"]
         if held.get(product, 0) >= (100 if product in (RAIL, STICK) else 10):
@@ -446,6 +463,8 @@ def _bank_round(ex, obs, machines, labs, missing=None):
                 move(m, item, min(available, amount * batches[product] - staged), "crafter_input")
             elif staged < amount and item not in BANK and missing is not None:
                 deficit = amount * batches[product] - staged
+                if rail_wait and product == RAIL:
+                    rail_inputs[item] = deficit
                 if item == "advanced-circuit" and product in (MODULE, FURNACE):
                     # A single trip can supply the whole commissioned bank.
                     missing[item] = missing.get(item, 0) + deficit
@@ -460,6 +479,14 @@ def _bank_round(ex, obs, machines, labs, missing=None):
             moves=moves,
             reason="collect and redistribute paid production science batches",
         )
+    if "stone" in rail_inputs:
+        action = _rail_stone(ex, obs, rail_inputs["stone"])
+        if action:
+            return action
+    if "steel-plate" in rail_inputs:
+        action = ex.bootstrap.ensure_item(obs, "steel-plate", rail_inputs["steel-plate"])
+        if action and action.get("type") in ("take", "take_many") and action.get("item") == "steel-plate":
+            return action
 
 
 def _plastic_outlet(ex, obs, blocks, red):
