@@ -87,7 +87,7 @@ local function circuit(h,units,write)
  end
  return true
 end
-local function intake()
+local function intake(consuming)
  local offer=equipment()
  if not offer.ok or offer.status~="succeeded" then return failure("intake_shipment_required")end
  local p=d.vulcanus_freighter.platform
@@ -147,7 +147,7 @@ local function intake()
   if units[i].energy<=0 or units[7+i].energy<=0 then return success{status="waiting",reason="intake_power"}end
  end
  for _,n in ipairs(chunks)do
-  if stock(n)<=row.initial[n] then return success{status="waiting",reason="intake_needs_"..n}end
+  if not consuming and stock(n)<=row.initial[n] then return success{status="waiting",reason="intake_needs_"..n}end
  end
  return success{status="succeeded",reason="native collectors received all three chunk types",platform=p.index,hub=h.unit_number}
 end

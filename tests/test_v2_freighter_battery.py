@@ -253,6 +253,7 @@ function finish_intake()
   if name~="space-platform-foundation" then
    local e=entities[key(pos)]
    e.name=name
+   e.position=pos
    e.quality={name="normal"}
    wireable(e)
    if name=="fast-inserter" then
@@ -321,9 +322,70 @@ end
             self.assertEqual(self.lua.execute(SURVEY).status, "in_transit")
             self.lua.globals().stock[item] = qty + 1
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
+        self.check_mills()
         self.lua.execute("intake_arm.get_control_behavior().circuit_set_filters=false")
         self.assertFalse(self.lua.execute(SURVEY).ok)
         self.assertEqual(self.lua.execute(intake).reason, "intake_filter_changed")
+
+    def check_mills(self):
+        from factorio_agent.freighter_mills import BUILD, SURVEY as mills
+
+        self.lua.execute("""
+stock["iron-ore"]=0;stock.carbon=0;stock.ice=0
+f.recipes={}
+for _,prefix in ipairs({"metallic","carbonic","oxide"})do
+ f.recipes[prefix.."-asteroid-crushing"]={enabled=true}
+end
+function target_at(x,y)
+ if math.abs(x-h.position.x)<4 and math.abs(y-h.position.y)<4 then return h end
+ for _,e in pairs(entities)do
+  if e.name=="crusher" and math.abs(x-e.position.x)<1 and math.abs(y-e.position.y)<1.5 then return e end
+ end
+end
+function mill_devices()
+ for _,e in pairs(entities)do
+  if e.name=="crusher" then
+   e.products_finished=0
+   function e.set_recipe(n)e.recipe={name=n}end
+   function e.get_recipe()return e.recipe end
+  elseif e.name=="long-handed-inserter" then
+   local d=e.direction
+   local dx,dy=d==4 and 2 or d==12 and -2 or 0,d==8 and 2 or d==0 and -2 or 0
+   local x,y=e.position.x,e.position.y
+   e.pickup_target=target_at(x+dx,y+dy)
+   e.drop_target=target_at(x-dx,y-dy)
+   function e.set_filter(_,n)e.filter={name=n}end
+   function e.get_filter()return e.filter end
+   if e.pickup_target==h then input=e end
+  end
+ end
+end
+""")
+        for stage, count in ((1, 43), (2, 5), (3, 6), (4, 0)):
+            q = self.lua.execute(mills)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(BUILD)
+            self.assertTrue(result.ok, result.reason)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+            self.lua.execute("finish_intake()")
+            if stage == 3:
+                self.lua.execute("mill_devices()")
+        self.assertEqual(self.lua.eval('stock["space-platform-foundation"]'), 2)
+        self.lua.execute("""
+for _,e in pairs(entities)do if e.name=="crusher" then e.products_finished=1 end end
+stock["metallic-asteroid-chunk"]=0
+stock["iron-ore"]=20;stock.carbon=10
+""")
+        self.assertEqual(self.lua.execute(mills).reason, "crusher_needs_ice")
+        self.lua.execute("stock.ice=5")
+        self.assertEqual(self.lua.execute(mills).status, "succeeded")
+        self.lua.execute('stock["space-platform-foundation"]=50')
+        self.assertEqual(self.lua.execute(mills).status, "succeeded")
+        self.lua.execute("input.use_filters=false")
+        self.assertEqual(self.lua.execute(mills).reason, "crusher_control_changed")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)

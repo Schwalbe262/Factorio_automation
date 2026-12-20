@@ -506,6 +506,11 @@ CAPABILITIES = {
         "requires": ["freighter_intake"],
         "effect": "deliver long inserters and foundations for three independent crusher lines",
     },
+    "freighter_mills": {
+        "parameters": {},
+        "requires": ["crusher_deck"],
+        "effect": "produce iron ore, carbon and ice in three stock-limited freighter crushers",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

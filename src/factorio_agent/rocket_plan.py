@@ -1403,6 +1403,15 @@ def receipt(
                                             after=["freighter_intake"],
                                         )
                                     )
+                                    if "freighter_mills" in capabilities:
+                                        rows.append(
+                                            dict(
+                                                id="freighter_mills",
+                                                capability="freighter_mills",
+                                                parameters={},
+                                                after=["crusher_deck"],
+                                            )
+                                        )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

@@ -8,7 +8,7 @@ KIT = {"long-handed-inserter": 6, "space-platform-foundation": 44}
 _READY = (
     _FRAME
     + """
-local verified=intake()
+local verified=intake(d.freighter_mills and d.freighter_mills.complete)
 if not verified.ok or verified.status~="succeeded" then return failure("freighter_intake_required")end
 """
 )
