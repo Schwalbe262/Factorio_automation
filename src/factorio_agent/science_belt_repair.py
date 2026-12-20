@@ -189,6 +189,64 @@ def _restore_direct(ex, obs, live, built, blocks):
         return result
 
 
+def _lab_repair(ex, obs, live):
+    """Recover only the commissioned stage before blue binds the original lab identities."""
+    from .science_growth import build_plan, built_labs
+
+    science = ex.science
+    state = science.state
+    green = getattr(getattr(ex, "green", None), "state", None) or {}
+    if (
+        not green.get("commissioned_lab_units")
+        or green.get("world_id") != obs["world_id"]
+        or green.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or getattr(getattr(ex, "blue", None), "state", None)
+    ):
+        return None
+    join = green["lab_join"]
+    anchor = live.get(xy(join), {})
+    if any(anchor.get(k) != join[k] for k in ("name", "unit_number", "direction")):
+        return None
+    labs = built_labs(state)
+    units = green["commissioned_lab_units"]
+    if len(labs) != len(units) or not any(
+        live.get(xy(q), {}).get("name") == "lab" and live[xy(q)]["unit_number"] == unit for q, unit in zip(labs, units)
+    ):
+        return None
+    missing = [q for q in state["labs"]["entities"] if xy(q) not in live and q["name"] in ("lab", "inserter", BELT)]
+    if not missing:
+        return None
+    blocks = (ex.production_rows._board(obs) or {}).get("blocks", {})
+    if blocks.get("laboratories") != state["labs"]:
+        return None
+    built = build_plan(state)["entities"]
+    missing = [q for q in missing if q in built]
+    if not missing:
+        return None
+    cells = science.builder._occupied_by_plan(missing)
+    if cells.intersection(released_tiles(science.path.parent, obs["world_id"], include_pending=True)) or any(
+        cells.intersection(science.builder._occupied_by_plan(b.get("entities", [])))
+        for name, b in blocks.items()
+        if name != "laboratories"
+    ):
+        return None
+    check = preflight(science.game, science.builder, obs, missing)
+    if check.get("clear_obstacles"):
+        return None
+    if check.get("ok"):
+        result = science.builder.ensure_plan(obs, _plan(missing, []))
+        return result if result.get("type") else None
+    if check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground":
+        if check.get("position"):
+            x, y = xy(check)
+            missing.sort(key=lambda q: (xy(q)[0] - x) ** 2 + (xy(q)[1] - y) ** 2)
+        for q in missing:
+            pickup = science.builder._recover_ground_items(obs, q)
+            if pickup and pickup.get("item") in ("automation-science-pack", "logistic-science-pack"):
+                return pickup
+    return None
+
+
 def repair(ex, obs):
     from .science import AutomaticScience
     from .science_growth import build_plan
@@ -203,6 +261,10 @@ def repair(ex, obs):
         return None
     s.next_mix_repair = obs["tick"] + 600
     live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
+    lab = _lab_repair(ex, obs, live)
+    if lab:
+        s.next_mix_repair = obs["tick"]
+        return lab
     specs = state.get("science", {}).get("entities", [])
     gap = _missing(specs, live)
     if not gap and state.get("science", {}).get("form") != "direct":

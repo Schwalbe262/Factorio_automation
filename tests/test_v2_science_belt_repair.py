@@ -5,6 +5,56 @@ from factorio_agent.transport import xy
 
 
 class ScienceRepair(unittest.TestCase):
+    def test_lab_repair_needs_original_join_survivor_and_free_published_stage(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock, patch
+        from pathlib import Path
+        from factorio_agent.science_belt_repair import _lab_repair
+
+        lost = entity("lab", 0.5, 0.5)
+        survivor = entity("lab", 4.5, 0.5)
+        deferred = entity("lab", 8.5, 0.5)
+        join = dict(entity("transport-belt", 6.5, -2.5, 12), unit_number=5)
+        live = {xy(join): join, xy(survivor): dict(survivor, unit_number=12)}
+        labs = dict(entities=[lost, survivor, deferred, join])
+        board = {"laboratories": labs}
+        state = dict(labs=labs, plan=labs)
+        green = dict(world_id="w", catalog_fingerprint="c", lab_join=join, commissioned_lab_units=[11, 12])
+        builder = Mock()
+        builder._occupied_by_plan.side_effect = lambda rows: {xy(q) for q in rows}
+        builder.ensure_plan.return_value = dict(type="build")
+        science = NS(state=state, path=Path("science.json"), builder=builder, game=Mock())
+        ex = NS(
+            science=science,
+            green=NS(state=green),
+            blue=NS(state={}),
+            catalog=NS(fingerprint="c"),
+            production_rows=NS(_board=lambda obs: dict(blocks=board)),
+        )
+        obs = dict(world_id="w")
+        with (
+            patch("factorio_agent.science_growth.build_plan", return_value=dict(entities=[lost, survivor, join])),
+            patch("factorio_agent.science_growth.built_labs", return_value=[lost, survivor]),
+            patch("factorio_agent.science_belt_repair.released_tiles", return_value=set()) as released,
+            patch("factorio_agent.science_belt_repair.preflight", return_value=dict(ok=True)) as check,
+        ):
+            self.assertEqual(_lab_repair(ex, obs, live), dict(type="build"))
+            self.assertEqual(builder.ensure_plan.call_args.args[1]["entities"], [lost])
+            check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground")
+            builder._recover_ground_items.return_value = dict(type="take", item="automation-science-pack")
+            self.assertEqual(_lab_repair(ex, obs, live)["type"], "take")
+            self.assertIsNone(_lab_repair(ex, obs, {xy(join): join}))
+            self.assertIsNone(_lab_repair(ex, obs, {**live, xy(join): dict(join, unit_number=6)}))
+            board["other"] = dict(entities=[lost])
+            self.assertIsNone(_lab_repair(ex, obs, live))
+            del board["other"]
+            released.return_value = {xy(lost)}
+            self.assertIsNone(_lab_repair(ex, obs, live))
+            released.return_value = set()
+            ex.blue.state = {"phase": "verified"}
+            self.assertIsNone(_lab_repair(ex, obs, live))
+            builder.ensure_plan.assert_called_once()
+
     def test_direct_row_recovers_paid_stage_and_turn_from_live_plate_source(self):
         from types import SimpleNamespace as NS
         from unittest.mock import Mock, patch
