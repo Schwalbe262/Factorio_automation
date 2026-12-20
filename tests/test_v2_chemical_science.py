@@ -18,6 +18,7 @@ from factorio_agent.chemical_science import (
     audit_chemical_science_core,
     blue_lab_extension,
     _bus_turn,
+    _engine_crossing_side,
     _outer_turns,
     _engine_bypass,
     _cross_inlet_pipe,
@@ -173,6 +174,21 @@ class BlueCoreTests(unittest.TestCase):
         east = _outer_turns(band, board, sulfur, target)
         self.assertTrue(all(x > 153 and y > 84 and d == 0 for x, y, d in east["via"]))
         self.assertEqual(_outer_turns(band, board, port("sulfur", 53.5, -2.5, 4), target), {})
+
+    def test_northbound_engines_use_near_end_when_chemistry_and_labs_share_a_side(self):
+        band = (-20, -240, 10, 30)
+        west = port("engine-unit", -28.5, -190.5, 0)
+        east = port("engine-unit", 45.5, -175.5, 4)
+        sources = {"engine-unit": west, "advanced-circuit": east, "sulfur": east}
+        self.assertEqual(_engine_crossing_side(band, sources, east), "east")
+        self.assertIsNone(_engine_crossing_side(band, sources, west))
+        self.assertEqual(
+            _engine_crossing_side(band, {"engine-unit": east, "advanced-circuit": west, "sulfur": west}, west), "west"
+        )
+        x, y, direction = _bus_turn(band, west, east)
+        self.assertTrue(band[0] < x < band[2] and y < band[1])
+        self.assertEqual(direction, 4)
+        self.assertGreater(_bus_turn(band, dict(west, facing=8), east)[1], band[3])
 
     def test_opposite_flows_route_on_distinct_rows_beyond_the_bus_end(self):
         band = (-30, 0, -10, 150)

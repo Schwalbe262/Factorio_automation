@@ -274,7 +274,7 @@ def _engine_bypass(engine, circuit, entities):
 
 
 def _bus_turn(band, source, destination):
-    """Route opposing flows around the far end of a vertical bus on distinct rows."""
+    """Cross a vertical bus beyond an end, keeping opposing flows on distinct rows."""
     if not band:
         return None
     left, top, right, bottom = band
@@ -282,7 +282,23 @@ def _bus_turn(band, source, destination):
     if bottom - top <= right - left or min(a, b) >= left or max(a, b) < right:
         return None
     east = a < b
-    return ((left + right) // 2 + 0.5, bottom + (6.5 if east else 3.5), 4 if east else 12)
+    gap = 6.5 if east else 3.5
+    north = (
+        source["item"] == "engine-unit" and source["facing"] == 0 and xy(source)[1] + xy(destination)[1] < top + bottom
+    )
+    return ((left + right) // 2 + 0.5, top - gap if north else bottom + gap, 4 if east else 12)
+
+
+def _engine_crossing_side(band, sources, lab):
+    """Keep both chemical inputs and the lab return on one side of a vertical bus."""
+    left, _, right, _ = band
+    engine = xy(sources["engine-unit"])[0]
+    others = [xy(p)[0] for p in (sources["advanced-circuit"], sources["sulfur"], lab)]
+    if engine < left and min(others) >= right:
+        return "east"
+    if engine >= right and max(others) < left:
+        return "west"
+    return None
 
 
 def _arm_point(arm, distance):
@@ -779,23 +795,27 @@ class ChemicalScience:
                     near = block_sites.fluid_sites(self.site, obs, footprint, (rx, ry - 65), reserved=reserved)[:2]
                 outer = set(near)
                 sited = [(point, None) for point in near] + list(sited or [])
-            # With all inputs across the bus from every district candidate,
-            # survey near their outlets so only the lab return needs a detour.
+            # Prefer one cross-bus route, either the engines or the lab return.
             if self.site is not None and band and band[3] - band[1] > band[2] - band[0]:
                 left, _, right, _ = band
                 xs = [xy(p)[0] for p in sources["sources"].values()]
                 east = min(xs) >= right
                 west = max(xs) < left
-                if (east or west) and not any((p[0] >= right if east else p[0] < left) for p, _ in sited):
+                split = _engine_crossing_side(band, sources["sources"], lab["extension"]["outside_port"])
+                if split or ((east or west) and not any((p[0] >= right if east else p[0] < left) for p, _ in sited)):
                     reserved = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
                     reserved += [
                         r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")
                     ]
                     width, _, dx, _ = block_sites.footprint(footprint)
                     near = []
-                    for item in ("advanced-circuit", "sulfur"):
+                    if split:
+                        east = split == "east"
+                    outlets = ("advanced-circuit",) if split else ("advanced-circuit", "sulfur")
+                    gap = 13 if split else 8
+                    for item in outlets:
                         x, y = xy(sources["sources"][item])
-                        preferred = (x + 8 if east else x - width - 8, y)
+                        preferred = (x + gap if east else x - width - gap, y - 35 if split else y)
                         local = block_sites.fluid_sites(self.site, obs, footprint, preferred, reserved=reserved)
                         near.extend(
                             [p for p in local if (p[0] - dx >= right if east else p[0] - dx + width <= left)][:2]
@@ -893,7 +913,13 @@ end;return {ok=true}""")
                 via = _bus_turn(band, source, destination)
                 if not via and bypass and source["item"] == "engine-unit" and xy(destination)[1] > bypass[1]:
                     via = bypass
-                options = {"via": [via], "max_detour_ratio": 1.6, "short_legs": via == bypass} if via else {}
+                options = {}
+                if via:
+                    north = band is not None and via != bypass and via[1] < band[1]
+                    turns = [via]
+                    if north:
+                        turns.append((via[0], band[3] + (6.5 if via[2] == 4 else 3.5), via[2]))
+                    options = dict(via=turns, max_detour_ratio=1.6, short_legs=via == bypass or north)
                 if outer_site:
                     options = _outer_turns(band, board, source, destination)
 
