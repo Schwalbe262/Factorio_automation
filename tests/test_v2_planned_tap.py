@@ -1015,6 +1015,23 @@ class BandTests(unittest.TestCase):
                 self.assertEqual(foundations[0].side, side)
                 self.assertFalse(foundations[0].split_feeds)
                 self.assertLessEqual(abs(foundations[0].along0 - 60), 16)
+                sources["iron-plate"] = dict(kind="planned_bus_tap")
+                obs["enabled_recipes"] = {"electric-furnace": True}
+                board["blocks"]["engine"] = dict(reserved_area=[[0, 0], [4, 4]])
+                taps = [dict(port=dict(position=dict(x=1.5, y=2.5)))]
+                with (
+                    patch.object(production_site, "resolve", side_effect=lambda b, p, item, owner: sources[item]),
+                    patch.object(production_site, "route_tap_sites", return_value=taps),
+                ):
+
+                    def candidates():
+                        return production_site._structure_blocks(
+                            site, obs, board, "row", (14, 10), [], product="space-platform-foundation", steel_furnaces=3
+                        )
+
+                    self.assertEqual(candidates()[0].local_steel, 3)
+                    taps.append(dict(port=dict(position=dict(x=4.5, y=2.5))))
+                    self.assertFalse(hasattr(candidates()[0], "local_steel"))
 
     def test_routes_keep_out_of_the_bus_band(self):
         with TemporaryDirectory() as root:

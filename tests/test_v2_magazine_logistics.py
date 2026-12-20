@@ -90,6 +90,25 @@ class NetworkTests(unittest.TestCase):
                 self.assertEqual(arm["direction"], (facing + 8) % 16)
                 self.assertEqual(tiles[x + sign * dx * 3, y + sign * dy * 3]["name"], "transport-belt")
 
+    def test_parallel_steel_has_one_shared_iron_inlet_and_one_output(self):
+        from factorio_agent.magazine_logistics import local_steel
+        from factorio_agent.routing import VECTORS
+        from factorio_agent.transport import xy
+
+        for facing, (dx, dy) in VECTORS.items():
+            steel = dict(item="steel-plate", position=dict(x=2.5, y=3.5), facing=facing)
+            outer, feeder = local_steel(dict(inputs=[steel], entities=[]), steel, furnaces=3)
+            self.assertEqual(outer["inputs"][0]["demand_per_minute"], 112.5)
+            tiles = {xy(e): e for e in feeder}
+            furnaces = [xy(e) for e in feeder if e["name"] == "electric-furnace"]
+            self.assertEqual(len(furnaces), 3)
+            for x, y in furnaces:
+                for sign in (-1, 1):
+                    arm = tiles[x + sign * dx * 2, y + sign * dy * 2]
+                    self.assertEqual(arm["direction"], (facing + 8) % 16)
+                    belt = tiles[x + sign * dx * 3, y + sign * dy * 3]
+                    self.assertEqual(belt["direction"], (facing - sign * 4) % 16)
+
     def test_no_robots_and_yellow_belt_before_piercing(self):
         obs = dict(tick=100, enabled_recipes={RED["item"]: True})
         rows = Mock()

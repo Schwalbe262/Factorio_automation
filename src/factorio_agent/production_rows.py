@@ -548,6 +548,9 @@ class ProductionRows:
 
     def _raise_input_claims(self, obs, state, world):
         """Reserve the enlarged row's inputs before committing hardware changes."""
+        steel = state.get("plan", {}).get("local_steel_per_minute")
+        if steel and world["spec"]["rate_per_minute"] * 20 > steel:
+            return {"status": "blocked", "reason": "foundation_local_steel_capacity_exceeded"}
         taps = []
         for tap in state.get("taps") or []:
             demand = round(input_demand(self.catalog, world, tap["item"]), 3)

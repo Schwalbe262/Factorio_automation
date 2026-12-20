@@ -33,6 +33,13 @@ def route(game, builder, obs, source, destination, entities):
 
 
 class FoundationFeed(unittest.TestCase):
+    def test_smelter_capacity_limits_rerating(self):
+        state = {"plan": {"local_steel_per_minute": 22.5}}
+        claims = ProductionRows._raise_input_claims
+        self.assertIsNone(claims(None, {}, state, {"spec": {"rate_per_minute": 1.125}}))
+        limit = claims(None, {}, state, {"spec": {"rate_per_minute": 1.2}})
+        self.assertEqual(limit["reason"], "foundation_local_steel_capacity_exceeded")
+
     def test_full_strip_still_probes_specialized_sites_before_rejecting_layout(self):
         from factorio_agent.production_site import _choose
 

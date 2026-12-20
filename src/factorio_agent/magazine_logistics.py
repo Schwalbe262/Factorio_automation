@@ -69,8 +69,8 @@ YELLOW = dict(item="firearm-magazine", output="belt", rate_per_minute=15.0)
 RED = dict(item="piercing-rounds-magazine", rate_per_minute=15.0)
 
 
-def local_steel(line, port):
-    """One electric furnace takes 37.5 iron/min for 7.5 steel/min and 15 piercing rounds/min."""
+def local_steel(line, port, *, furnaces=1):
+    """Each parallel electric furnace takes 37.5 iron/min for 7.5 steel/min."""
     from .routing import VECTORS
 
     x, y = xy(port)
@@ -87,15 +87,19 @@ def local_steel(line, port):
 
     for back in range(1, 9):
         add("transport-belt", 0, back)
-    for i in range(-2, 0):
+    first = -2 - 4 * (furnaces - 1)
+    for i in range(first, 0):
         add("transport-belt", i, 8, -4)
-    for i in range(-2, 1):
+    for i in range(first, 1):
         add("transport-belt", i, 14, 4)
-    add("electric-furnace", -2, 11)
-    for back in (9, 13):
-        add("fast-inserter", -2, back, 8)
-        add("small-electric-pole", -1, back)
-    iron = dict(port, item="iron-plate", position=point(0, 14), facing=(facing + 4) % 16, demand_per_minute=37.5)
+    for lane in range(first, 0, 4):
+        add("electric-furnace", lane, 11)
+        for back in (9, 13):
+            add("fast-inserter", lane, back, 8)
+            add("small-electric-pole", lane + 1, back)
+    iron = dict(
+        port, item="iron-plate", position=point(0, 14), facing=(facing + 4) % 16, demand_per_minute=37.5 * furnaces
+    )
     inputs = [iron if p == port else p for p in line["inputs"]]
     return dict(line, inputs=inputs, entities=line["entities"] + entities), entities
 

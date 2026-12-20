@@ -914,7 +914,9 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None, s
     return blocks
 
 
-def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False, product="low-density-structure"):
+def _structure_blocks(
+    site, obs, board, owner, size, blocks, *, assisted=False, product="low-density-structure", steel_furnaces=0
+):
     """Site structures and platform foundations near their dedicated feeders."""
     import math
 
@@ -951,6 +953,27 @@ def _structure_blocks(site, obs, board, owner, size, blocks, *, assisted=False, 
         return blocks
     if not foundation and not split and any(b.side == side for b in blocks):
         return sorted(blocks, key=lambda b: b.side != side)
+    if (
+        foundation
+        and steel_furnaces
+        and obs.get("enabled_recipes", {}).get("electric-furnace")
+        and resolve(board, product, "iron-plate", owner=owner).get("kind") == "planned_bus_tap"
+    ):
+        # A splitter inside the existing engine row cannot export a new port.
+        # When every branch is reserved, source iron and copper together instead.
+        areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+        taps = route_tap_sites(obs, feed["source"], item="steel-plate", name=f"{owner}:steel-plate")
+        if all(
+            any(a[0][0] <= x < a[1][0] and a[0][1] <= y < a[1][1] for a in areas)
+            for x, y in (xy(t["port"]) for t in taps)
+        ):
+            length = size[1] if view.facing in (0, 8) else size[0]
+            anchor = view.bus.length // 2 + length // 2
+            local = _nearby_blocks(site, obs, board, size, view, side, sign, anchor, False)
+            for block in local:
+                block.local_steel = steel_furnaces
+            if local:
+                return local
     nearby = _nearby_blocks(site, obs, board, size, view, side, sign, sources[0][0], split)
     # An existing district slot can be on the same side but beyond the
     # reachable steel branch. Retain it after the short foundation routes.
@@ -1054,6 +1077,9 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     if not blocks and product == "electronic-circuit" and returns_to_bus:
         blocks = _circuit_blocks(site, obs, board, owner, size)
     if product in ("low-density-structure", "space-platform-foundation") and not returns_to_bus:
+        import math
+
+        rate = design["spec"]["rate_per_minute"]
         blocks = _structure_blocks(
             site,
             obs,
@@ -1063,6 +1089,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             blocks,
             assisted=getattr(game, "backend", None) == "assisted",
             product=product,
+            steel_furnaces=math.ceil(rate * 20 / 7.5) if product == "space-platform-foundation" and rate <= 3 else 0,
         )
     build = builder_for(catalog, design)
     failures = []
@@ -1119,7 +1146,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             else:
                 area = line["reserved_area"]
                 if (
-                    product == "piercing-rounds-magazine"
+                    (product == "piercing-rounds-magazine" or getattr(block, "local_steel", False))
                     and obs.get("enabled_recipes", {}).get("electric-furnace")
                     and line["spec"]["rate_per_minute"] <= 15
                     and resolve(board, product, "steel-plate", owner=owner).get("kind") == ROUTE_TAP
@@ -1128,7 +1155,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
 
                     steel = next((p for p in line["inputs"] if p["item"] == "steel-plate"), None)
                     if steel:
-                        external, feeder = local_steel(line, steel)
+                        external, feeder = local_steel(line, steel, furnaces=getattr(block, "local_steel", 1))
                         tiles = builder._occupied_by_plan(feeder)
                         area = [list(q) for q in area]
                         for tile in tiles:
@@ -1194,6 +1221,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             )
             if routed.get("assisted_inputs"):
                 plan["assisted_inputs"] = routed["assisted_inputs"]
+            if getattr(block, "local_steel", 0):
+                plan["local_steel_per_minute"] = block.local_steel * 7.5
             settle(site, obs["world_id"], owner, block.name)
             return {
                 "ok": True,
