@@ -8,6 +8,26 @@ from factorio_agent.steam_restore import restore
 
 
 class SteamRestore(TestCase):
+    def test_solid_fuel_restart_preserves_rocket_feed_and_shares_batch(self):
+        from factorio_agent.steam_restore import _solid_restart
+
+        source = dict(
+            name="chemical-plant",
+            position=dict(x=1, y=1),
+            unit_number=1,
+            recipe="solid-fuel-from-petroleum-gas",
+            output_inventory={"solid-fuel": 49},
+        )
+        obs = dict(world_id="w", entities=[source], inventory={})
+        boiler = dict(position=dict(x=2, y=3), unit_number=2)
+        self.assertIsNone(_solid_restart(obs, boiler))
+        source["output_inventory"]["solid-fuel"] = 50
+        take = _solid_restart(obs, boiler)
+        self.assertEqual((take["type"], take["count"], take["unit_number"]), ("take", 40, 1))
+        obs["inventory"]["solid-fuel"] = 40
+        insert = _solid_restart(obs, boiler)
+        self.assertEqual((insert["type"], insert["count"], insert["unit_number"]), ("insert", 10, 2))
+
     @patch("factorio_agent.power_grid.plan_connection")
     def test_join_loaded_and_buffered_steam_even_when_both_generate(self, plan):
         from types import SimpleNamespace

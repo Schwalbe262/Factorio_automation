@@ -458,6 +458,45 @@ def _shared_intake(ex, obs, stages, idle, starved):
     return None
 
 
+def _solid_restart(obs, boiler):
+    """Split one surplus fuel batch across dry boilers while the coal drills restart."""
+    fuel = "solid-fuel"
+    carried = obs["inventory"].get(fuel, 0)
+    if carried:
+        return dict(
+            type="insert",
+            name="boiler",
+            position=boiler["position"],
+            unit_number=boiler["unit_number"],
+            inventory="fuel",
+            item=fuel,
+            count=min(10, carried),
+            world_id=obs["world_id"],
+            steam_restart=True,
+            reason="restart coal extraction with stored solid fuel",
+        )
+    for source in obs["entities"]:
+        if (
+            source["name"] == "chemical-plant"
+            and source.get("unit_number")
+            and (source.get("recipe") or "").startswith("solid-fuel-from-")
+            and (source.get("output_inventory") or {}).get(fuel, 0) >= 50
+        ):
+            return dict(
+                type="take",
+                name=source["name"],
+                position=source["position"],
+                unit_number=source["unit_number"],
+                item=fuel,
+                count=40,
+                world_id=obs["world_id"],
+                expected_recipe=source["recipe"],
+                steam_restart=True,
+                reason="reserve ten solid fuel for rocket production and restart dry boilers",
+            )
+    return None
+
+
 def restart(ex, obs):
     """Restart a dry expansion before waiting on an electrically powered defense line."""
     steam = getattr(ex, "steam_expansion", None)
@@ -539,6 +578,8 @@ def restart(ex, obs):
                 continue
             held = obs["inventory"].get("coal", 0)
             if held < 8:
+                if len(dry) >= 2 and (backup := _solid_restart(obs, boiler)):
+                    return backup
                 if not held and (batch := _steam_overflow(stages, obs)):
                     return batch
                 take = ex.bootstrap.ensure_item(obs, "coal", 50)

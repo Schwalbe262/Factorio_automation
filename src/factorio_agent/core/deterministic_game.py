@@ -905,6 +905,16 @@ return success{status="succeeded",unit_number=e.unit_number}
             body += """
 local e=target(x.position,x.name)
 if not e then return failure("target_missing") end
+if x.steam_restart then
+ if not d or d.world_id~=x.world_id or e.force~=f or e.unit_number~=x.unit_number or x.item~="solid-fuel"
+  then return failure("steam_restart_identity_changed")end
+ if x.type=="take" then
+  if e.name~="chemical-plant" or x.inventory or x.count~=40 or (e.get_recipe() or {}).name~=x.expected_recipe
+   or e.get_output_inventory().get_item_count{name=x.item,quality="normal"}<50
+   then return failure("steam_restart_fuel_changed")end
+ elseif e.name~="boiler" or x.inventory~="fuel" or x.count>10 or e.status~=defines.entity_status.no_fuel
+  or (e.get_fluid_contents().water or 0)<=0 then return failure("steam_restart_boiler_changed")end
+end
 if x.science_steel then
  if not d or d.world_id~=x.world_id or not x.unit_number or e.unit_number~=x.unit_number or e.force~=f
   or e.name~="steel-furnace" or x.type~="insert" or x.item~="coal" or x.inventory~="fuel"
