@@ -62,6 +62,35 @@ def upgrade(ex, obs):
     return None
 
 
+def fuel_upgrade(ex, obs, result):
+    """Spend a fuel wait on the advanced crude well only when both stages lack feed."""
+    if (
+        result.get("status") != "waiting"
+        or (result.get("evidence") or {}).get("item") != "rocket-fuel"
+        or not obs.get("enabled_recipes", {}).get(MODULE)
+    ):
+        return None
+    rows = obs.get("entities", ())
+    if not any(
+        e.get("recipe") == "solid-fuel-from-petroleum-gas" and e.get("status_name") == "fluid_ingredient_shortage"
+        for e in rows
+    ) or not any(
+        e.get("recipe") == "advanced-oil-processing"
+        and e.get("status_name") == "fluid_ingredient_shortage"
+        and (e.get("fluids") or {}).get("water", 0) >= 50
+        and (e.get("fluids") or {}).get("crude-oil", 0) < 100
+        for e in rows
+    ):
+        return None
+    oil = ex._oil_source("advanced-crude").state or {}
+    if oil.get("source_key") != "advanced-crude":
+        return None
+    action = _upgrade(ex, obs, oil, oil.get("core", {}).get("pumpjack"), "mining_drill_modules")
+    if action and action.get("type") == "insert":
+        return dict(action, reason="increase advanced crude supply for rocket fuel")
+    return action
+
+
 def _upgrade(ex, obs, oil, well, inventory):
     if not well:
         return None

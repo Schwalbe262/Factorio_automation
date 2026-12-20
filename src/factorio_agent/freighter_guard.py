@@ -91,6 +91,11 @@ def load_kit(ex, obs, state, kit, action, reason):
     loaded = state.get("loaded") or {}
     if silo.get("rocket_silo_status") != "rocket_ready":
         result = ex._rocket_parts().step(obs, {})
+        if not loaded:
+            from .oil_speed import fuel_upgrade
+
+            if upgrade := fuel_upgrade(ex, obs, result):
+                return upgrade
         if result.get("status") == "waiting" and not loaded and "space-platform-foundation" in kit:
             from .handlers.rocket import _foundation_steel
 

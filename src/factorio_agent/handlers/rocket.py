@@ -151,6 +151,10 @@ def _supply_wait(ex, obs, result, capability):
             return silo_motors(ex, obs, feed_iron=feed) or result
         result = supply(ex.production_rows, obs, orbital=True, feed_iron=feed) or result
     if capability != "rocket_silo" and result.get("status") == "waiting":
+        from ..oil_speed import fuel_upgrade
+
+        if upgrade := fuel_upgrade(ex, obs, result):
+            return upgrade
         result = _foundation_steel(ex, obs, orbital=capability if orbital else False) or result
     return result
 

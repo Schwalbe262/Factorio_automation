@@ -33,6 +33,35 @@ class OilSpeedTests(unittest.TestCase):
             ),
         )
 
+    def test_fuel_wait_buys_only_for_the_bound_crude_starved_advanced_line(self):
+        from factorio_agent.oil_speed import fuel_upgrade
+
+        state = dict(self.ex.oil_gathering.state, source_key="advanced-crude")
+        self.ex._oil_source = lambda key: NS(state=state if key == "advanced-crude" else {})
+        wait = dict(status="waiting", evidence=dict(item="rocket-fuel"))
+        fuel = dict(recipe="solid-fuel-from-petroleum-gas", status_name="fluid_ingredient_shortage")
+        plant = dict(recipe="advanced-oil-processing", status_name="fluid_ingredient_shortage", fluids={"water": 50})
+        self.obs["entities"] = [self.pump, self.belt, fuel, plant]
+        validate_take_many(fuel_upgrade(self.ex, self.obs, wait))
+        self.obs["inventory"]["speed-module"] = 1
+        action = fuel_upgrade(self.ex, self.obs, wait)
+        self.assertEqual((action["type"], action["unit_number"], action["count"]), ("insert", 7, 1))
+        self.assertIsNone(fuel_upgrade(self.ex, self.obs, dict(wait, status="blocked")))
+        self.assertIsNone(fuel_upgrade(self.ex, self.obs, dict(wait, evidence=dict(item="processing-unit"))))
+        for row, changes in (
+            (fuel, dict(status_name="working")),
+            (plant, dict(fluids={"water": 49})),
+            (plant, dict(fluids={"water": 50, "crude-oil": 100})),
+            (state, dict(world_id="other")),
+            (state, dict(source_key="crude-oil")),
+            (self.pump, dict(unit_number=8)),
+            (self.pump, dict(free_speed_slots=0)),
+        ):
+            before = row.copy()
+            row.update(changes)
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+            row.update(before)
+
     def test_paid_increment_only(self):
         act = upgrade(self.ex, self.obs)
         validate_take_many(act)
