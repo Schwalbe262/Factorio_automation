@@ -112,6 +112,20 @@ EXPENSIVE_ROUTES = frozenset({"mining_outpost", "remote_smelting"})
 SITE_RETRY_FACT_FILES = ("pcb-board.json", "material-sources.json", "site-plan.json")
 
 
+def _route_check_seconds(job, needs, tried):
+    # A remote bank survey plus the approach to a second trunk can consume
+    # the entire first check. Only widen a timed-out check of these same needs.
+    if (
+        job.get("capability") == "mining_outpost"
+        and (job.get("parameters") or {}).get("resource") == "coal"
+        and needs.get("reason") == "no_clean_extra_bank_connection_to_owned_ore_trunk"
+    ):
+        sig = plan_needs.signature(needs)
+        if any(t.get("signature") == sig and t.get("reason") == "route_search_budget_exhausted" for t in tried):
+            return 2 * REMEDY_BUDGET_SECONDS
+    return REMEDY_BUDGET_SECONDS
+
+
 def _replannable(reason: str) -> bool:
     return (
         reason.startswith("no_clear_")
@@ -2696,7 +2710,7 @@ class Supervisor:
                         "--options",
                         remedy.dumps(options),
                         "--seconds",
-                        str(REMEDY_BUDGET_SECONDS),
+                        str(_route_check_seconds(job, needs, job.get("remedies_tried") or [])),
                         "--next",
                         json.dumps(following),
                     ]

@@ -20,6 +20,19 @@ def cases():
 
 
 class NeedsContractTests(unittest.TestCase):
+    def test_second_coal_trunk_check_only_widens_for_same_timeout(self):
+        from factorio_agent.supervisor import _route_check_seconds
+
+        request = dict(capability="mining_outpost", parameters=dict(resource="coal"))
+        needs = plan_needs.make("plan", "no_clean_extra_bank_connection_to_owned_ore_trunk")
+        timeout = dict(signature=plan_needs.signature(needs), reason="route_search_budget_exhausted")
+        base = remedy.WHAT_IF_SECONDS
+        self.assertEqual(_route_check_seconds(request, needs, []), base)
+        self.assertEqual(_route_check_seconds(request, needs, [timeout]), 2 * base)
+        self.assertEqual(_route_check_seconds(request, needs, [dict(timeout, signature="other")]), base)
+        request["parameters"]["resource"] = "iron-ore"
+        self.assertEqual(_route_check_seconds(request, needs, [timeout]), base)
+
     def test_route_failures_name_both_ends_and_the_change(self):
         result = {
             "status": "blocked",

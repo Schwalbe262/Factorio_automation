@@ -725,6 +725,10 @@ class MiningOutposts:
             if tried.get("ok"):
                 return {"bank": candidate, "extension": tried}
         bank, extension, added = first  # no bank grows in place: a new module on a trunk
+        if resource == "coal" and extension.get("reason") == "paired_mining_reserved_columns_exhausted":
+            remote = self._depleted_coal_connection(obs, active, added)
+            if remote:
+                return {"connected": remote}
         connected = {}
         for primary in self._trunk_primaries(obs, resource, bank):
             connected = self.prepare_connected_bank(obs, primary, added)
@@ -736,6 +740,46 @@ class MiningOutposts:
         if not connected.get("ok"):
             return {"failure": {**connected, "upstream_extension_failure": extension.get("reason")}}
         return {"connected": connected}
+
+    def _depleted_coal_connection(self, obs, active, count):
+        """Survey one remote bank once, using clear inlets across proven coal trunks."""
+        drills = {xy(q) for bank in active for q in bank["plan"]["entities"] if q["name"] == "electric-mining-drill"}
+        spent = {
+            xy(e)
+            for e in obs.get("entities", [])
+            if e["name"] == "electric-mining-drill" and e.get("status_name") == "no_minable_resources"
+        }
+        if not drills or len(drills & spent) * 2 < len(drills):
+            return None
+        patches = other_patches(getattr(self, "site", None), obs["world_id"], "coal")
+        remote = [p for p in patches if MAX_OTHER_PATCH_DISTANCE < p["distance"] <= MAX_CONNECTED_PATCH_DISTANCE]
+        if not remote:
+            return None
+        occupied = {xy(e) for e in obs["entities"]}
+        inlets = {}
+        for bank in active:
+            found = self._trunk_targets(obs, bank)
+            if not found.get("ok"):
+                continue
+            if found["head"]:
+                return None  # Keep the existing balanced head preference.
+            for row in found["targets"]:
+                port = row["destination"]
+                x, y = xy(port)
+                dx, dy = VECTORS[port["facing"]]
+                if (x - dx, y - dy) not in occupied:
+                    inlets[(x, y, port["facing"])] = row
+        if not inlets:
+            return None
+        extra = self.prepare_on_patch(obs, "coal", count, min(remote, key=lambda p: p["distance"]))
+        if not extra.get("ok"):
+            return None
+        routed, tried = self._route_to_trunk(
+            obs, extra, list(inlets.values()), None, guide=guide_tuple(extra["plan"].get("site_exit"))
+        )
+        if routed:
+            routed["planning_attempts"] = {"sites": 1, "routes": tried["routes"]}
+        return routed
 
     def _trunk_primaries(self, obs, resource, first):
         """Banks a new module may feed, the patch's trunk bank first (``mine_trunk.patch_bank``), then

@@ -277,6 +277,38 @@ class OutpostExpansionTests(unittest.TestCase):
         self.c.prepare_on_patch.assert_called_once_with(self.obs, "iron-ore", 1, patches[-1])
         self.assertFalse(self.c.path.exists())
 
+    @patch("factorio_agent.outposts.other_patches", return_value=[{"distance": 429}])
+    def test_depleted_coal_shares_one_remote_search_across_trunks(self, patches):
+        banks = [dict(plan=mining_bank(x, 0.5, 1, "coal"), ready=True, nominal_rate_per_minute=30) for x in (0.5, 20.5)]
+        spent = [
+            dict(e, status_name="no_minable_resources")
+            for b in banks
+            for e in b["plan"]["entities"]
+            if e["name"] == "electric-mining-drill"
+        ]
+        self.obs["entities"] = [*spent, entity("transport-belt", 41.5, 10.5, 8)]
+
+        def inlet(x, facing):
+            return dict(destination=dict(position=dict(x=x, y=10.5), facing=facing))
+
+        blocked, clear = inlet(42.5, 4), inlet(44.5, 12)
+        self.c.dead_end_banks = Mock(return_value=[])
+        self.c.prepare_extension = Mock(return_value=dict(ok=False, reason="paired_mining_reserved_columns_exhausted"))
+        self.c._trunk_targets = Mock(
+            side_effect=[dict(ok=True, targets=[blocked], head=None), dict(ok=True, targets=[clear, clear], head=None)]
+        )
+        remote = dict(ok=True, plan=mining_pair(250.5, 10.5, 1, "coal"))
+        self.c.prepare_on_patch = Mock(return_value=remote)
+        self.c._route_to_trunk = Mock(return_value=(dict(ok=True), dict(routes=1)))
+        result = self.c.plan_growth(self.obs, "coal", 300, 30, banks)
+        self.assertEqual(result["connected"]["planning_attempts"], dict(sites=1, routes=1))
+        self.c.prepare_on_patch.assert_called_once()
+        self.assertEqual(self.c._route_to_trunk.call_args.args[2], [clear])
+        self.assertFalse(self.c.path.exists())
+        self.obs["entities"] = []
+        self.assertIsNone(self.c._depleted_coal_connection(self.obs, banks, 4))
+        patches.assert_called_once()
+
     def test_remote_patch_when_local_sites_run_out_early(self):
         from factorio_agent.outposts import NO_COMPLIANT_BANK
 
