@@ -714,8 +714,46 @@ def _reserve_blue_lane(ex, obs, blue):
     return False
 
 
+def _restart_red_inputs(ex, obs):
+    """Restart stalled red production with held inputs or a full iron pickup."""
+    from .construction_supply import COLLECT_BATCH, PLATE_BATCH
+    from .parallel_circuits import feed_green
+    from .science_engine_supply import circuit_iron
+
+    if obs.get("research") != "research-speed-6" or ex.game.backend != "assisted":
+        return None
+    held = obs["inventory"]
+    green = "electronic-circuit"
+    stalled = {
+        e["unit_number"]
+        for e in obs["entities"]
+        if e.get("recipe") == "advanced-circuit"
+        and e.get("unit_number")
+        and e.get("status_name") == "item_ingredient_shortage"
+        and e["inventory"].get(green, 0) < 2
+    }
+    if not stalled:
+        return None
+    pickup = None
+    if not getattr(ex, "reserve_mine_iron", False):
+        action = circuit_iron(ex, dict(obs, production_science_iron=True), requested=obs["research"], stalled=True)
+        if action and action.get("item") == "iron-plate":
+            if action.get("type") == "insert":
+                return action
+            if action.get("type") == "take_many" and action.get("count") == PLATE_BATCH:
+                pickup = action
+    if held.get(green, 0) < 2 * COLLECT_BATCH:
+        return pickup
+    stock = dict(held)
+    stock[green] -= COLLECT_BATCH
+    action = feed_green(ex, dict(obs, inventory=stock), replenish=lambda: None)
+    if action and any(m.get("unit_number") in stalled for m in action.get("moves", [action])):
+        return action
+    return pickup
+
+
 def paired_red_supply(ex, obs, missing):
-    """Finish a purple component from existing stock before replenishing upstream inputs."""
+    """Prefer processor surplus, then restart starved lines before small belt pickups."""
     from .oil_speed import collect_red
 
     spare = _processor_surplus(ex, obs)
@@ -743,6 +781,10 @@ def paired_red_supply(ex, obs, missing):
     ):
         blue = dict(blue, bindings={**producer["bindings"], **blue["bindings"]})
     action = collect_red(obs, blue, missing - held, track_batch=True)
+    if missing > held and (not action or action["count"] < 10):
+        restart = _restart_red_inputs(ex, obs)
+        if restart:
+            return restart
     if action and action["count"] + held >= 5:
         return action
 

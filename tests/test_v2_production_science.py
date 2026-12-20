@@ -187,6 +187,51 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
 
     @patch.object(ps, "_reserve_blue_lane", return_value=False)
     @patch.object(ps, "_processor_surplus", return_value=None)
+    @patch("factorio_agent.parallel_circuits.feed_green")
+    @patch("factorio_agent.science_engine_supply.circuit_iron")
+    def test_stalled_red_supplier_before_small_pickup(self, iron, supply, *_):
+        red, green = "advanced-circuit", "electronic-circuit"
+        belt = dict(ps.entity("transport-belt", 2.5, 3.5, 4), unit_number=72, belt_inventory={red: 5})
+        self.ex.blue = NS(
+            state=dict(phase="verified", world_id="w", catalog_fingerprint="fp", bindings={ps._key(belt): 72})
+        )
+        machine = dict(self.m, recipe=red, status_name="item_ingredient_shortage")
+        held = {"iron-plate": 50, green: 30}
+        self.obs.update(research="research-speed-6", entities=[belt, machine], inventory=held)
+        iron.return_value = dict(type="insert", item="iron-plate")
+        supply.return_value = dict(type="insert", item=green, unit_number=7, count=20)
+
+        def choose():
+            return ps.paired_red_supply(self.ex, self.obs, 30)
+
+        self.assertEqual(choose(), iron.return_value)
+        self.assertTrue(iron.call_args.kwargs["stalled"])
+        self.ex.reserve_mine_iron = True
+        self.assertEqual(choose(), supply.return_value)
+        self.assertEqual(supply.call_args.args[1]["inventory"][green], 20)
+        self.assertEqual(held[green], 30)
+        self.assertEqual(iron.call_count, 1)
+        supply.return_value["unit_number"] = 8
+        self.assertEqual(choose()["item"], red)
+        held[green] = 19
+        supply.return_value["unit_number"] = 7
+        self.assertEqual(choose()["item"], red)
+        self.ex.reserve_mine_iron = False
+        held["iron-plate"] = 0
+        iron.return_value = dict(type="take_many", item="iron-plate", count=49)
+        self.assertEqual(choose()["item"], red)
+        iron.return_value["count"] = 50
+        self.assertEqual(choose(), iron.return_value)
+        held[green] = 30
+        self.assertEqual(choose(), supply.return_value)
+        iron.reset_mock()
+        self.obs["entities"].append(dict(belt, position=dict(x=7.5, y=3.5), unit_number=73))
+        self.ex.blue.state["bindings"][ps._key(self.obs["entities"][-1])] = 73
+        self.assertEqual(choose()["count"], 10)
+        iron.assert_not_called()
+
+    @patch.object(ps, "_reserve_blue_lane", return_value=False)
+    @patch.object(ps, "_processor_surplus", return_value=None)
     def test_paired_pickup_spans_verified_producer_and_blue_belts(self, spare, reserve):
         red = "advanced-circuit"
         belts = [
