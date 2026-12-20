@@ -33,6 +33,42 @@ def route(game, builder, obs, source, destination, entities):
 
 
 class FoundationFeed(unittest.TestCase):
+    def test_full_strip_still_probes_specialized_sites_before_rejecting_layout(self):
+        from factorio_agent.production_site import _choose
+
+        site = FakeSite()
+        nearby = site.allocate_candidates("production", 12, 10, name="row", count=1, returns_to_bus=False, world_id="w")
+        site.allocate_candidates = Mock(return_value=[])
+        for product, hook in (
+            ("low-density-structure", "_structure_blocks"),
+            ("space-platform-foundation", "_structure_blocks"),
+            ("solid-fuel", "_fluid_blocks"),
+        ):
+            line = dict(spec=dict(product=product, rate_per_minute=1), reserved_area=[[0, 0], [12, 10]])
+            candidate = dict(line=line, genome=Mock(), descriptor=dict(id="row"))
+            design = dict(line, candidates=[candidate], arguments={})
+            if product == "solid-fuel":
+                design["fluid_source"] = "light-oil"
+            with (
+                patch(SITE + hook, return_value=nearby) as probe,
+                patch(SITE + "orientations", return_value=[SimpleNamespace(score=1)]),
+                patch("factorio_agent.layout_selection.option", return_value={"score": 1}),
+                patch("factorio_agent.layout_selection.ranked", side_effect=lambda xs: xs),
+            ):
+                options, choice = _choose(
+                    dict(world_id="w"),
+                    Mock(),
+                    site,
+                    design,
+                    "row",
+                    False,
+                    board={"blocks": {}},
+                    game=SimpleNamespace(backend="assisted"),
+                )
+            self.assertEqual(len(options), 1)
+            self.assertFalse(choice["infeasible"])
+            probe.assert_called_once()
+
     def test_only_assisted_steel_crossing_failure_keeps_copper_tap(self):
         from factorio_agent.production_site import _routes, ROUTE_TAP
 

@@ -486,7 +486,7 @@ def _no_mirror(t) -> bool:
 
 
 def _choose(
-    obs, catalog, site, design: dict, owner: str, returns_to_bus: bool, *, board=None
+    obs, catalog, site, design: dict, owner: str, returns_to_bus: bool, *, board=None, game=None
 ) -> tuple[list[dict], dict]:
     """Feasible options best first (probe: one allocation, best orientation) and the exploration choice."""
     from . import layout_selection as selection
@@ -508,7 +508,30 @@ def _choose(
             )
         except Exception:  # noqa: BLE001 - a candidate without a block is just infeasible
             blocks = []
-        if not blocks and board and returns_to_bus and design["spec"]["product"] == "electronic-circuit":
+        # A full production strip does not rule out a surveyed site beside a
+        # dedicated feeder. Probe the same alternatives used by _place_one.
+        product = design["spec"]["product"]
+        if not blocks and board and game is not None and design.get("fluid_source"):
+            blocks = _fluid_blocks(
+                game, obs, catalog, site, _candidate_design(design, candidate), board=board, owner=owner
+            )
+        if (
+            not blocks
+            and board
+            and not returns_to_bus
+            and product in ("low-density-structure", "space-platform-foundation")
+        ):
+            blocks = _structure_blocks(
+                site,
+                obs,
+                board,
+                owner,
+                size,
+                [],
+                assisted=getattr(game, "backend", None) == "assisted",
+                product=product,
+            )
+        if not blocks and board and returns_to_bus and product == "electronic-circuit":
             blocks = _circuit_blocks(site, obs, board, owner, size)
         if not blocks:
             infeasible.append({"variant": candidate["descriptor"]["id"], "reason": "no_allocation"})
@@ -536,7 +559,7 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
         return _place_one(game, builder, obs, catalog, site, board, design, owner=owner, returns_to_bus=returns_to_bus)
     from . import layout_selection as selection
 
-    options, choice = _choose(obs, catalog, site, design, owner, returns_to_bus, board=board)
+    options, choice = _choose(obs, catalog, site, design, owner, returns_to_bus, board=board, game=game)
     if not options:
         return {"ok": False, "reason": "no_layout_candidate_fits_a_site", "infeasible": choice["infeasible"][-6:]}
     if (
