@@ -3,6 +3,7 @@
 CABLE_PICKUP = r"""
 local copper=x.copper_peer
 local cargo=copper and "copper-plate" or "copper-cable"
+if x.acid_repair=="iron-plate" then cargo="iron-plate" end
 local steam_end=x.steam_ghost and x.name=="underground-belt" and
  (x.belt_to_ground_type=="input" or x.belt_to_ground_type=="output")
 if x.steam_ghost or x.mine_ghost then

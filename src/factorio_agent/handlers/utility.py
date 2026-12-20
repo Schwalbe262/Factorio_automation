@@ -7,6 +7,11 @@ from .upkeep import defense_upkeep_while_waiting
 
 
 def step(ex, obs, parameters):
+    from ..acid_restore import restore
+
+    repair = restore(ex, obs)
+    if repair:
+        return repair
     return defense_upkeep_while_waiting(ex, obs, utility_science.step(ex, obs))
 
 

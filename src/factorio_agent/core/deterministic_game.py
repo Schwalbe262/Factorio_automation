@@ -805,6 +805,10 @@ if not a.mine_entity(e) then return failure("mining_failed") end
 return success{status="succeeded"}
 """
         elif kind == "build":
+            if "acid_repair" in action:
+                from ..acid_restore import CHECK
+
+                body += CHECK + 'if not acid_site(x) then return failure("acid_repair_site_changed") end; '
             if "water_peers" in action:
                 from ..late_water import CHECK
 
@@ -856,6 +860,7 @@ if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
                 body += 'if ((x.position.x-a.position.x)^2+(x.position.y-a.position.y)^2)^0.5>a.build_distance then return failure("out_of_reach") end; '
             elif (
                 action.get("cable_spill")
+                or action.get("acid_repair") == "iron-plate"
                 or action.get("science_mix")
                 or action.get("plastic_coal_gap")
                 or (action.get("mine_ghost") and action["name"] == "transport-belt")
@@ -885,6 +890,10 @@ end
 if x.water_peers then
  d.water_replacements=d.water_replacements or {}
  d.water_replacements[tostring(x.previous_unit)]=e.unit_number
+end
+if x.acid_repair then
+ d.acid_replacements=d.acid_replacements or {}
+ d.acid_replacements[tostring(x.previous_unit)]=e.unit_number
 end
 return success{status="succeeded",unit_number=e.unit_number}
 """
