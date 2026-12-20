@@ -704,6 +704,17 @@ def paired_red_supply(ex, obs, missing):
     ):
         return None
     held = obs["inventory"].get("advanced-circuit", 0)
+    # Include circuits still travelling from the commissioned producer.
+    # Keep the extra pickup scope local to paired science and leave both
+    # saved binding maps untouched.
+    producer = getattr(getattr(ex, "advanced_circuits", None), "state", None) or {}
+    if (
+        producer.get("phase") == "verified"
+        and producer.get("world_id") == obs["world_id"]
+        and producer.get("catalog_fingerprint") == ex.catalog.fingerprint
+        and producer.get("bindings")
+    ):
+        blue = dict(blue, bindings={**producer["bindings"], **blue["bindings"]})
     action = collect_red(obs, blue, missing - held)
     if action and action["count"] + held >= 5:
         return action

@@ -185,6 +185,35 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         belt["unit_number"] = 73
         self.assertIsNone(ps.paired_red_supply(self.ex, self.obs, 5))
 
+    @patch.object(ps, "_reserve_blue_lane", return_value=False)
+    @patch.object(ps, "_processor_surplus", return_value=None)
+    def test_paired_pickup_spans_verified_producer_and_blue_belts(self, spare, reserve):
+        red = "advanced-circuit"
+        belts = [
+            dict(ps.entity("transport-belt", x + 0.5, 3.5, 4), unit_number=x, belt_inventory={red: 3})
+            for x in (1, 2, 3)
+        ]
+        self.obs.update(research="research-speed-6", entities=belts)
+        blue = dict(phase="verified", world_id="w", catalog_fingerprint="fp", bindings={ps._key(belts[1]): 2})
+        self.ex.blue = NS(state=blue)
+        producer = dict(blue, bindings={ps._key(belts[0]): 1})
+        self.ex.advanced_circuits = NS(state=producer)
+        action = ps.paired_red_supply(self.ex, self.obs, 10)
+        self.assertEqual(action["count"], 6)
+        self.assertEqual({s["unit_number"] for s in action["sources"]}, {1, 2})
+        self.assertEqual(len(blue["bindings"]), 1)
+        for change in (
+            dict(world_id="old"),
+            dict(catalog_fingerprint="old"),
+            dict(phase="build"),
+            dict(bindings={ps._key(belts[0]): 4}),
+        ):
+            self.ex.advanced_circuits.state = dict(producer, **change)
+            self.assertIsNone(ps.paired_red_supply(self.ex, self.obs, 10))
+        self.ex.advanced_circuits.state = producer
+        reserve.return_value = True
+        self.assertIsNone(ps.paired_red_supply(self.ex, self.obs, 10))
+
     @patch("factorio_agent.science_engine_supply.circuit_iron")
     def test_speed_five_collects_and_starts_five_ready_labs_before_iron(self, iron):
         stock = {i + "-science-pack": 1 for i in ("automation", "logistic", "chemical")}
