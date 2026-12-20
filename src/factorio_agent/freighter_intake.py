@@ -29,6 +29,7 @@ local function layout(h)
   for y=5,7 do for x=2,4 do part(floor,tile,sign*(x+.5),y+.5)end end
   part(devices,"solar-panel",sign*3.5,6.5)
  end
+ for y=5,7 do part(floor,tile,-1.5,y+.5)end
  return {floor,devices,arms}
 end
 local function circuit(h,units,write)
@@ -78,7 +79,7 @@ local function circuit(h,units,write)
   local c=params and params.conditions[1]
   local out=params and params.outputs[1]
   if not c or not c.first_signal or c.first_signal.name~=n or c.comparator~="<" or c.constant~=6
-   or not out or not out.signal or out.signal.name~=n or out.copy_count_from_input or out.constant~=1 then return false end
+   or not out or not out.signal or out.signal.name~=n or out.copy_count_from_input or (out.constant or 1)~=1 then return false end
  end
  for i=1,2 do
   local cb=units[i].get_control_behavior()
@@ -111,7 +112,7 @@ local function intake()
    local ground=s.get_tile(q.position).name
    local e=stage~=1 and s.find_entity(q.name,q.position)
    if not order then
-    if pending then break end
+    if pending and (stage~=1 or i<=#parts-3)then break end
     if stock(q.name)<1 then return failure("intake_stock_missing")end
     return ready(stage,i)
    end

@@ -252,6 +252,7 @@ function finish_intake()
   finish()
   if name~="space-platform-foundation" then
    local e=entities[key(pos)]
+   e.name=name
    e.quality={name="normal"}
    wireable(e)
    if name=="fast-inserter" then
@@ -263,7 +264,7 @@ function finish_intake()
  end
 end
 """)
-        for stage, count in ((1, 36), (2, 7), (0, 0), (3, 2), (4, 0)):
+        for stage, count in ((1, 39), (2, 7), (0, 0), (3, 2), (4, 0)):
             q = self.lua.execute(intake)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
@@ -272,8 +273,33 @@ end
             self.assertTrue(result.ok, result.reason)
             self.assertEqual(self.lua.eval("#queued"), count)
             self.assertFalse(self.lua.execute(install).ok)
+            if stage == 1:
+                self.lua.execute("""
+for i=39,37,-1 do
+ table.remove(queued)
+ d.freighter_intake.orders[1][i]=nil
+end
+""")
+                resume = self.lua.execute(intake)
+                self.assertEqual(resume.index, 37)
+                resume.world_id = "w"
+                self.lua.globals().x = resume
+                self.assertTrue(self.lua.execute(install).ok)
+                self.assertEqual(self.lua.eval("#queued"), 39)
             self.lua.execute("finish_intake()")
-        self.assertEqual(self.lua.eval('stock["space-platform-foundation"]'), 4)
+            if stage == 0:
+                self.lua.execute("""
+for _,e in pairs(entities)do
+ if e.name=="decider-combinator" then
+  output=e.get_control_behavior().parameters.outputs[1]
+  output.constant=nil
+ end
+end
+""")
+                self.lua.execute("output.constant=2")
+                self.assertEqual(self.lua.execute(intake).reason, "intake_wires_changed")
+                self.lua.execute("output.constant=nil")
+        self.assertEqual(self.lua.eval('stock["space-platform-foundation"]'), 1)
         for name in ("metallic", "carbonic", "oxide"):
             self.assertEqual(self.lua.execute(intake).status, "waiting")
             self.lua.globals().stock[name + "-asteroid-chunk"] = 1
