@@ -625,6 +625,28 @@ class GenericProduceRowTests(unittest.TestCase):
         self.assertEqual(option["parameters"], dict(belt, rate_per_minute=15.0))
         self.assertEqual(option["nodes"][0]["id"], "auto_produce_processing-unit__belt_15")
 
+    def test_unfinished_growth_does_not_compound_the_next_target(self):
+        base = dict(item="processing-unit", rate_per_minute=6.3, fluid_source="processing-unit-sulfuric-acid")
+        demand = dict(
+            block="production_row_processing-unit",
+            item=base["item"],
+            kind="at_capacity",
+            consumers=[dict(block="science", n=1, lost_seconds_per_minute=60)],
+            lost_seconds_per_minute=60,
+        )
+        jobs = BASE_JOBS + [job("produce", parameters=base)]
+        state = dict(jobs=jobs, capabilities=CAPABILITIES)
+        for status, rate in zip(("failed", "blocked", "waiting", "running"), (600, 403.2, 201.6, 100.8)):
+            jobs.append(job("produce", status, parameters=dict(base, rate_per_minute=rate)))
+        target = dict(base, rate_per_minute=12.6)
+        self.assertEqual(gp.produce_options(demand, {}, state)[0]["parameters"], target)
+        jobs.append(job("produce", "blocked", parameters=target))
+        stalled = gp.produce_options(demand, {}, state)[0]
+        self.assertFalse(stalled["feasible"])
+        self.assertIn("12.6/min stalled", stalled["reason"])
+        jobs[-1]["status"] = "succeeded"
+        self.assertEqual(gp.produce_options(demand, {}, state)[0]["parameters"]["rate_per_minute"], 25.2)
+
     def test_partial_starvation_sizes_one_over_one_minus_share(self):
         b = {
             "block": "production_row_inserter",

@@ -399,17 +399,20 @@ def produce_options(b, observation, state) -> list[dict]:
         return [_option("produce_row", feasible=False, reason=f"row {b.get('kind')}: not a capacity limit")]
     # A belt row and a construction chest for the same item feed different
     # consumers. Grow the family actually measured by the bottleneck audit.
+    # A stalled or pending target is not installed capacity. Counting it
+    # doubles failed requests again and bypasses the stalled-target guard.
     block = str(b.get("block") or "").split("__row", 1)[0]
     requests = [
         j["parameters"]
         for j in state["jobs"]
         if j.get("capability") == PRODUCE_CAPABILITY
+        and j.get("status") == "succeeded"
         and (j.get("parameters") or {}).get("item") == item
         and BLOCK_PREFIX + row_key(j["parameters"]) == block
         and _number(j["parameters"].get("rate_per_minute"))
     ]
     if not requests:
-        return [_option("produce_row", feasible=False, reason=f"no produce job for {item}")]
+        return [_option("produce_row", feasible=False, reason=f"no successful produce job for {item}")]
     base = max(requests, key=lambda p: float(p["rate_per_minute"]))
     current = float(base["rate_per_minute"])
     if float(b.get("lost_seconds_per_minute") or 0) < MIN_LOST_SECONDS:
