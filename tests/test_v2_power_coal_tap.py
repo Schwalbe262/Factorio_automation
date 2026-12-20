@@ -77,6 +77,29 @@ def fake_route(game, builder, obs, source, destination, reserved, **kw):
 
 
 class PowerCoalTapFlow(unittest.TestCase):
+    def test_missing_probe_uses_only_native_coal_peer_in_same_bank(self):
+        old, peer = [e for e in self.bank["plan"]["entities"] if e["name"] == "electric-mining-drill"][:2]
+        coal = dict(template=pct.TEMPLATE, trunk=mine_trunk.trunk_key(self.bank), drill=old)
+        doc = dict(world_id="w", catalog_fingerprint="c", banks=[self.bank])
+        (self.root / "mining-outposts.json").write_text(json.dumps(doc))
+        builder = SimpleNamespace(path=self.root / "factory-builder.json", catalog=CATALOG, game=Mock())
+        live = dict(peer, unit_number=27, status_name="no_power", energy=0)
+        obs = dict(world_id="w", entities=[live])
+        builder.game.query.return_value = {"ok": False}
+        self.assertEqual(pct.sample_source(builder, obs, coal), (coal, None))
+        builder.game.query.return_value = {"ok": True}
+        with patch("factorio_agent.power_grid.reconnect_network", return_value=dict(type="build")) as join:
+            self.assertEqual(pct.sample_source(builder, obs, coal)[1]["type"], "build")
+            self.assertEqual(join.call_args.kwargs["unit"], 27)
+        live.update(status_name="working", electric_network_connected=True, energy=10)
+        selected, action = pct.sample_source(builder, obs, coal)
+        self.assertIsNone(action)
+        self.assertEqual((selected["drill"], selected["sample_unit"]), (peer, 27))
+        self.assertEqual(coal["drill"], old)
+        self.assertEqual(pct.sample_source(builder, dict(obs, world_id="other"), coal), (coal, None))
+        live["direction"] = (peer["direction"] + 4) % 16
+        self.assertEqual(pct.sample_source(builder, obs, coal), (coal, None))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

@@ -1775,6 +1775,9 @@ return success{pipes=rows,boiler_water=water}
         taken = {k: check[k] for k in ("entity", "position") if k in check}
         return dict(taken, preflight_reason=str(check.get("reason", "coal_feed_preflight_failed")))
 
+    def _power_sample_source(self, observation, coal):
+        return coal, None
+
     def _ensure_belt_fed_power(self, observation: dict, power: dict, sample_key: str) -> dict:
         """Build/repair the dedicated coal feed and verify belt-fed flow (``power_flow_ready``)."""
         if "coal_plan" not in self.state:
@@ -1790,6 +1793,14 @@ return success{pipes=rows,boiler_water=water}
         cutover = self.state.get("electric_coal_cutover")
         if cutover and _find(observation, cutover["old"]) is None:
             return _report("waiting", "electric coal cutover owns the coal drill site", cutover=cutover)
+        coal, repair = self._power_sample_source(observation, coal)
+        if repair:
+            return repair
+        unit = coal.get("sample_unit")
+        if self.state.get(sample_key + "_unit") != unit:
+            self.state.pop(sample_key, None)
+            self.state[sample_key + "_unit"] = unit
+            self._save()
         boiler = next(e for e in power["entities"] if e["name"] == "boiler")
         # Start the coal drill as soon as it stands, before its belt is
         # finished: it mines while the belt is laid and the belt fills as it

@@ -164,6 +164,47 @@ def join_candidates(rows, occupied) -> list[dict]:
     return found
 
 
+def sample_source(builder, obs, coal):
+    """Measure another member of the same tapped bank if the original drill is gone."""
+    from .power_grid import reconnect_network
+
+    if coal.get("template") != TEMPLATE or not coal.get("trunk") or _find(obs, coal["drill"]):
+        return coal, None
+    mining = _read(builder.path.parent / "mining-outposts.json")
+    if mining.get("world_id") != obs["world_id"] or mining.get("catalog_fingerprint") != builder.catalog.fingerprint:
+        return coal, None
+    bank = mine_trunk.find_bank(mining.get("banks"), coal["trunk"])
+    if not bank or not bank.get("ready") or bank["plan"].get("resource") != "coal":
+        return coal, None
+    drills = [d for d in bank["plan"]["entities"] if d["name"] == "electric-mining-drill"]
+    if coal["drill"] not in drills:
+        return coal, None
+    dark = None
+    for spec in drills:
+        live = _find(obs, spec)
+        if not live or live.get("direction") != spec["direction"] or not live.get("unit_number"):
+            continue
+        unit = live["unit_number"]
+        payload = json.dumps(json.dumps(dict(position=spec["position"], unit=unit, direction=spec["direction"])))
+        check = builder.game.query(
+            "local q=helpers.json_to_table("
+            + payload
+            + """)
+local e=s.find_entity("electric-mining-drill",q.position)
+return {ok=e and e.unit_number==q.unit and e.direction==q.direction and e.force==f
+ and e.mining_target and e.mining_target.name=="coal" or false}"""
+        )
+        if not check.get("ok"):
+            continue
+        if live.get("electric_network_connected") and live.get("energy", 0) > 0:
+            return dict(coal, drill=spec, sample_unit=unit), None
+        if live.get("status_name") == "no_power":
+            dark = unit
+    if dark:
+        return coal, reconnect_network(builder.game, builder, obs, "electric-mining-drill", unit=dark)
+    return coal, None
+
+
 def adopted_plan(old: dict, branch: dict, kept, *, bank_drill: dict, tap: dict, world_id: str) -> dict:
     """The builder's new ``coal_plan``: branch + kept feed belts + old poles, measured on a bank drill."""
     kept_tiles = {xy(e) for e in kept}

@@ -244,6 +244,11 @@ class V2FactoryBuilder(FactoryBuilder):
             self.paid_burner_seed = PaidBurnerSeed(self.game, self.catalog)
         return self.paid_burner_seed.step(observation, key, entity, count, bootstrap=self.bootstrap, move=self._move)
 
+    def _power_sample_source(self, observation, coal):
+        from .power_coal_tap import sample_source
+
+        return sample_source(self, observation, coal)
+
     def _power_plan_clear(self, entities):
         """No power plan entity on ore or a mining reservation (the policy ``ensure_plan`` enforces).
 
