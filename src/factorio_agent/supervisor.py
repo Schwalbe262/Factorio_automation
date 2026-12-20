@@ -2689,7 +2689,11 @@ class Supervisor:
 
         rows.sort(key=order)
         active = [j for j in jobs if j.get("status") in ACTIVE]
-        researching = any(j.get("capability") == "research" for j in active)
+        servicing = any(
+            j.get("capability") == "research"
+            or (j.get("capability") or "").startswith(("rocket_", "freighter_", "orbital_"))
+            for j in active
+        )
         used = slots_used(active)
         busy = {admission_lane(j["capability"], j.get("parameters")) for j in active}
         for job in rows:
@@ -2729,7 +2733,7 @@ class Supervisor:
                 continue
             if checked or now - state["last"] < REMEDY_CHECK_SECONDS:
                 continue
-            if researching and capability in EXPENSIVE_ROUTES and now < getattr(self, "_route_search_due", 0):
+            if servicing and capability in EXPENSIVE_ROUTES and now < getattr(self, "_route_search_due", 0):
                 continue
             facts = self._site_facts(context[0])
             changed = state["facts"] is not None and facts != state["facts"]
@@ -2800,7 +2804,7 @@ class Supervisor:
             checked = True
             state.update(last=self.clock(), facts=facts, checks=state["checks"] + 1)
             if capability in EXPENSIVE_ROUTES and receipt.get("fits") is False:
-                # While research can still build, spend roughly one second in
+                # During research and launch operations, spend roughly one second in
                 # failed long searches per nine seconds of normal work. One
                 # shared cooldown covers all resources; never spend a deferred
                 # rung. Known solutions and new feed facts bypass it above.

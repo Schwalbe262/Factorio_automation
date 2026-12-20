@@ -506,6 +506,12 @@ class SupervisorLadderTests(LadderFixture):
         self.assertEqual(self.s._remedy["fuel"]["last"], self.clock())
 
     def test_slow_mine_checks_share_research_time_and_resume_oldest_without_spending_rungs(self):
+        self.check_route_cooldown("research")
+
+    def test_freighter_construction_keeps_running_between_expensive_mine_searches(self):
+        self.check_route_cooldown("freighter_wings")
+
+    def check_route_cooldown(self, capability):
         self.s.max_seconds = None
 
         def expensive(rung, options):
@@ -513,7 +519,7 @@ class SupervisorLadderTests(LadderFixture):
             return {"fits": False, "reason": "no"}
 
         ladder = LadderCLI(self.cli, expensive)
-        self.cli.jobs["science"] = job("science", "research", status="running")
+        self.cli.jobs["science"] = job("science", capability, status="running")
         for resource in ("coal", "iron-ore"):
             self.blocked(
                 resource,
