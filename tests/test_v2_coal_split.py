@@ -118,6 +118,19 @@ class CoalSplit(TestCase):
         self.power_branch("bus_lane:coal", along=1)
         self.assertIsNone(self.step())
 
+    def test_share_only_after_complete_lane_then_require_real_coal(self):
+        tail = entity("transport-belt", 6.5, 1.5, 4)
+        self.lane.state.update(phase="build", trunk=dict(tail=tail["position"], lane=3), plan=dict(entities=[tail]))
+        self.lane._publish(self.obs)
+        self.ex.chemicals.state = {}
+        self.assertIsNone(self.step())
+        self.obs["entities"].append(dict(tail, unit_number=24, belt_inventory={}))
+        self.assertEqual(self.step()["output_priority"], "none")
+        self.splitter["splitter_output_priority"] = "none"
+        self.assertIsNone(self.lane.proof(self.obs))
+        self.obs["entities"][-1]["belt_inventory"] = {"coal": 1}
+        self.assertEqual(self.lane.proof(self.obs)["tail_items"], 1)
+
     def test_share_with_downstream_steam_and_restore_when_reserve_falls(self):
         live = self.power_branch()
         action = self.step()

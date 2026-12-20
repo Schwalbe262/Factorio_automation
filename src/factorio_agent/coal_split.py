@@ -116,7 +116,7 @@ def balance(ex, obs):
     if (
         state.get("world_id") != obs["world_id"]
         or state.get("catalog_fingerprint") != ex.catalog.fingerprint
-        or state.get("phase") != "verified"
+        or state.get("phase") not in ("build", "verified")
         or source.get("kind") != "mine_trunk_tap"
         or tap.get("name") != name
         or tap.get("trunk") != power.get("trunk")
@@ -131,6 +131,14 @@ def balance(ex, obs):
     elif target == "balanced":
         if not tapped_surplus(ex, obs):
             target = "after"
+    elif state["phase"] == "build":
+        # Proof must still witness real coal at the tail. Open the branch
+        # when the complete lane is waiting only for that first delivery.
+        lane.proof(obs)
+        if (lane.last_proof_failure or {}).get("reason") == "bus_lane_tail_without_item" and tapped_surplus(
+            ex, obs, plastic=True
+        ):
+            target = "balanced"
     elif _dry_plant(ex, obs) and tapped_surplus(ex, obs, plastic=True):
         target = "balanced"
     if target == tap["serve"] and mine_trunk.tap_standing(obs, tap):
