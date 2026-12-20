@@ -86,6 +86,11 @@ class SiteService:
 
         return reconnect_network(self.game, builder, obs, machine["name"], unit=machine["unit_number"])
 
+    def steam_coal_bridge(self, builder, obs, board, sources, targets):
+        from ..steam_bridge import prepare
+
+        return prepare(self.game, builder, obs, board, sources, targets)
+
     def science_power_gap(self, builder, obs, machines):
         from ..science_restore import power_gap
 

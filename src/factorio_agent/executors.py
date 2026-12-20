@@ -1406,10 +1406,12 @@ class StarterExecutors:
         from .district_restart import restart as restart_district
         from .mine_restore import restore as restore_mine
         from .steam_restore import restart
+        from .steam_bridge import recover as recover_steam_feed
 
         power = (
             restart(self, obs)
             or restore_mine(self, obs)
+            or recover_steam_feed(self, obs)
             or post_launch_coal(self, obs, capability)
             or restart_district(self, obs)
         )
