@@ -994,6 +994,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             ):
                 failures.append({"allocation": block.name, "reason": "board_reservation_overlap"})
                 continue
+            feeder = []
+            external = line
             if getattr(block, "assisted_inputs", False):
                 from .electric_engine_supply import buffers, paired_buffers
 
@@ -1009,7 +1011,30 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
                     continue
             else:
                 area = line["reserved_area"]
-                routed = _routes(game, builder, obs, board, line, owner, product, block, catalog)
+                if (
+                    product == "piercing-rounds-magazine"
+                    and obs.get("enabled_recipes", {}).get("electric-furnace")
+                    and line["spec"]["rate_per_minute"] <= 15
+                    and resolve(board, product, "steel-plate", owner=owner).get("kind") == ROUTE_TAP
+                ):
+                    from .magazine_logistics import local_steel
+
+                    steel = next((p for p in line["inputs"] if p["item"] == "steel-plate"), None)
+                    if steel:
+                        external, feeder = local_steel(line, steel)
+                        tiles = builder._occupied_by_plan(feeder)
+                        area = [list(q) for q in area]
+                        for tile in tiles:
+                            for axis, value in enumerate(tile):
+                                area[0][axis] = min(area[0][axis], value - 0.5)
+                                area[1][axis] = max(area[1][axis], value + 0.5)
+                        if any(
+                            overlap(area, b["reserved_area"])
+                            for b in board["blocks"].values()
+                            if b.get("reserved_area")
+                        ):
+                            continue
+                routed = _routes(game, builder, obs, board, external, owner, product, block, catalog)
             if not routed["ok"]:
                 failures.append({"allocation": block.name, **routed})
                 continue
@@ -1033,6 +1058,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
                 failures.append({"allocation": block.name, "reason": "lane_merge_fed_by_route", "audit": intrusions})
                 continue
             groups = rows(line)
+            if feeder:
+                groups = groups + [{"entities": feeder}]
             power = connect_power_groups(game, builder, obs, groups, routed["entities"] + keepouts)
             if not power.get("ok"):
                 failures.append({"allocation": block.name, "reason": power.get("reason", "power_failed")})
@@ -1045,7 +1072,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
             obstacles = {(e["name"], *xy(e)): e for r in routed["routes"] + [check] for e in r["clear_obstacles"]}
             plan = _plan(
                 entities,
-                line["inputs"] + [line["output"]],
+                external["inputs"] + [line["output"]],
                 reserved_area=area,
                 underground_pairs=[pair for r in routed["routes"] for pair in r.get("underground_pairs", [])]
                 + planned_tap.tap_pairs(routed["taps"]),

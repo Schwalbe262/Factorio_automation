@@ -5,6 +5,31 @@ from factorio_agent.magazine_logistics import RETIRE, YELLOW, RED, bus_step
 
 
 class NetworkTests(unittest.TestCase):
+    def test_local_smelter_across_rotations(self):
+        from factorio_agent.magazine_logistics import local_steel
+        from factorio_agent.routing import VECTORS
+        from factorio_agent.transport import xy
+
+        for facing, (dx, dy) in VECTORS.items():
+            steel = dict(item="steel-plate", position=dict(x=2.5, y=3.5), facing=facing)
+            line = dict(inputs=[steel], entities=[])
+            outer, feeder = local_steel(line, steel)
+            iron = outer["inputs"][0]
+            self.assertEqual(iron["item"], "iron-plate")
+            self.assertEqual(iron["demand_per_minute"], 37.5)
+            self.assertEqual(line["inputs"][0]["item"], "steel-plate")
+            tiles = {xy(e): e for e in feeder}
+            self.assertEqual(len(tiles), len(feeder))
+            self.assertEqual(tiles[xy(iron)]["direction"], iron["facing"])
+            self.assertEqual(tiles[2.5 - dx, 3.5 - dy]["direction"], facing)
+            furnace = next(e for e in feeder if e["name"] == "electric-furnace")
+            x, y = xy(furnace)
+            for sign in (-1, 1):
+                arm = tiles[x + sign * dx * 2, y + sign * dy * 2]
+                self.assertEqual(arm["name"], "fast-inserter")
+                self.assertEqual(arm["direction"], (facing + 8) % 16)
+                self.assertEqual(tiles[x + sign * dx * 3, y + sign * dy * 3]["name"], "transport-belt")
+
     def test_no_robots_and_yellow_belt_before_piercing(self):
         obs = dict(tick=100, enabled_recipes={RED["item"]: True})
         rows = Mock()

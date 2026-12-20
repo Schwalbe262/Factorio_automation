@@ -954,6 +954,7 @@ return success{sites=out}
             "burner-mining-drill": (2, 2),
             "stone-furnace": (2, 2),
             "steel-furnace": (2, 2),
+            "electric-furnace": (3, 3),
             "electric-mining-drill": (3, 3),
             "lab": (3, 3),
             "assembling-machine-1": (3, 3),

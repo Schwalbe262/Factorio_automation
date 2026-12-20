@@ -1,4 +1,4 @@
-"""One-time retirement of legacy ammunition requests. All stock remains owned."""
+"""Main belt ammunition supply and retirement of legacy requests."""
 
 from pathlib import Path
 from .gas_link_build import _read
@@ -67,6 +67,37 @@ def retire(ex, obs):
 
 YELLOW = dict(item="firearm-magazine", output="belt", rate_per_minute=15.0)
 RED = dict(item="piercing-rounds-magazine", rate_per_minute=15.0)
+
+
+def local_steel(line, port):
+    """One electric furnace takes 37.5 iron/min for 7.5 steel/min and 15 piercing rounds/min."""
+    from .routing import VECTORS
+
+    x, y = xy(port)
+    facing = port["facing"]
+    dx, dy = VECTORS[facing]
+    entities = []
+
+    def point(across, back):
+        return dict(x=x + across * dy - back * dx, y=y - across * dx - back * dy)
+
+    def add(name, across, back, turn=0):
+        direction = (facing + turn) % 16 if name in ("transport-belt", "fast-inserter") else 0
+        entities.append(dict(name=name, position=point(across, back), direction=direction))
+
+    for back in range(1, 9):
+        add("transport-belt", 0, back)
+    for i in range(-2, 0):
+        add("transport-belt", i, 8, -4)
+    for i in range(-2, 1):
+        add("transport-belt", i, 14, 4)
+    add("electric-furnace", -2, 11)
+    for back in (9, 13):
+        add("fast-inserter", -2, back, 8)
+        add("small-electric-pole", -1, back)
+    iron = dict(port, item="iron-plate", position=point(0, 14), facing=(facing + 4) % 16, demand_per_minute=37.5)
+    inputs = [iron if p == port else p for p in line["inputs"]]
+    return dict(line, inputs=inputs, entities=line["entities"] + entities), entities
 
 
 def bus_step(ex, obs):
