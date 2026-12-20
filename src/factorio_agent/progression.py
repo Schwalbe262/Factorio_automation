@@ -813,6 +813,36 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     proposed: list[dict] = capacity_nodes(jobs, queue_nodes, observation, capabilities)[: max(0, limit)]
     if (
         len(proposed) < limit
+        and "furnace_upgrade" in capabilities
+        and "smelting_district" in succeeded
+        and "advanced-material-processing" in _names(observation.get("technologies"))
+        and "steel-furnace" in _names(observation.get("enabled_recipes"))
+        and not any(
+            q.get("capability") in ("smelting_capacity", "furnace_upgrade", "paired_smelting")
+            and q.get("status") in ("pending", "waiting", "running", "blocked")
+            for q in (*jobs, *queue_nodes)
+        )
+    ):
+        for bank in (observation.get("smelting_throughput_bounds") or {}).get("banks", []):
+            rate = bank.get("steel_upgrade_rate")
+            if not rate:
+                continue
+            resource = bank["resource"]
+            key = f"auto_upgrade_{resource}_{round(rate * 100)}"
+            if key not in queued_ids:
+                proposed.append(
+                    dict(
+                        id=key,
+                        capability="furnace_upgrade",
+                        parameters=dict(resource=resource, rate_per_minute=rate),
+                        priority=20,
+                        depends_on=[],
+                        reason="upgrade a loaded stone furnace within proven ore supply",
+                    )
+                )
+                break
+    if (
+        len(proposed) < limit
         and "piercing_ammo" in capabilities
         and {"ammo_production", "defense_perimeter"} <= succeeded
         and "circuit-network" in _names(observation.get("technologies"))

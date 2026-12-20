@@ -305,7 +305,7 @@ CAPABILITIES = {
             "resource": "iron-ore|copper-ore",
             "rate_per_minute": "optional positive absolute nominal target",
         },
-        "requires": ["paired_smelting"],
+        "requires": ["smelting_district"],
         "effect": "normally pay steel furnaces before exact owned replacements, preserve supply ports and prove real production; active mining must cover the target",
     },
     "steel_supply": {

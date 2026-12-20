@@ -1,4 +1,4 @@
-"""Paid, one-at-a-time stone -> steel furnace replacement in paired rows."""
+"""Paid, one-at-a-time stone -> steel furnace replacement in registered rows."""
 
 from __future__ import annotations
 
@@ -13,6 +13,17 @@ from factorio_agent.core.deterministic_state import _atomic_json
 from .planning import preflight
 from .smelting import FURNACE_NAMES, bank_capacities
 from .transport import xy
+
+
+def upgrade_ready(e, resource):
+    return bool(
+        e
+        and e.get("status_name") == "working"
+        and e.get("products_finished", 0) > 0
+        and e.get("remaining_burning_fuel", 0) > 0
+        and e.get("inventory", {}).get(resource, 0) > 0
+        and not e.get("output_inventory")
+    )
 
 
 def validate_upgrade(parameters):
@@ -119,12 +130,15 @@ class FurnaceUpgrade:
         ).get("steel-furnace"):
             return {"ok": False, "reason": "native_advanced_material_processing_required"}
         source, paired = self._load(self.smelting), self._load(self.paired)
+        direct = not source.get("paired") and not paired and bool(source.get("automatic_feed_baseline"))
         if any(
             s.get("world_id") != obs["world_id"] or s.get("catalog_fingerprint") != self.catalog.fingerprint
-            for s in (source, paired)
+            for s in ([source] if direct else [source, paired])
         ):
             return {"ok": False, "reason": "furnace_upgrade_source_world_or_catalog_changed"}
-        if not source.get("paired") or paired.get("phase") != "verified":
+        if direct and not self.smelting.proof(obs):
+            return {"ok": False, "reason": "direct_smelting_proof_required"}
+        if not direct and (not source.get("paired") or paired.get("phase") != "verified"):
             return {"ok": False, "reason": "commissioned_paired_smelting_required"}
         bank = next((b for b in source["banks"] if b["resource"] == parameters["resource"]), None)
         if not bank:
@@ -147,6 +161,8 @@ class FurnaceUpgrade:
             if spec["name"] != "stone-furnace":
                 continue
             live = actual[(spec["name"], *xy(spec))]
+            if direct and not upgrade_ready(live, bank["resource"]):
+                continue
             if type(live.get("unit_number")) is not int:
                 return {"ok": False, "reason": "upgrade_source_unit_identity_missing"}
             replacement = dict(spec, name="steel-furnace")
@@ -192,7 +208,8 @@ class FurnaceUpgrade:
             "infrastructure_signature": _signature(source["plan"]),
             "target_nominal_rate": target_rate,
             "source_revision": _revision(source["plan"]),
-            "paired_revision": _revision(paired["plan"]),
+            "direct": direct,
+            "paired_revision": None if direct else _revision(paired["plan"]),
             "requested_rate": requested,
             "requested_parameter": parameters.get("rate_per_minute"),
             "prepared_tick": obs["tick"],
@@ -201,9 +218,12 @@ class FurnaceUpgrade:
     def _publish(self, position):
         source = self._load(self.smelting)
         paired = self._load(self.paired)
+        direct = self.state.get("direct")
+        if direct and (paired or source.get("paired")):
+            return {"status": "blocked", "reason": "direct_smelting_ownership_changed"}
         if any(
             s.get("world_id") != self.state["world_id"] or s.get("catalog_fingerprint") != self.catalog.fingerprint
-            for s in (source, paired)
+            for s in ([source] if direct else [source, paired])
         ):
             return {"status": "blocked", "reason": "furnace_upgrade_source_world_or_catalog_changed"}
         if _signature(source["plan"]) != self.state["infrastructure_signature"]:
@@ -228,7 +248,14 @@ class FurnaceUpgrade:
                 **{name: doc["source_plan"] for name, doc in consumers.items()},
             }
             revisions = {name: _revision(plan) for name, plan in copies.items()}
-            paired_revision = _revision(paired["plan"])
+            paired_revision = None if direct else _revision(paired["plan"])
+            snapshots = {}
+            if direct:
+                for filename in consumers:
+                    plan = copies[filename]
+                    if plan["ports"] != source["plan"]["ports"]:
+                        return {"status": "blocked", "reason": "direct_smelting_ports_changed"}
+                    snapshots[filename] = [revisions.pop(filename), _revision(_replan(plan, {position}))]
         except (KeyError, TypeError, AttributeError):
             return {"status": "blocked", "reason": "furnace_upgrade_publication_source_plan_missing"}
         positions = {position}
@@ -238,6 +265,10 @@ class FurnaceUpgrade:
         if intent:
             if (
                 intent["position"] != list(position)
+                or any(
+                    old not in intent.get("snapshots", {}).get(k, []) or new != intent["snapshots"][k][1]
+                    for k, (old, new) in snapshots.items()
+                )
                 or set(consumers) != set(intent["consumer_files"])
                 or any(
                     revision not in (intent["old_revision"], intent["new_revision"]) for revision in revisions.values()
@@ -254,7 +285,7 @@ class FurnaceUpgrade:
                 or paired_revision != self.state.get("paired_revision")
             ):
                 return {"status": "blocked", "reason": "furnace_upgrade_publication_revision_changed"}
-            if next_revision == expected and paired_revision == expected:
+            if next_revision == expected and (direct or paired_revision == expected):
                 return None
             intent = {
                 "position": list(position),
@@ -262,6 +293,7 @@ class FurnaceUpgrade:
                 "new_revision": next_revision,
                 "paired_old_revision": paired_revision,
                 "consumer_files": sorted(consumers),
+                "snapshots": snapshots,
             }
             self.state["publication"] = intent
             self._save()
@@ -274,23 +306,25 @@ class FurnaceUpgrade:
             updated.append(changed)
         source["banks"] = updated
         source["nominal_smelting_capacity_per_minute"] = bank_capacities(self.catalog, updated)
-        paired.update(
-            plan=deepcopy(source["plan"]),
-            banks=deepcopy(updated),
-            phase="verified",
-            nominal_smelting_capacity_per_minute=deepcopy(source["nominal_smelting_capacity_per_minute"]),
-        )
+        if not direct:
+            paired.update(
+                plan=deepcopy(source["plan"]),
+                banks=deepcopy(updated),
+                phase="verified",
+                nominal_smelting_capacity_per_minute=deepcopy(source["nominal_smelting_capacity_per_minute"]),
+            )
         board["blocks"]["smelting_district"] = _replan(copies["board"], positions)
         for doc in consumers.values():
             doc["source_plan"] = _replan(doc["source_plan"], positions)
         _atomic_json(self.smelting.path, source)
-        _atomic_json(self.paired.path, paired)
+        if not direct:
+            _atomic_json(self.paired.path, paired)
         _atomic_json(board_path, board)
         for filename, doc in consumers.items():
             _atomic_json(self.path.parent / filename, doc)
         self.smelting.state, self.paired.state = source, paired
         self.state["source_revision"] = next_revision
-        self.state["paired_revision"] = next_revision
+        self.state["paired_revision"] = None if direct else next_revision
         self.state.pop("publication", None)
         self._save()
         return None
@@ -401,7 +435,7 @@ class FurnaceUpgrade:
         self._save()
         return {
             "status": "succeeded",
-            "reason": "paired furnace bank meets requested catalog capacity after paid replacement",
+            "reason": "furnace bank meets requested catalog capacity after paid replacement",
             "evidence": proof,
         }
 
@@ -490,8 +524,9 @@ return {count=a.get_main_inventory().get_item_count{name="steel-furnace",quality
         capacity = bank_capacities(self.catalog, [bank])[bank["resource"]]
         if capacity + 1e-9 < self.state["requested_rate"]:
             return None
-        smelting, paired = self.smelting.proof(obs), self.paired.proof(obs)
-        if not smelting or not paired:
+        smelting = self.smelting.proof(obs)
+        paired = None if self.state.get("direct") else self.paired.proof(obs)
+        if not smelting or (not self.state.get("direct") and not paired):
             return None
         return {
             "tick": obs["tick"],
@@ -503,3 +538,12 @@ return {count=a.get_main_inventory().get_item_count{name="steel-furnace",quality
             "paired_producer_lanes": paired,
             "scope": "native paid furnace production with preserved ports; catalog capacity is not measured sustained throughput",
         }
+
+
+def upgrade_turn(ex, capability, obs, parameters):
+    """Finish paid replacement gaps before ordinary perimeter upkeep can use the turn."""
+    from .handlers.upkeep import growth_turn
+
+    if capability == "furnace_upgrade" and (ex.furnace_upgrade.state.get("pending") or growth_turn(ex, obs)):
+        ex.builder._sync(obs)
+        return ex.furnace_upgrade.step(obs, parameters or {})

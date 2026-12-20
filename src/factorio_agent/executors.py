@@ -1423,6 +1423,12 @@ class StarterExecutors:
             delivery = freight(self, obs, freight_offer)
             if delivery:
                 return delivery
+        if obs.get("launch"):
+            from .furnace_upgrade import upgrade_turn
+
+            turn = upgrade_turn(self, capability, obs, parameters)
+            if turn:
+                return turn
         is_research = capability == "research"
         if is_research and getattr(self, "queue_turn", None) == (
             obs.get("tick"),

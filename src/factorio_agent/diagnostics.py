@@ -57,6 +57,7 @@ return {ok=true,tick=game.tick,ports=ports,scope="instantaneous lane inventories
 
 
 def smelting_throughput_bounds(root, obs, catalog):
+    from .furnace_upgrade import upgrade_ready
     from .smelting import bank_capacities
 
     path = Path(root) / "smelting-district.json"
@@ -120,6 +121,17 @@ def smelting_throughput_bounds(root, obs, catalog):
             if p["item"] == bank["product"]
         ]
         belt_per_lane = min(native) if native else None
+        candidates = [
+            e
+            for e in bank.get("entities", [])
+            if e["name"] == "stone-furnace"
+            and upgrade_ready(actual.get((e["name"], e["position"]["x"], e["position"]["y"])), bank["resource"])
+        ]
+        upgrade = None
+        if candidates and observed_ore and claimed >= nominal * 0.9 and not state.get("paired"):
+            gain = bank_capacities(catalog, [dict(bank, entities=candidates[:1])])[bank["resource"]]
+            if gain > 0 and nominal + gain <= min(observed_ore, 2 * (belt_per_lane or 450)):
+                upgrade = nominal + gain
         per_lane = [min(v, belt_per_lane) if belt_per_lane is not None else v for v in capacities.values()]
         rows.append(
             {
@@ -128,6 +140,7 @@ def smelting_throughput_bounds(root, obs, catalog):
                 "nominal_capacity_per_minute": nominal,
                 # Every reserved slot built (smelting_capacity's ceiling for this bank).
                 "full_bank_capacity_per_minute": full,
+                "steel_upgrade_rate": upgrade,
                 "claimed_bus_demand_per_minute": claimed,
                 "independent_producer_capacity_per_lane": capacities,
                 "unstacked_belt_capacity_per_lane": belt_per_lane,

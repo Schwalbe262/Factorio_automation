@@ -119,6 +119,42 @@ class FurnaceUpgradeTests(unittest.TestCase):
         controller.state = json.loads(controller.path.read_text()) if controller.path.exists() else {}
         return controller
 
+    def test_direct_bank_republishes_only_furnace_without_creating_paired_state(self):
+        self.source.state.pop("paired")
+        self.paired.state = {}
+        for e in self.actual:
+            if e["name"] == "stone-furnace":
+                e.update(
+                    status_name="working", remaining_burning_fuel=200, inventory={"iron-ore": 2}, output_inventory={}
+                )
+        source = self.source.state
+        from factorio_agent.smelting import bank_capacities
+
+        rate = bank_capacities(self.catalog, source["banks"])["iron-ore"]
+        request = dict(self.request, rate_per_minute=rate + 1)
+        q = self.controller.prepare(self.obs, request)
+        self.assertTrue(q.get("ok"), q.get("reason"))
+        self.assertEqual(len(q["targets"]), 1)
+        self.controller.state = q
+        from factorio_agent.transport import xy
+
+        self.assertIsNone(self.controller._publish(xy(q["targets"][0])))
+        self.assertFalse(self.paired.path.exists())
+        self.assertEqual(sum(e["name"] == "steel-furnace" for e in self.source.state["plan"]["entities"]), 1)
+
+    def test_autopilot_upgrades_only_with_technology_and_eligible_bank(self):
+        from factorio_agent.progression import autopilot_nodes
+
+        jobs = [dict(capability="smelting_district", status="succeeded", parameters={})]
+        caps = {"furnace_upgrade"}
+        obs = dict(
+            self.obs, smelting_throughput_bounds=dict(banks=[dict(resource="iron-ore", steel_upgrade_rate=468.75)])
+        )
+        rows = autopilot_nodes(jobs, [], obs, caps)
+        self.assertEqual(rows[0]["parameters"], dict(resource="iron-ore", rate_per_minute=468.75))
+        self.assertFalse(autopilot_nodes(jobs, [], dict(obs, technologies={}), caps))
+        self.assertFalse(autopilot_nodes(jobs, [dict(rows[0], status="running")], obs, caps))
+
     def test_prepare_is_readonly_and_requires_natural_research_and_connected_ore_capacity(self):
         obs = dict(self.obs, technologies={})
         self.assertEqual(
