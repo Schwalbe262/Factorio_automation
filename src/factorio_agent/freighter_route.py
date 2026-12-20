@@ -82,6 +82,11 @@ local function route()
  end
  local location=p.space_location and p.space_location.name
  if not row then
+  for _,name in ipairs({"physical-projectile-damage-5","weapon-shooting-speed-4"})do
+   if not f.technologies[name] or not f.technologies[name].researched then
+    return success{status="waiting",reason="route_research_"..name}
+   end
+  end
   local paid=departure()
   if not paid.ok or paid.status~="succeeded" then return paid end
   if #p.damaged_tiles>0 then return failure("freighter_deck_damaged")end

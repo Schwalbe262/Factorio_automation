@@ -137,6 +137,21 @@ def military_proof(ex, obs, result, parameters):
 
 register("military_science", step=military_step, proof=military_proof, validate=_no_parameters)
 
+
+def weapons_step(ex, obs, parameters):
+    from ..military_science import step
+
+    return defense_upkeep_while_waiting(ex, obs, step(ex, obs, flight=True))
+
+
+def weapons_proof(ex, obs, result, parameters):
+    from ..military_science import flight_proof
+
+    return flight_proof(ex, obs)
+
+
+register("freighter_weapons", step=weapons_step, proof=weapons_proof, validate=_no_parameters)
+
 register("freighter_platform", step=freighter.step, proof=freighter.proof, validate=_no_parameters)
 register("freighter_guard", step=freighter_guard.step, proof=freighter_guard.proof, validate=_no_parameters)
 register("freighter_battery", step=freighter_battery.step, proof=freighter_battery.proof, validate=_no_parameters)

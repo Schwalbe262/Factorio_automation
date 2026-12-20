@@ -551,6 +551,11 @@ CAPABILITIES = {
         "requires": ["freighter_wings"],
         "effect": "supply the thruster with onboard fuel and oxidizer from crushed asteroids",
     },
+    "freighter_weapons": {
+        "parameters": {},
+        "requires": ["orbital_logistics"],
+        "effect": "reuse military science production to reach projectile damage 5 and shooting speed 4",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],
@@ -845,6 +850,7 @@ RESEARCH_CAPABILITIES = frozenset(
         "orbital_thruster",
         "discover_vulcanus",
         "military_science",
+        "freighter_weapons",
         "orbital_logistics",
     }
 )

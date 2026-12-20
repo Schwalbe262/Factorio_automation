@@ -1341,6 +1341,16 @@ def receipt(
             dict(id="military_science", capability="military_science", parameters={}, after=["orbital_logistics"])
         )
     if (
+        rows
+        and rows[-1]["id"] == "orbital_logistics"
+        and "physical-projectile-damage-4" in researched
+        and "freighter_weapons" in capabilities
+        and not {"physical-projectile-damage-5", "weapon-shooting-speed-4"}.issubset(researched)
+    ):
+        rows.append(
+            dict(id="freighter_weapons", capability="freighter_weapons", parameters={}, after=["orbital_logistics"])
+        )
+    if (
         "planet-discovery-vulcanus" in researched
         and "freighter_platform" in capabilities
         and any(r["id"] == "discover_vulcanus" for r in rows)

@@ -21,6 +21,41 @@ return success{tick=game.tick,third=a.researched,done=b.researched,
 """
 
 
+FLIGHT_SURVEY = """
+local pending={}
+for _,name in ipairs({"physical-projectile-damage-5","weapon-shooting-speed-3","weapon-shooting-speed-4"})do
+ local tech=f.technologies[name]
+ if not tech or not tech.enabled then return failure("freighter_weapon_locked")end
+ if not tech.researched then pending[#pending+1]=name end
+end
+return success{tick=game.tick,done=#pending==0,remaining=pending,
+ consumed=f.get_item_production_statistics(s).get_output_count("military-science-pack")}
+"""
+
+
+def flight_proof(ex, obs, result=None, parameters=None):
+    return bank.proof(
+        ex, obs, file="military-science.json", survey=FLIGHT_SURVEY, tech="physical-projectile-damage-5", bank=BANK
+    )
+
+
+def flight_operate(ex, obs, state, board, machines):
+    now = ex.game.query(FLIGHT_SURVEY)
+    if not now.get("ok"):
+        return dict(status="blocked", reason="freighter_weapon_survey_failed")
+    if now["done"]:
+        evidence = flight_proof(ex, obs)
+        if evidence:
+            return dict(
+                status="succeeded", reason="projectile damage 5 and shooting speed 4 researched", evidence=evidence
+            )
+        return dict(status="blocked", reason="freighter_weapon_proof_missing")
+    action = queue_action(
+        obs, now["remaining"], reason="improve asteroid interception during ship construction", require_room=False
+    )
+    return action or feed(ex, obs, machines, _labs(ex, obs))
+
+
 def proof(ex, obs):
     return bank.proof(ex, obs, file="military-science.json", survey=SURVEY, tech=TECH, bank=BANK)
 
@@ -114,11 +149,19 @@ def operate(ex, obs, state, board, machines):
     return action or feed(ex, obs, machines, _labs(ex, obs))
 
 
-def step(ex, obs):
+def step(ex, obs, *, flight=False):
     if obs["tick"] >= getattr(ex, "next_stone_check", 0):
         recovery = ex.material_supply.replenish_stone(obs)
         if recovery and recovery.get("type"):
             return recovery
         # Keep servicing labs and defenses during mining proof or a failed survey.
         ex.next_stone_check = obs["tick"] + (120 if recovery and recovery.get("status") == "waiting" else 1800)
-    return bank.run_bank(ex, obs, OWNER, BANK, SURVEY, ex.site.military_science, operate)
+    return bank.run_bank(
+        ex,
+        obs,
+        OWNER,
+        BANK,
+        FLIGHT_SURVEY if flight else SURVEY,
+        ex.site.military_science,
+        flight_operate if flight else operate,
+    )

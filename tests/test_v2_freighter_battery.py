@@ -782,6 +782,10 @@ function s.find_entities_filtered()return {}end
 items={}
 x.launches=13
 """)
+        self.assertEqual(self.lua.execute(SURVEY).reason, "route_research_physical-projectile-damage-5")
+        self.lua.execute('f.technologies["physical-projectile-damage-5"]={researched=true}')
+        self.assertEqual(self.lua.execute(SURVEY).reason, "route_research_weapon-shooting-speed-4")
+        self.lua.execute('f.technologies["weapon-shooting-speed-4"]={researched=true}')
         self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_spares_required")
         for name, count in SPARES.items():
             self.lua.globals().held[name] = count

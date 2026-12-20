@@ -1,9 +1,16 @@
 import unittest
 from types import SimpleNamespace as NS
-from factorio_agent.military_science import feed, PACK, AMMO, BANK, operate, THIRD, TECH
+from factorio_agent.military_science import feed, PACK, AMMO, BANK, operate, THIRD, TECH, flight_operate
+from factorio_agent.jobs import RESEARCH_CAPABILITIES
 
 
 class MilitaryTests(unittest.TestCase):
+    def test_freighter_weapons_uses_research_slot_and_remaining_native_upgrades(self):
+        self.assertIn("freighter_weapons", RESEARCH_CAPABILITIES)
+        remaining = ["physical-projectile-damage-5", "weapon-shooting-speed-4"]
+        ex = NS(game=NS(query=lambda _: dict(ok=True, done=False, remaining=remaining)))
+        self.assertEqual(flight_operate(ex, {}, {}, {}, [])["technologies"], remaining)
+
     def test_reserve_for_perimeter(self):
         machine = dict(recipe=PACK, inventory={})
         plant = NS(proof=lambda *a, **kw: dict(native=dict(output_full_magazines=109)))
