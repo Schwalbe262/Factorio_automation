@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from factorio_agent.plant_recovery import restore
 
@@ -178,6 +178,44 @@ class PlantRecoveryTests(unittest.TestCase):
         self.assertEqual(registry["sources"]["gas"]["unit_number"], 42)
         self.assertIsNone(restore(self.ex, self.obs))
         self.assertEqual(len(self.ex.gas_distribution.state["plant_repair_history"]), 1)
+
+    @patch("factorio_agent.planning.preflight")
+    def test_oil_well_repair_requires_mining_clearance_and_rebinds_paid_peer(self, preflight):
+        self.ex.game = Mock()
+        self.obs["entities"][0]["unit_number"] = 11
+        self.spec = dict(
+            name="pumpjack",
+            position=dict(x=6.5, y=2.5),
+            direction=0,
+            mining_resource="crude-oil",
+            mining_footprint=[[5, 1], [8, 4]],
+        )
+        plan = dict(clearance_world_id="w", entities=[self.spec])
+        frame = dict(world_id="w", catalog_fingerprint="c")
+        state = dict(**frame, phase="verified", plan=plan, bindings={"pumpjack:6.5:2.5": 45})
+        path = self.root / "oil.json"
+        path.write_text(json.dumps(state))
+        self.ex.oil_gathering = SimpleNamespace(path=path, state=state)
+        board = self.root / "pcb-board.json"
+        data = json.loads(board.read_text())
+        data["blocks"]["oil_gathering"] = plan
+        board.write_text(json.dumps(data))
+        peer = self.root / "parallel-oil.json"
+        pump = dict(position=self.spec["position"], direction=0, unit=45)
+        peer.write_text(json.dumps(dict(**frame, taps=[dict(owner="oil_gathering", pump=pump)])))
+        preflight.return_value = dict(ok=False)
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.ex.builder.ensure_plan.assert_not_called()
+        preflight.return_value = dict(ok=True)
+        self.ex.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(restore(self.ex, self.obs), dict(type="build"))
+        self.obs["entities"].append(dict(self.spec, unit_number=42))
+        self.receipt(True)
+        self.assertEqual(restore(self.ex, self.obs)["reason"], "plant_replacement_paid_receipt_missing")
+        self.receipt(False)
+        self.assertIsNone(restore(self.ex, self.obs))
+        self.assertEqual(json.loads(peer.read_text())["taps"][0]["pump"]["unit"], 42)
+        self.assertEqual(self.ex.oil_gathering.state["bindings"]["pumpjack:6.5:2.5"], 42)
 
     def test_verified_oil_pole_reuses_board_but_not_the_pumpjack(self):
         pole = dict(name="small-electric-pole", position=dict(x=1.5, y=2.5))

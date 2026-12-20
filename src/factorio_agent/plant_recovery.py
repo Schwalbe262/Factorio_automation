@@ -176,6 +176,7 @@ def restore(ex, obs):
     oil = getattr(ex, "oil_gathering", None)
     if oil is not None:
         refs[oil.path.name] = oil
+        refs["parallel-oil.json"] = None
     refs["fluid-sources.json"] = None
     blue = getattr(ex, "blue", None)
     if blue is not None:
@@ -207,6 +208,8 @@ def restore(ex, obs):
         if state.get("phase") != "verified" or not _same_frame(state, world, cat):
             continue
         kinds = ("pipe", "pipe-to-ground", "small-electric-pole")
+        if controller is oil:
+            kinds += ("pumpjack",)
         if controller is blue:
             kinds = ("inserter", "long-handed-inserter", "transport-belt")
         elif block == "chemical_sulfur":
@@ -236,6 +239,15 @@ def restore(ex, obs):
                 return {"status": "blocked", "reason": "plant_recovery_plan_changed"}
             if spec not in published:
                 continue
+            if spec["name"] == "pumpjack":
+                if spec.get("mining_resource") != "crude-oil" or not spec.get("mining_footprint"):
+                    continue
+                if not e:
+                    from .planning import preflight
+
+                    check = preflight(ex.game, ex.builder, obs, [spec])
+                    if not check.get("ok") or check.get("clear_obstacles"):
+                        continue
             if not e:
                 if spec["name"] == "transport-belt" and _location(spec)[1:] in occupied:
                     continue  # A later crossing or splitter may own the belt tile.
@@ -267,6 +279,14 @@ def restore(ex, obs):
             replacements[old] = (spec, new)
         for doc in after.values():
             _port_updates(doc, replacements)
+        for tap in after.get("parallel-oil.json", {}).get("taps", []):
+            pump = tap.get("pump")
+            if tap.get("owner") != "oil_gathering" or not pump or pump["unit"] not in replacements:
+                continue
+            spec, new = replacements[pump["unit"]]
+            if (spec["name"], spec["position"], spec["direction"]) != ("pumpjack", pump["position"], pump["direction"]):
+                return {"status": "blocked", "reason": "plant_replacement_well_changed"}
+            pump["unit"] = new
         updates = {n: dict(before=_hash(docs[n]), after=_hash(d), value=d) for n, d in after.items() if d != docs[n]}
         intent = dict(world_id=world, catalog_fingerprint=cat, tick=obs["tick"], phase="publishing", updates=updates)
         _atomic_json(path, intent)
