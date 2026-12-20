@@ -894,7 +894,7 @@ class Board:
         ``science_machines`` (1 or 2) sizes a new cell only. Lab slots are
         surveyed with the cell; a site whose slots are all placeable wins,
         else the first legal site is used and blocked slots stay unbuilt.
-        A candidate whose entities (cell or power chain) hit planned-but-unbuilt
+        A candidate whose cell, power chain or reserved growth hits planned-but-unbuilt
         hardware of another registered block is refused before the survey
         (see :func:`planned_unbuilt_hardware`).
         """
@@ -969,6 +969,10 @@ class Board:
                 if hardware_conflicts(self.builder, plan["entities"], planned):
                     continue
                 if any(overlap(plan["reserved_area"], area) for area in others):
+                    continue
+                # The native survey cannot see an unbuilt feed. Reserve the same
+                # future lab and assembler footprints that other planners see.
+                if planned and hardware_conflicts(self.builder, reserved_growth_hardware(plan), planned):
                     continue
                 candidates.append(plan)
         surveys = []

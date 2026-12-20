@@ -23,8 +23,11 @@ from unittest.mock import Mock, patch
 from factorio_agent.board import (
     Board,
     entity,
+    hardware_conflicts,
     keepout_tiles,
     pending_starter_cells,
+    planned_unbuilt_hardware,
+    reserved_growth_hardware,
     starter_keepouts,
 )
 from factorio_agent.core.deterministic_builder import FactoryBuilder
@@ -135,6 +138,36 @@ class StarterLabTests(unittest.TestCase):
 
 
 class StartupScienceTests(unittest.TestCase):
+    def test_startup_lab_slots_leave_the_planned_boiler_feed_clear(self):
+        # Seed 3184617359. Only the extra lab footprint crosses this unbuilt belt.
+        feed = {"power_coal_feed": {"entities": [entity("transport-belt", 44.5, -19.5, 8)]}}
+        obs = dict(
+            world_id="w",
+            entities=[
+                dict(entity("steam-engine", 49, -20), energy=1, electric_network_id=1),
+                dict(entity("small-electric-pole", 48.5, -15.5), electric_network_id=1),
+            ],
+        )
+        planned = planned_unbuilt_hardware(GEOMETRY, obs, feed)
+        surveys = []
+
+        def query(script):
+            plans = json.loads(json.loads(script.split("helpers.json_to_table(", 1)[1].split(");", 1)[0]))
+            surveys.extend(plans)
+            return dict(ok=True, legal=[1], roomy=[1], clearable=[])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            board(tmp, feed)
+            game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=tmp), query=query)
+            selected = Board(game, GEOMETRY, SimpleNamespace(fingerprint="c")).reserve_startup_science(
+                obs, science_machines=2
+            )
+            self.assertTrue(selected["ok"])
+            self.assertTrue(surveys)
+            for candidate in surveys:
+                self.assertFalse(hardware_conflicts(GEOMETRY, candidate["entities"], planned))
+                self.assertFalse(hardware_conflicts(GEOMETRY, reserved_growth_hardware(candidate), planned))
+
     def test_science_cell_never_takes_another_blocks_reserved_area(self):
         with tempfile.TemporaryDirectory() as tmp:
             # A bank reserved on every candidate cell except the far west ones.
