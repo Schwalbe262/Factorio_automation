@@ -18,7 +18,7 @@ OWNER = "advanced-circuits.json"
 BLOCK = "advanced_circuit_production"
 BLUE_OWNER = "chemical-science.json"
 BLUE_BLOCK = "chemical_science_production"
-BLUE_REPAIR_LIMIT = 32
+BELT_REPAIR_LIMIT = 32
 ACTION = "repair_registered_belts"
 RECONCILE = "reconcile_registered_belts"
 
@@ -144,8 +144,7 @@ def _context(game, action, *, allow_legacy=False):
     if _hash(board) != payload["board_revision"] and not (allow_legacy and block == BLUE_BLOCK):
         raise ValueError("belt repair PCB revision changed")
     repairs = payload["repairs"]
-    limit = BLUE_REPAIR_LIMIT if block == BLUE_BLOCK else 8
-    if not 1 <= len(repairs) <= limit or len({q["old_unit"] for q in repairs}) != len(repairs):
+    if not 1 <= len(repairs) <= BELT_REPAIR_LIMIT or len({q["old_unit"] for q in repairs}) != len(repairs):
         raise ValueError("bounded distinct belt loss identities required")
     ports = {_key(dict(q, name="transport-belt")) for q in owner["core"]["ports"]}
     for q in repairs:
@@ -578,7 +577,7 @@ class RegisteredBeltRepair:
                 repairs.append(dict(entity=deepcopy(q), old_unit=owner["bindings"][missing["key"]]))
             if not repairs:
                 return dict(ok=True, needed=False, native=native)
-            if len(repairs) > (BLUE_REPAIR_LIMIT if block == BLUE_BLOCK else 8):
+            if len(repairs) > BELT_REPAIR_LIMIT:
                 raise ValueError("belt recovery exceeds the registered batch limit")
             if _witnesses(self.path.parent, {q["old_unit"] for q in repairs}, _owner_file(block)):
                 raise ValueError("lost belt has a foreign current unit witness")
@@ -715,14 +714,19 @@ class RegisteredBeltRepair:
             self.last_diagnostic = dict(ok=False, reason=str(exc))
             return None
 
-    def blue_loss(self, obs):
-        blue = getattr(self, "blue", None)
-        if not blue or blue.state.get("phase") != "verified":
+    def _loss(self, component, live):
+        if not component or component.state.get("phase") != "verified":
             return False
-        live = {e.get("unit_number") for e in obs.get("entities", [])}
         return any(
-            key.startswith("transport-belt:") and unit not in live for key, unit in blue.state["bindings"].items()
+            key.startswith("transport-belt:") and unit not in live for key, unit in component.state["bindings"].items()
         )
+
+    def blue_loss(self, obs):
+        return self._loss(self.blue, {e.get("unit_number") for e in obs.get("entities", [])})
+
+    def science_loss(self, obs):
+        live = {e.get("unit_number") for e in obs.get("entities", [])}
+        return self._loss(self.blue, live) or self._loss(self.advanced, live)
 
 
 # Repeated surface queries return different Lua wrappers for one native entity.

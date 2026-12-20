@@ -333,6 +333,36 @@ end""")
         self.assertNotEqual(self.ctrl.blue.state["bindings"], blue["bindings"])
         self.assertEqual(self.read("advanced-circuits.json"), {})
 
+    def _plastic_gap(self, count):
+        nodes = [dict(name="transport-belt", position=dict(x=0.5, y=i + 0.5), direction=0) for i in range(count + 2)]
+        self.owner["plan"]["entities"] = nodes
+        self.owner["plastic_source"].update(position=nodes[-1]["position"], unit_number=101 + count)
+        self.owner["audit"]["belt_contracts"] = [dict(q, allowed_items=["plastic-bar"]) for q in nodes]
+        self.owner["bindings"] = {f"transport-belt:0.5:{i + 0.5}": 100 + i for i in range(count + 2)}
+        self.board["blocks"]["advanced_circuit_production"] = self.owner["plan"]
+        self.ref.state = deepcopy(self.owner)
+        self.write("advanced-circuits.json", self.owner)
+        self.write("pcb-board.json", self.board)
+        self.lua.execute(f"world={{}}; belt(100,0.5); belt({101 + count},{count + 1.5}); main[1].count=40")
+
+    def test_research_detects_and_pays_for_full_advanced_circuit_feed_gap(self):
+        self._plastic_gap(22)
+        self.assertFalse(self.ctrl.blue_loss(self.obs))
+        self.assertTrue(self.ctrl.science_loss(self.obs))
+        action = self.ctrl.step(self.obs)
+        receipt = execute_repair_registered_belts(self.game, action)
+        self.assertTrue(receipt["ok"], receipt)
+        self.assertEqual((receipt["paid_belts"], receipt["after"]), (22, 18))
+        self.assertIsNone(self.ctrl.step(self.obs))
+        self.obs["entities"] = [dict(unit_number=u) for u in self.ref.state["bindings"].values()]
+        self.assertFalse(self.ctrl.science_loss(self.obs))
+
+    def test_oversize_advanced_feed_loss_is_not_partially_repaired(self):
+        self._plastic_gap(33)
+        self.assertIsNone(self.ctrl.step(self.obs))
+        self.assertIn("batch limit", self.ctrl.last_diagnostic["reason"])
+        self.assertEqual(self.lua.eval("main[1].count"), 40)
+
     def test_paid_batch_exact_native_graph_replay_and_binding_publication(self):
         action = self.ctrl.step(self.obs)
         r = execute_repair_registered_belts(self.game, action)

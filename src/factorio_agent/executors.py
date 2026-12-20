@@ -855,7 +855,7 @@ class StarterExecutors:
         self.infrastructure_retry_tick = obs.get("tick", 0) + delay
         return None
 
-    def _registered_belt_upkeep(self, obs, *, blue_only=False):
+    def _registered_belt_upkeep(self, obs, *, require_loss=False):
         if obs.get("tick", 0) < getattr(self, "belt_repair_retry_tick", 0):
             return None
         factory = getattr(self, "registered_belt_repair", None)
@@ -867,7 +867,7 @@ class StarterExecutors:
             factory = self.registered_belt_repair = RegisteredBeltRepair(
                 self.game, self.builder, self.catalog, advanced=self.advanced_circuits, blue=getattr(self, "blue", None)
             )
-        if blue_only and not factory.blue_loss(obs):
+        if require_loss and not factory.science_loss(obs):
             return None
         result = factory.step(obs)
         self.belt_repair_diagnostic = factory.last_diagnostic
@@ -1329,7 +1329,7 @@ class StarterExecutors:
             plant = restore(self, obs)
             if plant:
                 return plant
-            belt = self._registered_belt_upkeep(obs, blue_only=True)
+            belt = self._registered_belt_upkeep(obs, require_loss=True)
             if belt:
                 return belt
         return self._restore_steam(obs, same_world) or self._restore_district(obs, same_world)
