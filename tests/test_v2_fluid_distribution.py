@@ -210,6 +210,25 @@ class DistributionTests(unittest.TestCase):
         self.f.builder.ensure_plan.assert_not_called()
         self.handoff.assert_not_called()
 
+    def test_both_oil_headers_request_witnessed_refinery_feed_crossings(self):
+        for item in ("heavy-oil", "light-oil"):
+            source = dict(self.f.source, item=item)
+            producer = dict(self.f.producer, ports=[source])
+            with (
+                patch.object(self.c, "_registry", return_value=dict(ok=True, source=source)),
+                patch("factorio_agent.fluid_distribution.fluid_source_blocks", return_value=[producer]),
+                patch(
+                    "factorio_agent.fluid_distribution.plan_typed_fluid_connection",
+                    return_value=dict(ok=False, reason="no_clean_trunk_corridor"),
+                ) as plan,
+            ):
+                result = self.c.prepare(self.obs)
+                self.assertEqual(result["reason"], "no_isolated_same_fluid_manifold")
+                self.assertTrue(plan.called)
+                for call in plan.call_args_list:
+                    self.assertTrue(call.kwargs["refinery_feed"])
+                    self.assertEqual(call.kwargs["refinery_outlet"], item == "light-oil")
+
     def test_unbuilt_external_plans_keep_the_header_off_and_return_site_needs(self):
         from factorio_agent import plan_needs
 

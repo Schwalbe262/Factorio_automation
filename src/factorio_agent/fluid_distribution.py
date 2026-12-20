@@ -221,8 +221,10 @@ return{ok=true,extent=e.get_fluid_segment_extent_bounding_box(1),limit=prototype
                 continue
             crossing = (dx, dy, side) in extra
             options = {"lubricant_crossing": True} if crossing else {}
-            if source["item"] == "light-oil":
-                options["refinery_outlet"] = True
+            if source["item"] in ("heavy-oil", "light-oil"):
+                # An advanced refinery's own water intake can cross both outlets.
+                options["refinery_feed"] = True
+                options["refinery_outlet"] = source["item"] == "light-oil"
                 crossing = True
             route = plan_typed_fluid_connection(
                 budget.game, self.builder, obs, source, core["inlet"], core, [], **options

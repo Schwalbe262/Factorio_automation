@@ -1073,7 +1073,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     if (
         remote_acid
         or lubricant_crossing
-        or (refinery_feed and source["item"] == "heavy-oil")
+        or (refinery_feed and source["item"] in ("heavy-oil", "light-oil"))
         or (acid_feed and source["item"] == "sulfuric-acid")
     ):
         producers = {"advanced_petroleum"}
