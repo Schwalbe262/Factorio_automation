@@ -178,6 +178,24 @@ d={first_rocket_launch={platform={index=1,valid=true,hub=hub}},orbital_return={p
         self.now.update(unit=8)
         self.assertIsNone(thruster_proof(self.ex, self.obs, {}, {}))
 
+    def test_staged_packs_fund_thruster_once_per_powered_bound_lab(self):
+        from factorio_agent.handlers.utility import THRUSTER_FILE, THRUSTER
+
+        def step():
+            return science.step(self.ex, self.obs, tech=THRUSTER, file=THRUSTER_FILE)
+
+        self.now.update(stock=490, needed=500, requested=500)
+        foreign, first, last = self.obs["entities"]
+        foreign["inventory"][science.PACK] = 100
+        first["inventory"][science.PACK] = 5
+        last["inventory"][science.PACK] = 5
+        last["electric_network_connected"] = False
+        self.obs["entities"].append(dict(first))
+        self.assertEqual(step()["status"], "waiting")
+        last["electric_network_connected"] = True
+        self.assertEqual(step()["technologies"], [THRUSTER])
+        self.assertEqual(self.now["stock"], 490)
+
     def test_raise_undersized_landing_request_without_starting_unfunded_research(self):
         self.now.update(stock=170, requested=170)
         action = science.step(self.ex, self.obs)

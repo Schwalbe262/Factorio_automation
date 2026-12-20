@@ -134,10 +134,16 @@ def step(ex, obs, *, tech=TECH, file=STATE):
         return dict(status="blocked", reason="orbital_research_pad_or_technology_changed")
     state = _read(root / file)
     if not state:
+        # Packs from the prior orbital technology can already be in bound labs.
+        # Leave the pad count untouched for later withdrawals.
+        available = now["stock"]
+        if now["ready"] and not now["done"] and available < now["needed"]:
+            staged = {lab["unit_number"]: lab["inventory"].get(PACK, 0) for lab in _labs(ex, obs)}
+            available += sum(staged.values())
         if (
             now["ready"]
             and not now["done"]
-            and now["stock"] < now["needed"]
+            and available < now["needed"]
             and 0 < now.get("requested", 0) < now["needed"]
         ):
             return dict(
@@ -149,7 +155,7 @@ def step(ex, obs, *, tech=TECH, file=STATE):
                 target=now["needed"],
                 reason="raise the existing landing pad request to the native research cost",
             )
-        if now["done"] or not now["ready"] or now["stock"] < now["needed"]:
+        if now["done"] or not now["ready"] or available < now["needed"]:
             return dict(status="waiting", reason="orbital_research_requires_funded_technology")
         state = dict(now, tech=tech, world_id=obs["world_id"], catalog_fingerprint=ex.catalog.fingerprint)
         _atomic_json(root / file, state)
