@@ -125,6 +125,30 @@ class SteamBridge(TestCase):
         self.assertIsNone(self.step())
         self.builder.ensure_plan.assert_called_once()
 
+    def test_first_fuel_bridge_matches_numbered_block_and_requires_live_water_and_engines(self):
+        stage = self.ex.steam_expansion._stage_states()[0]
+        stage["samples"] = []
+        stage["tap"]["built"] = True
+        boiler = dict(entity("boiler", 5.5, 8, 0), unit_number=40, status_name="no_fuel", fluids={})
+        engines = [dict(entity("steam-engine", 5.5, y, 0), unit_number=n) for n, y in enumerate((4.5, -0.5), 41)]
+        stage["plan"]["entities"].extend([boiler, *engines])
+        blocks = self.board["blocks"]
+        blocks["steam_expansion_6"] = blocks.pop("steam_expansion")
+        blocks["steam_expansion_6_coal_tap"] = blocks.pop("steam_expansion_coal_tap")
+        self.obs["entities"].extend([boiler, engines[0]])
+        self.assertIsNone(self.step())
+        self.obs["entities"].append(engines[1])
+        self.assertIsNone(self.step())
+        boiler["fluids"]["water"] = 100
+        self.target["belt_inventory"]["coal"] = 1
+        self.assertIsNone(self.step())
+        self.target["belt_inventory"].clear()
+        self.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(self.step()["type"], "build")
+        self.assertIn("steam_expansion_6_coal_bridge", blocks)
+        self.assertNotIn("steam_expansion_coal_bridge", blocks)
+        self.assertEqual(stage["samples"], [])
+
     def test_protect_incoming_lane_ore_and_bus_reservation(self):
         self.obs["entities"].append(entity(sb.BELT, -0.5, 2.5, 4))
         self.assertIsNone(self.step())

@@ -133,6 +133,31 @@ def _drills(bank, live):
     return result
 
 
+def _dry_start(state, obs):
+    """A finished, water-filled pair can be waiting for its very first coal."""
+    if not state.get("ok") or not state.get("tap", {}).get("built"):
+        return False
+    live = {(e["name"], *xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    boilers = []
+    engines = 0
+    for spec in state["plan"]["entities"]:
+        if spec["name"] not in ("steam-engine", "boiler"):
+            continue
+        actual = live.get((spec["name"], *xy(spec)))
+        if not actual or actual.get("direction", 0) != spec.get("direction", 0):
+            return False
+        if spec["name"] == "boiler":
+            boilers.append(actual)
+        else:
+            engines += 1
+    return (
+        engines == 2
+        and len(boilers) == 1
+        and boilers[0].get("status_name") == "no_fuel"
+        and (boilers[0].get("fluids") or {}).get("water", 0) > 0
+    )
+
+
 def recover(ex, obs):
     mines = getattr(getattr(ex, "outposts", None), "state", None)
     if not isinstance(mines, dict) or not obs.get("world_id") or ex.game.backend != "assisted":
@@ -197,9 +222,23 @@ def recover(ex, obs):
         if not partial and tap.get("trunk") not in dead:
             continue
         specs = state["plan"]["entities"]
-        if not any(row == specs for row, _ in stages):
+        # The registered owner is the same for every independent tap. Resolve
+        # the numbered block by its published plan, never by the owner alone.
+        names = [
+            key
+            for key, block in blocks.items()
+            if (
+                key == "steam_expansion"
+                or (key.startswith("steam_expansion_") and key.removeprefix("steam_expansion_").isdigit())
+            )
+            and block.get("entities") == specs
+        ]
+        if len(names) != 1:
             continue
-        name = tap["owner"]
+        name = names[0]
+        starting = not any(row == specs for row, _ in stages)
+        if starting and not _dry_start(state, obs):
+            continue
         if blocks.get(name + "_coal_tap", {}).get("entities") != tap["entities"]:
             continue
         targets = {xy(e): e for e in _belts(tap["entities"], live)}
@@ -220,7 +259,7 @@ def recover(ex, obs):
                 ):
                     demand += peer.get("coal_rate", 0)
             remaining, own = reduced[tap["trunk"]]
-            if demand <= remaining or not targets:
+            if (demand <= remaining and not starting and not plan) or not targets:
                 continue
             sources = [e for e in donors if xy(e) not in own]
         if partial or plan:
@@ -231,7 +270,7 @@ def recover(ex, obs):
                 not targets
                 or not feed
                 or len(list(_belts(feed, live))) != len(feed)
-                or (not partial and any(live[xy(e)].get("belt_inventory") for e in feed))
+                or ((starting or not partial) and any(live[xy(e)].get("belt_inventory") for e in feed))
             ):
                 continue
             stocked = [e for e in sources if e.get("belt_inventory", {}).get("coal", 0) >= (4 if partial else 1)]
