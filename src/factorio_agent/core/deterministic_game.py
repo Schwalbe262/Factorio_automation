@@ -1124,10 +1124,10 @@ return success{status="running"}
             from .deterministic_collector import BUILD_SOLAR
 
             body += BUILD_SOLAR
-        elif kind in ("configure_ammo_network", "deploy_ammo_robots"):
-            from ..magazine_logistics import CONFIG, DEPLOY
+        elif kind == "retire_ammo_requests":
+            from ..magazine_logistics import RETIRE
 
-            body += CONFIG if kind == "configure_ammo_network" else DEPLOY
+            body += RETIRE
         elif kind == "orbital_intake":
             from ..orbital_intake import BUILD
 

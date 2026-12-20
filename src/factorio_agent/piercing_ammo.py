@@ -449,6 +449,10 @@ class PiercingAmmo:
     def _supply(self, obs, native):
         from .gas_link_build import _read
 
+        from .factory_ammo_transfer import bus_output
+
+        if bus_output(self.path.parent, obs.get("world_id"), self.catalog.fingerprint):
+            return None
         network = _read(self.path.parent / "magazine-logistics.json")
         if (
             network.get("deployed")
@@ -665,9 +669,12 @@ class PiercingAmmo:
         needed = count - native["actor_full_red"]
         if needed <= 0:
             return None
-        if native["output_full_magazines"]:
-            from .factory_ammo_transfer import factory_magazine_action
+        from .factory_ammo_transfer import bus_stock, factory_magazine_action
 
+        available = bus_stock(self, obs)
+        if available:
+            return factory_magazine_action(self.game, obs, min(50, needed, available), [1, 2], bus=True)
+        if native["output_full_magazines"]:
             return factory_magazine_action(
                 self.game, obs, min(50, needed, native["output_full_magazines"]), native["output_slots"][:16]
             )

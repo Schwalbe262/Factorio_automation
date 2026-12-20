@@ -92,7 +92,9 @@ def feed(ex, obs, machines, labs):
         elif item == AMMO:
             plant = ex._piercing_factory()
             evidence = plant.proof(obs, perimeter_refill=True)
-            if evidence and evidence["native"]["output_full_magazines"] >= 110:
+            from .factory_ammo_transfer import bus_stock
+
+            if evidence and evidence["native"]["output_full_magazines"] + bus_stock(plant, obs) >= 110:
                 a = plant.ensure_full_magazines(obs, 30, perimeter_refill=True)
                 if a and a.get("type"):
                     return a

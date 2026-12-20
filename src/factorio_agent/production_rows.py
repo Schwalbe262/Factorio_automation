@@ -491,7 +491,7 @@ class ProductionRows:
             adaptive_stacks(self._upcoming_units(obs, state["item"]), stack, native.get("size")),
         )
         slots = min(slots, native.get("size") or slots)
-        if state["plan"].get("assisted_inputs") and stack:
+        if (state["plan"].get("assisted_inputs") or state["item"] == "piercing-rounds-magazine") and stack:
             slots = min(native["size"], max(slots, math.ceil(200 / stack)))
         if native.get("slots") != slots:
             return {"type": "bar", "name": chest["name"], "position": chest["position"], "slots": slots}
@@ -766,6 +766,8 @@ class ProductionRows:
                 return dict(status="waiting", reason=f"waiting for machine-made {item} {where}", concrete_built=True)
             return {"status": "waiting", "reason": f"waiting for machine-made {item} {where}"}
         if state.get("phase") != "verified":
+            if item == "piercing-rounds-magazine" and not is_belt_output(state["line"]):
+                state["ammo_output_unit"] = evidence["chest_unit"]
             state["phase"] = "verified"
             if isinstance(state.get("layout"), dict) and state["layout"].get("verified_tick") is None:
                 state["layout"]["verified_tick"] = obs.get("tick")

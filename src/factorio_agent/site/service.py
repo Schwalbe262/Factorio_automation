@@ -195,11 +195,6 @@ class SiteService:
 
         return prepare(self.game, builder, obs, red, board, wire=wire, tail=tail)
 
-    def magazine_logistics(self, builder, obs, board, core):
-        from ..magazine_logistics import prepare
-
-        return prepare(self.game, builder, obs, board, core)
-
     def gas_link(self, builder, obs, catalog):
         """Survey a powered transfer line between commissioned petroleum networks."""
         from ..gas_link import prepare

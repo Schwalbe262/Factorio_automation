@@ -17,6 +17,43 @@ def _key(e):
     return e["name"] + ":" + str(e["position"]["x"]) + ":" + str(e["position"]["y"])
 
 
+def bus_output(root, world, fingerprint):
+    from .gas_link_build import _read
+
+    state = _read(root / ("production-row-" + ITEM + ".json"))
+    if not state or state.get("phase") != "verified" or state.get("item") != ITEM:
+        return None
+    board = _read(root / "pcb-board.json")
+    plan = state.get("plan") or {}
+    chest = state.get("line", {}).get("tail", {}).get("chest")
+    unit = state.get("ammo_output_unit")
+    if (
+        not chest
+        or type(unit) is not int
+        or unit <= 0
+        or not world
+        or not fingerprint
+        or any(q.get("world_id") != world or q.get("catalog_fingerprint") != fingerprint for q in (board, state))
+        or plan != board.get("blocks", {}).get("production_row_" + ITEM)
+        or chest not in plan.get("entities", [])
+        or plan.get("assisted_inputs")
+    ):
+        return None
+    return chest, unit
+
+
+def bus_stock(factory, obs):
+    if not getattr(factory, "path", None):
+        return 0
+    output = bus_output(factory.path.parent, obs.get("world_id"), factory.catalog.fingerprint)
+    if output:
+        chest, unit = output
+        for e in obs["entities"]:
+            if e.get("unit_number") == unit and e["name"] == chest["name"] and e["position"] == chest["position"]:
+                return (e.get("inventory") or {}).get(ITEM, 0)
+    return 0
+
+
 def _context(game, action):
     if not isinstance(action, dict):
         raise ValueError("exact factory ammo transfer envelope required")
@@ -60,6 +97,11 @@ def _context(game, action):
         or board.get("blocks", {}).get("piercing_ammo") != producer.get("plan")
     ):
         raise ValueError("commissioned piercing factory world, catalog or PCB authority changed")
+    output = bus_output(root, world, fingerprint)
+    if output and action["expected_entity_unit"] == output[1]:
+        if action["name"] != output[0]["name"] or action["position"] != output[0]["position"]:
+            raise ValueError("bus ammunition chest changed")
+        return action
     chest = producer.get("core", {}).get("chest", {})
     if (
         chest.get("name") != action["name"]
@@ -71,12 +113,15 @@ def _context(game, action):
     return action
 
 
-def factory_magazine_action(game, obs, count, source_slots):
+def factory_magazine_action(game, obs, count, source_slots, *, bus=False):
     """Read-only emitter; native operation rechecks the known producer and slots."""
     if not obs.get("ok", True):
         raise ValueError("fresh successful factory stock observation required")
     state = json.loads((Path(game.cfg.runtime_dir) / "piercing-ammo.json").read_text(encoding="utf-8"))
     chest = state["core"]["chest"]
+    unit = state["bindings"].get(_key(chest))
+    if bus:
+        chest, unit = bus_output(Path(game.cfg.runtime_dir), obs["world_id"], state["catalog_fingerprint"])
     action = dict(
         type=ACTION,
         name=chest["name"],
@@ -84,7 +129,7 @@ def factory_magazine_action(game, obs, count, source_slots):
         item=ITEM,
         count=count,
         source_slots=list(source_slots),
-        expected_entity_unit=state["bindings"].get(_key(chest)),
+        expected_entity_unit=unit,
         expected_entity_world_id=obs.get("world_id"),
         expected_actor_unit=obs.get("actor_unit_number"),
         expected_catalog_fingerprint=state.get("catalog_fingerprint"),

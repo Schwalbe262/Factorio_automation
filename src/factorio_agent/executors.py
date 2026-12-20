@@ -1417,10 +1417,14 @@ class StarterExecutors:
         )
         if power:
             return power
-        if obs.get("launch") and obs.get("technologies", {}).get("planet-discovery-vulcanus"):
-            from .magazine_logistics import grow as grow_magazines
+        if (
+            obs.get("enabled_recipes", {}).get("piercing-rounds-magazine")
+            and getattr(self, "piercing_path", None)
+            and self.piercing_path.exists()
+        ):
+            from .magazine_logistics import retire, bus_step
 
-            delivery = grow_magazines(self, obs)
+            delivery = retire(self, obs) or bus_step(self, obs)
             if delivery:
                 return delivery
         if freight_offer and capability not in ("defense_perimeter", "nest_sweep"):
