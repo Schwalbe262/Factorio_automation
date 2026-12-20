@@ -352,6 +352,38 @@ class RocketTailTests(unittest.TestCase):
             self.assertRegex(pg.NODE_PREFIX + row["id"], r"^[A-Za-z0-9_-]{1,64}$")
             seen.add(row["id"])
 
+    def test_postlaunch_pack_unlocks_precede_recipe_gates_and_drop_out_when_done(self):
+        catalog = space_age_catalog()
+        purple = "production-science-pack"
+        yellow = "utility-science-pack"
+        catalog.technologies["railway"] = _tech([], ["automation-science-pack"], 50)
+        catalog.technologies[purple] = _tech(["railway"], ["chemical-science-pack"], 100, [purple])
+        catalog.technologies[yellow] = _tech([], ["chemical-science-pack"], 100, [yellow])
+        observation = dict(
+            technologies={name: True for name in RESEARCHED if name != "railway"},
+            launch=dict(
+                status="succeeded",
+                ordered=True,
+                platform_hub_valid=True,
+                baseline=0,
+                rockets_launched=5,
+                delivery=dict(ordered=True),
+            ),
+        )
+
+        def rows():
+            return {r["id"]: r for r in rp.receipt(catalog, observation, capabilities=CAPABILITIES)["tail"]}
+
+        planned = rows()
+        self.assertEqual(planned["research_railway"]["after"], ["orbital_resupply"])
+        self.assertEqual(planned[rp.research_id(purple)]["after"], ["research_railway"])
+        self.assertEqual(planned["production_science"]["after"], [rp.research_id(purple)])
+        self.assertEqual(planned[rp.research_id(yellow)]["after"], ["production_science"])
+        self.assertEqual(planned["utility_science"]["after"], [rp.research_id(yellow)])
+        observation["technologies"].update({purple: True, "railway": True})
+        self.assertEqual(rows()["production_science"]["after"], ["orbital_resupply"])
+        self.assertNotIn(rp.research_id(purple), rows())
+
     def test_receipt_is_cached_and_compact(self):
         catalog = space_age_catalog()
         observation = {"technologies": {name: True for name in RESEARCHED}}

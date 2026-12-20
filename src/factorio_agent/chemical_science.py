@@ -1418,6 +1418,8 @@ end end
 local on_route=stock[product]or 0
 if on_route<=0 and count<=0 then return {ok=false,reason="blue_output_empty"}end
 local labs={};local total=0
+local missing=nil
+local working=false
 for _,q in ipairs(args.labs)do local e=exact(q)
  if not e or not e.is_connected_to_electric_network()or e.energy<=0 then return {ok=false,reason="blue_original_lab_identity_or_power_changed",position=q.position}end
  local input=e.get_inventory(defines.inventory.lab_input);if not input then return {ok=false,reason="blue_lab_native_inventory_missing"}end
@@ -1425,12 +1427,20 @@ for _,q in ipairs(args.labs)do local e=exact(q)
   if t.quality.name~="normal"then return {ok=false,reason="blue_lab_quality_contaminated",position=q.position}end
   amounts[t.name]=(amounts[t.name]or 0)+t.count
  end end
+ local stocked=true
  for _,name in ipairs({"automation-science-pack","logistic-science-pack",product})do
-  if (name~=product or not args.published_labs)and (amounts[name]or 0)<=0 then return {ok=false,reason="blue_red_green_stock_required_at_every_original_lab",item=name,unit_number=e.unit_number}end
+  if (amounts[name]or 0)<=0 then
+   stocked=false
+   if name~=product or not args.published_labs then
+    missing=missing or {ok=false,reason="blue_red_green_stock_required_at_every_original_lab",item=name,unit_number=e.unit_number}
+   end
+  end
  end
+ if stocked and f.current_research and e.status==defines.entity_status.working then working=true end
  labs[#labs+1]=e.unit_number;total=total+(amounts[product]or 0)
 end
 if #labs~=8 then return {ok=false,reason="blue_exactly_eight_original_labs_required"}end
+if missing and not (args.published_labs and working) then return missing end
 if total<=0 then return {ok=false,reason="blue_delivery_required_at_published_labs",item=product}end
 return {ok=true,tick=game.tick,machines=finished,blue_science=math.max(count,on_route),outlet_count=count,output_unit=outlet.unit_number,lab_units=labs,lab_science_stock=total,normal_core_items=stock}
 """

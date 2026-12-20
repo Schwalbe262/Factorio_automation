@@ -1177,6 +1177,20 @@ def site_config(catalog):
 _CACHE: dict[tuple, dict] = {}
 
 
+def _science_unlock(rows, catalog, researched, technology, after):
+    """Include the pack unlock in the generated roadmap before its recipe gate."""
+    if technology in researched or technology not in catalog.technologies:
+        return after
+    from .research_policy import unlock_path
+
+    for name in unlock_path(catalog, set(researched), technology).lab_order:
+        key = research_id(name)
+        if not any(row["id"] == key for row in rows):
+            rows.append(dict(id=key, capability="research", parameters={"technology": name}, after=[after]))
+        after = key
+    return after
+
+
 def receipt(
     catalog, observation: Mapping, *, capabilities: Mapping | None = None, minutes: float = DEFAULT_MINUTES
 ) -> dict:
@@ -1282,18 +1296,24 @@ def receipt(
                                                 )
                                             )
                                             if "production_science" in capabilities:
+                                                prior = _science_unlock(
+                                                    rows,
+                                                    catalog,
+                                                    researched,
+                                                    "production-science-pack",
+                                                    "orbital_resupply",
+                                                )
                                                 rows.append(
                                                     dict(
                                                         id="production_science",
                                                         capability="production_science",
                                                         parameters={},
-                                                        after=["orbital_resupply"],
+                                                        after=[prior],
                                                     )
                                                 )
     if rows and rows[-1]["id"] == "production_science" and "utility_science" in capabilities:
-        rows.append(
-            dict(id="utility_science", capability="utility_science", parameters={}, after=["production_science"])
-        )
+        prior = _science_unlock(rows, catalog, researched, "utility-science-pack", "production_science")
+        rows.append(dict(id="utility_science", capability="utility_science", parameters={}, after=[prior]))
     if rows and rows[-1]["id"] == "utility_science" and "orbital_thruster" in capabilities:
         rows.append(
             dict(id="orbital_thruster", capability="orbital_thruster", parameters={}, after=["utility_science"])

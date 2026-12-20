@@ -717,9 +717,10 @@ function arm(q)
 end
 function lab(q,index)
  q.force=f;q.surface=s;q.energy=100;q.is_connected_to_electric_network=function()return powered end
+ q.status=index==1 and 1 or 2
  q.get_inventory=function()return{
-  {valid_for_read=true,name="automation-science-pack",count=2,quality={name="normal"}},
-  {valid_for_read=true,name="logistic-science-pack",count=2,quality={name="normal"}},
+  {valid_for_read=not red_gap or index==1,name="automation-science-pack",count=2,quality={name="normal"}},
+  {valid_for_read=not green_gap,name="logistic-science-pack",count=2,quality={name="normal"}},
   {valid_for_read=not all_blue_consumed,name="chemical-science-pack",count=last_lab_empty and index==8 and 0 or 2,quality={name=wrong_quality and"uncommon"or"normal"}}}end
  entities[k(q)]=q;return q
 end""")
@@ -793,7 +794,15 @@ end""")
             lua.execute(change)
             self.assertIsNone(self.c.proof(self.obs), change)
             lua.execute(restore)
+        lua.execute("defines.entity_status={working=1};f.current_research={};red_gap=true")
+        self.assertIsNone(self.c.proof(self.obs))
         state["published"] = True
+        self.assertIsNotNone(self.c.proof(self.obs))
+        lua.execute("green_gap=true")
+        self.assertIsNone(self.c.proof(self.obs))
+        lua.execute("green_gap=false;defines.entity_status.working=3")
+        self.assertIsNone(self.c.proof(self.obs))
+        lua.execute("red_gap=false;f.current_research=nil")
         lua.execute("last_lab_empty=true")
         self.assertEqual(self.c.proof(self.obs)["lab_science_stock"], 14)
         lua.execute("all_blue_consumed=true")
