@@ -66,6 +66,18 @@ class BuildAheadTests(unittest.TestCase):
     def plan(self, *entities):
         return {"ok": True, "entities": list(entities)}
 
+    def test_remote_iron_can_fund_one_tunnel_pair_without_the_whole_route(self):
+        item = "underground-belt"
+        plan = self.plan(
+            *(dict(entity(item, x), belt_to_ground_type="input" if x % 2 == 0 else "output") for x in range(20))
+        )
+        builder = self.builder()
+        craft = dict(type="craft", recipe=item, count=1)
+        ensure = self.bootstrap.ensure_item = Mock(side_effect=[WAIT, WAIT, craft])
+        obs = dict(self.obs({"iron-plate": 20}), connecting_remote_iron=True)
+        self.assertEqual(builder.ensure_plan(obs, plan), craft)
+        self.assertEqual([call.args[2] for call in ensure.call_args_list], [20, 4, 2])
+
     def test_start_one_affordable_assembler_when_two_wait_for_iron(self):
         item = "assembling-machine-2"
         plan = self.plan(entity(item, 0), entity(item, 4))

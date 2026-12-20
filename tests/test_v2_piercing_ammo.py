@@ -138,6 +138,26 @@ class PiercingTests(unittest.TestCase):
         self.assertNotEqual(a["item"], "firearm-magazine")
         self.assertLessEqual(a["count"], 50)
 
+    def test_mine_haul_survives_legacy_topoff_unless_defense_is_low(self):
+        self.p.reserve_mine_iron = True
+        native = dict(
+            output_full_magazines=20,
+            input_buffers=[
+                dict(
+                    position=q["chest"]["position"],
+                    unit_number=idx + 1,
+                    contents={item: n for item, n in q["caps"].items() if item != "iron-plate"},
+                )
+                for idx, q in enumerate(self.core["input_buffers"])
+            ],
+        )
+        obs = dict(self.obs, inventory={"iron-plate": 50})
+        self.assertIsNone(self.p._supply(obs, native))
+        obs["inventory"]["iron-plate"] = 61
+        self.assertEqual(self.p._supply(obs, native)["count"], 11)
+        native["output_full_magazines"] = 19
+        self.assertEqual(self.p._supply(obs, native)["count"], 50)
+
     def test_actual_production_proof_finishes_before_optional_input_topoffs(self):
         self.p._bind = Mock(return_value=None)
         self.p._power = Mock(return_value={"ok": True})

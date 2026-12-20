@@ -471,6 +471,13 @@ class PiercingAmmo:
                 if current >= max(2, cap // 4):
                     continue
                 held = obs.get("inventory", {}).get(item, 0)
+                if item == "iron-plate" and getattr(self, "reserve_mine_iron", False):
+                    # Keep one haul for the mine. Below twenty full magazines
+                    # the defense line still has first call on the plates.
+                    if native["output_full_magazines"] >= 20:
+                        held = max(0, held - 50)
+                        if not held:
+                            continue
                 if not held:
                     return self.bootstrap.ensure_item(obs, item, min(50, cap - current))
                 return dict(

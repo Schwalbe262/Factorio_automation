@@ -73,7 +73,7 @@ def _sites(world, area, belts, live):
 
 
 def _surplus(obs, blocks, live):
-    """Keep twelve packed tiles on a belt-fed row while restarting its iron mine."""
+    """Leave at least twelve full tiles worth of plates on a belt-fed row."""
     from .construction_supply import MAX_SOURCES, PLATE_BATCH
 
     item = "iron-plate"
@@ -97,13 +97,17 @@ def _surplus(obs, blocks, live):
                     dict(kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]),
                 )
         ranked = sorted(stock.values(), key=lambda pair: -pair[0])
-        if len(ranked) <= 12 or ranked[11][0] < 8:
-            continue
-        # Keep twelve full tiles untouched. A fragmented tail can still cover
-        # a full trip plus the same fourteen-plate margin as eight packed tiles.
+        # A single lane may never fill both sides. Reserve 96 plates even
+        # when the row needs 24 half-full tiles to hold that much.
+        reserve = start = 0
+        for count, _ in ranked:
+            start += 1
+            reserve += count
+            if reserve >= 12 * 8:
+                break
         offered = []
         total = 0
-        for count, source in ranked[12 : 12 + MAX_SOURCES]:
+        for count, source in ranked[start : start + MAX_SOURCES]:
             offered.append(source)
             total += count
             if total >= 64:

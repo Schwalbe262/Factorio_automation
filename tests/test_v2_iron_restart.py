@@ -78,6 +78,27 @@ class ReliefTests(TestCase):
         self.assertEqual(len(sources), 11)
         self.assertTrue(all(q["unit_number"] >= 22 and q["unit_number"] != 29 for q in sources))
 
+    def test_single_lane_reserves_twenty_four_half_full_tiles(self):
+        from factorio_agent.iron_restart import _surplus
+
+        tiles = [
+            dict(
+                name="transport-belt",
+                direction=4,
+                position=dict(x=x + 0.5, y=0.5),
+                unit_number=x + 1,
+                belt_inventory={"iron-plate": 4},
+            )
+            for x in range(40)
+        ]
+        live = {(e["name"], (e["position"]["x"], 0.5)): e for e in tiles}
+        row = dict(entities=tiles, ports=[dict(direction="input", item="iron-plate")])
+        blocks = dict(production_row_engine__belt=row)
+        action = _surplus(self.obs, blocks, live)
+        self.assertEqual([e["unit_number"] for e in action["sources"]], list(range(25, 41)))
+        tiles.pop()
+        self.assertIsNone(_surplus(self.obs, blocks, live))
+
     def test_active_bank_or_changed_world_does_not_trigger(self):
         self.drill["status_name"] = "working"
         self.assertIsNone(recover(self.ex, self.obs))

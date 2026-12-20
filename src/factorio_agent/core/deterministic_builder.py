@@ -444,6 +444,28 @@ class FactoryBuilder:
                         missing.add((wanted["name"], p["x"], p["y"]))
                 wanted_count = min(cap, len(missing))
                 result = self.bootstrap.ensure_item(observation, item, wanted_count)
+                if (
+                    observation.get("connecting_remote_iron")
+                    and item in ("underground-belt", "transport-belt", "electric-mining-drill")
+                    and wanted_count > 1
+                    and not result.get("type")
+                    and result.get("reason") == "waiting for drill-fed iron-plate production"
+                    and result.get("status") == "waiting"
+                    and observation["inventory"].get("iron-plate", 0) > 0
+                ):
+                    # A full corridor can cost more plates than a depleted
+                    # district can supply. Only accept an affordable recipe.
+                    for batch in {
+                        "underground-belt": (4, 2),
+                        "transport-belt": (16, 8, 4),
+                        "electric-mining-drill": (1,),
+                    }[item]:
+                        if batch >= wanted_count:
+                            continue
+                        smaller = self.bootstrap.ensure_item(observation, item, batch)
+                        if smaller.get("type") == "craft" and smaller.get("recipe") == item:
+                            result = smaller
+                            break
                 # A competing science delivery can spend a 50-plate pickup
                 # before the next one arrives. Start one affordable machine
                 # without changing batch collection or accepting a second wait.

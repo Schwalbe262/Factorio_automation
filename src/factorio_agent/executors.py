@@ -402,6 +402,7 @@ class StarterExecutors:
             from .piercing_ammo import PiercingAmmo
 
             self.piercing_ammo = PiercingAmmo(self.game, self.builder, self.catalog, self.perimeter)
+        self.piercing_ammo.reserve_mine_iron = getattr(self, "reserve_mine_iron", False) is True
         return self.piercing_ammo
 
     def _bootstrap_research(self, parameters):
