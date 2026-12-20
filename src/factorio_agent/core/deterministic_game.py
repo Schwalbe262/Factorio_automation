@@ -1164,6 +1164,10 @@ return success{status="running"}
             from ..freighter_workshop import BUILD
 
             body += BUILD
+        elif kind == "freighter_payload":
+            from ..freighter_payload import SEND
+
+            body += SEND
         elif kind == "freighter_propellant":
             from ..freighter_propellant import BUILD
 

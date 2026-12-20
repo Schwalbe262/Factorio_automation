@@ -719,8 +719,29 @@ function ore_arm.get_filter()return ore_arm.filter end
         self.assertEqual(self.lua.execute(SURVEY).reason, "workshop_first_magazine_pending")
         self.lua.execute('smelter.products_finished=4;bench.products_finished=1;stock["firearm-magazine"]=1')
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
+        self.check_payload()
         self.lua.execute("ore_arm.get_control_behavior().circuit_condition.constant=500")
         self.assertEqual(self.lua.execute(SURVEY).reason, "workshop_control_changed")
+
+    def check_payload(self):
+        from factorio_agent.freighter_payload import SEND, SURVEY
+
+        self.lua.execute("""
+items={}
+x={world_id="w",platform_index=2,hub=101,launches=11,engine=engine.unit_number}
+held["cargo-landing-pad"]=1
+p.paused=false
+""")
+        self.assertEqual(self.lua.execute(SEND).reason, "freighter_not_parked")
+        self.lua.execute("p.paused=true")
+        self.assertEqual(self.lua.execute(SEND).item, "cargo-landing-pad")
+        self.assertEqual(self.lua.eval('held["cargo-landing-pad"]'), 0)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute("f.rockets_launched=12")
+        self.assertEqual(self.lua.execute(SURVEY).status, "in_transit")
+        self.lua.execute('stock["cargo-landing-pad"]=1')
+        self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)

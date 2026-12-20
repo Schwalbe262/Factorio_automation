@@ -1396,6 +1396,7 @@ def receipt(
                                 "freighter_propellant",
                                 "freighter_solar",
                                 "freighter_workshop",
+                                "freighter_payload",
                             ):
                                 if stage not in capabilities:
                                     break

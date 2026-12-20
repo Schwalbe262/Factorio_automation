@@ -536,6 +536,11 @@ CAPABILITIES = {
         "requires": ["freighter_solar"],
         "effect": "smelt asteroid iron and supply ammunition under native hub circuit control",
     },
+    "freighter_payload": {
+        "parameters": {},
+        "requires": ["freighter_workshop"],
+        "effect": "load the first Vulcanus landing pad onto the parked freighter at Nauvis",
+    },
     "freighter_propellant": {
         "parameters": {},
         "requires": ["freighter_wings"],
