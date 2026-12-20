@@ -462,6 +462,30 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
         with self.assertRaises(ValueError):
             deployment_wave(self.op.state)
 
+    def test_lone_armed_rear_allows_staging_but_never_launches_a_wave(self):
+        gun = dict(
+            unit_number=10, position=dict(x=0, y=0), health=400, max_health=400, ammo=dict(full_normal_magazines=10)
+        )
+        report = dict(
+            ok=True,
+            tick=100,
+            gun={"range": 18},
+            recipes_enabled={"piercing-rounds-magazine": True},
+            targets=[dict(self.target, name="biter-spawner", role="spawner", pollution=1, factory_distance=40)],
+            friendly_guns=[gun],
+        )
+        self.op.state = {}
+        self.op.polluted_spawner = 1
+        self.op.threats.survey = Mock(return_value=report)
+        with patch.object(self.op, "_wave_from_rears") as wave:
+            result = self.op.prepare(self.obs)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["staging_areas"], [[[7, -6], [29, 6]]])
+            gun["ammo"]["full_normal_magazines"] = 0
+            self.assertNotIn("staging_areas", self.op.prepare(self.obs))
+            wave.assert_not_called()
+        self.assertFalse(self.op.path.exists())
+
     def test_optional_compatible_unlaunched_intent_is_pinned_other_world_is_ignored_without_rewriting_history(self):
         report = dict(
             ok=True,

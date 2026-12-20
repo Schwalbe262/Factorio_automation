@@ -512,7 +512,11 @@ class NestSweep(NestAssault):
         center = {k: sum(t["position"][k] for t in targets) / len(targets) for k in ("x", "y")}
         rears = sorted(eligible, key=lambda q: (_distance(q["position"], center), q["unit_number"]))[:2]
         if len(rears) < 2:
-            return {"ok": False, "reason": "sweep_two_current_armed_rear_anchors_required"}
+            return {
+                "ok": False,
+                "reason": "sweep_two_current_armed_rear_anchors_required",
+                "rear_witnesses": rears,
+            }
         return self._wave_from_rears(obs, targets, rears, operation)
 
     def _wave_from_rears(self, obs, targets, rears, operation):
@@ -739,7 +743,12 @@ class NestSweep(NestAssault):
         if not selected.get("ok"):
             if (
                 requested
-                and selected.get("reason") == "no_concentrated_ten_gun_wave_with_native_land_and_whole_support"
+                and selected.get("rear_witnesses")
+                and selected.get("reason")
+                in (
+                    "no_concentrated_ten_gun_wave_with_native_land_and_whole_support",
+                    "sweep_two_current_armed_rear_anchors_required",
+                )
             ):
                 rear = selected["rear_witnesses"][0]["position"]
                 center = {
