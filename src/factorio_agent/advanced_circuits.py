@@ -461,6 +461,26 @@ def advanced_circuit_anchors(bus, board):
     return [(x + dx, y + dy) for dx, dy in ((0, 0), (32, 0), (0, -24), (32, -24), (0, 24), (32, 24))]
 
 
+def _plastic_bypass(band, source, destination):
+    """Round the nearer end of the bus when plastic and its consumer straddle it."""
+    if not band:
+        return []
+    x0, y0, x1, y1 = band
+    sx, sy = xy(source)
+    tx, ty = xy(destination)
+    if x1 - x0 >= y1 - y0:
+        if min(sy, ty) >= y0 or max(sy, ty) < y1:
+            return []
+        east = sx + tx >= x0 + x1
+        mid = math.floor((y0 + y1) / 2) + 0.5
+        return [(x1 + d if east else x0 - d, mid, 0 if ty < sy else 8) for d in (4.5, 8.5)]
+    if min(sx, tx) >= x0 or max(sx, tx) < x1:
+        return []
+    south = sy + ty >= y0 + y1
+    mid = math.floor((x0 + x1) / 2) + 0.5
+    return [(mid, y1 + d if south else y0 - d, 4 if tx > sx else 12) for d in (4.5, 8.5)]
+
+
 def _plate_approach(band, ports):
     """Leave three rows at the bus edge for plate taps to exit and turn."""
     if not band:
@@ -954,13 +974,20 @@ class AdvancedCircuitProduction:
             reserved = (
                 merge_entities(core["entities"], future["entities"]) + _core_keepout(core) + list(core["output_access"])
             )
-            from .transport import bus_band
+            from .transport import bus_band, waypoint_connection
 
-            approach = _plate_approach(bus_band(self.path.parent, obs["world_id"]), ports)
+            band = bus_band(self.path.parent, obs["world_id"])
+            approach = _plate_approach(band, ports)
             args = (budget.game, adapter, obs, plastic["source"], ports["plastic-bar"], reserved)
             plastic_route = plan_connection(*args, keep_clear=approach) if approach else plan_connection(*args)
             if approach and not plastic_route.get("ok") and not budget.expired():
                 plastic_route = plan_connection(*args)
+            if plastic_route.get("reason") == "no_clean_trunk_corridor" and not budget.expired():
+                via = _plastic_bypass(band, plastic["source"], ports["plastic-bar"])
+                if via:
+                    plastic_route = waypoint_connection(
+                        *args, via=via, keep_clear=approach, max_detour_ratio=2.8, short_legs=True
+                    )
             if not plastic_route.get("ok"):
                 failures.append(
                     dict(

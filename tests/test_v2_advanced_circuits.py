@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from factorio_agent.core.deterministic_builder import FactoryBuilder, _plan
 from factorio_agent.advanced_circuits import (
     _plate_approach,
+    _plastic_bypass,
     AdvancedCircuitProduction,
     ADVANCED_CIRCUIT_PROOF_LUA,
     _key,
@@ -49,6 +50,21 @@ def catalog():
 
 
 class AdvancedCoreTests(unittest.TestCase):
+    def test_plastic_bypass_faces_consumer_and_stays_outside_nearer_bus_end(self):
+        def via(band, start, end):
+            a, b = ({"position": {"x": x, "y": y}} for x, y in (start, end))
+            return _plastic_bypass(band, a, b)
+
+        horizontal = (72, 66, 352, 94)
+        self.assertEqual(via(horizontal, (324.5, 157.5), (319.5, 50.5))[0], (356.5, 80.5, 0))
+        self.assertEqual(via(horizontal, (90, 44), (110, 130))[0], (67.5, 80.5, 8))
+        self.assertEqual(via(horizontal, (90, 110), (110, 130)), [])
+        self.assertEqual(via(None, (0, 0), (20, 20)), [])
+        vertical = (-20, -90, 8, 190)
+        self.assertEqual(via(vertical, (-40, -80), (30, -60))[0], (-5.5, -94.5, 4))
+        self.assertEqual(via(vertical, (40, 160), (-30, 140))[0], (-5.5, 194.5, 12))
+        self.assertEqual(via(vertical, (40, 160), (30, 140)), [])
+
     def test_plastic_leaves_three_rows_for_plate_tap_on_port_side(self):
         def approach(x, y):
             return _plate_approach((0, 0, 20, 20), {"copper-plate": {"position": {"x": x, "y": y}}})
