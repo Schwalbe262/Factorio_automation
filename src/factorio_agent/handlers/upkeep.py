@@ -47,6 +47,11 @@ def shared_upkeep(ex, obs, capability):
     # checks fuel first again, so the coal trip still happens as soon as a batch is there.
     if result.get("status") != "succeeded" and not result.get(FUEL_WAIT):
         return result, filtered
+    from ..coal_split import balance
+
+    coal = balance(ex, obs)
+    if coal:
+        return coal, filtered
     if capability == "research":
         from ..rocket_stock import expand
 

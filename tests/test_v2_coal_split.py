@@ -1,0 +1,105 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace as NS
+from unittest import TestCase
+
+from factorio_agent import coal_split as cs, mine_trunk
+from factorio_agent.board import entity
+from factorio_agent.bus_lane import BusLane
+
+
+class CoalSplit(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = self.root = Path(tmp.name)
+        meta = dict(world_id="w", catalog_fingerprint="c")
+        game = NS(cfg=NS(runtime_dir=root), backend="assisted")
+        kept = [entity("transport-belt", i + 0.5, 8.5, 4) for i in range(44)]
+        power = dict(**meta, ok=True, phase="done", trunk="coal", kept=kept)
+        plan = dict(clearance_world_id="w", trunk="coal", replaced_feed=True, entities=kept)
+        builder = NS(state=dict(**meta, coal_plan=plan))
+        catalog = NS(fingerprint="c")
+        self.lane = BusLane(game, builder, catalog, outposts=None, item="coal")
+        splitter = entity("splitter", 3.5, 2, 4)
+        belt = entity("transport-belt", 4.5, 1.5, 4)
+        tap = cs._variant(
+            dict(
+                name="bus_lane:coal",
+                built=True,
+                trunk="coal",
+                splitter=splitter,
+                entities=[splitter, belt],
+                port=dict(position=belt["position"]),
+            ),
+            "after",
+        )
+        self.lane.state = dict(
+            **meta,
+            phase="verified",
+            source=dict(kind="mine_trunk_tap", tap=tap),
+            plan=dict(entities=[]),
+            connection=dict(item="coal"),
+        )
+        self.lane._save()
+        (root / "pcb-board.json").write_text(json.dumps(dict(**meta, blocks={})))
+        self.splitter = dict(tap["splitter"], unit_number=12)
+        self.plant = dict(
+            entity("chemical-plant", 10.5, 13.5),
+            unit_number=13,
+            recipe="plastic-bar",
+            electric_network_connected=True,
+            status_name="item_ingredient_shortage",
+            fluids={"petroleum-gas": 80},
+            inventory={},
+        )
+        chem = dict(**meta, phase="verified", bindings={cs._key(self.plant): 13})
+        self.ex = NS(
+            power_coal_tap=NS(state=power),
+            game=game,
+            builder=builder,
+            catalog=catalog,
+            bus_lane=lambda item: self.lane,
+            chemicals=NS(state={"products": {"plastic-bar": chem}}),
+        )
+        self.obs = dict(
+            tick=100,
+            world_id="w",
+            entities=[self.splitter, dict(belt, unit_number=14), self.plant]
+            + [dict(e, unit_number=100 + i, belt_inventory={"coal": 8}) for i, e in enumerate(kept)],
+        )
+        self.lane._publish(self.obs)
+
+    def step(self):
+        self.obs["tick"] += 300
+        return cs.balance(self.ex, self.obs)
+
+    def test_share_and_restore_at_different_reserves_with_restart(self):
+        action = self.step()
+        self.assertEqual((action["output_priority"], action["expected_splitter_unit"]), ("none", 12))
+        tap = mine_trunk.ledger(self.root, "w")["trunks"]["coal"]["taps"]["bus_lane:coal"]
+        self.assertEqual(mine_trunk.priority_side(tap), "balanced")
+        self.assertEqual(self.step(), action)
+        self.splitter["splitter_output_priority"] = "none"
+        del self.obs["entities"][30:]
+        self.assertIsNone(self.step())
+        del self.obs["entities"][25:]
+        self.assertEqual(self.step()["output_priority"], "right")
+        self.assertEqual(self.lane.state["source"]["tap"]["serve"], "after")
+
+    def test_dry_boiler_restores_priority_even_with_full_reserve(self):
+        self.step()
+        self.splitter["splitter_output_priority"] = "none"
+        self.obs["entities"].append(dict(name="boiler", position=dict(x=52, y=60), status_name="no_fuel"))
+        self.assertEqual(self.step()["output_priority"], "right")
+
+    def test_require_bound_plant_adequate_stock_and_original_lane(self):
+        self.plant["unit_number"] = 99
+        self.assertIsNone(self.step())
+        self.plant["unit_number"] = 13
+        self.obs["entities"][-1]["belt_inventory"] = {}
+        self.assertIsNone(self.step())
+        self.obs["entities"][-1]["belt_inventory"] = {"coal": 8}
+        self.lane.state["plan"]["owner"] = "changed"
+        self.assertIsNone(self.step())

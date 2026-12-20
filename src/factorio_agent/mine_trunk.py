@@ -337,9 +337,11 @@ def trunk_bus(
 def tap_priorities(tap: dict) -> dict:
     """Native priorities: ``first`` -> branch output first; ``after`` -> trunk continuation first.
 
-    A trunk lane's 2-2 splitter and balanced route taps share both outputs.
+    A trunk lane's 2-2 splitter, balanced route taps and the balanced coal bus share both outputs.
     """
-    if tap.get("kind") == "lane" or (tap.get("kind") == "route_tap" and tap.get("serve") == "balanced"):
+    if tap.get("kind") == "lane" or (
+        tap.get("serve") == "balanced" and (tap.get("kind") == "route_tap" or tap.get("name") == "bus_lane:coal")
+    ):
         return {"splitter_input_priority": "none", "splitter_output_priority": "none"}
     wanted = branch_priorities(tap["splitter"], tap["port"]["position"])
     if tap.get("serve", "after") == "first":
@@ -859,7 +861,9 @@ def tap_standing(obs, tap: dict, extra=()) -> bool:
 
 
 def priority_side(tap: dict) -> str:
-    """``branch`` or ``trunk``: which output the tap splitter serves first (for receipts and tests)."""
+    """Which output the splitter serves first, or balanced when neither has priority."""
+    if tap_priorities(tap)["splitter_output_priority"] == "none":
+        return "balanced"
     side = splitter_side(tap["splitter"], tap["port"]["position"])
     return "branch" if tap_priorities(tap)["splitter_output_priority"] == side else "trunk"
 

@@ -8,8 +8,9 @@ from .upkeep import defense_upkeep_while_waiting
 
 def step(ex, obs, parameters):
     from ..acid_restore import restore
+    from ..coal_split import balance
 
-    repair = restore(ex, obs)
+    repair = restore(ex, obs) or balance(ex, obs)
     if repair:
         return repair
     return defense_upkeep_while_waiting(ex, obs, utility_science.step(ex, obs))

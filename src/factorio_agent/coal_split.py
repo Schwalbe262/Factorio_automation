@@ -1,0 +1,104 @@
+"""Share the commissioned coal bus with plastic while the boiler feed has a surplus."""
+
+from copy import deepcopy
+
+from . import mine_trunk
+from .advanced_circuits import _key
+from .bus_lane import OWNER, _read, block_name
+from .steam_restore import tapped_surplus
+from .transport import xy
+
+
+def _dry_plant(ex, obs):
+    state = (ex.chemicals.state or {}).get("products", {}).get("plastic-bar", {})
+    if (
+        state.get("world_id") != obs["world_id"]
+        or state.get("phase") != "verified"
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+    ):
+        return False
+    return any(
+        e.get("recipe") == "plastic-bar"
+        and e.get("unit_number")
+        and state["bindings"].get(_key(e)) == e["unit_number"]
+        and e.get("electric_network_connected")
+        and e.get("status_name") == "item_ingredient_shortage"
+        and (e.get("fluids") or {}).get("petroleum-gas", 0) >= 20
+        and not e["inventory"].get("coal")
+        for e in obs["entities"]
+    )
+
+
+def _variant(tap, serve):
+    result = deepcopy(tap)
+    result["serve"] = serve
+    wanted = mine_trunk.tap_priorities(result)
+    result["splitter"].update(wanted)
+    for e in result["entities"]:
+        if e["name"] == "splitter" and xy(e) == xy(result["splitter"]):
+            e.update(wanted)
+    return result
+
+
+def _block(tap):
+    area = mine_trunk.tap_area([e for e in tap["entities"] if e["name"] != "splitter"] or tap["entities"])
+    return dict(mine_trunk.tap_plan(tap), reserved_area=area, owner=OWNER)
+
+
+def balance(ex, obs):
+    power = getattr(getattr(ex, "power_coal_tap", None), "state", None)
+    if not isinstance(power, dict) or power.get("phase") != "done" or ex.game.backend != "assisted":
+        return None
+    if obs["tick"] < getattr(ex, "next_coal_split", 0):
+        return None
+    ex.next_coal_split = obs["tick"] + 300
+    lane = ex.bus_lane("coal")
+    state = lane.state or {}
+    source = state.get("source", {})
+    tap = source.get("tap") or {}
+    name = block_name("coal")
+    if (
+        state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or state.get("phase") != "verified"
+        or source.get("kind") != "mine_trunk_tap"
+        or tap.get("name") != name
+        or tap.get("trunk") != power.get("trunk")
+        or tap.get("serve") not in ("after", "balanced")
+        or not tap.get("built")
+    ):
+        return None
+    # Start sharing above seven full loads, restore trunk priority below four.
+    target = tap["serve"]
+    if any(e["name"] == "boiler" and e.get("status_name") == "no_fuel" for e in obs["entities"]):
+        target = "after"
+    elif target == "balanced":
+        if not tapped_surplus(ex, obs):
+            target = "after"
+    elif _dry_plant(ex, obs) and tapped_surplus(ex, obs, plastic=True):
+        target = "balanced"
+    if target == tap["serve"] and mine_trunk.tap_standing(obs, tap):
+        return None
+    desired = _variant(tap, target)
+    # A restart can leave the lane, trunk ledger, board or native splitter one update behind.
+    other = _variant(tap, "balanced" if target == "after" else "after")
+    if not any(mine_trunk.tap_standing(obs, v) for v in (desired, other)):
+        return None
+    board = _read(lane.root / "pcb-board.json")
+    blocks = board.get("blocks", {})
+    ledger = mine_trunk.ledger(lane.root, obs["world_id"])
+    recorded = ledger["trunks"].get(tap["trunk"], {}).get("taps", {}).get(name)
+    if (
+        board.get("world_id") != obs["world_id"]
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or blocks.get(name) != state["plan"]
+        or blocks.get(name + ":tap") not in (_block(desired), _block(other))
+        or recorded not in [{k: v for k, v in row.items() if k != "frame"} for row in (desired, other)]
+    ):
+        return None
+    if desired != tap:
+        source["tap"] = desired
+        lane._save()
+    if lane._publish(obs) is None:
+        return mine_trunk.configure(ex.builder, obs, desired)
+    return None
