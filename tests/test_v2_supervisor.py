@@ -948,6 +948,22 @@ class MultiJobTests(Fixture):
         self.assertEqual(sorted(q["id"] for q in self.s.work.ready_nodes()), ["n0", "n4"])
         self.assertEqual(self.s.state["active_job_key"], self.requested()[0][2])
 
+    def test_steam_proof_gets_only_one_followup_slice_and_honors_stop(self):
+        sample = job(
+            "steam",
+            "steam_expansion",
+            reason="sampling native generation from the new engine pair for thirty game seconds",
+        )
+        receipt = dict(status="waiting", jobs={"steam": sample})
+        with patch.object(self.s, "_world_guard"), patch.object(self.cli, "invoke", return_value=receipt) as run:
+            with patch.object(self.s, "_stop_requested", return_value=False):
+                self.assertTrue(self.s._run_slice(["steam"]))
+            self.assertEqual(run.call_count, 2)
+            run.reset_mock()
+            with patch.object(self.s, "_stop_requested", side_effect=[False, True]):
+                self.assertTrue(self.s._run_slice(["steam"]))
+            self.assertEqual(run.call_count, 1)
+
     def test_retry_skips_full_survey_when_lane_or_slots_are_occupied(self):
         self.cli.jobs["stuck"] = job("stuck", "c0", status="blocked", reason="coal_bank_required")
         self.cli.jobs["busy"] = job("busy", "c0", status="running")

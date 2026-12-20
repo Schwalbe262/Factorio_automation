@@ -2266,8 +2266,8 @@ class Supervisor:
         self.work.save()
         return True
 
-    def _run_slice(self, active):
-        """One interleaved ``run --all`` slice; False when no job was active."""
+    def _run_slice(self, active, *, continue_sample=True):
+        """Run interleaved jobs, allowing one adjacent slice for the steam proof."""
         if not active:
             return False
         if (self.root / "stop.json").exists():
@@ -2289,6 +2289,16 @@ class Supervisor:
             tick=receipt.get("last_tick"),
             jobs={k: {f: v.get(f) for f in ("status", "reason", "actions")} for k, v in list(jobs.items())[:8]},
         )
+        # The default 25 s slice is shorter than the 30 game seconds of
+        # generation evidence. A route search between slices can discard
+        # the entire window. Recheck stop and world guards on the next run.
+        if continue_sample and any(
+            j.get("capability") == "steam_expansion"
+            and j.get("status") == "waiting"
+            and j.get("reason") == "sampling native generation from the new engine pair for thirty game seconds"
+            for j in jobs.values()
+        ):
+            self._run_slice([k for k, j in jobs.items() if j.get("status") in ACTIVE], continue_sample=False)
         return receipt.get("status") != "idle"
 
     def _run_authorized(self, context):
