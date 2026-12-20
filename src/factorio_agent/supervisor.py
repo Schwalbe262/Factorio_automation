@@ -108,7 +108,7 @@ REMEDY_RECHECK_SECONDS = 300
 REMEDY_IDLE_RECHECK_SECONDS = 90  # ... while no job is active (an idle run re-plans eagerly)
 REMEDY_MAX_CHECKS = 12
 REMEDY_BUDGET_SECONDS = remedy.WHAT_IF_SECONDS
-EXPENSIVE_ROUTES = frozenset({"mining_outpost", "remote_smelting"})
+EXPENSIVE_ROUTES = frozenset({"mining_outpost", "remote_smelting", "produce"})
 SITE_RETRY_FACT_FILES = ("pcb-board.json", "material-sources.json", "site-plan.json")
 
 
@@ -2707,6 +2707,14 @@ class Supervisor:
             or (j.get("capability") or "").startswith(("rocket_", "freighter_", "orbital_"))
             for j in active
         )
+        # A resumed factory needs a service window before the first long
+        # survey. Do not renew it on each observation of the same resume.
+        if (
+            servicing
+            and not hasattr(self, "_route_search_due")
+            and any(j.get("reason") == "fresh_observation_before_replanning" for j in active)
+        ):
+            self._route_search_due = now + REMEDY_CHECK_SECONDS
         used = slots_used(active)
         busy = {admission_lane(j["capability"], j.get("parameters")) for j in active}
         for job in rows:

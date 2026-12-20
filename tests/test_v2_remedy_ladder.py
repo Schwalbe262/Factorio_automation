@@ -511,6 +511,29 @@ class SupervisorLadderTests(LadderFixture):
     def test_freighter_construction_keeps_running_between_expensive_mine_searches(self):
         self.check_route_cooldown("freighter_wings")
 
+    def test_resumed_freighter_gets_service_before_production_route_search(self):
+        self.s.max_seconds = None
+        ladder = LadderCLI(self.cli, lambda rung, options: {"fits": False, "reason": "no"})
+        self.cli.jobs["flight"] = dict(
+            job("flight", "freighter_weapons", status="waiting"), reason="fresh_observation_before_replanning"
+        )
+        self.blocked(
+            "fuel",
+            "produce",
+            "no_production_row_site_with_complete_connections",
+            parameters={"item": "rocket-fuel", "rate_per_minute": 1.0},
+        )
+        self.cli.jobs["fuel"]["blocked_at_time"] -= 300
+        self.cli.jobs["fuel"]["remedies_tried"] = [
+            dict(rung="replan", signature="old", time=self.clock() - 120, fits=False)
+        ]
+        self.s._auto_retry(self.s._snapshot())
+        self.assertFalse(ladder.what_ifs)
+        self.clock.advance(REMEDY_CHECK_SECONDS + 1)
+        self.s._auto_retry(self.s._snapshot())
+        self.assertEqual(len(ladder.what_ifs), 1)
+        self.assertEqual(self.s._remedy["fuel"]["checks"], 1)
+
     def check_route_cooldown(self, capability):
         self.s.max_seconds = None
 
