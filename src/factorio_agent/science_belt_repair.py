@@ -118,6 +118,77 @@ def plastic_coal(ex, obs, blocks, state, plant):
     )
 
 
+def _direct_row(state, built, live):
+    """Recover the active direct-feed stage and its two published plate approaches."""
+    core = state["science"]
+    if core.get("form") != "direct":
+        return []
+    red = "automation-science-pack"
+    if not any(
+        q.get("recipe") == red
+        and (e := live.get(xy(q)))
+        and e["name"] == q["name"]
+        and e.get("recipe") == red
+        and e.get("products_finished", 0) > 0
+        for q in core["entities"]
+    ):
+        return []
+    row = [
+        q
+        for q in built
+        if q in core["entities"] and q["name"] in (BELT, "assembling-machine-1", "inserter", "small-electric-pole")
+    ]
+    belts = {xy(q): q for q in built if q["name"] == BELT}
+    for c in state.get("connections", []):
+        if c.get("owner") != "automation_science" or c.get("item") not in ("iron-plate", "copper-plate"):
+            continue
+        if not any(
+            p.get("direction") == "input" and p.get("item") == c["item"] and p["position"] == c["destination"]
+            for p in core["ports"]
+        ):
+            continue
+        pos = xy(dict(position=c["source"]))
+        source = live.get(pos)
+        if not source or source["name"] != BELT or set(source.get("belt_inventory") or {}) != {c["item"]}:
+            continue
+        approach = []
+        while pos in belts and len(approach) < len(belts):
+            spec = belts[pos]
+            if spec in approach or spec.get("direction") not in VECTORS:
+                break
+            if spec["position"] == c["destination"]:
+                row.extend(reversed(approach[1:]))
+                break
+            if pos in live and (live[pos]["name"] != BELT or live[pos].get("direction") != spec["direction"]):
+                break
+            approach.append(spec)
+            dx, dy = VECTORS[spec["direction"]]
+            pos = pos[0] + dx, pos[1] + dy
+    return [
+        q
+        for q in row
+        if xy(q) not in live or (q.get("recipe") and live[xy(q)]["name"] == q["name"] and not live[xy(q)].get("recipe"))
+    ]
+
+
+def _restore_direct(ex, obs, live, built, blocks):
+    s = ex.science
+    missing = _direct_row(s.state, built, live)
+    if not missing:
+        return None
+    occupied = set(released_tiles(s.path.parent, obs["world_id"], include_pending=True))
+    for k, b in blocks.items():
+        if k != "automation_science":
+            occupied.update(s.builder._occupied_by_plan(b.get("entities", [])))
+    safe = [q for q in missing if not s.builder._occupied_by_plan([q]).intersection(occupied)]
+    if not safe:
+        return None
+    result = s.builder.ensure_plan(obs, _plan(safe, []))
+    if result.get("type"):
+        s.next_mix_repair = obs["tick"]
+        return result
+
+
 def repair(ex, obs):
     from .science import AutomaticScience
     from .science_growth import build_plan
@@ -134,13 +205,15 @@ def repair(ex, obs):
     live = {xy(e): e for e in obs["entities"] if e.get("unit_number")}
     specs = state.get("science", {}).get("entities", [])
     gap = _missing(specs, live)
-    if not gap:
+    if not gap and state.get("science", {}).get("form") != "direct":
         return None
-    missing, ends = gap
     blocks = (ex.production_rows._board(obs) or {}).get("blocks", {})
     if blocks.get("automation_science") != state["science"]:
         return None
     built = build_plan(state)["entities"]
+    if not gap:
+        return _restore_direct(ex, obs, live, built, blocks)
+    missing, ends = gap
     if any(q not in built for q in missing):
         return None
     cells = {xy(q) for q in missing}
