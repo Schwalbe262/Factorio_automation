@@ -17,3 +17,32 @@ class MilitaryTests(unittest.TestCase):
         for third, name in [(False, THIRD), (True, TECH)]:
             ex = NS(game=NS(query=lambda _: dict(ok=True, done=False, third=third)))
             self.assertEqual(operate(ex, {}, {}, {}, [])["technologies"], [name])
+
+    def test_round_splits_inputs_and_delivers_new_output_once(self):
+        recipes = {PACK: dict(ingredients=[dict(name="grenade", amount=1)])}
+        machines = [
+            dict(
+                recipe=PACK,
+                name="assembling-machine-2",
+                inventory={},
+                unit_number=i,
+                position=dict(x=i, y=0),
+                output_inventory={PACK: 6},
+            )
+            for i in (1, 2)
+        ]
+        labs = [
+            dict(
+                name="lab",
+                unit_number=i,
+                position=dict(x=i, y=1),
+                inventory={"automation-science-pack": 5, "logistic-science-pack": 5},
+            )
+            for i in (3, 4)
+        ]
+        obs = dict(inventory={"grenade": 5}, world_id="w")
+        action = feed(NS(catalog=NS(recipes=recipes)), obs, machines, labs)
+        self.assertEqual(action["type"], "science_round")
+        self.assertEqual([m["count"] for m in action["moves"]], [6, 6, 5, 5, 3, 2])
+        self.assertEqual([m["unit_number"] for m in action["moves"]], [1, 2, 3, 4, 1, 2])
+        self.assertEqual(obs["inventory"], {"grenade": 5})

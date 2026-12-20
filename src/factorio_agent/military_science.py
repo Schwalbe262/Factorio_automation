@@ -32,44 +32,70 @@ def move(obs, m, item, count, slot):
 
 
 def feed(ex, obs, machines, labs):
-    held = obs["inventory"]
+    held = dict(obs["inventory"])
     batch = SCIENCE_COURIER_BATCH
-    if held.get(PACK, 0) >= batch:
-        for lab in sorted(labs, key=lambda e: e["inventory"].get(PACK, 0)):
-            if lab["inventory"].get(PACK, 0) < batch and all(
-                lab["inventory"].get(i) for i in ("automation-science-pack", "logistic-science-pack")
-            ):
-                return move(obs, lab, PACK, batch, "lab_input")
+    moves = []
     for m in machines:
         item = m["recipe"]
         n = (m.get("output_inventory") or {}).get(item, 0)
         if n and held.get(item, 0) < 50 and (n >= batch or m.get("status_name") != "working"):
-            return move(obs, m, item, n, "crafter_output")
+            moves.append(move(obs, m, item, n, "crafter_output"))
+            held[item] = held.get(item, 0) + n
+    for lab in sorted(labs, key=lambda e: e["inventory"].get(PACK, 0)):
+        if held.get(PACK, 0) < batch:
+            break
+        if lab["inventory"].get(PACK, 0) < batch and all(
+            lab["inventory"].get(i) for i in ("automation-science-pack", "logistic-science-pack")
+        ):
+            moves.append(move(obs, lab, PACK, batch, "lab_input"))
+            held[PACK] -= batch
+
+    # Give each parallel assembler one craft before staging a second.
     needs = {}
-    for m in sorted(machines, key=lambda m: (m["recipe"] != PACK, m.get("products_finished", 0))):
-        product = m["recipe"]
+    for product in dict.fromkeys(BANK):
+        group = sorted((m for m in machines if m["recipe"] == product), key=lambda m: m.get("products_finished", 0))
+        if not group:
+            continue
         for i in ex.catalog.recipes[product]["ingredients"]:
             item = i["name"]
-            target = int(i["amount"]) * (10 if product == WALL else 5)
-            stock = m["inventory"].get(item, 0)
-            if stock >= target:
-                continue
-            available = held.get(item, 0)
-            if available:
-                return move(obs, m, item, min(target - stock, available), "crafter_input")
-            needs[item] = target
-    for item in ("coal", "stone-brick", "iron-plate"):
-        if item in needs:
-            a = ex.bootstrap.ensure_item(obs, item, 50)
+            cost = int(i["amount"])
+            allocations = [0] * len(group)
+            target = 20 if product == WALL else 5
+            for runs in range(1, target + 1):
+                for j, m in enumerate(group):
+                    gap = cost * runs - m["inventory"].get(item, 0) - allocations[j]
+                    if gap <= 0:
+                        continue
+                    n = min(gap, held.get(item, 0))
+                    if n:
+                        allocations[j] += n
+                        held[item] -= n
+                    if n < gap:
+                        needs.setdefault(item, runs)
+            for m, n in zip(group, allocations, strict=True):
+                if n:
+                    moves.append(move(obs, m, item, n, "crafter_input"))
+    if len(moves) == 1:
+        return moves[0]
+    if moves:
+        return dict(
+            type="science_round",
+            world_id=obs["world_id"],
+            moves=moves,
+            reason="collect and distribute parallel military science batches",
+        )
+    for item in sorted(needs, key=needs.get):
+        if item in ("coal", "stone-brick", "iron-plate"):
+            a = ex.bootstrap.ensure_item(obs, item, 100 if item != "iron-plate" else 50)
             if a.get("type") in ("take", "take_many"):
                 return a
-    if AMMO in needs:
-        plant = ex._piercing_factory()
-        evidence = plant.proof(obs, perimeter_refill=True)
-        if evidence and evidence["native"]["output_full_magazines"] >= 110:
-            a = plant.ensure_full_magazines(obs, 30, perimeter_refill=True)
-            if a and a.get("type"):
-                return a
+        elif item == AMMO:
+            plant = ex._piercing_factory()
+            evidence = plant.proof(obs, perimeter_refill=True)
+            if evidence and evidence["native"]["output_full_magazines"] >= 110:
+                a = plant.ensure_full_magazines(obs, 30, perimeter_refill=True)
+                if a and a.get("type"):
+                    return a
     return dict(status="waiting", reason="military_science_batch", evidence=dict(needs=needs))
 
 

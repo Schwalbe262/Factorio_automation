@@ -4,6 +4,9 @@ SCIENCE_ROUND = """
 if not d or x.world_id~=d.world_id or not inv or #x.moves<2 or #x.moves>32 then
  return failure("science_round_changed") end
 local recipes={
+ grenade={coal=true,["iron-plate"]=true},
+ ["stone-wall"]={["stone-brick"]=true},
+ ["military-science-pack"]={grenade=true,["stone-wall"]=true,["piercing-rounds-magazine"]=true},
  ["flying-robot-frame"]={["steel-plate"]=true,battery=true,["electronic-circuit"]=true,["electric-engine-unit"]=true},
  ["utility-science-pack"]={["processing-unit"]=true,["flying-robot-frame"]=true,["low-density-structure"]=true},
  ["iron-stick"]={["iron-plate"]=true},
@@ -28,7 +31,7 @@ for i,v in ipairs(x.moves) do
    or v.inventory~="fuel" or v.item~="coal" or v.count~=8 then
    return success{status="waiting",reason="district_fuel_changed"} end
  elseif e.name=="lab" then
-  if v.type~="insert" or v.inventory~="lab_input" or (v.item~="production-science-pack" and v.item~="utility-science-pack") then
+  if v.type~="insert" or v.inventory~="lab_input" or (v.item~="production-science-pack" and v.item~="utility-science-pack" and v.item~="military-science-pack") then
    return failure("science_round_lab_changed") end
  elseif e.name=="chemical-plant" then
   local r=e.get_recipe()
