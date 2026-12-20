@@ -294,10 +294,19 @@ def _arm_point(arm, distance):
 def _outer_turns(band, board, source, destination):
     left, top, right, bottom = band
     if source["item"] == "engine-unit":
-        if source["facing"] == 12 and xy(destination)[0] < xy(source)[0]:
+        if source["facing"] == 12 and (xy(destination)[0] < xy(source)[0] or xy(source)[0] < (left + right) / 2):
             via = [(left - gap + 0.5, (top + bottom) // 2 + 0.5, 0) for gap in (4, 8)]
             return dict(via=via, max_detour_ratio=6, short_legs=True)
         via = [(right + gap + 0.5, bottom + 3 * (bottom - top) // 2 + 0.5, 4) for gap in (1, 6, 12, 16)]
+    elif source["item"] == "sulfur" and xy(source)[1] >= bottom and xy(destination)[1] < top:
+        # Leave space south of green science before turning north beyond the smelters.
+        blocks = board["blocks"]
+        smelters = blocks.get("smelting_district", {}).get("reserved_area")
+        green = blocks.get("logistic_science", {}).get("reserved_area")
+        x = math.ceil(max(right, smelters[1][0] if smelters else right))
+        y = math.ceil(max(bottom, green[1][1] if green else bottom))
+        via = [(x + gap + 0.5, y + 9.5, 0) for gap in (20, 12, 28)]
+        return dict(via=via, max_detour_ratio=6, short_legs=True)
     elif source["item"] == PRODUCT:
         if destination["facing"] == 4:
             x, y = xy(destination)
@@ -759,13 +768,15 @@ class ChemicalScience:
                 and xy(sources["sources"]["engine-unit"])[1] >= band[3]
                 and xy(sources["sources"]["advanced-circuit"])[1] < band[1]
             ):
-                # Keep both chemical inputs and the lab return north of the
-                # horizontal trunk. Only engines need the far-end bypass.
+                # With sulfur south of the bus, keep the red feed short and
+                # leave space for the two cross-bus routes on opposite sides.
                 rx, ry = xy(sources["sources"]["advanced-circuit"])
-                preferred = (rx - 3 * (band[2] - band[0]) // 8, ry - 40)
-                near = block_sites.fluid_sites(self.site, obs, footprint, preferred)[:2]
+                split = xy(sources["sources"]["sulfur"])[1] >= band[3]
+                preferred = (rx if split else rx - 3 * (band[2] - band[0]) // 8, ry - 40)
+                reserved = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+                near = block_sites.fluid_sites(self.site, obs, footprint, preferred, reserved=reserved)[:2]
                 if not near:
-                    near = block_sites.fluid_sites(self.site, obs, footprint, (rx, ry - 65))[:2]
+                    near = block_sites.fluid_sites(self.site, obs, footprint, (rx, ry - 65), reserved=reserved)[:2]
                 outer = set(near)
                 sited = [(point, None) for point in near] + list(sited or [])
             # With all inputs across the bus from every district candidate,

@@ -18,6 +18,7 @@ from factorio_agent.chemical_science import (
     audit_chemical_science_core,
     blue_lab_extension,
     _bus_turn,
+    _outer_turns,
     _engine_bypass,
     _cross_inlet_pipe,
 )
@@ -155,6 +156,23 @@ class BlueCoreTests(unittest.TestCase):
             self.assertEqual(len(arms), 8)
             self.assertEqual([_arm_point(e, -2) for e in arms], [lab["position"] for lab in ext["labs"]])
             self.assertTrue(all(tuple(_arm_point(e, 2).values()) in belts for e in arms))
+
+    def test_horizontal_bus_routes_southern_inputs_around_opposite_ends(self):
+        band = (-200, 10, 100, 38)
+        board = {
+            "blocks": {
+                "smelting_district": {"reserved_area": [[104, 0], [153, 24]]},
+                "logistic_science": {"reserved_area": [[80, 40], [96, 84]]},
+            }
+        }
+        engine = port("engine-unit", -190.5, 42.5, 12)
+        west = _outer_turns(band, board, engine, port("engine-unit", 5.5, -52.5, 4))
+        self.assertTrue(all(x < band[0] and d == 0 for x, y, d in west["via"]))
+        sulfur = port("sulfur", 53.5, 53.5, 4)
+        target = port("sulfur", 31.5, -50.5, 12)
+        east = _outer_turns(band, board, sulfur, target)
+        self.assertTrue(all(x > 153 and y > 84 and d == 0 for x, y, d in east["via"]))
+        self.assertEqual(_outer_turns(band, board, port("sulfur", 53.5, -2.5, 4), target), {})
 
     def test_opposite_flows_route_on_distinct_rows_beyond_the_bus_end(self):
         band = (-30, 0, -10, 150)
