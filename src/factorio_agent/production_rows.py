@@ -724,6 +724,7 @@ class ProductionRows:
         if routed is not None:
             return routed
         clear = state["plan"].get("clear_obstacles", [])
+        taps, _ = planned_tap.extension_build_view(self.root, obs, taps, state["plan"])
         cut = planned_tap.cutover(self.root, self.builder, obs, taps, clear_obstacles=clear)
         if cut is not None:
             return cut

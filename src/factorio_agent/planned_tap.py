@@ -990,6 +990,41 @@ def released_crossing_stands(root, obs, wanted, live, splitter):
     return False
 
 
+def extension_build_view(root, obs, taps, plan):
+    """Leave a commissioned extension's later cutovers to their owners, even after a restart.
+
+    Both cutover and ensure_plan must see the same filtered belts. Never change
+    the published plan or use this construction view as proof of delivery.
+    """
+    if not taps:
+        return taps, plan
+    bus = _read(Path(root) / STATE_FILE)
+    if bus.get("world_id") != obs["world_id"]:
+        return taps, plan
+    peers = bus.get("taps", [])
+    local = {t["name"]: t for t in taps}
+    extensions = set()
+    released = set()
+    for peer in peers:
+        original = local.get(peer["name"])
+        if original:
+            if peer.get("built") and peer.get("extension") and peer.get("owner") == original.get("owner"):
+                belts = {xy(e) for e in original["entities"] if e["name"] == "transport-belt"}
+                extensions.update(xy(e) for e in peer["entities"] if e["name"] == "transport-belt" and xy(e) in belts)
+            continue
+        if peer.get("splitter"):
+            released.update(_tile(p) for p in peer.get("remove", []) if _tile(p) in extensions)
+    if not released:
+        return taps, plan
+
+    def retained(row):
+        return dict(
+            row, entities=[e for e in row["entities"] if e["name"] != "transport-belt" or xy(e) not in released]
+        )
+
+    return [retained(t) for t in taps], retained(plan)
+
+
 def tap_plan(taps, *, clear_obstacles=(), world_id=None) -> dict:
     entities = merge_entities(*(tap["entities"] for tap in taps))
     return _plan(

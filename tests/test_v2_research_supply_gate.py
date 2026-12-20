@@ -36,6 +36,59 @@ def bus_state(built=True):
 
 
 class ReleasedTileTests(unittest.TestCase):
+    def test_restarted_green_leaves_later_steel_cutover_alone_but_repairs_other_belts(self):
+        from unittest.mock import Mock, patch
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            other = dict(TRUNK_BELT, position=dict(x=82.5, y=-120.5))
+            row = dict(
+                name="logistic_science:copper-plate",
+                owner="logistic_science",
+                built=False,
+                extension={"2": 107},
+                entities=[TRUNK_BELT, other],
+            )
+            bus = bus_state(False)
+            bus["taps"].insert(0, dict(row, built=True))
+            (root / planned_tap.STATE_FILE).write_text(json.dumps(bus))
+            (root / "pcb-board.json").write_text(json.dumps(dict(world_id="w")))
+            green = LogisticScience.__new__(LogisticScience)
+            green.path = root / "logistic-science.json"
+            green.catalog = SimpleNamespace(fingerprint="c")
+            green.builder = Mock()
+            green.builder.ensure_plan.return_value = dict(type="build", position=other["position"])
+            green.state = dict(
+                world_id="w",
+                catalog_fingerprint="c",
+                published=True,
+                phase="build",
+                requested_rate=25,
+                taps=[row],
+                plan=dict(entities=[TRUNK_BELT, other]),
+            )
+            obs = dict(world_id="w", entities=[])
+            with (
+                patch.object(green, "repair_lab_join", return_value=None),
+                patch.object(planned_tap, "publish", return_value=None),
+                patch.object(planned_tap, "cutover", return_value=None) as cut,
+            ):
+                for built in (False, True):
+                    bus["taps"][1]["built"] = built
+                    (root / planned_tap.STATE_FILE).write_text(json.dumps(bus))
+                    self.assertEqual(green.step(obs, dict(rate_per_minute=25))["position"], other["position"])
+                    self.assertEqual(cut.call_args.args[3][0]["entities"], [other])
+                    self.assertEqual(green.builder.ensure_plan.call_args.args[1]["entities"], [other])
+            self.assertEqual(green.state["plan"]["entities"], [TRUNK_BELT, other])
+            self.assertEqual(row["entities"], [TRUNK_BELT, other])
+            for wrong, commissioned in (("other", True), ("w", False)):
+                bus["world_id"] = wrong
+                bus["taps"][0]["built"] = commissioned
+                (root / planned_tap.STATE_FILE).write_text(json.dumps(bus))
+                self.assertIs(
+                    planned_tap.extension_build_view(root, obs, [row], green.state["plan"])[1], green.state["plan"]
+                )
+
     def test_a_built_tap_releases_the_trunk_belt_it_replaced(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / planned_tap.STATE_FILE).write_text(json.dumps(bus_state()), encoding="utf-8")

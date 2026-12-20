@@ -836,11 +836,12 @@ class LogisticScience:
         blocked = planned_tap.publish(self.path.parent, obs["world_id"], taps)
         if blocked:
             return blocked
-        clear = self.state["plan"].get("clear_obstacles", [])
+        taps, build = planned_tap.extension_build_view(self.path.parent, obs, taps, self.state["plan"])
+        clear = build.get("clear_obstacles", [])
         cut = planned_tap.cutover(self.path.parent, self.builder, obs, taps, clear_obstacles=clear)
         if cut is not None:
             return cut
-        result = self.builder.ensure_plan(obs, self.state["plan"])
+        result = self.builder.ensure_plan(obs, build)
         if result.get("status") != "succeeded":
             return result
         proof = self.proof(obs)
@@ -1032,8 +1033,12 @@ class LogisticScience:
         grown = {tuple(k) for k in self.state.get("grown_machines") or ()}
         for wanted in self.state["plan"]["entities"]:
             e = actual.get((wanted["name"], *xy(wanted)))
-            if not e and planned_tap.released_belt_stands(actual, released, wanted):
-                continue
+            if planned_tap.released_belt_stands(actual, released, wanted):
+                if not e or (
+                    e["direction"] != wanted.get("direction", 0)
+                    and planned_tap.released_crossing_stands(self.path.parent, obs, wanted, e, released[xy(wanted)])
+                ):
+                    continue
             if not e or e["direction"] != wanted.get("direction", 0):
                 return self._fail("green_planned_entity_missing", entity=wanted["name"], position=wanted["position"])
             if wanted.get("recipe"):
