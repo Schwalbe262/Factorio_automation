@@ -967,8 +967,8 @@ def plan_typed_fluid_connection(
     narrow_water = source["item"] == "water" and (width + 2 * margin) * (height + 2 * margin) > 40000
     if remote_acid or acid_feed or remote_water or narrow_water:
         margin = 12
-    if shore_detour and remote_water and source["item"] == "water":
-        # A west-facing intake may need to round a lake before heading east.
+    if remote_water and (source["item"] == "crude-oil" or (shore_detour and source["item"] == "water")):
+        # Distant refinery inputs can have a lake or an oil field in the way.
         if (width + 80) * (height + 80) <= 40000:
             margin = 40
     bounds = {
@@ -1050,6 +1050,23 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         if outlet:
             for pipe in oil:
                 pipe["fluid"] = "crude-oil"
+    refinery_water = remote_water and source["item"] == "water" and "crude-oil" in core.get("inputs", {})
+    if refinery_water:
+        # A sulfur feed can enclose the intake. Keep it on its own network,
+        # requiring a native crossing witness and a buried clearance halo.
+        sulfur = board["blocks"].get("chemical_sulfur", {})
+        water_pipes = {xy(e) for e in sulfur.get("entities", []) if e["name"] == "pipe"}
+        for e in obs["entities"]:
+            if e["name"] != "pipe" or xy(e) not in water_pipes or type(e.get("unit_number")) is not int:
+                continue
+            x, y = xy(e)
+            if (
+                bounds["min_x"] < x < bounds["max_x"]
+                and bounds["min_y"] < y < bounds["max_y"]
+                and max(abs(x - a["x"]), abs(y - a["y"])) > 2
+                and (e.get("fluids") or {}).get("water", 0) > 0
+            ):
+                oil.append(dict(position=e["position"], unit_number=e["unit_number"], fluid="water"))
     lubricant_crossing = lubricant_crossing and source["item"] == "lubricant"
     if (
         remote_acid
@@ -1126,6 +1143,10 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         # Keep the west-facing iron approach free of either input pipe.
         px, py = xy(core["iron_port"])
         hard.update((px - i, py) for i in range(1, 6))
+    if refinery_water and not prior_groups:
+        # Leave the west-facing crude port and its approach clear for the second route.
+        px, py = xy(core["inputs"]["crude-oil"])
+        hard.update((px - i, py + j) for i in range(9) for j in (-1, 0, 1))
     independent_hard = set(hard)
     from .joint_fluid_routing import crossing_permission, validate_underpasses
 

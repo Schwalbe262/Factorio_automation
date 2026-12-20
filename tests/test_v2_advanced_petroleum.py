@@ -255,7 +255,7 @@ class AdvancedControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 2)
 
-    def _whole_prepare(self, inverted=False, remote=False, wide=False):
+    def _whole_prepare(self, inverted=False, remote=False, wide=False, separation=284):
         c = self.controller
         self.write(
             "pcb-board.json",
@@ -283,7 +283,7 @@ class AdvancedControllerTests(unittest.TestCase):
         if inverted:
             src["water"]["position"]["y"] = 166.5 if remote else 9.5
         if wide:
-            src["water"]["position"]["x"] -= 284
+            src["water"]["position"]["x"] -= separation
         c._sources = Mock(
             return_value=dict(
                 ok=True,
@@ -367,6 +367,17 @@ class AdvancedControllerTests(unittest.TestCase):
             _, _, prepared = self._whole_prepare(wide=True)
         self.assertEqual(sites.call_args_list[0].args[-1], (-109.5, 5.5))
         self.assertTrue(prepared["ok"], prepared)
+
+    def test_separate_networks_can_span_more_than_one_pipeline_limit(self):
+        self.controller.site = Mock(world="w")
+        with (
+            patch("factorio_agent.block_sites.anchors", return_value=[]),
+            patch("factorio_agent.block_sites.fluid_sites", side_effect=[[], [(80.5, -39.5)], []]) as sites,
+        ):
+            _, _, prepared = self._whole_prepare(wide=True, separation=465)
+        self.assertEqual(sites.call_args_list[0].args[-1], (-199.5, 5.5))
+        self.assertEqual(sites.call_args_list[1].args[-1], (-197.5, 5.5))
+        self.assertTrue(prepared["ok"], prepared.get("reason"))
 
     def test_inverted_sources_plan_water_before_crude(self):
         _, _, prepared = self._whole_prepare(inverted=True)

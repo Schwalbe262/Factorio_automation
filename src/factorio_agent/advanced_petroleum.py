@@ -555,6 +555,9 @@ class AdvancedPetroleum:
         bx = math.ceil(reference[1][0] / 16) * 16 + 24.5
         by = math.floor(reference[0][1] / 16) * 16 + 0.5
         future_hard = unbuilt_external_keepouts(self.builder, obs, board["blocks"])
+        standing_poles = {
+            xy(e) for e in obs["entities"] if e["name"].endswith("-electric-pole") or e["name"] == "substation"
+        }
 
         def clear(core):
             if any(overlap(core["reserved_area"], a) for a in areas):
@@ -562,7 +565,7 @@ class AdvancedPetroleum:
             keepout = self.builder._occupied_by_plan(
                 core["entities"] + core["output_access"] + core["expansion_keepouts"]
             )
-            if keepout & future_hard:
+            if keepout & future_hard or keepout & standing_poles:
                 return False
             return not any(
                 overlap(
@@ -593,7 +596,9 @@ class AdvancedPetroleum:
             # or expansion area. Only a usable slot supersedes the midpoint.
             midpoint = (
                 remote_supply
-                and distance <= 320
+                # Water and crude are separate networks. Check their individual
+                # native limits against the complete routed geometry below.
+                and distance <= sum(sources["segments"][f]["limit"] for f in INPUT_KEYS)
                 and not any(clear(advanced_refinery_core(self.catalog, *point)) for point in points)
             )
             if not remote_supply or midpoint:
@@ -615,6 +620,12 @@ class AdvancedPetroleum:
                     # Split long approaches before surveying native land and checking both pipeline extents.
                     near = tuple(math.floor((crude[k] + water[k]) / 2) + 0.5 for k in ("x", "y"))
                 local = sorted(block_sites.fluid_sites(self.site, obs, build, near, reserved=areas), key=cost)
+                if midpoint and not any(clear(build(*point)) for point in local):
+                    # Shift the survey grid off existing utility poles on the oil approach.
+                    offset = (near[0] + 2, near[1])
+                    local.extend(
+                        sorted(block_sites.fluid_sites(self.site, obs, build, offset, reserved=areas), key=cost)
+                    )
                 local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"]), reserved=areas))
                 points = list(dict.fromkeys(local + points))
         if not points:

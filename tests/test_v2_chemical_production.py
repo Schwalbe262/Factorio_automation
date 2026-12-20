@@ -436,6 +436,7 @@ class ChemicalApronTests(unittest.TestCase):
         crossing_x=93.5,
         owner_right=93,
         planned=(),
+        refinery=False,
     ):
         source = dict(
             self.source, item="water", position={"x": 90.5, "y": -25.5}, unit_number=6989, defense_scope_id="water"
@@ -447,6 +448,8 @@ class ChemicalApronTests(unittest.TestCase):
             "defense_scope_id": "water",
         }
         core = chemical_core(catalog(), "sulfur", *core_position)
+        if refinery:
+            core["inputs"] = {"crude-oil": {"position": {"x": 105.5, "y": -20.5}}}
         witness = dict(
             entity("transport-belt", crossing_x, -25.5),
             type="transport-belt",
@@ -472,6 +475,8 @@ class ChemicalApronTests(unittest.TestCase):
             }
         with tempfile.TemporaryDirectory() as root:
             blocks = {"water": block}
+            if refinery:
+                blocks["chemical_sulfur"] = {"entities": [entity("pipe", 96.5, -25.5)]}
             if planned:
                 blocks["feed"] = {"reserved_area": [[50, -35], [55, -30]], "entities": planned}
             Path(root, "pcb-board.json").write_text(json.dumps({"world_id": "w", "blocks": blocks}))
@@ -486,8 +491,22 @@ class ChemicalApronTests(unittest.TestCase):
                     source,
                     core["fluid_ports"]["water"],
                     core,
+                    remote_water=refinery,
                 )
         return result, witness, block, game
+
+    def test_remote_refinery_water_keeps_crude_approach_and_witnesses_only_registered_sulfur_water(self):
+        water = dict(entity("pipe", 96.5, -25.5), unit_number=19, fluids={"water": 100})
+        other = dict(water, unit_number=20, position={"x": 97.5, "y": -25.5})
+        with patch(
+            "factorio_agent.chemical_production.route_trunks", return_value=dict(ok=False, reason="fixture")
+        ) as route:
+            _, _, _, game = self.water_crossing(observed=[water, other], preflight_result=dict(ok=True), refinery=True)
+        script = game.query.call_args.args[0]
+        raw = script.split("local args=helpers.json_to_table(", 1)[1].split(")\n", 1)[0]
+        pipes = json.loads(json.loads(raw))["crude_pipes"]
+        self.assertEqual(pipes, [dict(position=water["position"], unit_number=19, fluid="water")])
+        self.assertIn((98.5, -20.5), route.call_args.kwargs["occupied"])
 
     def test_water_can_tunnel_under_a_future_surface_belt_but_not_a_pipe(self):
         for name in ("transport-belt", "pipe"):
