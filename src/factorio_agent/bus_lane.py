@@ -227,11 +227,17 @@ def head_approaches(bus: Bus, lane, item: str, trunk_entities, foreign, span: in
         x, y = bus.local_point(along + 0.5, lateral + 0.5)
         return {"x": x, "y": y}
 
+    surface = {xy(e) for e in foreign if e["name"] == "transport-belt"}
     found, sides = [], set()
     for row in APPROACH_ROWS:
         for x, y, inward, lateral in header_waypoints(bus, row):
             s = 1 if lateral > 0 else -1
             if s in sides:
+                continue
+            # The feed must arrive facing inward. Crossing the preceding tile
+            # would put the exit mouth on the endpoint, so try a wider header.
+            dx, dy = VECTORS[inward]
+            if (x - dx, y - dy) in surface:
                 continue
             segments = [
                 {"position": world(row, lat), "direction": inward if lat != lane.offset else facing}

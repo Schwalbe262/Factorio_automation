@@ -139,6 +139,29 @@ class HeadApproach(unittest.TestCase):
         # A trunk whose first tiles are not plain belts (a crossing there) gets no approach.
         self.assertEqual(bus_lane.head_approaches(frame, lane, "coal", trunk[2:], feed_row(frame), 4), [])
 
+    def test_wider_header_crosses_belt_immediately_before_near_waypoint(self):
+        frame = bus()
+        lane = frame.lanes[4]
+        trunk = [
+            entity("transport-belt", s["position"]["x"], s["position"]["y"], s["direction"])
+            for s in trunk_segments(frame, lane, 16)
+        ]
+
+        def approaches(extra):
+            return {
+                a["side"]: a for a in bus_lane.head_approaches(frame, lane, "coal", trunk, feed_row(frame) + extra, 4)
+            }
+
+        before = approaches([])
+        x, y = xy(before["left"]["end"])
+        after = approaches([entity("transport-belt", x - 1, y, 0)])
+        self.assertEqual(after["right"], before["right"])
+        self.assertEqual(xy(after["left"]["end"]), (x - 4, y))
+        at = {xy(e): e for e in after["left"]["entities"]}
+        self.assertNotIn((x - 1, y), at)
+        self.assertEqual(at[x - 2, y]["belt_to_ground_type"], "input")
+        self.assertEqual(at[x, y]["belt_to_ground_type"], "output")
+
 
 class LaneNodes(unittest.TestCase):
     def setUp(self):
