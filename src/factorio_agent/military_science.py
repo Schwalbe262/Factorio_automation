@@ -86,6 +86,47 @@ def move(obs, m, item, count, slot):
     )
 
 
+def wall_bricks(ex, obs):
+    """Drain the dedicated brick outlet, then fill one reserved pair at a time."""
+    from . import planned_furnaces as pf
+    from .electric_engine_supply import _collect_surplus
+
+    industry = getattr(ex, "industrial_operations", None)
+    h = industry.planned("brick", obs) if industry else None
+    if not h or not h._current(obs):
+        return None
+    state = h.state
+    if state.get("phase") == "growing" and state.get("capacity_target"):
+        target = state["capacity_target"]
+    elif state.get("phase") == "verified":
+        if (h._board(obs) or {}).get("blocks", {}).get(h.kind.owner) != state["plan"]:
+            return None
+        live = h._live(obs)
+        belts = [
+            e
+            for q in state["bank"]["entities"]
+            if q["name"] == "transport-belt"
+            and (e := live.get(("transport-belt", *pf.xy(q))))
+            and e.get("direction") == q.get("direction")
+            and e.get("unit_number")
+            and set(e.get("belt_inventory") or {}) == {"stone-brick"}
+        ]
+        action = _collect_surplus(obs, belts, "stone-brick", 3, "supply military walls from the dedicated brick bank")
+        if action:
+            return action
+        growth = pf.growth_evidence(state, obs)
+        if not growth["grow"]:
+            return None
+        target = 2 * growth["per_row"] * pf.furnace_rate(state)
+    else:
+        return None
+    if obs["tick"] < getattr(ex, "next_brick_growth", 0):
+        return None
+    result = h.capacity_step(obs, target)
+    ex.next_brick_growth = obs["tick"] + (1800 if result.get("status") == "blocked" else 180)
+    return result if result.get("type") else None
+
+
 def feed(ex, obs, machines, labs):
     held = dict(obs["inventory"])
     batch = SCIENCE_COURIER_BATCH
@@ -140,6 +181,8 @@ def feed(ex, obs, machines, labs):
             reason="collect and distribute parallel military science batches",
         )
     for item in sorted(needs, key=needs.get):
+        if item == "stone-brick" and (bricks := wall_bricks(ex, obs)):
+            return bricks
         if item in ("coal", "stone-brick", "iron-plate"):
             a = ex.bootstrap.ensure_item(obs, item, 100 if item != "iron-plate" else 50)
             if a.get("type") in ("take", "take_many"):

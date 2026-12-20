@@ -6,6 +6,40 @@ from factorio_agent.jobs import RESEARCH_CAPABILITIES
 
 
 class MilitaryTests(unittest.TestCase):
+    def test_drain_registered_bricks_then_expand_only_with_backed_up_raw(self):
+        from factorio_agent import military_science as ms, planned_furnaces as pf
+        from unittest.mock import Mock
+
+        obs = dict(tick=200, world_id="w")
+        h = Mock()
+        ex = NS(industrial_operations=NS(planned=lambda k, o: h))
+        h.kind.owner = "brick"
+        belts = [dict(name="transport-belt", direction=4, position=dict(x=i + 0.5, y=0.5)) for i in range(6)]
+        h.state = dict(
+            phase="verified",
+            plan=dict(entities=belts),
+            bank=dict(entities=belts),
+            rated=dict(product_per_minute=37.5, furnace_count=2),
+        )
+        h._board.return_value = dict(blocks={"brick": h.state["plan"]})
+        live = {
+            ("transport-belt", *pf.xy(q)): dict(q, unit_number=i + 1, belt_inventory={"stone-brick": 8})
+            for i, q in enumerate(belts)
+        }
+        h._live.return_value = live
+        with patch.object(pf, "growth_evidence", return_value=dict(grow=False)) as growth:
+            result = ms.wall_bricks(ex, obs)
+            self.assertEqual((result["type"], result["item"], result["count"]), ("take_many", "stone-brick", 30))
+            growth.assert_not_called()
+            live.clear()
+            self.assertIsNone(ms.wall_bricks(ex, obs))
+            h.capacity_step.assert_not_called()
+            growth.return_value = dict(grow=True, per_row=2)
+            h.capacity_step.return_value = dict(type="build")
+            self.assertEqual(ms.wall_bricks(ex, obs)["type"], "build")
+            h.capacity_step.assert_called_once_with(obs, 75)
+            self.assertIsNone(ms.wall_bricks(ex, obs))
+
     def test_flight_bank_triples_pack_machines_without_stopping_existing_labs(self):
         from factorio_agent import military_science as ms
 
