@@ -837,6 +837,62 @@ p.space_location=nil
         self.lua.execute("p.completed_trips=6;game.tick=300")
         self.assertEqual(self.lua.execute(SURVEY).trips, 2)
 
+    def test_replacement(self):
+        from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE
+        from factorio_agent.freighter_rebuild import advance, STAGES
+
+        self.lua.execute(
+            _ROUTE
+            + """
+game={tick=1000}
+f.technologies={["planet-discovery-vulcanus"]={researched=true}}
+d.freighter_route={platform=2,hub=101,baseline=4,visit=5,reserve=600}
+p.schedule=itinerary()
+stock["cargo-landing-pad"]=1
+p.space_location={name="vulcanus"}
+p.completed_trips=5
+stock["space-platform-foundation"]=0
+stock["firearm-magazine"]=0
+crushers=0
+function s.count_entities_filtered(q)if q.name=="crusher"then return crushers end return 100 end
+d.first_rocket_launch={platform={index=1,valid=true},silo_unit_number=30}
+"""
+        )
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_return")
+        self.lua.execute("""
+d.freighter_route.reserve=nil
+for _,v in ipairs(p.schedule.records)do v.wait_conditions[2].condition.constant=119 end
+crushers=1
+""")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_return")
+        self.lua.execute("crushers=0")
+        order = self.lua.execute(SURVEY)
+        self.assertEqual(order.stage, 3)
+        order.world_id = "w"
+        self.lua.globals().x = order
+        self.lua.execute("crushers=1")
+        self.assertFalse(self.lua.execute(BUILD).ok)
+        self.lua.execute("crushers=0")
+        self.assertTrue(self.lua.execute(BUILD).ok)
+        self.assertFalse(self.lua.execute(BUILD).ok)
+        self.assertEqual(self.lua.execute(SURVEY).stage, 1)
+        self.assertTrue(
+            self.lua.eval("d.freight_rebuild.old.vulcanus_freighter.platform==p and d.freighter_payload==nil")
+        )
+        self.assertEqual(self.lua.eval('stock["cargo-landing-pad"]'), 1)
+        self.lua.execute("""
+x={world_id="w",prior=2,stage=1,platform=3,hub=102}
+d.vulcanus_freighter={platform={valid=true,index=3,hub={valid=true,unit_number=102,force=f},
+ space_location={name="nauvis"}},ordered=true,silo_unit_number=30,baseline=f.rockets_launched}
+""")
+        self.assertFalse(self.lua.execute(advance(1)).ok)
+        self.lua.execute("f.rockets_launched=f.rockets_launched+1")
+        self.assertTrue(self.lua.execute(advance(1)).ok)
+        self.assertFalse(self.lua.execute(advance(1)).ok)
+        self.assertEqual(self.lua.execute(SURVEY).stage, 2)
+        for i in range(1, len(STAGES) + 1):
+            self.lua.compile(advance(i))
+
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)
         q.platform = 99

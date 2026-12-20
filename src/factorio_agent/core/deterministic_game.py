@@ -1172,6 +1172,10 @@ return success{status="running"}
             from ..freighter_payload import SEND
 
             body += SEND
+        elif kind == "freighter_advance":
+            from ..freighter_rebuild import advance
+
+            body += advance(action["stage"])
         elif kind == "freighter_spares":
             from ..freighter_route import SEND
 

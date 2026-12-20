@@ -1,5 +1,6 @@
 """Commission a native two-stop schedule and witness a loaded round trip."""
 
+from . import freighter_rebuild
 from .freighter_payload import _CHECK
 from .freighter_resources import shipment
 from .crusher_deck import deliver
@@ -69,6 +70,11 @@ local function matches(schedule)
 end
 local function route()
  local p=d.vulcanus_freighter and d.vulcanus_freighter.platform
+ local b=d.freight_rebuild
+ if b and not b.complete then
+  return success{status="rebuilding",reason="replacement_commissioning",stage=b.stage,prior=b.prior,
+   platform=p and p.valid and p.index,hub=p and p.valid and p.hub and p.hub.valid and p.hub.unit_number}
+ end
  local row=d.freighter_route
  if not p or not p.valid or not p.hub or not p.hub.valid or p.hub.force~=f
   or not f.technologies["planet-discovery-vulcanus"].researched
@@ -100,6 +106,11 @@ local function route()
  end
  if p.paused or not matches(p.schedule) then return failure("freighter_schedule_changed")end
  local trips=p.completed_trips-row.baseline
+ if not b and not row.reserve and location=="vulcanus" and row.visit==p.completed_trips and trips==1
+  and count("cargo-landing-pad")>0 and count("space-platform-foundation")==0 and count("firearm-magazine")<120
+  and p.surface.count_entities_filtered{name="crusher",force=f}==0
+  and p.surface.count_entities_filtered{type="tile-ghost",force=f}>=50
+  and d.first_rocket_launch and d.first_rocket_launch.platform~=p then return ready(3)end
  if not row.visit and location=="vulcanus" and trips>=1 then
   if count("cargo-landing-pad")<1 then return failure("outbound_pad_missing")end
   return ready(2)
@@ -129,6 +140,10 @@ if q.stage==1 then
  end
  d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick,reserve=minimum}
  p.paused=false
+elseif q.stage==3 then
+"""
+    + freighter_rebuild.ARCHIVE
+    + r"""
 else
  d.freighter_route.visit=q.index
  d.freighter_route.tick=game.tick
@@ -145,6 +160,8 @@ def proof(ex, obs, result, parameters):
 
 def step(ex, obs, parameters):
     result = proposal(ex, obs, SURVEY, "freighter_route", "commission and verify the native Vulcanus freight route")
+    if result.get("status") == "rebuilding":
+        return freighter_rebuild.step(ex, obs, result["evidence"])
     if result.get("status") == "supply":
         return deliver(
             ex, obs, SPARES_SURVEY, SPARES, "freighter_spares", "freighter replacement tiles and repair packs"

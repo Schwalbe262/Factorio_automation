@@ -80,7 +80,8 @@ if not state then
 end
 if not state.platform then
  if not f.is_space_platforms_unlocked() then return failure("space_platforms_locked") end
- state.platform=f.create_space_platform{name=freight and "Vulcanus Freight 01" or x.platform_name or "Autonomous first launch",planet=s.name,starter_pack=pack}
+ local title=d.freight_rebuild and "Vulcanus Freight 02" or "Vulcanus Freight 01"
+ state.platform=f.create_space_platform{name=freight and title or x.platform_name or "Autonomous first launch",planet=s.name,starter_pack=pack}
  if not state.platform then return failure("platform_request_rejected") end
 end
 if state.platform.hub and state.platform.hub.valid then return failure("platform_hub_exists_before_delivery") end
