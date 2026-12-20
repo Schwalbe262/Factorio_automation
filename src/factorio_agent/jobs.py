@@ -541,6 +541,11 @@ CAPABILITIES = {
         "requires": ["freighter_workshop"],
         "effect": "load the first Vulcanus landing pad onto the parked freighter at Nauvis",
     },
+    "freighter_route": {
+        "parameters": {},
+        "requires": ["freighter_payload"],
+        "effect": "verify a loaded Vulcanus visit and return on a repeating native schedule",
+    },
     "freighter_propellant": {
         "parameters": {},
         "requires": ["freighter_wings"],

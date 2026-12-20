@@ -742,6 +742,56 @@ p.paused=false
         self.assertEqual(self.lua.execute(SURVEY).status, "in_transit")
         self.lua.execute('stock["cargo-landing-pad"]=1')
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
+        self.check_route()
+
+    def check_route(self):
+        from factorio_agent.freighter_route import BUILD, SURVEY
+
+        self.lua.execute("""
+game={tick=200}
+f.technologies={["planet-discovery-vulcanus"]={researched=true}}
+p.damaged_tiles={}
+p.completed_trips=4
+function s.find_entities_filtered()return {}end
+""")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_topping_up_thruster")
+        self.lua.execute("engine.fluidbox[1].amount=1000;engine.fluidbox[2].amount=1000")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "route_stock_firearm-magazine")
+        self.lua.execute("""
+stock["firearm-magazine"]=120
+stock["iron-ore"]=60
+stock.carbon=20
+stock.ice=10
+p.damaged_tiles={{}}
+""")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_deck_damaged")
+        self.lua.execute("p.damaged_tiles={}")
+
+        def issue(stage):
+            q = self.lua.execute(SURVEY)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            self.assertTrue(self.lua.execute(BUILD).ok)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+
+        issue(1)
+        self.assertFalse(self.lua.eval("p.paused"))
+        self.lua.execute("p.schedule.records[2].wait_conditions[2].condition.constant=1")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_schedule_changed")
+        self.lua.execute("""
+p.schedule.records[2].wait_conditions[2].condition.constant=119
+p.space_location=nil
+""")
+        self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
+        self.lua.execute('p.space_location={name="vulcanus"};p.completed_trips=5;stock["cargo-landing-pad"]=0')
+        self.assertEqual(self.lua.execute(SURVEY).reason, "outbound_pad_missing")
+        self.lua.execute('stock["cargo-landing-pad"]=1')
+        issue(2)
+        self.lua.execute('p.space_location={name="nauvis"}')
+        self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
+        self.lua.execute("p.completed_trips=6;game.tick=300")
+        self.assertEqual(self.lua.execute(SURVEY).trips, 2)
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)

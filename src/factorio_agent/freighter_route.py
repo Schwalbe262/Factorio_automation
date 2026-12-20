@@ -1,0 +1,124 @@
+"""Commission a native two-stop schedule and witness a loaded round trip."""
+
+from .freighter_payload import _CHECK
+from .platform_install import proposal
+
+_ROUTE = (
+    """
+local function departure()
+"""
+    + _CHECK
+    + r"""
+ local delivery=payload_delivery()
+ if not delivery.ok or delivery.status~="succeeded" then return failure("outbound_pad_required")end
+ local fuel=propellant()
+ if fuel.fuel<950 or fuel.oxidizer<950 then
+  return success{status="waiting",reason="freighter_topping_up_thruster"}
+ end
+ return delivery
+end
+local reserves={{"firearm-magazine",120},{"iron-ore",60},{"carbon",20},{"ice",10}}
+local function stop(name)
+ local waits={{type="time",ticks=7200,compare_type="and"}}
+ for _,r in ipairs(reserves)do
+  waits[#waits+1]={type="item_count",compare_type="and",
+   condition={first_signal={type="item",name=r[1],quality="normal"},comparator=">",constant=r[2]-1}}
+ end
+ return {station=name,allows_unloading=true,wait_conditions=waits}
+end
+local function itinerary()
+ return {current=1,records={stop("nauvis"),stop("vulcanus")}}
+end
+local function matches(schedule)
+ if not schedule or #schedule.records~=2 then return false end
+ for i,expected in ipairs(itinerary().records)do
+  local actual=schedule.records[i]
+  if actual.station~=expected.station or actual.temporary or actual.created_by_interrupt
+   or not actual.allows_unloading or #actual.wait_conditions~=#expected.wait_conditions then return false end
+  for j,w in ipairs(expected.wait_conditions)do
+   local a=actual.wait_conditions[j]
+   if a.type~=w.type or a.compare_type~="and" then return false end
+   if j==1 then
+    if a.ticks~=w.ticks then return false end
+   else
+    local c=a.condition
+    if not c or not c.first_signal or c.first_signal.name~=w.condition.first_signal.name or c.second_signal
+     or c.comparator~=">" or c.constant~=w.condition.constant then return false end
+   end
+  end
+ end
+ return true
+end
+local function route()
+ local p=d.vulcanus_freighter and d.vulcanus_freighter.platform
+ local row=d.freighter_route
+ if not p or not p.valid or not p.hub or not p.hub.valid or p.hub.force~=f
+  or not f.technologies["planet-discovery-vulcanus"].researched
+  or (row and (row.platform~=p.index or row.hub~=p.hub.unit_number or p.completed_trips<row.baseline))then
+  return failure("route_ship_changed")
+ end
+ local inv=p.hub.get_inventory(defines.inventory.hub_main)
+ local function count(n)return inv.get_item_count{name=n,quality="normal"}end
+ local function ready(stage)
+  return success{status="ready",stage=stage,index=p.completed_trips,platform=p.index,hub=p.hub.unit_number}
+ end
+ local location=p.space_location and p.space_location.name
+ if not row then
+  local paid=departure()
+  if not paid.ok or paid.status~="succeeded" then return paid end
+  if #p.damaged_tiles>0 then return failure("freighter_deck_damaged")end
+  for _,e in pairs(p.surface.find_entities_filtered{force=f})do
+   if e.health and e.health<e.max_health then return failure("freighter_equipment_damaged")end
+  end
+  for _,r in ipairs(reserves)do
+   if count(r[1])<r[2] then return success{status="waiting",reason="route_stock_"..r[1]}end
+  end
+  return ready(1)
+ end
+ if p.paused or not matches(p.schedule) then return failure("freighter_schedule_changed")end
+ local trips=p.completed_trips-row.baseline
+ if not row.visit and location=="vulcanus" and trips>=1 then
+  if count("cargo-landing-pad")<1 then return failure("outbound_pad_missing")end
+  return ready(2)
+ end
+ if row.visit and location=="nauvis" and p.completed_trips>row.visit then
+  return success{status="succeeded",reason="Vulcanus pad witnessed and freighter returned to Nauvis",
+   platform=p.index,hub=row.hub,trips=trips,delivery_tick=row.tick,return_tick=game.tick}
+ end
+ return success{status="waiting",reason=row.visit and "freighter_return" or "freighter_outbound",
+  location=location,trips=trips}
+end
+"""
+)
+SURVEY = _ROUTE + "return route()"
+BUILD = (
+    _ROUTE
+    + r"""
+local q=route()
+if not q.ok or q.status~="ready" or x.world_id~=d.world_id or x.stage~=q.stage or x.index~=q.index
+ or x.platform~=q.platform or x.hub~=q.hub then return failure("freighter_route_order_changed")end
+local p=d.vulcanus_freighter.platform
+if q.stage==1 then
+ p.schedule=itinerary()
+ if not matches(p.schedule)then
+  p.paused=true
+  return failure("freighter_schedule_rejected")
+ end
+ d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick}
+ p.paused=false
+else
+ d.freighter_route.visit=q.index
+ d.freighter_route.tick=game.tick
+end
+return success{status="running",reason="freighter_route_recorded"}
+"""
+)
+
+
+def proof(ex, obs, result, parameters):
+    q = ex.game.query(SURVEY)
+    return q if q.get("ok") and q.get("status") == "succeeded" else None
+
+
+def step(ex, obs, parameters):
+    return proposal(ex, obs, SURVEY, "freighter_route", "commission and verify the native Vulcanus freight route")
