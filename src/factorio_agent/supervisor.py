@@ -2276,8 +2276,11 @@ class Supervisor:
             return False
         self._world_guard()
         self._save(status="running", active_job_keys=list(active), active_job_key=active[0])
+        # Startup and surveying a large factory can consume the first ten
+        # seconds. Give the single follow-up enough time for a fresh window.
+        seconds = self.slice_seconds if continue_sample else 50
         receipt = self.cli.invoke(
-            ["run", "--all", "--seconds", str(self.slice_seconds)],
+            ["run", "--all", "--seconds", str(seconds)],
             stop_requested=self._stop_requested,
             on_stop=self._worker_stop,
         )

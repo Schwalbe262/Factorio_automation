@@ -959,6 +959,7 @@ class MultiJobTests(Fixture):
             with patch.object(self.s, "_stop_requested", return_value=False):
                 self.assertTrue(self.s._run_slice(["steam"]))
             self.assertEqual(run.call_count, 2)
+            self.assertEqual([float(c.args[0][-1]) for c in run.call_args_list], [self.s.slice_seconds, 50])
             run.reset_mock()
             with patch.object(self.s, "_stop_requested", side_effect=[False, True]):
                 self.assertTrue(self.s._run_slice(["steam"]))
