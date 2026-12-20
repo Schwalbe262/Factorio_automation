@@ -736,6 +736,9 @@ class ConsumerTests(unittest.TestCase):
     def test_steel_shares_iron_only_with_a_live_downstream_circuit_tap(self):
         self._restore_branch("steel_production")
 
+    def test_processor_green_feed_shares_iron_only_with_live_downstream_red_circuits(self):
+        self._restore_branch("production_row_electronic-circuit__belt")
+
     def _restore_branch(self, owner):
         with TemporaryDirectory() as root:
             h = Harness(root, direction="W")

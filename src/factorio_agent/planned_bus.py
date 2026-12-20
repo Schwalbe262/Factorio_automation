@@ -124,6 +124,9 @@ def feed_priorities(feed: dict) -> dict:
 
 SCIENCE_IRON_BRANCHES = {
     "logistic_science",
+    # The processor feed can consume the iron needed by the red circuit
+    # line's own green assembler farther down the same trunk.
+    "production_row_electronic-circuit__belt",
     "production_row_engine-unit",
     "production_row_engine-unit__belt",
     "steel_production",
