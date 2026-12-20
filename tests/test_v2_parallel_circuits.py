@@ -100,6 +100,46 @@ class ParallelCircuits(unittest.TestCase):
         self.assertIsNone(pc.prepare(None, self.builder, self.obs, self.red, self.board, wire=True))
 
     @patch.object(pc, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
+    def test_tail_returns_over_north_row_only_with_verified_underground(self, check):
+        anchor = self.red["core"]["anchor"]
+        x, y = anchor.values()
+        original = self.board["blocks"][pc.OWNER]["entities"]
+        for i, spec in enumerate(pc.tail_layout(**anchor)["interfaces"], 100):
+            belt = dict(spec, unit_number=i)
+            original.append(belt)
+            self.obs["entities"].append(belt)
+            self.red["bindings"][_key(belt)] = i
+        original.append(pc.entity("transport-belt", x + 27, y + 12, 0))
+        self.board["blocks"][pc.NAME] = dict(self.plan, clearance_world_id="w")
+        installed = [dict(q, unit_number=i) for i, q in enumerate(self.plan["entities"], 200)]
+        self.obs["entities"].extend(installed)
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="f",
+            verified_tick=20,
+            bindings={_key(q): q["unit_number"] for q in installed},
+        )
+        (self.root / "parallel-circuits.json").write_text(json.dumps(state))
+        plan = pc.prepare(None, self.builder, self.obs, self.red, self.board, tail=True)
+        self.assertTrue(plan["shared_return"])
+        self.assertEqual(len(self.builder._occupied_by_plan(plan["entities"])), len(plan["entities"]) + 8)
+        self.assertEqual(xy(plan["entities"][-1]), (x + 18, y + 4))
+        self.ex.site.parallel_circuits.return_value = plan
+        self.ex.builder.ensure_plan.return_value = dict(type="build")
+        self.assertIsNone(pc.grow(self.ex, self.obs, tail=True))
+        self.assertNotIn(pc.TAIL, self.board["blocks"])
+        a, b = [e for e in installed if e["name"] == "underground-belt"]
+        a.update(underground_pair_verified=True, underground_neighbour=b)
+        b["underground_pair_verified"] = True
+        self.obs["tick"] += 200
+        self.assertEqual(pc.grow(self.ex, self.obs, tail=True)["type"], "build")
+        self.assertIn(pc.TAIL, self.board["blocks"])
+        installed[0]["unit_number"] += 1000
+        self.obs["tick"] += 200
+        self.assertIsNone(pc.grow(self.ex, self.obs, tail=True))
+        self.ex.builder.ensure_plan.assert_called_once()
+
+    @patch.object(pc, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
     def test_tail_extends_live_mixed_lane_and_stops_on_replaced_output(self, check):
         tail = pc.tail_layout(**self.red["core"]["anchor"])
         for i, spec in enumerate(tail["interfaces"], 100):

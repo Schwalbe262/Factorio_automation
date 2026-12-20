@@ -79,11 +79,70 @@ def tail_layout(x, y):
     return _plan(rows, [], interfaces=interfaces, layout_policy=TAIL)
 
 
+def north_tail_layout(x, y):
+    """Return the seventh machine's output above the opposing row to its underground pickup."""
+    interfaces = [entity("transport-belt", x + i, y + j, d) for i, j, d in ((21, 9, 4), (25, 8, 12), (18, 12, 8))]
+    rows = [entity("transport-belt", x + i, y + 9, 4) for i in range(22, 25)]
+    rows.extend(
+        [
+            entity("small-electric-pole", x + 23, y + 3),
+            entity(MACHINE, x + 25, y + 5, recipe=RED),
+            entity("inserter", x + 25, y + 7, 8),
+            entity("long-handed-inserter", x + 24, y + 7, 8),
+            entity("inserter", x + 25, y + 3, 8),
+        ]
+    )
+    rows.extend(entity("transport-belt", x + i, y + 2, 12) for i in range(25, 18, -1))
+    rows.extend(entity("transport-belt", x + 18, y + j, 8) for j in range(2, 5))
+    return _plan(rows, [], interfaces=interfaces, layout_policy=TAIL, shared_return=True)
+
+
+def _return_ready(root, obs, red, board):
+    from .advanced_circuits import _key
+    from .gas_link_build import _read
+    from .transport import underground_proof
+
+    expected = layout(**red["core"]["anchor"])
+    installed = board["blocks"].get(NAME) or {}
+    state = _read(root / "parallel-circuits.json")
+    if (
+        not state.get("verified_tick")
+        or state["verified_tick"] > obs["tick"]
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != red["catalog_fingerprint"]
+        or installed.get("clearance_world_id") != obs["world_id"]
+        or installed.get("entities") != expected["entities"]
+        or installed.get("underground_pairs") != expected["underground_pairs"]
+        or not underground_proof(obs, expected)
+    ):
+        return False
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    for q in expected["entities"]:
+        if q["name"] not in ("transport-belt", "underground-belt", "small-electric-pole"):
+            continue
+        e = live.get(_key(q))
+        if not e or e["unit_number"] != state["bindings"].get(_key(q)):
+            return False
+        if q["name"] != "small-electric-pole" and e.get("direction") != q["direction"]:
+            return False
+    return True
+
+
 def prepare(game, builder, obs, red, board, *, wire=False, tail=False):
     core = red["core"]
     if core.get("layout_policy") != "dedicated-advanced-circuit-subcells-v2" or len(core["red_machines"]) != 4:
         return None
-    plan = (tail_layout if tail else wire_layout if wire else layout)(**core["anchor"])
+    for pattern in (tail_layout, north_tail_layout) if tail else (wire_layout if wire else layout,):
+        plan = pattern(**core["anchor"])
+        if plan.get("shared_return") and board["blocks"].get(NAME, {}).get("clearance_world_id") != obs["world_id"]:
+            continue
+        candidate = _fit(game, builder, obs, red, board, plan)
+        if candidate:
+            return candidate
+    return None
+
+
+def _fit(game, builder, obs, red, board, plan):
     if not _connected(obs, red, board, plan["interfaces"], OWNER):
         return None
     cells = builder._occupied_by_plan(plan["entities"])
@@ -127,15 +186,19 @@ def grow(ex, obs, *, wire=False, tail=False):
     root = ex.production_rows.root
     name = TAIL if tail else WIRE if wire else NAME
     plan = board["blocks"].get(name)
+    published = bool(plan)
     if not plan:
         plan = ex.site.parallel_circuits(ex.builder, obs, red, board, wire=wire, tail=tail)
         if not plan:
             setattr(ex, cooldown, obs["tick"] + 18000)
             return None
-        board["blocks"][name] = plan
-        _atomic_json(root / "pcb-board.json", board)
     if plan.get("layout_policy") != name or not _connected(obs, red, board, plan["interfaces"], OWNER):
         return None
+    if plan.get("shared_return") and not _return_ready(root, obs, red, board):
+        return None
+    if not published:
+        board["blocks"][name] = plan
+        _atomic_json(root / "pcb-board.json", board)
     path = root / ("parallel-circuit-tail.json" if tail else "parallel-wire.json" if wire else "parallel-circuits.json")
     state = (
         json.loads(path.read_text(encoding="utf-8"))
