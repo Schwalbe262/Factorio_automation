@@ -18,6 +18,10 @@ from .routing import route_trunks, VECTORS
 from .transport import xy, PIPE_WITNESS_LUA, surface_pipe_proof, unbuilt_external_keepouts
 from .water_gathering import WaterGathering
 
+HEADER_LENGTH = 32
+SHORT_HEADER = 20
+OUTLET_CLEARANCE = 3
+
 
 def _key(q):
     return q["name"] + ":" + str(q["position"]["x"]) + ":" + str(q["position"]["y"])
@@ -38,14 +42,15 @@ def valid_header_port(pipes, port):
     if port.get("facing") not in ((4, 12) if vertical else (0, 8)):
         return False
     return any(
-        port == header_core(tap, 32, set(), 10, port["facing"])["ports"][0]
+        port == header_core(tap, length, set(), 10, port["facing"])["ports"][0]
         for tap in (pipes[len(pipes) // 2], pipes[-1])
+        for length in (HEADER_LENGTH, SHORT_HEADER)
     )
 
 
 def header_core(source, length, soft, maximum, facing=0):
-    if type(length) is not int or not 28 <= length <= 40:
-        raise ValueError("bounded28..40tile header required")
+    if type(length) is not int or not (length == SHORT_HEADER or 28 <= length <= 40):
+        raise ValueError("expected a compact or 28..40 tile water header")
     x, y = xy(source)
     dx, dy = VECTORS[facing]
     end = (x + dx * length, y + dy * length)
@@ -71,7 +76,7 @@ def header_core(source, length, soft, maximum, facing=0):
         full_path=result["full_path"],
         underground_pairs=result["underground_pairs"],
         maximum_underground_span=maximum,
-        output_access=[entity("pipe", end[0] + dx * i, end[1] + dy * i) for i in (1, 2, 3)],
+        output_access=[entity("pipe", end[0] + dx * i, end[1] + dy * i) for i in range(1, OUTLET_CLEARANCE + 1)],
         reserved_area=[
             [min(v + d * 2, v + d * (length + 2)) - 0.5 for v, d in ((x, dx), (y, dy))],
             [max(v + d * 2, v + d * (length + 2)) + 0.5 for v, d in ((x, dx), (y, dy))],
@@ -266,6 +271,7 @@ class WaterDistribution:
             pipes = producer["core"]["pipes"]
             vertical = len({xy(q)[0] for q in pipes}) == 1
             failures = []
+            shorter = []
             for pipe in (pipes[len(pipes) // 2], pipes[-1]):
                 tap = dict(deepcopy(pipe), unit_number=producer["bindings"][_key(pipe)])
                 for facing in (4, 12) if vertical else (0, 8):
@@ -278,16 +284,33 @@ class WaterDistribution:
                         ) == "natural_chemical_technology_and_recipes_required":
                             return candidate
                     failures.append(candidate)
+                    if candidate.get("reason") in (
+                        "water_header_foreign_asset_obstruction",
+                        "water_header_resource_obstruction",
+                        "water_header_terrain_obstruction",
+                    ) and candidate.get("position"):
+                        x, y = xy(tap)
+                        dx, dy = VECTORS[facing]
+                        p = candidate["position"]
+                        if (p["x"] - x) * dx + (p["y"] - y) * dy > SHORT_HEADER + OUTLET_CLEARANCE:
+                            shorter.append((tap, facing))
+            # Preserve the standard reach whenever possible. A shorter run
+            # must pass a fresh survey and a complete downstream sulfur plan.
+            for tap, facing in shorter:
+                candidate = self._branch(obs, producer, board, old, original, tap, facing, length=SHORT_HEADER)
+                if candidate.get("ok"):
+                    return candidate
+                failures.append(candidate)
             return next(
                 (f for f in failures if f.get("reason") == "water_header_complete_sulfur_preview_required"), failures[0]
             )
         except (OSError, ValueError, KeyError, TypeError) as exc:
             return {"ok": False, "reason": "water_header_context_invalid", "detail": str(exc)}
 
-    def _branch(self, obs, producer, board, old, original, tap, facing):
+    def _branch(self, obs, producer, board, old, original, tap, facing, *, length=HEADER_LENGTH):
         x, y = xy(tap)
         dx, dy = VECTORS[facing]
-        points = [{"x": x + dx * i, "y": y + dy * i} for i in range(1, 36)]
+        points = [{"x": x + dx * i, "y": y + dy * i} for i in range(1, length + OUTLET_CLEARANCE + 1)]
         survey = self.game.query(
             "local args=helpers.json_to_table("
             + _payload(
@@ -314,7 +337,7 @@ class WaterDistribution:
             high = max(p[1] for p in soft) + 1
             if high - low + 2 <= survey["maximum_span"]:
                 soft = {(x, low + i) for i in range(int(high - low) + 1)}
-        core = header_core(tap, 32, soft, survey["maximum_span"], facing)
+        core = header_core(tap, length, soft, survey["maximum_span"], facing)
         if not core.get("ok"):
             return core
         protected = [

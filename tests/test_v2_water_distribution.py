@@ -138,6 +138,29 @@ class WaterHeaderTests(unittest.TestCase):
         self.assertEqual(result["output_access"][-1]["position"], {"x": -65.5, "y": 91.5})
         self.assertEqual(old, original)
 
+    def test_shorter_header_resurveys_clearance_and_requires_sulfur(self):
+        from factorio_agent.water_distribution import valid_header_port
+
+        blocked = dict(ok=False, reason="water_header_foreign_asset_obstruction", position=dict(x=89.5, y=-55.5))
+        other = dict(ok=False, reason="water_header_terrain_obstruction")
+        clear = dict(ok=True, maximum_span=10, soft=[], pipes=[], assets=[])
+        self.game.query.side_effect = [blocked, other, other, other, clear]
+        ready = self.c.prepare(self.obs)
+        self.assertTrue(ready["ok"], ready.get("reason"))
+        port = ready["core"]["ports"][0]
+        self.assertEqual(port["position"], dict(x=89.5, y=-45.5))
+        self.assertEqual(ready["core"]["output_access"][-1]["position"], dict(x=89.5, y=-48.5))
+        pipes = self.water.state["core"]["pipes"]
+        self.assertTrue(valid_header_port(pipes, port))
+        self.assertFalse(valid_header_port(pipes, dict(port, position=dict(x=89.5, y=-46.5))))
+        self.assertEqual(self.chemical.return_value.prepare.call_args.kwargs["_prospective_water"].port, port)
+        self.game.query.side_effect = [blocked, other, other, other, clear]
+        self.chemical.return_value.prepare.return_value = dict(ok=False, reason="no_clean_trunk_corridor")
+        self.assertEqual(self.c.prepare(self.obs)["reason"], "water_header_complete_sulfur_preview_required")
+        self.game.query.side_effect = [dict(blocked, position=dict(x=89.5, y=-48.5)), other, other, other]
+        self.assertEqual(self.c.prepare(self.obs)["reason"], blocked["reason"])
+        self.builder.ensure_plan.assert_not_called()
+
     def test_normal_paid_mouths_no_resources_exemptions_and_three_clear_output_cells(self):
         ready = self.c.prepare(self.obs)
         core = ready["core"]
