@@ -17,6 +17,7 @@ FRAME = "flying-robot-frame"
 CELL = "battery"
 ACID = "sulfuric-acid"
 BANK = (CELL, FRAME, FRAME, PACK, PACK)
+STAGED_RUNS = 3
 SURVEY = purple.SURVEY.replace(purple.TECH, TECH).replace(purple.PACK, PACK)
 
 
@@ -366,6 +367,31 @@ def purple_feed(ex, obs, board, labs, *, delivery_only=False):
     return purple.feed(ex, obs, machines, labs)
 
 
+def _finish_staged_packs(ex, obs, machines, labs):
+    """Collect the remaining ingredients for frames already in the pack assemblers."""
+    held = obs["inventory"]
+    buffered = held.get(PACK, 0) + sum(lab["inventory"].get(PACK, 0) for lab in labs)
+    if not labs or buffered >= 2 * purple.SCIENCE_COURIER_BATCH:
+        return None
+    packers = [m.get("inventory", {}) for m in machines if m["recipe"] == PACK]
+    if not any(stock.get(FRAME) for stock in packers):
+        return None
+    recipe = {i["name"]: int(i["amount"]) for i in ex.catalog.recipes[PACK]["ingredients"]}
+    for item, amount in recipe.items():
+        if item == FRAME:
+            continue
+        needed = sum(
+            max(0, amount * min(STAGED_RUNS, stock.get(FRAME, 0) // recipe[FRAME]) - stock.get(item, 0))
+            for stock in packers
+        )
+        missing = needed - held.get(item, 0)
+        if missing > 0:
+            action = ex.bootstrap._take_output(obs, item, missing)
+            if action and action.get("type") in ("take", "take_many"):
+                return action
+    return None
+
+
 def utility_round(ex, obs, machines, labs):
     """Collect paid outputs and stage complete crafts across the bound parallel bank."""
     from .construction_supply import COLLECT_BATCH
@@ -404,7 +430,7 @@ def utility_round(ex, obs, machines, labs):
             continue
         inputs = {i["name"]: int(i["amount"]) for i in ex.catalog.recipes[product]["ingredients"]}
         targets = [(m, {}) for m in machines if m["recipe"] == product]
-        for runs in range(1, 4):
+        for runs in range(1, STAGED_RUNS + 1):
 
             def gaps(pair):
                 m, allocated = pair
@@ -501,6 +527,10 @@ def operate(ex, obs, state, board, machines):
                         ex.purple_delivery_turns = turns + 1
                         return action
         ex.purple_delivery_turns = 0
+        if obs["inventory"].get("coal", 0) < 50:
+            action = _finish_staged_packs(ex, obs, machines, labs)
+            if action:
+                return action
         # A long mine build can consume a whole plastic batch between courier turns.
         # Give the yellow bank one supply turn before repeating the coal trip.
         if getattr(ex, "utility_after_plastic", False) and obs["inventory"].get("coal", 0) < 50:

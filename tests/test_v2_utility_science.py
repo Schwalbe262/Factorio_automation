@@ -428,6 +428,48 @@ class UtilityScienceTests(TestCase):
         labs[-1]["inventory"][us.purple.PACK] = 1
         self.assertEqual(us.yellow_delivery(self.obs, labs)["unit_number"], 9)
 
+    @patch.object(us, "_labs", return_value=[dict(unit_number=10, inventory={})])
+    @patch.object(us.purple, "plastic_fuel", return_value=dict(type="take_many", item="coal"))
+    def test_staged_frames_pull_both_pack_inputs_then_start_both_assemblers(self, fuel, labs):
+        cpu, structure = "processing-unit", "low-density-structure"
+        self.obs["research"] = us.TECH
+        self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=us.CELL, amount=2)])
+        self.ex.catalog.recipes[us.PACK] = dict(
+            ingredients=[dict(name=cpu, amount=2), dict(name=us.FRAME, amount=1), dict(name=structure, amount=3)]
+        )
+        machines = [
+            dict(
+                us.entity("assembling-machine-2", i * 5 + 0.5, 1.5, recipe=item),
+                unit_number=i + 1,
+                inventory={us.FRAME: 5} if item == us.PACK else {},
+            )
+            for i, item in enumerate(us.BANK)
+        ]
+        self.ex.bootstrap = Mock()
+        take = self.ex.bootstrap._take_output
+        take.side_effect = lambda obs, item, n: dict(type="take_many" if item == cpu else "take", item=item, count=n)
+
+        def step():
+            return us.operate(self.ex, self.obs, {}, self.board, machines)
+
+        self.obs["inventory"]["coal"] = 50
+        self.assertIs(step(), fuel.return_value)
+        self.obs["inventory"].clear()
+        for item, count in ((cpu, 12), (structure, 18)):
+            action = step()
+            self.assertEqual((action["item"], action["count"]), (item, count))
+            self.obs["inventory"][item] = count
+        self.assertEqual(
+            [(q["unit_number"], q["item"], q["count"]) for q in step()["moves"]],
+            [(4, cpu, 6), (4, structure, 9), (5, cpu, 6), (5, structure, 9)],
+        )
+        self.obs["inventory"] = {cpu: 1}
+        machines[3]["inventory"] = {us.FRAME: 1, cpu: 1}
+        self.assertEqual(step()["count"], 6)
+        labs.return_value[0]["inventory"][us.PACK] = 10
+        self.assertIs(step(), fuel.return_value)
+        self.assertEqual(take.call_count, 3)
+
     def test_parallel_bank_shares_new_outputs_and_stages_both_frames_once(self):
         green = "electronic-circuit"
         self.ex.catalog.recipes[us.FRAME] = dict(ingredients=[dict(name=green, amount=3), dict(name=us.CELL, amount=2)])
