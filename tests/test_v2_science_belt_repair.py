@@ -93,6 +93,48 @@ class ScienceRepair(unittest.TestCase):
         live[xy(machine)]["products_finished"] = 0
         self.assertEqual(_direct_row(state, built, live), [])
 
+    def test_direct_plate_rejoins_only_published_standing_exit(self):
+        from factorio_agent.science_belt_repair import _direct_row
+
+        plate = "iron-plate"
+        belt = "transport-belt"
+        start, gap, port = [entity(belt, x + 0.5, 0.5, 4) for x in (0, 1, 5)]
+        entry, outlet = [
+            dict(entity("underground-belt", x + 0.5, 0.5, 4), belt_to_ground_type=t)
+            for x, t in ((2, "input"), (4, "output"))
+        ]
+        pair = dict(input=list(xy(entry)), output=list(xy(outlet)), direction=4, span=2)
+        machine = entity("assembling-machine-1", 6.5, 3.5, recipe="automation-science-pack")
+        core = dict(
+            form="direct",
+            entities=[port, machine],
+            ports=[dict(position=port["position"], item=plate, direction="input")],
+        )
+        c = dict(owner="automation_science", source=start["position"], destination=port["position"], item=plate)
+        state = dict(science=core, connections=[c], plan=dict(underground_pairs=[pair]))
+        built = [start, gap, entry, outlet, port, machine]
+        end = dict(outlet, unit_number=9, max_underground_distance=5)
+        live = {
+            xy(start): dict(start, belt_inventory={plate: 4}),
+            xy(machine): dict(machine, products_finished=1),
+            xy(port): port,
+            xy(outlet): end,
+            (3.5, 0.5): entity(belt, 3.5, 0.5, 8),
+        }
+        self.assertEqual(_direct_row(state, built, live), [])
+        self.assertEqual(_direct_row(state, built, live, [c]), [entry, gap])
+        for change in (
+            dict(underground_neighbour=dict(unit_number=4)),
+            dict(direction=8),
+            dict(belt_inventory={"coal": 2}),
+            dict(max_underground_distance=1),
+        ):
+            live[xy(outlet)] = dict(end, **change)
+            self.assertEqual(_direct_row(state, built, live, [c]), [])
+        live[xy(outlet)] = end
+        live[(3.5, 0.5)] = entity("underground-belt", 3.5, 0.5, 4)
+        self.assertEqual(_direct_row(state, built, live, [c]), [])
+
     def test_only_mixed_ingredient_feed_with_same_live_ends(self):
         specs = [entity("transport-belt", 2.5, y + 0.5, 0) for y in reversed(range(8))]
         a, b = specs[0], specs[-1]

@@ -118,7 +118,50 @@ def plastic_coal(ex, obs, blocks, state, plant):
     )
 
 
-def _direct_row(state, built, live):
+def _paired_exit(spec, belts, live, pairs, item):
+    """Follow a saved plate crossing only to its original standing output."""
+    start = xy(spec)
+    direction = spec["direction"]
+    if spec.get("belt_to_ground_type") != "input":
+        return None
+    dx, dy = VECTORS[direction]
+    for pair in pairs:
+        if tuple(pair["input"]) != start or pair["direction"] != direction:
+            continue
+        end = tuple(pair["output"])
+        span = pair["span"]
+        outlet = live.get(end, {})
+        if (
+            not 2 <= span <= outlet.get("max_underground_distance", 0)
+            or end != (start[0] + dx * span, start[1] + dy * span)
+            or belts.get(end, {}).get("name") != "underground-belt"
+            or belts.get(end, {}).get("belt_to_ground_type") != "output"
+            or outlet.get("name") != "underground-belt"
+            or outlet.get("belt_to_ground_type") != "output"
+            or outlet.get("direction") != direction
+            or set(outlet.get("belt_inventory") or {}) - {item}
+        ):
+            return None
+        if start in live:
+            entry = live[start]
+            if entry.get("belt_to_ground_type") != "input" or set(entry.get("belt_inventory") or {}) - {item}:
+                return None
+            if not entry.get("underground_pair_verified") or (entry.get("underground_neighbour") or {}).get(
+                "unit_number"
+            ) != outlet.get("unit_number"):
+                return None
+        elif outlet.get("underground_neighbour") or outlet.get("underground_pair_verified"):
+            return None
+        if any(
+            live.get((start[0] + dx * i, start[1] + dy * i), {}).get("name") == "underground-belt"
+            for i in range(1, span)
+        ):
+            return None
+        return end
+    return None
+
+
+def _direct_row(state, built, live, published=()):
     """Recover the active direct-feed stage and its two published plate approaches."""
     core = state["science"]
     if core.get("form") != "direct":
@@ -138,7 +181,7 @@ def _direct_row(state, built, live):
         for q in built
         if q in core["entities"] and q["name"] in (BELT, "assembling-machine-1", "inserter", "small-electric-pole")
     ]
-    belts = {xy(q): q for q in built if q["name"] == BELT}
+    belts = {xy(q): q for q in built if q["name"] in (BELT, "underground-belt")}
     for c in state.get("connections", []):
         if c.get("owner") != "automation_science" or c.get("item") not in ("iron-plate", "copper-plate"):
             continue
@@ -159,9 +202,19 @@ def _direct_row(state, built, live):
             if spec["position"] == c["destination"]:
                 row.extend(reversed(approach[1:]))
                 break
-            if pos in live and (live[pos]["name"] != BELT or live[pos].get("direction") != spec["direction"]):
+            if pos in live and (live[pos]["name"] != spec["name"] or live[pos].get("direction") != spec["direction"]):
                 break
             approach.append(spec)
+            if spec["name"] == "underground-belt":
+                if c not in published:
+                    break
+                end = _paired_exit(spec, belts, live, state.get("plan", {}).get("underground_pairs", []), c["item"])
+                if not end:
+                    break
+                spec = belts[end]
+                if spec["direction"] != approach[-1]["direction"]:
+                    break
+                pos = end
             dx, dy = VECTORS[spec["direction"]]
             pos = pos[0] + dx, pos[1] + dy
     return [
@@ -171,9 +224,9 @@ def _direct_row(state, built, live):
     ]
 
 
-def _restore_direct(ex, obs, live, built, blocks):
+def _restore_direct(ex, obs, live, built, blocks, published=()):
     s = ex.science
-    missing = _direct_row(s.state, built, live)
+    missing = _direct_row(s.state, built, live, published)
     if not missing:
         return None
     occupied = set(released_tiles(s.path.parent, obs["world_id"], include_pending=True))
@@ -269,12 +322,13 @@ def repair(ex, obs):
     gap = _missing(specs, live)
     if not gap and state.get("science", {}).get("form") != "direct":
         return None
-    blocks = (ex.production_rows._board(obs) or {}).get("blocks", {})
+    board = ex.production_rows._board(obs) or {}
+    blocks = board.get("blocks", {})
     if blocks.get("automation_science") != state["science"]:
         return None
     built = build_plan(state)["entities"]
     if not gap:
-        return _restore_direct(ex, obs, live, built, blocks)
+        return _restore_direct(ex, obs, live, built, blocks, board.get("connections", []))
     missing, ends = gap
     if any(q not in built for q in missing):
         return None
