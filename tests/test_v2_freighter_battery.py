@@ -517,7 +517,7 @@ stock["space-platform-foundation"]=2
         self.lua.execute("f.rockets_launched=9")
         for item, qty in BRIDGE_KIT.items():
             self.lua.globals().stock[item] += qty
-        for stage, count in ((5, 8), (6, 8), (7, 0)):
+        for stage, count in ((5, 10), (6, 10), (7, 0)):
             q = self.lua.execute(water)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
@@ -525,6 +525,12 @@ stock["space-platform-foundation"]=2
             self.assertTrue(self.lua.execute(BUILD).ok)
             self.assertEqual(self.lua.eval("#queued"), count)
             self.lua.execute("finish_intake()")
+        self.lua.execute("""
+for _,v in ipairs(d.water_rim_row.orders[2])do
+ assert(v.name=="pipe")
+ if math.abs(v.y-h.position.y+1.5)<=1 then assert(v.x-h.position.x==-11.5)end
+end
+""")
         self.assertEqual(self.lua.execute(water).reason, "water_bypass_disconnected")
         self.lua.execute("segment=2")
 
@@ -565,7 +571,7 @@ function equip_wings()
  intake_arm=old_intake
 end
 """)
-        for stage, count in ((1, 49), (2, 23), (3, 2), (4, 0)):
+        for stage, count in ((1, 51), (2, 25), (3, 2), (4, 0)):
             q = self.lua.execute(propellant)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"

@@ -95,28 +95,25 @@ local function water()
 end
 """
 )
-BRIDGE_KIT = {"pipe-to-ground": 2, "pipe": 6, "space-platform-foundation": 8}
-_BRIDGE, SEND = shipment(_PLAN, "water_bridge", BRIDGE_KIT, "bridge_delivery")
+BRIDGE_KIT = {"pipe": 10, "space-platform-foundation": 10}
+_BRIDGE, SEND = shipment(_PLAN, "water_rim", BRIDGE_KIT, "bridge_delivery")
 _BRIDGE += r"""
 local function bypass(h)
  local groups={{},{}}
- local function add(x,y,dir)
+ local function add(x,y)
   local pos={x=h.position.x+x,y=h.position.y+y}
   table.insert(groups[1],{name=tile,position=pos,direction=0})
-  table.insert(groups[2],{name=dir and "pipe-to-ground" or "pipe",position=pos,direction=dir or 0})
+  table.insert(groups[2],{name="pipe",position=pos,direction=0})
  end
- add(-9.5,-6.5)
- add(-8.5,-6.5)
- for x=-9,-8 do add(x+.5,-7.5)end
- add(-7.5,-6.5,0)
- add(-7.5,1.5,8)
- add(-7.5,2.5)
- add(-8.5,2.5)
+ -- Collector overhang is empty space even under its sprite. Stay outside its exclusion zone.
+ add(-10.5,-5.5)
+ for y=-6,1 do add(-11.5,y+.5)end
+ add(-10.5,1.5)
  return groups
 end
 local function header()
  local q,built=water()
- local row=d.water_bypass
+ local row=d.water_rim_row
  if q.status~="bridge" and not (row and q.status=="succeeded") then return q,built end
  local ticket=bridge_delivery()
  if not ticket.ok then return ticket end
@@ -150,15 +147,15 @@ if not q.ok or q.status~="ready" or x.world_id~=d.world_id or q.platform~=x.plat
  or q.stage~=x.stage or q.index~=x.index then return failure("water_order_changed")end
 local p=d.vulcanus_freighter.platform
 if q.stage>=5 then
- local bridge=d.water_bypass or {hub=q.hub,platform=q.platform,orders={}}
+ local bridge=d.water_rim_row or {hub=q.hub,platform=q.platform,orders={}}
  if q.stage==7 then
   bind_rows(bridge,built)
  else
   q.stage=q.stage-4
   local result=order_rows(bridge,bypass(p.hub)[q.stage],q,p.hub,p.surface)
   if not result.ok then return result end
-  d.water_bridge.received=d.water_bridge.received or f.rockets_launched
-  d.water_bypass=bridge
+  d.water_rim.received=d.water_rim.received or f.rockets_launched
+  d.water_rim_row=bridge
  end
  return success{status="running",reason="building_water_bypass"}
 end
@@ -197,5 +194,5 @@ def proof(ex, obs, result, parameters):
 def step(ex, obs, parameters):
     action = proposal(ex, obs, SURVEY, "freighter_water", "melt ice and supply the propellant water header")
     if action.get("status") == "shipment":
-        return deliver(ex, obs, _BRIDGE + "return bridge_delivery()", BRIDGE_KIT, "water_bridge", "water bypass")
+        return deliver(ex, obs, _BRIDGE + "return bridge_delivery()", BRIDGE_KIT, "water_rim", "water bypass")
     return action
