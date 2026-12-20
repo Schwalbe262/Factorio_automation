@@ -419,6 +419,21 @@ def distribution_apron(builder, source, blocks, root, board, obs):
     return result
 
 
+def _header_exit(source, apron, hard):
+    """Carry the straight header clearance through the fewest-turn search."""
+    if source.get("item") != "water":
+        return
+    dx, dy = VECTORS[source["facing"]]
+    if source.get("prospective_unbuilt") and not apron["path"]:
+        from .water_distribution import OUTLET_CLEARANCE
+
+        x, y = xy(source)
+        apron["path"] = [dict(x=x + i * dx, y=y + i * dy) for i in range(OUTLET_CLEARANCE + 1)]
+    for p in apron["path"][1:-1]:
+        for sign in (-1, 1):
+            hard.add((p["x"] + dy * sign, p["y"] + dx * sign))
+
+
 def source_owned_apron(builder, source, blocks, maximum_steps=4):
     """Producer-approved straight exit, never a wholesale reservation exemption."""
     if type(maximum_steps) is not int or not 1 <= maximum_steps <= 4:
@@ -1253,6 +1268,8 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
         return all(by.get((p["x"], p["y"]), {}).get("name") == "pipe" for p in normal)
 
     minimum_start_run = (apron["path"].index(apron_crossing["position"]) + 2) if apron_crossing else None
+    if remote_water and "petroleum-gas" in core.get("fluid_groups", {}):
+        _header_exit(source, apron, hard)
     route = route_trunks(
         a,
         b,
@@ -1627,7 +1644,11 @@ end;return {ok=true,snapshots=snapshots}"""
                         lambda ax, ay: chemical_core(self.catalog, product, ax, ay),
                         (anchor["x"], anchor["y"]),
                     )
-                    anchors = local + anchors
+                    if hasattr(self.site, "sulfur_preview_anchor"):
+                        prior = self.site.sulfur_preview_anchor(obs, preview)
+                        if prior:
+                            local = [prior] + local
+                    anchors = list(dict.fromkeys(local + anchors))
             if not anchors:
                 return {
                     "ok": False,

@@ -101,6 +101,23 @@ class SiteService:
 
         return power_gap(self.game, builder, obs, machines)
 
+    def sulfur_preview_anchor(self, obs, preview):
+        """Recheck a header's consumer site before the usual full route and reservation checks."""
+        from ..planning import survey_slots
+
+        core = preview.get("core", {})
+        if (
+            not preview.get("prospective_only")
+            or preview.get("world_id") != obs["world_id"]
+            or preview.get("product") != "sulfur"
+            or not core.get("reserved_area")
+            or not core.get("anchor")
+        ):
+            return None
+        survey = survey_slots(self.game, [[core["reserved_area"]]])
+        if survey.get("ok") and 1 in survey.get("legal", []):
+            return core["anchor"]["x"], core["anchor"]["y"]
+
     def production_science(self, builder, obs, board):
         from ..production_science import prepare
 

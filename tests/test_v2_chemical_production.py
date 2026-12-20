@@ -637,6 +637,21 @@ class ChemicalApronTests(unittest.TestCase):
             (expected["max_x"] - expected["min_x"] + 1) * (expected["max_y"] - expected["min_y"] + 1), 17388
         )
 
+    def test_preview_and_paid_header_require_same_three_tile_exit(self):
+        from factorio_agent.chemical_production import _header_exit
+
+        for facing, dx, dy in ((0, 0, -1), (4, 1, 0), (8, 0, 1), (12, -1, 0)):
+            source = dict(item="water", position=dict(x=0.5, y=0.5), facing=facing)
+            expected = [dict(x=0.5 + i * dx, y=0.5 + i * dy) for i in range(4)]
+            for planned in (True, False):
+                apron = dict(path=[] if planned else expected)
+                hard = set()
+                _header_exit(dict(source, prospective_unbuilt=planned), apron, hard)
+                self.assertEqual(apron["path"], expected)
+                self.assertEqual(len(hard), 4)
+                self.assertIn((0.5 + dx + dy, 0.5 + dy + dx), hard)
+                self.assertFalse(any((p["x"], p["y"]) in hard for p in expected))
+
     def test_remote_sulfur_water_uses_witnessed_shore_detours(self):
         with patch(
             "factorio_agent.chemical_production.route_trunks", return_value={"ok": False, "reason": "fixture"}
