@@ -41,7 +41,7 @@ h={valid=true,unit_number=101,position={x=10,y=12},force=f}
 s={}
 p={index=2,valid=true,space_location={name="nauvis"},hub=h,surface=s}
 d={world_id="w",first_rocket_launch={platform={index=1,valid=true}},vulcanus_freighter={ordered=true,baseline=1,platform=p},freighter_guard_kit=trip}
-function h.get_inventory()return {valid=true,get_item_count=function(q)return stock[q.name]end}end
+function h.get_inventory()return {valid=true,get_item_count=function(q)return stock[q.name] or 0 end}end
 tiles={};entities={};count=0;armed=false
 function key(pos)return pos.x..":"..pos.y end
 function s.get_tile(pos)return {name=tiles[key(pos)] or "empty-space"}end
@@ -623,6 +623,9 @@ engine.fluidbox[1]={name="thruster-fuel",amount=10}
         self.lua.execute("""
 items={}
 x={world_id="w",platform_index=2,hub=101,launches=10,engine=engine.unit_number}
+held["electric-furnace"]=1
+held["assembling-machine-2"]=1
+held["fast-inserter"]=3
 held["space-platform-foundation"]=45
 stock["space-platform-foundation"]=0
 stock["solar-panel"]=12
@@ -630,9 +633,16 @@ defines.entity_status={working=1}
 for _,e in pairs(entities)do if e.name=="chemical-plant" then e.electric_network_id=72 end end
 """)
         self.assertEqual(self.lua.execute(SURVEY).status, "shipment")
-        self.assertEqual(self.lua.execute(SEND).item, "space-platform-foundation")
+        for part in ("electric-furnace", "assembling-machine-2", "fast-inserter", "space-platform-foundation"):
+            self.assertEqual(self.lua.execute(SEND).item, part)
         self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
         self.lua.execute('f.rockets_launched=11; stock["space-platform-foundation"]=45')
+        self.assertEqual(self.lua.execute(SURVEY).status, "shipment")
+        self.lua.execute("""
+stock["electric-furnace"]=(stock["electric-furnace"] or 0)+1
+stock["assembling-machine-2"]=(stock["assembling-machine-2"] or 0)+1
+stock["fast-inserter"]=(stock["fast-inserter"] or 0)+3
+""")
         for stage, count in ((1, 45), (2, 5), (3, 0)):
             q = self.lua.execute(SURVEY)
             self.assertEqual(q.stage, stage, q.reason)

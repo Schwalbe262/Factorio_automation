@@ -5,7 +5,14 @@ from .freighter_propellant import _PLAN
 from .freighter_resources import shipment
 from .platform_install import proposal
 
-KIT = {"space-platform-foundation": 45}
+# The solar deck uses 900 kg. Reserve the remaining 100 kg for the hub-fed
+# ammunition workshop so its machines travel without another rocket.
+KIT = {
+    "electric-furnace": 1,
+    "assembling-machine-2": 1,
+    "fast-inserter": 3,
+    "space-platform-foundation": 45,
+}
 _READY = (
     _PLAN
     + """
@@ -90,5 +97,5 @@ def proof(ex, obs, result, parameters):
 def step(ex, obs, parameters):
     action = proposal(ex, obs, SURVEY, "freighter_solar", "power the propellant grid")
     if action.get("status") == "shipment":
-        return deliver(ex, obs, _CHECK + "return solar_delivery()", KIT, "solar_cargo", "solar deck")
+        return deliver(ex, obs, _CHECK + "return solar_delivery()", KIT, "solar_cargo", "solar deck and ammo workshop")
     return action
