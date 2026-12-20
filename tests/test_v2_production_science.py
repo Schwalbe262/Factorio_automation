@@ -153,6 +153,53 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         action = ps.feed(self.ex, self.obs, [self.m], [lab, dict(lab, inventory={ps.PACK: 6}, unit_number=9)])
         self.assertEqual((action["unit_number"], action["inventory"], action["count"]), (8, "lab_input", 5))
 
+    def test_circuit_iron_during_first_mine_only_above_both_reserves(self):
+        from factorio_agent.science_engine_supply import batch_iron
+        from factorio_agent.science_steel import SOURCE
+
+        lane = [
+            dict(
+                name="transport-belt",
+                direction=4,
+                position=dict(x=i + 0.5, y=0.5),
+                unit_number=i + 1,
+                belt_inventory={"iron-plate": 8},
+            )
+            for i in range(69)
+        ]
+        board = dict(
+            world_id="w", catalog_fingerprint="fp", blocks={SOURCE: dict(clearance_world_id="w", entities=lane)}
+        )
+        self.ex.production_rows._board = lambda obs: board
+        self.ex.reserve_mine_iron = True
+        self.ex.bootstrap = Mock()
+        take = dict(type="take_many", item="iron-plate", count=50, sources=[dict(unit_number=999)])
+        self.ex.bootstrap.ensure_item.return_value = take
+        self.obs.update(research=ps.TECH, production_science_iron=True, entities=lane)
+
+        def step(held, recipe="electronic-circuit"):
+            self.obs["inventory"]["iron-plate"] = held
+            return batch_iron(self.ex, self.obs, dict(self.m, recipe=recipe), "test")
+
+        self.assertIsNone(step(150, "iron-stick"))
+        lane[0]["takeable_belt_inventory"] = {}
+        self.assertIsNone(step(150))
+        del lane[0]["takeable_belt_inventory"]
+        board["world_id"] = "old"
+        self.assertIsNone(step(150))
+        board["world_id"] = "w"
+        self.assertIsNone(step(100))
+        eligible = [dict(unit_number=i + 1) for i in range(7)]
+        take["sources"].extend(eligible[:6] + [eligible[0]])
+        self.assertIsNone(step(100))
+        take["sources"].append(eligible[-1])
+        self.assertEqual(step(100), dict(take, sources=eligible))
+        self.assertIsNone(step(149))
+        self.assertEqual(step(150)["count"], 50)
+        self.assertIsNone(step(200))
+        self.obs["tick"] += 1200
+        self.assertEqual(step(150)["type"], "insert")
+
     def test_refill_commissioned_circuits_and_take_only_surplus(self):
         green = "electronic-circuit"
         key = green + "__belt"

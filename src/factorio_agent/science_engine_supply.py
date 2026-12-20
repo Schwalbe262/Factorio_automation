@@ -1,6 +1,6 @@
 """Supplement a starved blue row from the separate commissioned engine stock row."""
 
-from .construction_supply import COLLECT_BATCH
+from .construction_supply import COLLECT_BATCH, PLATE_BATCH
 
 ENGINE = "engine-unit"
 BLUE = "chemical-science-pack"
@@ -19,11 +19,56 @@ def _needs(ex, tech, pack):
     return bool(tech) and any(p["name"] == pack for p in technologies.get(tech, {}).get("ingredients", []))
 
 
+def _circuit_surplus(ex, obs, e):
+    """Keep the first remote mine funded while its long corridor is being cleared."""
+    from .science_steel import IRON, _lane
+
+    if (
+        not obs.get("production_science_iron")
+        or obs.get("research") not in ("research-speed-5", "research-speed-6")
+        or e.get("recipe") != "electronic-circuit"
+        or obs["tick"] < getattr(ex, "next_circuit_surplus", 0)
+    ):
+        return {}
+    board = ex.production_rows._board(obs) or {}
+    if board.get("world_id") != obs["world_id"] or board.get("catalog_fingerprint") != ex.catalog.fingerprint:
+        return {}
+    lane = _lane(obs, board)
+    # Only borrow one haul from a backed-up acid feed with at least ten more in reserve.
+    stock = {
+        m["unit_number"]: (m.get("takeable_belt_inventory", m["belt_inventory"]) or {}).get(IRON, 0)
+        for m in lane.values()
+    }
+    return stock if sum(stock.values()) >= 11 * PLATE_BATCH else {}
+
+
 def batch_iron(ex, obs, e, reason):
-    if getattr(ex, "reserve_mine_iron", False) is True:
-        return None
     held = obs.get("inventory", {}).get("iron-plate", 0)
-    if held < 20:
+    if getattr(ex, "reserve_mine_iron", False) is True:
+        sources = _circuit_surplus(ex, obs, e)
+        if not sources:
+            return None
+        # Leave two complete construction hauls in hand. Re-observe each pickup,
+        # including any iron the mine spent before this job's next turn.
+        if held < 3 * PLATE_BATCH:
+            if obs["tick"] < getattr(ex, "next_surplus_pickup", 0):
+                return None
+            collect = ex.bootstrap.ensure_item(obs, "iron-plate", held + PLATE_BATCH)
+            if (
+                collect
+                and collect.get("type") == "take_many"
+                and collect.get("count") == PLATE_BATCH
+                and collect.get("item") == "iron-plate"
+                and collect.get("sources")
+            ):
+                # Construction can offer a mixture of feed and unrelated belt tiles.
+                eligible = {q["unit_number"]: q for q in collect["sources"] if q.get("unit_number") in sources}
+                if sum(sources[unit] for unit in eligible) >= PLATE_BATCH:
+                    ex.next_surplus_pickup = obs["tick"] + 300
+                    return dict(collect, sources=list(eligible.values()))
+            return None
+        ex.next_circuit_surplus = obs["tick"] + 1200
+    elif held < 20:
         collect = ex.bootstrap.ensure_item(obs, "iron-plate", 50)
         return collect if collect and collect.get("type") in ("take", "take_many") else None
     return dict(
@@ -32,7 +77,7 @@ def batch_iron(ex, obs, e, reason):
         position=e["position"],
         inventory="crafter_input",
         item="iron-plate",
-        count=min(held, 50),
+        count=min(held, PLATE_BATCH),
         reason=reason,
     )
 
