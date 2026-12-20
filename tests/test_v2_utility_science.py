@@ -34,10 +34,14 @@ class UtilityScienceTests(TestCase):
             enabled_recipes={k: True for k in (*us.BANK, us.purple.MACHINE)},
         )
         self.ex.builder._occupied_by_plan.side_effect = lambda rows: {us.xy(q) for q in rows}
+        self.ex.builder.catalog.recipes = {us.CELL: dict(ingredients=[dict(type="fluid", name=us.ACID, amount=20)])}
 
     @patch.object(us.purple, "prepare", return_value=dict(entities=[], interface_units={}))
     @patch.object(us, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
     def test_acid_must_be_live_and_published(self, check, rest):
+        self.pipe["fluids"][us.ACID] = 19.9
+        self.assertIsNone(us.prepare(self.ex.game, self.ex.builder, self.obs, self.board))
+        self.pipe["fluids"][us.ACID] = 20
         plan = us.prepare(self.ex.game, self.ex.builder, self.obs, self.board)
         self.assertEqual(plan["acid_unit"], 3)
         self.assertEqual(plan["entities"][0]["recipe"], us.CELL)

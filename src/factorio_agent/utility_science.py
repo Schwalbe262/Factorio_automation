@@ -21,6 +21,13 @@ SURVEY = purple.SURVEY.replace(purple.TECH, TECH).replace(purple.PACK, PACK)
 
 
 def prepare(game, builder, obs, board):
+    # A long feed spreads its stock over hundreds of pipes. Reserve the site
+    # when the connection alone can supply one battery craft.
+    charge = sum(
+        q["amount"] for q in builder.catalog.recipes[CELL]["ingredients"] if q["type"] == "fluid" and q["name"] == ACID
+    )
+    if charge <= 0:
+        return None
     occupied = {xy(e) for e in obs["entities"]}
     zones = [q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area")]
     published = set()
@@ -46,7 +53,7 @@ def prepare(game, builder, obs, board):
         and xy(e) in published
         and e.get("unit_number")
         and set(e.get("fluids") or {}) == {ACID}
-        and e["fluids"][ACID] >= 50
+        and e["fluids"][ACID] >= charge
     ]
     for pipe in sorted(pipes, key=lambda e: e["unit_number"]):
         x, y = xy(pipe)

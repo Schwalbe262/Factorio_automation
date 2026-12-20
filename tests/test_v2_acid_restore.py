@@ -102,6 +102,36 @@ class AcidRestore(TestCase):
         self.assertIsNone(ar.restore(self.ex, self.obs))
         self.ex.bootstrap.ensure_item.assert_not_called()
 
+    @patch.object(ar, "preflight", return_value=dict(ok=True))
+    def test_processor_gap_requires_both_acid_neighbors_and_bound_source(self, check):
+        source, left, gap, right = self.live
+        plan = dict(ok=True, clearance_world_id="w", entities=[left, gap, right])
+        state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="verified",
+            bar_set=True,
+            item="processing-unit",
+            plan=plan,
+            fluid_handoff=dict(source=source, fluid=ar.ACID, first_neighbor=left),
+        )
+        self.ex.production_rows.state = lambda item: state
+        self.board["blocks"]["production_row_processing-unit"] = plan
+        live = {ar._key(q): dict(q, fluids={ar.ACID: 1}) for q in (source, left, right)}
+
+        def proposal():
+            return ar._processor_gap(self.ex, self.obs, self.board, live)
+
+        action = proposal()
+        self.assertTrue(action["processor_gap"])
+        self.assertEqual(action["acid_peers"], {"11": True, "13": True})
+        self.assertNotIn("previous_unit", action)
+        live[ar._key(source)]["unit_number"] = 77
+        self.assertIsNone(proposal())
+        live[ar._key(source)] = source
+        live[ar._key(right)]["fluids"] = {"water": 20}
+        self.assertIsNone(proposal())
+
     @skipUnless(LuaRuntime, "Lua runtime required")
     def test_native_guard_rejects_wrong_fluid_and_replayed_build(self):
         lua = LuaRuntime()

@@ -891,7 +891,7 @@ if x.water_peers then
  d.water_replacements=d.water_replacements or {}
  d.water_replacements[tostring(x.previous_unit)]=e.unit_number
 end
-if x.acid_repair then
+if x.acid_repair and x.previous_unit then
  d.acid_replacements=d.acid_replacements or {}
  d.acid_replacements[tostring(x.previous_unit)]=e.unit_number
 end

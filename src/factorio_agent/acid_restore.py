@@ -15,8 +15,11 @@ BELT = "transport-belt"
 
 CHECK = """
 local function acid_site(x)
- if not d or d.world_id~=x.world_id or not x.previous_unit or x.item~=x.name or
+ if not d or d.world_id~=x.world_id or x.item~=x.name or
   (d.acid_replacements and d.acid_replacements[tostring(x.previous_unit)]) then return false end
+ if x.processor_gap then
+  if x.previous_unit or x.acid_repair~="sulfuric-acid" or table_size(x.acid_peers)~=2 then return false end
+ elseif not x.previous_unit then return false end
  local p=x.position
  if s.count_entities_filtered{position=p,type="resource"}>0 or target(p,x.name) then return false end
  if x.acid_repair=="iron-plate" then
@@ -33,7 +36,9 @@ local function acid_site(x)
    if next(e.prototype.fluidbox_prototypes or {})then
     if (e.name~="pipe" and e.name~="pipe-to-ground") or e.force~=f
      or not x.acid_peers[tostring(e.unit_number)] then return false end
-    for name in pairs(e.get_fluid_contents())do if name~=x.acid_repair then return false end end
+    local contents=e.get_fluid_contents()
+    if x.processor_gap and (e.name~="pipe" or not contents[x.acid_repair]) then return false end
+    for name in pairs(contents)do if name~=x.acid_repair then return false end end
     n=n+1
    end
   end
@@ -90,11 +95,14 @@ def _proposal(ex, obs, spec, old, fluid, adjacent):
         item=name,
         position=spec["position"],
         direction=spec.get("direction", 0),
-        previous_unit=old,
         world_id=obs["world_id"],
         acid_repair=fluid,
         reason="restore commissioned acid supply",
     )
+    if old is None:
+        action["processor_gap"] = True
+    else:
+        action["previous_unit"] = old
     if name == BELT:
         dx, dy = VECTORS[action["direction"]]
         x, y = xy(spec)
@@ -126,6 +134,40 @@ def _proposal(ex, obs, spec, old, fluid, adjacent):
     if not ex.game.query(CHECK + "return {ok=acid_site(helpers.json_to_table(" + _payload(action) + "))}").get("ok"):
         return None
     return action
+
+
+def _processor_gap(ex, obs, board, live):
+    rows = ex.production_rows
+    state = rows.state("processing-unit") or {}
+    plan = state.get("plan", {})
+    link = state.get("fluid_handoff", {})
+    if (
+        not _identity(obs, state, ex.catalog)
+        or state.get("phase") != "verified"
+        or not state.get("bar_set")
+        or state.get("item") != "processing-unit"
+        or not plan.get("ok")
+        or plan.get("clearance_world_id") != obs["world_id"]
+        or plan != board["blocks"].get("production_row_processing-unit")
+        or link.get("fluid") != ACID
+    ):
+        return None
+    source = link["source"]
+    if not source.get("unit_number") or live.get(_key(source), {}).get("unit_number") != source.get("unit_number"):
+        return None
+    pipes = [q for q in plan["entities"] if q["name"] == "pipe"]
+    gaps = [q for q in pipes if _key(q) not in live]
+    if len(gaps) != 1 or xy(gaps[0]) == xy(link["first_neighbor"]):
+        return None
+    gap = gaps[0]
+    x, y = xy(gap)
+    peers = [live[_key(q)] for q in pipes if abs(xy(q)[0] - x) + abs(xy(q)[1] - y) == 1]
+    if len(peers) != 2 or not all(e.get("fluids", {}).get(ACID) for e in peers):
+        return None
+    if not obs["inventory"].get("pipe"):
+        take = ex.bootstrap.ensure_item(obs, "pipe", 1)
+        return take if take and take.get("type") in ("take", "take_many", "craft") else None
+    return _proposal(ex, obs, gap, None, ACID, peers)
 
 
 def restore(ex, obs):
@@ -208,6 +250,10 @@ def restore(ex, obs):
     if replacements and not _adopt(ex, obs, products, entry, header, registry, handoff, replacements):
         return None
     if not missing:
+        if "production_row_processing-unit" in board["blocks"]:
+            repair = _processor_gap(ex, obs, board, live)
+            if repair:
+                return repair
         ex.next_acid_survey = obs["tick"] + 900
         return None
     for q, old, fluid in sorted(missing, key=lambda row: row[0]["name"] == BELT):
