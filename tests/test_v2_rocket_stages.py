@@ -37,6 +37,34 @@ def catalog():
 
 
 class LaunchUpkeep(unittest.TestCase):
+    def test_furnace_cargo_uses_only_missing_red_circuits_from_unreserved_bound_belt(self):
+        from factorio_agent.freighter_guard import load_kit
+
+        ex = Mock()
+        ex._rocket_silo.return_value.silo.return_value = (dict(unit_number=7, rocket_silo_status="rocket_ready"), None)
+        wait = dict(status="waiting", evidence=dict(item="plastic-bar"))
+        ex._rocket_launch.return_value.supply.next.return_value = wait
+        ex.catalog.fingerprint = "c"
+        red = "advanced-circuit"
+        ex.catalog.recipe_for_product.return_value = dict(ingredients=[dict(name=red, amount=5)])
+        belt = dict(name="transport-belt", position=dict(x=1.5, y=2.5), unit_number=3, belt_inventory={red: 8})
+        ex.blue.state = dict(
+            phase="verified", world_id="w", catalog_fingerprint="c", bindings={"transport-belt:1.5:2.5": 3}
+        )
+        obs = dict(world_id="w", launch=dict(silo_unit_number=7), inventory={red: 2}, entities=[belt])
+
+        def proposal():
+            return load_kit(ex, obs, {}, {"electric-furnace": 1}, "solar_cargo", "ship")
+
+        with patch("factorio_agent.production_science._reserve_blue_lane", return_value=False) as reserved:
+            action = proposal()
+            self.assertEqual((action["type"], action["item"], action["count"]), ("take_many", red, 3))
+            reserved.return_value = True
+            self.assertEqual(proposal(), wait)
+            reserved.return_value = False
+            belt["unit_number"] = 4
+            self.assertEqual(proposal(), wait)
+
     def test_collect_completed_deck_during_crafting_and_avoid_duplicate_handcraft(self):
         from factorio_agent.freighter_guard import load_kit
 

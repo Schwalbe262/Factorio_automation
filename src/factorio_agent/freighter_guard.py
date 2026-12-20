@@ -129,6 +129,13 @@ def load_kit(ex, obs, state, kit, action, reason):
                     return feed
             result = ex._rocket_launch().supply.next(obs, item, n, stage="freighter_guard", collect_top=True)
             if (
+                item == "electric-furnace"
+                and result.get("status") == "waiting"
+                and (result.get("evidence") or {}).get("item") in ("plastic-bar", "advanced-circuit")
+            ):
+                if pickup := _furnace_circuits(ex, obs):
+                    return pickup
+            if (
                 item == "space-platform-foundation"
                 and result.get("type") == "craft"
                 and result.get("recipe") == item
@@ -148,3 +155,22 @@ def load_kit(ex, obs, state, kit, action, reason):
         launches=state["launches"],
         reason=reason,
     )
+
+
+def _furnace_circuits(ex, obs):
+    """Cover one furnace recipe from the commissioned red belt without taking science reserves."""
+    from .oil_speed import RED, collect_red
+    from .production_science import _reserve_blue_lane
+
+    blue = getattr(getattr(ex, "blue", None), "state", None) or {}
+    if (
+        blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not blue.get("bindings")
+        or _reserve_blue_lane(ex, obs, blue)
+    ):
+        return None
+    recipe = ex.catalog.recipe_for_product("electric-furnace") or {}
+    cost = next((int(i["amount"]) for i in recipe.get("ingredients", ()) if i["name"] == RED), 0)
+    return collect_red(obs, blue, cost - obs["inventory"].get(RED, 0), track_batch=True)
