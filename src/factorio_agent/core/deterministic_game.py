@@ -1151,6 +1151,14 @@ return success{status="running"}
             from ..freighter_intake import BUILD
 
             body += BUILD
+        elif kind == "solar_cargo":
+            from ..freighter_solar import SEND
+
+            body += SEND
+        elif kind == "freighter_solar":
+            from ..freighter_solar import BUILD
+
+            body += BUILD
         elif kind == "freighter_propellant":
             from ..freighter_propellant import BUILD
 

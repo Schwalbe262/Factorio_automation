@@ -11,6 +11,7 @@ from .. import (
     freighter_mills,
     freighter_propellant,
     freighter_resources,
+    freighter_solar,
     freighter_thruster,
     freighter_water,
     freighter_wings,
@@ -145,6 +146,7 @@ register("freighter_mills", step=freighter_mills.step, proof=freighter_mills.pro
 register("freighter_chemistry", step=freighter_chemistry.step, proof=freighter_chemistry.proof, validate=_no_parameters)
 register("freighter_water", step=freighter_water.step, proof=freighter_water.proof, validate=_no_parameters)
 register("freighter_wings", step=freighter_wings.step, proof=freighter_wings.proof, validate=_no_parameters)
+register("freighter_solar", step=freighter_solar.step, proof=freighter_solar.proof, validate=_no_parameters)
 register(
     "freighter_propellant", step=freighter_propellant.step, proof=freighter_propellant.proof, validate=_no_parameters
 )

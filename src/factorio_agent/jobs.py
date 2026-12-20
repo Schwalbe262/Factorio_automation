@@ -526,6 +526,11 @@ CAPABILITIES = {
         "requires": ["freighter_water"],
         "effect": "deliver the foundation payload to the water-equipped platform",
     },
+    "freighter_solar": {
+        "parameters": {},
+        "requires": ["freighter_propellant"],
+        "effect": "install five more solar panels on the verified onboard propellant grid",
+    },
     "freighter_propellant": {
         "parameters": {},
         "requires": ["freighter_wings"],

@@ -613,8 +613,48 @@ engine.fluidbox[1]={name="thruster-fuel",amount=10}
         self.assertEqual(self.lua.execute(propellant).reason, "waiting_for_thruster-oxidizer")
         self.lua.execute('engine.fluidbox[2]={name="thruster-oxidizer",amount=10}')
         self.assertEqual(self.lua.execute(propellant).status, "succeeded")
+        self.check_solar()
         self.lua.execute('engine.fluidbox[1].name="water"')
         self.assertEqual(self.lua.execute(propellant).reason, "thruster_fluid_mismatch")
+
+    def check_solar(self):
+        from factorio_agent.freighter_solar import BUILD, SEND, SURVEY
+
+        self.lua.execute("""
+items={}
+x={world_id="w",platform_index=2,hub=101,launches=10,engine=engine.unit_number}
+held["space-platform-foundation"]=45
+stock["space-platform-foundation"]=0
+stock["solar-panel"]=12
+defines.entity_status={working=1}
+for _,e in pairs(entities)do if e.name=="chemical-plant" then e.electric_network_id=72 end end
+""")
+        self.assertEqual(self.lua.execute(SURVEY).status, "shipment")
+        self.assertEqual(self.lua.execute(SEND).item, "space-platform-foundation")
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.lua.execute('f.rockets_launched=11; stock["space-platform-foundation"]=45')
+        for stage, count in ((1, 45), (2, 5), (3, 0)):
+            q = self.lua.execute(SURVEY)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(BUILD)
+            self.assertTrue(result.ok, result.reason)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+            self.lua.execute("finish_intake()")
+            if stage == 2:
+                self.lua.execute("""
+for _,e in pairs(entities)do if e.name=="solar-panel" then
+ last_panel=e
+ e.electric_network_id=72
+ e.status=1
+ function e.is_connected_to_electric_network()return true end
+end end
+""")
+        self.assertEqual(self.lua.execute(SURVEY).panels, 5)
+        self.lua.execute("last_panel.electric_network_id=99")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "solar_panel_disconnected")
 
     def test_reject_short_shipment_and_foreign_order(self):
         q = self.lua.execute(SURVEY)
