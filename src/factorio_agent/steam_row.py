@@ -318,8 +318,34 @@ def corner_banks(core, feed, existing):
                 yield dict(kind="feeder_bank", rotation=rotation, old_boiler=old), found
 
 
+def _parallel_links(point, pipes, mouths, rotation):
+    # Cross the belt from the opposite header, or tuck the bank into the gap
+    # and run beside the engines before turning in to the boiler.
+    for side in (-2, 2, -3, 3):
+        inside = abs(side) == 3
+        depths = range(-16, -22, -1) if inside else range(2, 13)
+        depth = next((n for n in depths if point(side, n) in pipes), None)
+        if depth is None:
+            continue
+        start, end = (-15, -5) if inside else (min(depth - 1, 9), -1)
+        if any(point(side, y) in mouths for y in range(min(start, end), max(start, end) + 1)):
+            continue
+        direction = (rotation + 8) % 16 if inside else rotation
+        first, last = point(side, start), point(side, end)
+        pair = dict(first=list(first), last=list(last), direction=direction, span=abs(end - start))
+        link = [entity("pipe", *point(side, j)) for j in range(min(start, depth) + 1, max(start, depth))]
+        link += [
+            entity("pipe-to-ground", *first, (direction + 8) % 16),
+            entity("pipe-to-ground", *last, direction),
+        ]
+        if inside:
+            link.extend(entity("pipe", *point(side, j)) for j in (-4, -3, -2))
+        link.append(entity("pipe", *point(2 if side > 0 else -2, -2)))
+        yield link, pair
+
+
 def parallel_banks(core, feed, existing):
-    """Cross from a parallel water header under the live coal belt to a new bank."""
+    """Feed a bank from a parallel water header on either side of the coal belt."""
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     pipes = {xy(e) for e in core["entities"] if e["name"] == "pipe"}
     mouths = {xy(e) for e in existing if e["name"] == "pipe-to-ground"}
@@ -333,13 +359,7 @@ def parallel_banks(core, feed, existing):
             def point(x, y, frame=frame):
                 return world_point(frame, x, y)
 
-            for side in (-2, 2):
-                depth = next((n for n in range(2, 13) if point(side, n) in pipes), None)
-                if not depth:
-                    continue
-                reach = min(depth - 1, 9)
-                if any(point(side, y) in mouths for y in range(-1, reach + 1)):
-                    continue
+            for link, pair in _parallel_links(point, pipes, mouths, rotation):
                 x, y = point(0, -3)
                 bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, "east")
                 if not bank.get("ok"):
@@ -349,14 +369,6 @@ def parallel_banks(core, feed, existing):
                 bank["ports"] = [p for p in bank["ports"] if p["item"] != "water"]
                 coal = next(p for p in bank["ports"] if p["item"] == "coal")
                 coal.update(position=dict(belt["position"]), facing=d)
-                first, last = point(side, reach), point(side, -1)
-                pair = dict(first=list(first), last=list(last), direction=rotation, span=reach + 1)
-                link = [entity("pipe", *point(side, j)) for j in range(reach + 1, depth)]
-                link += [
-                    entity("pipe-to-ground", *first, (rotation + 8) % 16),
-                    entity("pipe-to-ground", *last, rotation),
-                    entity("pipe", *point(side, -2)),
-                ]
                 found = variant(bank, link, old, existing, [pair])
                 if found:
                     found["fluid_underground_pairs"] = [pair]

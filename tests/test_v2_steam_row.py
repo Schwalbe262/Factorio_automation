@@ -9,6 +9,35 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_bank_between_parallel_header_and_coal_feed(self):
+        for rotation in DIRECTIONS:
+            frame = dict(anchor=dict(x=10.5, y=20.5), rotation=rotation)
+            for sign in (-1, 1):
+                side = sign * 3
+                boiler = steam_row.entity("boiler", *steam_row.world_point(frame, sign * 5, -17.5), rotation)
+                pipe = steam_row.entity("pipe", *steam_row.world_point(frame, side, -17))
+                core = dict(entities=[boiler, pipe])
+                for turn in (4, 12):
+                    belt = steam_row.entity("transport-belt", 10.5, 20.5, (rotation + turn) % 16)
+                    existing = [boiler, pipe, belt]
+                    [(layout, found)] = steam_row.parallel_banks(core, [belt], existing)
+                    self.assertEqual(found["coal_port"]["position"], belt["position"])
+                    self.assertEqual(found["coal_port"]["facing"], belt["direction"])
+                    self.assertFalse(overlaps(existing, found["entities"]))
+                    pairs = found["fluid_underground_pairs"]
+                    self.assertEqual(pairs[0]["direction"], (rotation + 8) % 16)
+                    self.assertEqual(pairs[0]["span"], 10)
+                    self.assertTrue(
+                        water_connected(existing + found["entities"], layout["old_boiler"], found["boiler"], pairs)
+                    )
+                    for name, x, y in (
+                        ("pipe-to-ground", side, -10),
+                        ("pipe", side + sign, -4),
+                        ("transport-belt", 0, -3),
+                    ):
+                        block = steam_row.entity(name, *steam_row.world_point(frame, x, y))
+                        self.assertFalse(list(steam_row.parallel_banks(core, [belt], existing + [block])))
+
     def test_parallel_water_header_under_live_feed(self):
         for rotation in DIRECTIONS:
             frame = dict(anchor=dict(x=10.5, y=20.5), rotation=rotation)
