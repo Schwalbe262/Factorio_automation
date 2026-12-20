@@ -798,6 +798,21 @@ def run_bank(ex, obs, owner, bank, survey, site, run):
     if owner not in board["blocks"]:
         board["blocks"][owner] = plan
         _atomic_json(root / "pcb-board.json", board)
+    # Long purple and yellow research jobs bypass shared_upkeep. Once the
+    # bank is commissioned, let coverage follow newly published rows.
+    if state.get("verified_tick") and getattr(ex, "radar_auto_enabled", False):
+        turns = getattr(ex, "science_service_turns", 0)
+        if turns:
+            ex.science_service_turns = turns - 1
+        else:
+            ex.builder._sync(obs)
+            background = ex._continue_background_construction(obs, owner)
+            if background:
+                # Leave a courier batch worth of turns between paid actions.
+                # A radar power/scan wait must never become a research wait.
+                ex.science_service_turns = SCIENCE_COURIER_BATCH
+                if background.get("type"):
+                    return background
     return service_bank(ex, obs, path, state, board, bank, run)
 
 

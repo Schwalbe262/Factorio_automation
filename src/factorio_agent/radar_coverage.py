@@ -118,7 +118,17 @@ def factory_chunks(builder, obs, board, posts=(), sources=()):
                 tuple(pair["output"] if "output" in pair else pair["last"]),
             )
             dx, dy = VECTORS[pair["direction"]]
-            span = pair["span"]
+            if len(a) != 2 or len(b) != 2 or not all(_finite(v) for v in a + b):
+                raise ValueError("accepted underground geometry invalid")
+            if "span" in pair:
+                span = pair["span"]
+            else:
+                # Parallel rows publish endpoints only. Preserve the direction
+                # sign and check the reconstructed endpoint below.
+                distance = (b[0] - a[0]) * dx + (b[1] - a[1]) * dy
+                if not 1 <= distance <= 32 or distance != int(distance):
+                    raise ValueError("accepted underground geometry invalid")
+                span = int(distance)
             if type(span) is not int or not 1 <= span <= 32 or b != (a[0] + span * dx, a[1] + span * dy):
                 raise ValueError("accepted underground geometry invalid")
             add({chunk_at((a[0] + i * dx, a[1] + i * dy)) for i in range(span + 1)}, owner)

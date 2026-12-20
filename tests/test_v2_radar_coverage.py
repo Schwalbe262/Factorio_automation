@@ -120,6 +120,30 @@ class ChunkTests(unittest.TestCase):
         self.assertIn("defense_posts", cells[(5, 0)])
         self.assertIn("published_coal", cells[(6, 0)])
 
+    def test_parallel_rows_without_span_cover_both_sides_of_boundaries(self):
+        pairs = [
+            dict(input=[31.5, 0.5], output=[35.5, 0.5], direction=4),
+            dict(input=[0.5, 1.5], output=[0.5, -2.5], direction=0),
+        ]
+        board = {"blocks": {"parallel": {"underground_pairs": pairs}}}
+        rows = factory_chunks(geometry(), {"entities": []}, board)
+        self.assertEqual({(0, 0), (1, 0), (0, -1)}, {(q["x"], q["y"]) for q in rows})
+
+    def test_invalid_parallel_tunnels_are_not_repaired(self):
+        for args in (
+            dict(output=[-2, 0]),
+            dict(output=[2, 1]),
+            dict(output=[2.5, 0]),
+            dict(output=[33, 0]),
+            dict(span=None),
+            dict(span=3),
+        ):
+            pair = dict(input=[0, 0], output=[2, 0], direction=4)
+            pair.update(args)
+            board = {"blocks": {"bad": {"underground_pairs": [pair]}}}
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                factory_chunks(geometry(), {"entities": []}, board)
+
     def test_underworld_tunnel_or_unbounded_area_is_rejected(self):
         for block in (
             {"underground_pairs": [dict(input=[0, 0], output=[2, 2], direction=4, span=2)]},

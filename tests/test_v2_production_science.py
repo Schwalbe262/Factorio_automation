@@ -33,6 +33,26 @@ class ProductionScienceTests(unittest.TestCase):
         )
         self.path = self.ex.production_rows.root / "production-science.json"
 
+    @patch.object(ps, "service_bank")
+    def test_commissioned_bank_services_new_coverage_then_resumes_science(self, service):
+        plan = dict(entities=[])
+        self.ex.production_rows._board = lambda o: {"blocks": {ps.OWNER: plan}}
+        state = dict(world_id="w", catalog_fingerprint="fp", tick=80, plan=plan, bindings={})
+        self.ex.radar_auto_enabled = True
+        build = dict(type="build_many")
+        background = self.ex._continue_background_construction = Mock(side_effect=[build, dict(status="waiting")])
+        _atomic_json(self.path, state)
+        self.assertIs(ps.step(self.ex, self.obs), service.return_value)
+        background.assert_not_called()
+        _atomic_json(self.path, dict(state, verified_tick=81))
+        self.assertEqual(ps.step(self.ex, self.obs), build)
+        for _ in range(ps.SCIENCE_COURIER_BATCH):
+            self.assertIs(ps.step(self.ex, self.obs), service.return_value)
+        background.assert_called_once_with(self.obs, ps.OWNER)
+        self.assertIs(ps.step(self.ex, self.obs), service.return_value)
+        self.assertEqual(background.call_count, 2)
+        self.assertEqual(service.call_count, 2 + ps.SCIENCE_COURIER_BATCH)
+
     def test_survey_accepts_only_enabled_speed_chain(self):
         try:
             from lupa import LuaRuntime
