@@ -794,6 +794,10 @@ class PlannedFurnaces:
         blocked = self._ensure_state(obs)
         if blocked is not None:
             return blocked
+        # Growth replays the original bank plan after downstream circuits can have
+        # changed its iron splitter from branch-first to shared.
+        if planned_tap.sync_science_priorities(self.root, self.state):
+            self._save()
         blocked = self._publish(obs)
         if blocked is not None:
             return blocked

@@ -579,6 +579,46 @@ def _lengths(state):
 
 
 class StepTests(unittest.TestCase):
+    def test_steel_growth_keeps_shared_iron_priority_after_reload(self):
+        with TemporaryDirectory() as directory:
+            world = World(Path(directory), None)
+            steel = controller(world, "steel", Mock())
+            spec = dict(
+                name="splitter",
+                position=dict(x=1, y=2.5),
+                direction=8,
+                splitter_input_priority="none",
+                splitter_output_priority="left",
+            )
+            tap = dict(
+                owner="steel_production",
+                name="iron",
+                item="iron-plate",
+                lane=0,
+                along=2,
+                splitter=dict(spec),
+                entities=[dict(spec)],
+                built=True,
+            )
+            steel.state = dict(world_id="w", catalog_fingerprint="c", taps=[tap], plan=dict(entities=[dict(spec)]))
+            shared = dict(tap, splitter=dict(spec, splitter_output_priority="none"))
+            red = dict(owner="advanced_circuit_production", name="red", item="iron-plate", built=True, lane=0, along=5)
+            bus = dict(steel.state, taps=[shared, red])
+            with (
+                patch.object(pt, "_read", return_value=bus),
+                patch.object(steel, "_ensure_state", return_value=None),
+                patch.object(steel, "_publish", return_value={"status": "blocked"}),
+            ):
+                steel._prepared(world.obs)
+            restored = controller(world, "steel", Mock()).state
+            self.assertFalse(pt.sync_science_priorities(steel.root, restored))
+            for entity in (
+                restored["taps"][0]["splitter"],
+                restored["taps"][0]["entities"][0],
+                restored["plan"]["entities"][0],
+            ):
+                self.assertEqual(entity["splitter_output_priority"], "none")
+
     def test_growth_respects_only_standing_replacement_taps(self):
         with TemporaryDirectory() as directory:
             world = World(Path(directory), None)
