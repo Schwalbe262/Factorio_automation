@@ -281,6 +281,19 @@ class ChemicalGeometryTests(unittest.TestCase):
 
 
 class ChemicalApronTests(unittest.TestCase):
+    def test_water_turn_needs_a_bound_straight_exit_and_adjacent_pipe(self):
+        from factorio_agent.chemical_production import _water_corner
+
+        water = dict(item="water", facing=12, position=dict(x=20.5, y=4.5))
+        path = [dict(x=20.5 - i, y=4.5) for i in range(4)]
+        apron = dict(owner_index=1, path=path)
+        live = [dict(name="pipe", position=dict(x=16.5, y=4.5))]
+        self.assertEqual(_water_corner(water, apron, live), dict(x=18.5, y=5.5))
+        self.assertIsNone(_water_corner(water, apron, []))
+        self.assertIsNone(_water_corner(water, dict(apron, owner_index=None), live))
+        self.assertIsNone(_water_corner(dict(water, item="petroleum-gas"), apron, live))
+        self.assertIsNone(_water_corner(water, dict(apron, path=path[:3]), live))
+
     def setUp(self):
         self.builder = FactoryBuilder.__new__(FactoryBuilder)
         self.source = dict(

@@ -583,6 +583,33 @@ class FluidProducts:
         gas = sources["sources"]["petroleum-gas"]
         gx, gy = xy(gas)
         limit = sources["snapshots"]["petroleum-gas"]["limit"]
+        if getattr(frame, "direction", None) == "W" and build:
+            water_source = sources["sources"]["water"]
+            preferred = _facing_header_site(gas, water_source, build)
+            if preferred and xy(water_source)[0] - gx > limit / 2:
+                # On a westbound bus, start the iron approach one footprint nearer the
+                # bus head than the cell. This avoids tapping directly into the steel row.
+                along, lateral = frame.local_tile(math.floor(gx), math.floor(gy))
+                end = min(frame.length - 1, along - 2 * int(preferred[0] - gx))
+                if end > 0 and lateral < -frame.half:
+                    areas = [
+                        b["reserved_area"]
+                        for b in self._read("pcb-board.json")["blocks"].values()
+                        if b.get("reserved_area")
+                    ]
+                    near = block_sites.fluid_sites(self.site, obs, build, preferred, reserved=areas)[:2]
+                    if near:
+                        allocation = SimpleNamespace(
+                            name=None,
+                            side="left",
+                            along0=max(1, end - 69),
+                            along1=end,
+                            upstream=False,
+                            local_intake=True,
+                            gas_first=True,
+                            corner_water=True,
+                        )
+                        return sources, [(a, allocation) for a in near] + list(sited or ())
         if any(max(abs(x - gx), abs(y - gy)) <= limit for (x, y), _ in sited or ()):
             return None
         along, lateral = frame.local_tile(math.floor(gx), math.floor(gy))
@@ -765,6 +792,8 @@ class FluidProducts:
                     options = {"remote_acid": True} if remote else {}
                     if remote and getattr(blocks.get((x, y)), "local_intake", False):
                         options["remote_water"] = True
+                        if fluid == "water" and getattr(blocks[(x, y)], "corner_water", False):
+                            options["corner_water"] = True
                         if fluid == "water" and getattr(blocks[(x, y)], "shore_detour", False):
                             options["shore_detour"] = True
                     if refinery_feed:

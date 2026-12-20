@@ -419,6 +419,19 @@ def distribution_apron(builder, source, blocks, root, board, obs):
     return result
 
 
+def _water_corner(source, apron, entities):
+    """Turn inside a west-facing intake to stay one clear tile from an existing pipe."""
+    path = apron.get("path", [])
+    if source.get("item") != "water" or source.get("facing") != 12 or len(path) != 4 or not apron.get("owner_index"):
+        return None
+    x, y = xy(source)
+    if path != [dict(x=x - i, y=y) for i in range(4)]:
+        return None
+    if not any(e["name"] == "pipe" and xy(e) == (x - 4, y) for e in entities):
+        return None
+    return dict(x=x - 2, y=y + 1)
+
+
 def _header_exit(source, apron, hard):
     """Carry the straight header clearance through the fewest-turn search."""
     if source.get("item") != "water":
@@ -954,6 +967,7 @@ def plan_typed_fluid_connection(
     acid_feed=False,
     remote_water=False,
     shore_detour=False,
+    corner_water=False,
     plastic=None,
 ):
     """Bounded ordinary pipe route. Source and all other fluid networks stay fixed."""
@@ -1029,6 +1043,12 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     apron = distribution_apron(builder, source, blocks, game.cfg.runtime_dir, board, obs)
     if not apron.get("ok"):
         return apron
+    corner = _water_corner(source, apron, obs["entities"]) if corner_water else None
+    if corner:
+        owner = blocks[apron["owner_index"] - 1]
+        if (corner["x"], corner["y"]) in builder._occupied_by_plan(owner["entities"]):
+            return {"ok": False, "reason": "chemical_source_apron_prospective_producer_obstruction"}
+        apron = dict(apron, path=apron["path"][:-1] + [corner])
     apron_crossing = None
     if apron["path"]:
         clear = preflight(game, builder, obs, [entity("pipe", p["x"], p["y"]) for p in apron["path"][1:]])
@@ -1250,7 +1270,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
             len(segments) < len(prefix)
             or any(
                 xy(segments[i]) != (p["x"], p["y"])
-                or (i < len(prefix) - 1 and segments[i]["direction"] != source["facing"])
+                or (i < len(prefix) - (2 if corner else 1) and segments[i]["direction"] != source["facing"])
                 for i, p in enumerate(prefix)
             )
         ):
@@ -1269,7 +1289,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
 
     minimum_start_run = (apron["path"].index(apron_crossing["position"]) + 2) if apron_crossing else None
     if remote_water and "petroleum-gas" in core.get("fluid_groups", {}):
-        _header_exit(source, apron, hard)
+        _header_exit(source, dict(apron, path=apron["path"][:-1]) if corner else apron, hard)
     route = route_trunks(
         a,
         b,
