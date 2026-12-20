@@ -9,6 +9,35 @@ from factorio_agent.steam_layout import adjacent_layouts, plant_frame, overlaps,
 
 
 class SteamRow(unittest.TestCase):
+    def test_transverse_water_link_shares_existing_poles_in_each_rotation(self):
+        for rotation in DIRECTIONS:
+            frame = dict(anchor=dict(x=20.5, y=10.5), rotation=rotation)
+            boiler = steam_row.entity("boiler", *steam_row.world_point(frame, 12, -2.5), rotation)
+            header = [steam_row.entity("pipe", *steam_row.world_point(frame, x, -2)) for x in (9, 10)]
+            belt = steam_row.entity("transport-belt", 20.5, 10.5, (rotation + 4) % 16)
+            pole = steam_row.entity("small-electric-pole", *steam_row.world_point(frame, 2, -3))
+            core = dict(entities=[boiler, *header])
+            rows = [*core["entities"], belt, pole]
+            self.assertFalse(list(steam_row.parallel_banks(core, [belt], rows)))
+            poles = {steam_row.xy(pole)}
+            [(_, found)] = steam_row.parallel_banks(core, [belt], rows, live_poles=poles)
+            self.assertNotIn(pole, found["entities"])
+            [pair] = found["fluid_underground_pairs"]
+            self.assertEqual(pair["span"], 6)
+            self.assertEqual(pair["direction"], (rotation - 4) % 16)
+            self.assertTrue(water_connected(rows + found["entities"], boiler, found["boiler"], [pair]))
+            blocker = steam_row.entity("pipe-to-ground", *steam_row.world_point(frame, 5, -2))
+            self.assertFalse(list(steam_row.parallel_banks(core, [belt], rows + [blocker], live_poles=poles)))
+
+    def test_underground_mouth_has_one_surface_opening_next_to_engine(self):
+        from factorio_agent.steam_layout import fluid_conflicts
+
+        engine = steam_row.entity("steam-engine", 10.5, 10.5, 4)
+        for direction in DIRECTIONS:
+            mouth = steam_row.entity("pipe-to-ground", 10.5, 12.5, direction)
+            self.assertEqual(bool(fluid_conflicts([mouth], [engine])), direction == 0)
+        self.assertTrue(fluid_conflicts([steam_row.entity("pipe", 10.5, 12.5)], [engine]))
+
     def test_bank_between_parallel_header_and_coal_feed(self):
         for rotation in DIRECTIONS:
             frame = dict(anchor=dict(x=10.5, y=20.5), rotation=rotation)

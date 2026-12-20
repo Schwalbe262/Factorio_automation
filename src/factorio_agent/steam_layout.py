@@ -135,7 +135,10 @@ def fluid_conflicts(new: list[dict], existing: list[dict]) -> list[dict]:
     conflicts = []
     for pipe in pipes:
         (tile,) = tiles([pipe])
-        around = {(tile[0] + dx, tile[1] + dy) for dx, dy in DIRECTIONS.values()}
+        openings = DIRECTIONS.values()
+        if pipe["name"] == "pipe-to-ground":
+            openings = [DIRECTIONS[pipe.get("direction", 0) % 16]]
+        around = {(tile[0] + dx, tile[1] + dy) for dx, dy in openings}
         for machine in machines:
             if _key(pipe) not in fresh and _key(machine) not in fresh:
                 continue

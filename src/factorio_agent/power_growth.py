@@ -158,6 +158,28 @@ def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dic
     if any(s["kw"] is None for s in sources):
         need = max(need, capacity + pair)  # a declared headroom wait without a known load: one pair more
     needed = round(need * MARGIN, 1)
+    # A blocked site's original reason survives a successful routing retry.
+    # Count the new power finding once, until a later pair is commissioned.
+    last_pair = max(
+        (
+            j.get("progress_at_time") or 0
+            for j in jobs or ()
+            if j.get("capability") == CAPABILITY and j.get("status") == "succeeded"
+        ),
+        default=0,
+    )
+    for job in jobs or ():
+        checks = job.get("remedies_tried")
+        if job.get("capability") != "advanced_petroleum" or job.get("status") != "blocked" or not checks:
+            continue
+        check = checks[-1]
+        if (
+            check.get("reason") == "radar_measured_power_headroom_insufficient"
+            and check.get("fits") is False
+            and (check.get("time") or 0) > max(last_pair, job.get("blocked_at_time") or 0)
+        ):
+            needed = max(needed, capacity + pair)
+            break
     measured = _silo_shortfall_kw(jobs or (), observation.get("tick", 0))
     if measured:
         needed = max(needed, capacity + math.ceil(measured))

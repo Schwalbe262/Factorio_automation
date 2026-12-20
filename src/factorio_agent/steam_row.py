@@ -343,12 +343,28 @@ def _parallel_links(point, pipes, mouths, rotation):
         link.append(entity("pipe", *point(2 if side > 0 else -2, -2)))
         yield link, pair
 
+    # A transverse header can supply the inlet directly under an existing bank.
+    for sign in (-1, 1):
+        depth = next((n for n in range(5, 14) if point(sign * n, -2) in pipes), None)
+        if depth is None or any(point(sign * i, -2) in mouths for i in range(2, depth)):
+            continue
+        first, last = point(sign * (depth - 1), -2), point(sign * 2, -2)
+        direction = (rotation - 4 * sign) % 16
+        yield (
+            [
+                entity("pipe-to-ground", *first, (direction + 8) % 16),
+                entity("pipe-to-ground", *last, direction),
+            ],
+            dict(first=list(first), last=list(last), direction=direction, span=depth - 3),
+        )
 
-def parallel_banks(core, feed, existing):
+
+def parallel_banks(core, feed, existing, *, live_poles=()):
     """Feed a bank from a parallel water header on either side of the coal belt."""
     old = next(e for e in core["entities"] if e["name"] == "boiler")
     pipes = {xy(e) for e in core["entities"] if e["name"] == "pipe"}
     mouths = {xy(e) for e in existing if e["name"] == "pipe-to-ground"}
+    shared_poles = {xy(e) for e in existing if e["name"] == "small-electric-pole"} & set(live_poles)
     for belt in feed:
         if belt["name"] != "transport-belt":
             continue
@@ -364,7 +380,12 @@ def parallel_banks(core, feed, existing):
                 bank = bank_at(dict(anchor=dict(x=x, y=y), rotation=rotation), 0, "east")
                 if not bank.get("ok"):
                     continue
-                bank["entities"] = [e for e in bank["entities"] if e["name"] not in ("pipe", "transport-belt")]
+                bank["entities"] = [
+                    e
+                    for e in bank["entities"]
+                    if e["name"] not in ("pipe", "transport-belt")
+                    and not (e["name"] == "small-electric-pole" and xy(e) in shared_poles)
+                ]
                 bank["coal_entry"] = "shared"
                 bank["ports"] = [p for p in bank["ports"] if p["item"] != "water"]
                 coal = next(p for p in bank["ports"] if p["item"] == "coal")
@@ -375,7 +396,7 @@ def parallel_banks(core, feed, existing):
                     yield dict(kind="feeder_bank", rotation=rotation, old_boiler=old), found
 
 
-def feeder_banks(core, feed, existing):
+def feeder_banks(core, feed, existing, *, live_poles=()):
     """Reach past a congested row along its proven coal feeder, crossing pipes underground."""
     yield from corner_banks(core, feed, existing)
     old = next(e for e in core["entities"] if e["name"] == "boiler")
@@ -413,7 +434,7 @@ def feeder_banks(core, feed, existing):
             if found:
                 found["fluid_underground_pairs"] = [pair]
                 yield dict(kind="feeder_bank", rotation=rotation, old_boiler=old), found
-    yield from parallel_banks(core, feed, existing)
+    yield from parallel_banks(core, feed, existing, live_poles=live_poles)
 
 
 def candidates(stage, obs, board):
@@ -582,8 +603,9 @@ def candidates(stage, obs, board):
             area = reserved_area(found["entities"])
             if not any(b.get("reserved_area") and overlap(area, b["reserved_area"]) for b in board["blocks"].values()):
                 yield layout, found, [], tap, name, rate, area
+    live_poles = {xy(e) for e in obs["entities"] if e["name"] == "small-electric-pole" and e.get("unit_number")}
     for name, core, feed, tap, rate in feeders:
-        for layout, found in feeder_banks(core, feed, existing):
+        for layout, found in feeder_banks(core, feed, existing, live_poles=live_poles):
             area = reserved_area(found["bank"]["entities"])
             if any(
                 k != name

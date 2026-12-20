@@ -372,6 +372,27 @@ class PowerGrowthTests(unittest.TestCase):
         )
         self.assertTrue(headroom["grow"])
 
+    def test_refinery_replan_can_request_one_fresh_power_stage(self):
+        from factorio_agent import power_growth as pg
+
+        obs = dict(
+            tick=100, entities=[dict(name="steam-engine", status_name="working", energy=5, electric_network_id=1)] * 12
+        )
+        check = dict(fits=False, time=102, reason="radar_measured_power_headroom_insufficient")
+        job = dict(
+            capability="advanced_petroleum",
+            status="blocked",
+            reason="advanced_no_site_allocation",
+            blocked_at_time=101,
+            remedies_tried=[check],
+        )
+        steam = dict(capability="steam_expansion", status="succeeded", progress_at_time=100)
+        self.assertEqual(pg.power_receipt(obs, self.CATALOG, [job, steam])["pairs_short"], 1)
+        self.assertFalse(pg.power_receipt(obs, self.CATALOG, [job, dict(steam, progress_at_time=103)])["grow"])
+        self.assertFalse(pg.power_receipt(obs, self.CATALOG, [dict(job, blocked_at_time=103)])["grow"])
+        job["remedies_tried"].append(dict(time=104, fits=False, reason="no_site"))
+        self.assertFalse(pg.power_receipt(obs, self.CATALOG, [job])["grow"])
+
     def test_silo_measured_shortfall_overrides_quiet_grid_until_next_pair(self):
         from factorio_agent import power_growth as pg
 
