@@ -407,6 +407,36 @@ class Base(unittest.TestCase):
 
 
 class RocketSiloTests(Base):
+    def test_full_district_uses_surveyed_land_between_parts_without_occupying_bus(self):
+        site = Mock()
+        site.world.return_value.free_rect.return_value = SimpleNamespace(free=True, resources={})
+        inputs = ["processing-unit", "rocket-fuel", "low-density-structure"]
+        blocks = {
+            "production_row_" + item: dict(reserved_area=[[i, i], [i + 4, i + 4]])
+            for i, item in zip((-90, 0, 90), inputs)
+        }
+        band = [[-30, -4], [30, 8]]
+        board = dict(blocks=blocks, shared_main_bus=dict(reservations=[dict(area=band)]))
+        sites = rocket_stages._silo_sites(site, observation(), board, inputs, 13, 2)
+        self.assertEqual(len(sites), 2)
+        for candidate in sites:
+            self.assertEqual(candidate.tap_rect, Rect(2, 2, 3, 3))
+            rect = candidate.rect
+            self.assertFalse(rocket_stages.overlap([[rect.x0, rect.y0], [rect.x1, rect.y1]], band))
+        site.world.return_value.free_rect.return_value.resources = {"coal": 1}
+        self.assertFalse(rocket_stages._silo_sites(site, observation(), board, inputs, 13, 2))
+
+    @patch("factorio_agent.concrete_supply.supplement")
+    def test_power_wait_keeps_only_missing_concrete_in_production(self, supplement):
+        ex = Mock()
+        ex._rocket_silo.return_value.spec.return_value = dict(item="rocket-silo", silo_ingredients={"concrete": 1000})
+        obs = dict(technologies={"rocket-silo": True}, inventory={"concrete": 200})
+        wait = dict(status="waiting", reason="rocket_silo_power_headroom_short")
+        self.assertIs(rocket_stages.silo_material(ex, obs, wait), supplement.return_value)
+        supplement.assert_called_once_with(ex, obs, silo_need=800)
+        obs["inventory"]["rocket-silo"] = 1
+        self.assertIsNone(rocket_stages.silo_material(ex, obs, wait))
+
     def test_prepare_reserves_a_13x13_block_with_the_feed_side_on_the_tap_band(self):
         result = self.silo.prepare(observation())
         self.assertTrue(result["ok"], result)

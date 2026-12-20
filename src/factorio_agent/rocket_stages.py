@@ -87,6 +87,18 @@ def _ingredients(recipe: dict) -> dict[str, float]:
 
 def silo_material(ex, obs, result):
     """Keep paid construction inputs moving after silo research releases its turn."""
+    if (
+        result.get("status") == "waiting"
+        and result.get("reason") == "rocket_silo_power_headroom_short"
+        and obs.get("technologies", {}).get("rocket-silo")
+    ):
+        from .concrete_supply import supplement
+
+        spec = ex._rocket_silo().spec()
+        stock = obs.get("inventory", {})
+        need = spec["silo_ingredients"].get("concrete", 0) - stock.get("concrete", 0)
+        if need > 0 and not stock.get(spec["item"]):
+            return supplement(ex, obs, silo_need=need)
     if result.get("reason") == "rocket_silo_waits_for_pipe":
         return silo_pipe_iron(ex, obs, result) or result
     evidence = result.get("evidence") or {}
@@ -561,6 +573,45 @@ def _pole_source(obs) -> dict | None:
     return poles[0] if poles else None
 
 
+def _silo_sites(site, obs, board, ingredients, size, count):
+    """Search around the median of the three published part rows when bus districts are full."""
+    from types import SimpleNamespace
+
+    from .block_sites import fluid_sites
+    from .site.geometry import Rect
+
+    if not hasattr(site, "world"):
+        return []
+    blocks = board.get("blocks", {})
+    feeds = [blocks.get("production_row_" + item, {}).get("reserved_area") for item in ingredients]
+    if len(feeds) != 3 or not all(feeds):
+        return []
+    center = [math.floor(sorted((a[k] + b[k]) / 2 for a, b in feeds)[1]) for k in (0, 1)]
+    reserved = [v["reserved_area"] for v in blocks.values() if v.get("reserved_area")]
+    reserved += [v["area"] for v in board.get("shared_main_bus", {}).get("reservations", []) if v.get("area")]
+
+    def probe(x, y):
+        return {"reserved_area": [[x - 0.5, y - 0.5], [x + size - 0.5, y + size - 0.5]]}
+
+    x, y = center
+    near = (x - size // 2 + 0.5, y - size // 2 + 0.5)
+    sites = fluid_sites(site, obs, probe, near, reserved=reserved)
+    result = []
+    for i, j in sites:
+        left, top = math.floor(i), math.floor(j)
+        result.append(
+            SimpleNamespace(
+                name=None,
+                rect=Rect(left, top, left + size, top + size),
+                tap_rect=Rect(x, y, x + 1, y + 1),
+                input_side="",
+            )
+        )
+        if len(result) >= count:
+            break
+    return result
+
+
 class RocketSilo:
     """``rocket_silo`` (module doc). State: ``rocket-silo.json``; board block ``rocket_silo``."""
 
@@ -603,6 +654,8 @@ class RocketSilo:
         def build(x0, y0):
             return silo_layout(spec, x0, y0, ring)
 
+        if not blocks and ring == RING:
+            blocks = _silo_sites(self.site, obs, board, spec["part_ingredients"], size, count)
         keepouts = foreign_keepouts(self.builder, obs, board, BLOCK)
         failures = []
         for block in blocks:
