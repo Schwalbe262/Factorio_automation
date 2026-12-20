@@ -529,7 +529,7 @@ CAPABILITIES = {
     "freighter_solar": {
         "parameters": {},
         "requires": ["freighter_propellant"],
-        "effect": "install five more solar panels on the verified onboard propellant grid",
+        "effect": "install five or six solar panels on the verified onboard propellant grid",
     },
     "freighter_workshop": {
         "parameters": {},

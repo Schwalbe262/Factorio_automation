@@ -24,9 +24,12 @@ _CHECK, SEND = shipment(_READY, "solar_cargo", KIT, "solar_delivery")
 _SOLAR = (
     _CHECK
     + """
-local function arrays(h)
+local function arrays(h,row)
  local groups={{},{}}
- for _,x in ipairs({-1.5,-7.5,7.5,-10.5,10.5})do
+ local offsets={-1.5,-7.5,7.5,-10.5,10.5}
+ row=row or d.freighter_solar
+ if row and row.extra then offsets[6]=1.5 end
+ for _,x in ipairs(offsets)do
   local cx,cy=h.position.x+x,h.position.y-10.5
   for dx=-1,1 do for dy=-1,1 do
    table.insert(groups[1],{name=tile,position={x=cx+dx,y=cy+dy},direction=0})
@@ -34,6 +37,15 @@ local function arrays(h)
   table.insert(groups[2],{name="solar-panel",position={x=cx,y=cy},direction=0})
  end
  return groups
+end
+local function can_extend(h,s)
+ local inv=h.get_inventory(defines.inventory.hub_main)
+ if inv.get_item_count{name=tile,quality="normal"}<54 or
+  inv.get_item_count{name="solar-panel",quality="normal"}<6 then return false end
+ for dx=0,2 do for dy=10,12 do
+  if s.get_tile({x=h.position.x+dx+.5,y=h.position.y-dy+.5}).name~="empty-space" then return false end
+ end end
+ return true
 end
 local function solar()
  local ticket=solar_delivery()
@@ -62,7 +74,7 @@ local function solar()
  if not row.complete then
   return success{status="ready",stage=3,index=0,hub=ticket.hub,platform=p.index,engine=ticket.engine},built
  end
- return success{status="succeeded",reason="five additional panels power the propellant grid",
+ return success{status="succeeded",reason="forward solar panels power the propellant grid",
   panels=#built[2],network=grid,platform=p.index,hub=ticket.hub}
 end
 """
@@ -75,11 +87,11 @@ local q,built=solar()
 if not q.ok or q.status~="ready" or x.world_id~=d.world_id or x.platform~=q.platform or x.hub~=q.hub
  or x.engine~=q.engine or x.stage~=q.stage or x.index~=q.index then return failure("solar_order_changed")end
 local p=d.vulcanus_freighter.platform
-local row=d.freighter_solar or {hub=q.hub,platform=q.platform,engine=q.engine,orders={}}
+local row=d.freighter_solar or {hub=q.hub,platform=q.platform,engine=q.engine,orders={},extra=can_extend(p.hub,p.surface)}
 if q.stage==3 then
  bind_rows(row,built)
 else
- local result=order_rows(row,arrays(p.hub)[q.stage],q,p.hub,p.surface)
+ local result=order_rows(row,arrays(p.hub,row)[q.stage],q,p.hub,p.surface)
  if not result.ok then return result end
  d.solar_cargo.received=d.solar_cargo.received or f.rockets_launched
  d.freighter_solar=row

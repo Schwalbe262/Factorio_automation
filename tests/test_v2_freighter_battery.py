@@ -618,7 +618,7 @@ engine.fluidbox[1]={name="thruster-fuel",amount=10}
         self.assertEqual(self.lua.execute(propellant).reason, "thruster_fluid_mismatch")
 
     def check_solar(self):
-        from factorio_agent.freighter_solar import BUILD, SEND, SURVEY
+        from factorio_agent.freighter_solar import BUILD, SEND, SURVEY, _SOLAR
 
         self.lua.execute("""
 items={}
@@ -643,7 +643,14 @@ stock["electric-furnace"]=(stock["electric-furnace"] or 0)+1
 stock["assembling-machine-2"]=(stock["assembling-machine-2"] or 0)+1
 stock["fast-inserter"]=(stock["fast-inserter"] or 0)+3
 """)
-        for stage, count in ((1, 45), (2, 5), (3, 0)):
+        extend = _SOLAR + "return can_extend(h,s)"
+        self.assertFalse(self.lua.execute(extend))
+        self.lua.execute('stock["space-platform-foundation"]=54')
+        self.assertTrue(self.lua.execute(extend))
+        self.lua.execute('tiles[key{x=h.position.x+.5,y=h.position.y-10.5}]="space-platform-foundation"')
+        self.assertFalse(self.lua.execute(extend))
+        self.lua.execute("tiles[key{x=h.position.x+.5,y=h.position.y-10.5}]=nil")
+        for stage, count in ((1, 54), (2, 6), (3, 0)):
             q = self.lua.execute(SURVEY)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
@@ -661,7 +668,7 @@ for _,e in pairs(entities)do if e.name=="solar-panel" then
  function e.is_connected_to_electric_network()return true end
 end end
 """)
-        self.assertEqual(self.lua.execute(SURVEY).panels, 5)
+        self.assertEqual(self.lua.execute(SURVEY).panels, 6)
         self.check_workshop()
         self.lua.execute(
             's.find_entity("solar-panel",{x=h.position.x+10.5,y=h.position.y-10.5}).electric_network_id=99'
