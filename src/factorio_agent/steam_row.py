@@ -200,6 +200,13 @@ def compact_bank(frame, core, existing, *, shared_leg=None):
     if entry == "east" or shared_leg is not None:
         # The inlet already runs past the new arm. Keep the original belt and
         # its owner, and require a continuous feed back to the old boiler.
+        if shared_leg is not None and pitch == 3 and xy(belts[-1]) not in feed:
+            # A turn or underground exit can leave the straight run one tile
+            # short. Feed the near edge of the three-wide boiler instead.
+            belts.pop()
+            arm = next(e for e in bank["entities"] if e["name"] == "burner-inserter")
+            px, py = world_point(frame, pitch - 1, 2)
+            arm["position"] = dict(x=px, y=py)
         if any(xy(e) not in feed for e in belts):
             return None
         bank["coal_entry"] = "shared"

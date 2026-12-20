@@ -167,6 +167,33 @@ class SteamRow(unittest.TestCase):
             leg[2]["direction"] = rotation
             self.assertIsNone(steam_row.compact_bank(frame, base, rows, shared_leg=leg))
 
+    def test_short_inlet_feeds_third_boiler_at_near_edge(self):
+        for rotation in DIRECTIONS:
+            base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="east")
+            base["layout"] = dict(coal_entry="east")
+            frame = plant_frame(base)
+            rows = base["entities"]
+            _, sibling = steam_row.compact_bank(frame, base, rows)
+            core = dict(entities=sibling["entities"], layout=dict(kind="compact_bank", coal_entry="shared"))
+            second = plant_frame(core)
+            leg = [
+                steam_row.entity("transport-belt", *steam_row.world_point(second, i, 3), (rotation + 12) % 16)
+                for i in (1, 2)
+            ]
+            feed = rows + leg
+            existing = feed + core["entities"]
+            _, third = steam_row.compact_bank(second, core, existing, shared_leg=feed)
+            arm = next(e for e in third["entities"] if e["name"] == "burner-inserter")
+            self.assertEqual(steam_row.xy(arm), steam_row.world_point(second, 2, 2))
+            self.assertEqual(arm.get("direction", 0), (rotation + 8) % 16)
+            self.assertEqual(third["coal_port"]["position"], leg[-1]["position"])
+            self.assertFalse(overlaps(existing, third["entities"]))
+            self.assertTrue(water_connected(existing + third["entities"], sibling["boiler"], third["boiler"]))
+            self.assertFalse(any(e["name"] in ("transport-belt", "pipe") for e in third["entities"]))
+            self.assertIsNone(steam_row.compact_bank(second, core, existing, shared_leg=feed[:-1]))
+            leg[0]["direction"] = rotation
+            self.assertIsNone(steam_row.compact_bank(second, core, existing, shared_leg=feed))
+
     def test_second_mirror_takes_sibling_water_without_recutting_coal(self):
         for rotation in DIRECTIONS:
             base = build_template("steam_bank", anchor={"x": 10.5, "y": 20.5}, rotation=rotation, coal_entry="west")
