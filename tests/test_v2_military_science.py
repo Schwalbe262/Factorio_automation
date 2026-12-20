@@ -18,7 +18,7 @@ class MilitaryTests(unittest.TestCase):
         h.state = dict(
             phase="verified",
             plan=dict(entities=belts),
-            bank=dict(entities=belts),
+            bank=dict(entities=belts, per_side_count=1),
             rated=dict(product_per_minute=37.5, furnace_count=2),
         )
         h._board.return_value = dict(blocks={"brick": h.state["plan"]})
@@ -42,6 +42,12 @@ class MilitaryTests(unittest.TestCase):
             self.assertIsNone(ms.wall_bricks(ex, obs))
             ex.material_supply.replenish_stone.assert_called_once_with(obs, demand_per_minute=75)
             h.capacity_step.assert_not_called()
+            obs["tick"] += 1800
+            h.state["bank"]["per_side_count"] = 3
+            growth.return_value = dict(grow=False, reason="every_reserved_slot_built")
+            self.assertEqual(ms.wall_bricks(ex, obs)["type"], "build")
+            ex.material_supply.replenish_stone.assert_called_with(obs, demand_per_minute=225)
+            h.state["bank"]["per_side_count"] = 1
             growth.return_value = dict(grow=True, per_row=2)
             h.capacity_step.return_value = dict(type="build")
             self.assertEqual(ms.wall_bricks(ex, obs)["type"], "build")

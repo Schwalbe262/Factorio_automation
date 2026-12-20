@@ -116,13 +116,18 @@ def wall_bricks(ex, obs):
             return action
         growth = pf.growth_evidence(state, obs)
         if not growth["grow"]:
-            if growth.get("reason") in ("a_built_furnace_waits_for_raw", "raw_supply_not_backed_up") and obs[
-                "tick"
-            ] >= getattr(ex, "next_stone_growth", 0):
-                # The brick outlet cannot supply another batch. Feed the installed
-                # furnaces before committing steel and belts to a larger bank.
+            shortage = growth.get("reason") in (
+                "a_built_furnace_waits_for_raw",
+                "raw_supply_not_backed_up",
+                "every_reserved_slot_built",
+            )
+            if shortage and obs["tick"] >= getattr(ex, "next_stone_growth", 0):
+                # The saved rating covers the initial pair even after growth.
+                # Both rows draw from the same dedicated mine.
+                raw_per_furnace, _, _ = pf.rated_per_furnace(state)
+                demand = raw_per_furnace * 2 * state["bank"]["per_side_count"]
                 ex.next_stone_growth = obs["tick"] + 1800
-                result = ex.material_supply.replenish_stone(obs, demand_per_minute=state["rated"]["raw_per_minute"])
+                result = ex.material_supply.replenish_stone(obs, demand_per_minute=demand)
                 if result and result.get("type"):
                     ex.next_stone_check = 0
                     return result
