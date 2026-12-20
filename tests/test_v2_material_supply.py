@@ -322,6 +322,38 @@ s.can_place_entity=function()return true end
         board = json.loads((self.root / "pcb-board.json").read_text())
         self.assertIn("stone_mining", board["blocks"])
 
+    def test_depleted_pair_extends_once_and_rebinds_after_restart(self):
+        self.assertEqual(self.build("stone")["status"], "succeeded")
+        original = self.controller.sources_path.read_bytes()
+        bank = self.controller.state["supplies"]["stone"]["bank"]
+        extension = deepcopy(bank)
+        drills = [e for e in self.obs["entities"] if e["name"] == "electric-mining-drill"]
+        extra = [
+            dict(e, position=dict(x=xy(e)[0] - 4, y=xy(e)[1]))
+            for e in bank["plan"]["entities"]
+            if e["name"] == "electric-mining-drill"
+        ]
+        extension["plan"]["entities"].extend(extra)
+        self.outposts.prepare_extension = Mock(return_value=extension)
+        drills[0]["status_name"] = "no_minable_resources"
+        self.assertIsNone(self.controller.replenish_stone(self.obs))
+        self.outposts.prepare_extension.assert_not_called()
+        drills[1]["status_name"] = "no_minable_resources"
+        self.builder.ensure_plan.return_value = {"type": "build"}
+        self.assertEqual(self.controller.replenish_stone(self.obs)["type"], "build")
+        self.assertEqual(self.controller.sources_path.read_bytes(), original)
+        board = json.loads((self.root / "pcb-board.json").read_text())
+        self.assertIn(extra[0], board["blocks"]["stone_mining"]["entities"])
+        resumed = DedicatedMaterials(self.game, self.builder, self.catalog, self.outposts)
+        self.obs["entities"].extend(dict(e, unit_number=600 + i) for i, e in enumerate(extra))
+        self.builder.ensure_plan.return_value = {"status": "succeeded"}
+        self.assertEqual(resumed.replenish_stone(self.obs)["status"], "succeeded")
+        self.outposts.prepare_extension.assert_called_once()
+        self.assertEqual(
+            json.loads(original)["sources"]["stone"]["unit_number"],
+            json.loads(resumed.sources_path.read_text())["sources"]["stone"]["unit_number"],
+        )
+
     def test_changed_output_identity_is_rejected_and_registry_not_retargeted(self):
         self.build("coal")
         before = json.loads(self.controller.sources_path.read_text())

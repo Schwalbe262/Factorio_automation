@@ -115,4 +115,10 @@ def operate(ex, obs, state, board, machines):
 
 
 def step(ex, obs):
+    if obs["tick"] >= getattr(ex, "next_stone_check", 0):
+        recovery = ex.material_supply.replenish_stone(obs)
+        if recovery and recovery.get("type"):
+            return recovery
+        # Keep servicing labs and defenses during mining proof or a failed survey.
+        ex.next_stone_check = obs["tick"] + (120 if recovery and recovery.get("status") == "waiting" else 1800)
     return bank.run_bank(ex, obs, OWNER, BANK, SURVEY, ex.site.military_science, operate)

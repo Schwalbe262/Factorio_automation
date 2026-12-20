@@ -662,6 +662,46 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         self._save()
         return {"status": "succeeded", "reason": reason, "evidence": proof}
 
+    def replenish_stone(self, obs):
+        """Extend a depleted dedicated pair inside its existing frame, retaining the live outlet."""
+        if self.purpose or not self._checkpoint_valid(self.state, obs["world_id"]):
+            return None
+        entry = self.state.get("supplies", {}).get("stone")
+        if not entry or entry.get("mode") == TRUNK_MODE:
+            return None
+        if entry.get("phase") == "verified":
+            bank = entry["bank"]
+            plan = bank["plan"]
+            if not plan.get("paired"):
+                return None
+            drills = [e for e in plan["entities"] if e["name"] == "electric-mining-drill"]
+            live = {xy(e): e for e in obs["entities"] if e["name"] == "electric-mining-drill"}
+            if not drills or any(
+                live.get(xy(d), {}).get("status_name") not in ("no_minable_resources", "no_mineable_resources")
+                for d in drills
+            ):
+                return None
+            if self._bind(obs, entry):
+                return None
+            saved = self._outposts()
+            matches = [b for b in saved.get("banks", []) if b.get("material_supply_id") == entry["material_supply_id"]]
+            if not self._valid(saved, obs["world_id"]) or len(matches) != 1 or not _same_plan(matches[0], bank):
+                return None
+            extended = self.outposts.prepare_extension(obs, matches[0], 2)
+            if (
+                not extended.get("ok")
+                or extended["plan"]["ports"] != plan["ports"]
+                or extended["reserved_area"] != bank["reserved_area"]
+            ):
+                return None
+            entry.update(phase="extending", previous_plan=plan, bank=extended)
+            entry.pop("proof", None)
+            entry.pop("lane_witness", None)
+            self._save()
+        if entry.get("phase") == "extending":
+            return self.step(obs, {"resource": "stone"})
+        return None
+
     def _register(self, obs, entry, *, ready=False):
         if not self._entry_valid(entry, obs["world_id"], entry["resource"]):
             return {"status": "blocked", "reason": "material_supply_purpose_or_identity_changed"}
@@ -669,9 +709,20 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         if not self._valid(saved, obs["world_id"]):
             return {"status": "blocked", "reason": "material_outposts_world_or_catalog_changed"}
         matches = [b for b in saved.get("banks", []) if b.get("material_supply_id") == entry["material_supply_id"]]
+        replacing = (
+            entry["resource"] == "stone"
+            and entry.get("phase") == "extending"
+            and len(matches) == 1
+            and matches[0]["plan"] == entry.get("previous_plan")
+            and matches[0]["reserved_area"] == entry["bank"]["reserved_area"]
+            and matches[0]["plan"]["ports"] == entry["bank"]["plan"]["ports"]
+        )
         if len(matches) > 1 or (
             matches
-            and (not _same_plan(matches[0], entry["bank"]) or matches[0].get("material_supply_purpose") != self.purpose)
+            and (
+                (not replacing and not _same_plan(matches[0], entry["bank"]))
+                or matches[0].get("material_supply_purpose") != self.purpose
+            )
         ):
             return {"status": "blocked", "reason": "registered_material_bank_changed"}
         bank = deepcopy(entry["bank"])
@@ -742,6 +793,8 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         result = self._register(obs, entry, ready=entry["phase"] == "verified")
         if result:
             return result
+        if entry.pop("previous_plan", None) is not None:
+            self._save()
         from .mining_layout_policy import validate_retained_units
 
         retained = validate_retained_units(obs, entry["bank"])
