@@ -37,8 +37,27 @@ ACROSS_BAND = "item_source_across_bus_band"
 
 
 def _coal_bypass(board, source, destination):
-    """Cross the lab row outside the steam plants between the tap and plastic."""
+    """Route long dedicated feeds around the districts between coal and plastic."""
     blocks = board["blocks"]
+    if source.get("facing") in (4, 12):
+        furnaces = blocks.get("smelting_district", {}).get("reserved_area")
+        green = blocks.get("logistic_science", {}).get("reserved_area")
+        if not furnaces or not green:
+            return None
+        sx, sy = xy(source)
+        dx, dy = xy(destination)
+        # Approach outside the smelters, then turn along the far edge of green science.
+        if sx < furnaces[0][0] and dx > max(furnaces[1][0], green[1][0]):
+            x, facing = math.floor(furnaces[0][0]) - 3.5, 4
+        elif sx > furnaces[1][0] and dx < min(furnaces[0][0], green[0][0]):
+            x, facing = math.ceil(furnaces[1][0]) + 3.5, 12
+        else:
+            return None
+        if sy < green[0][1] and dy > green[1][1] + 8:
+            return x, math.ceil(green[1][1]) + 7.5, facing
+        if sy > green[1][1] and dy < green[0][1] - 8:
+            return x, math.floor(green[0][1]) - 7.5, facing
+        return None
     labs = blocks.get("laboratories", {}).get("reserved_area")
     if not labs or source.get("facing") not in (0, 8):
         return None
@@ -1742,7 +1761,10 @@ end;return {ok=true,snapshots=snapshots}"""
                 coal_route = belt_connection(
                     self.game, self.builder, obs, ready["sources"]["coal"], core["coal_port"], es
                 )
-                if not bypass_tried and coal_route.get("reason") == "no_clean_trunk_corridor":
+                if not bypass_tried and coal_route.get("reason") in (
+                    "no_clean_trunk_corridor",
+                    "belt_corridor_survey_budget_exceeded",
+                ):
                     from .transport import waypoint_connection
 
                     coal = ready["sources"]["coal"]
@@ -1879,8 +1901,11 @@ end;return {ok=true,snapshots=snapshots}"""
             "evidence": evidence,
         }
         coal_failed = [f for f in failures if f.get("stage") in ("coal_route", "coal_tap")]
+        # A dedicated belt also frees the plant to move near the gas port
+        # when no allocated bus site can connect its pipes.
+        fluid_failed = any(f.get("stage") == "fluid_route" for f in failures)
         if (
-            (coal_failed or (sited is not None and not legal_sites))
+            (coal_failed or (sited is not None and (not legal_sites or fluid_failed)))
             and product == "plastic-bar"
             and ready["sources"]["coal"].get("kind") == BUS_TAP
             and not self.state.get("products", {}).get(product)

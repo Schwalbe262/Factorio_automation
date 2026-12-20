@@ -139,6 +139,22 @@ class ChemicalGeometryTests(unittest.TestCase):
         self.assertEqual(_coal_bypass(board, north, west), (-65.5, -26.5, 8))
         self.assertIsNone(_coal_bypass(board, south, west))
 
+    def test_horizontal_coal_bypass_rounds_both_reserved_districts(self):
+        board = dict(
+            blocks=dict(
+                smelting_district=dict(reserved_area=[[10, 5], [40, 16]]),
+                logistic_science=dict(reserved_area=[[60, 20], [74, 45]]),
+            )
+        )
+        west = dict(position=dict(x=1.5, y=-12.5), facing=12)
+        east = dict(position=dict(x=96.5, y=60.5), facing=4)
+        self.assertEqual(_coal_bypass(board, west, east), (6.5, 52.5, 4))
+        self.assertEqual(_coal_bypass(board, east, west), (43.5, 12.5, 12))
+        self.assertIsNone(_coal_bypass(board, west, dict(position=dict(x=96.5, y=40.5))))
+        self.assertIsNone(_coal_bypass(board, west, dict(position=dict(x=64.5, y=60.5))))
+        del board["blocks"]["logistic_science"]
+        self.assertIsNone(_coal_bypass(board, west, east))
+
     def test_acid_survey_can_round_either_bus_end_within_tile_budget(self):
         from factorio_agent.chemical_production import _acid_bus_bounds
 
@@ -919,6 +935,38 @@ class ChemicalControllerTests(unittest.TestCase):
         self.assertEqual(result["core"]["anchor"], {"x": 10.5, "y": -26.5})
         self.assertEqual(result["sources"]["coal"], self.coal)
         self.assertIsNone(self.c.overrides["coal"])
+
+    def test_bus_site_with_no_gas_route_can_move_to_a_dedicated_coal_site(self):
+        from factorio_agent.chemical_production import BUS_TAP
+
+        self._east_site()
+        bus = deepcopy(self.ready)
+        bus["sources"]["coal"] = {"kind": BUS_TAP, "item": "coal"}
+        self.sources.return_value = bus
+        self.connection.side_effect = None
+        self.connection.return_value = dict(ok=False, reason="chemical_pipe_survey_budget_exceeded")
+        with (
+            patch(
+                "factorio_agent.block_sites.bus_taps",
+                return_value=dict(ok=True, entities=[], taps=[], routes=[], ignored_units=[]),
+            ),
+            patch("factorio_agent.block_sites.planned_bus", return_value={"trunks": [{"item": "coal"}]}),
+            patch.object(self.c, "_dedicated_coal_preview", return_value=dict(ok=True)) as preview,
+        ):
+            self.assertTrue(self.c.prepare(self.obs, self.params)["ok"])
+        self.connection.assert_called()
+        preview.assert_called_once()
+
+    def test_oversized_coal_survey_can_use_a_single_short_leg_bypass(self):
+        failed = dict(ok=False, reason="belt_corridor_survey_budget_exceeded")
+        with (
+            patch("factorio_agent.chemical_production._coal_bypass", return_value=(10.5, 12.5, 4)),
+            patch("factorio_agent.chemical_production.belt_connection", return_value=failed),
+            patch("factorio_agent.transport.waypoint_connection", return_value=failed) as bypass,
+        ):
+            self.assertFalse(self.c.prepare(self.obs, self.params)["ok"])
+        bypass.assert_called_once()
+        self.assertTrue(bypass.call_args.kwargs["short_legs"])
 
     def test_only_one_outer_coal_attempt_across_failed_candidates(self):
         failed = {"ok": False, "reason": "no_clean_trunk_corridor"}
