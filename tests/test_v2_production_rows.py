@@ -366,6 +366,18 @@ class FluidRowTests(unittest.TestCase):
             self.assertTrue(_fluid_blocks(*args, board={"blocks": {}}))
             self.assertEqual(survey.call_args.args[-1], (2.5, 22.5))
 
+    def test_motor_reserves_four_positions_without_sacrificing_rate_or_fallbacks(self):
+        from factorio_agent.production_site import _motor_growth_at_rate
+
+        def option(spare, rate=4.5):
+            main = dict(count=1, growth=dict(remaining_slots=spare))
+            return dict(candidate=dict(line=dict(main=main, rated_per_minute=rate)))
+
+        usual, slow, compact, wide, wider = option(1), option(3, 3), option(0), option(3), option(7)
+        options = [usual, slow, compact, wide, wider]
+        self.assertEqual(_motor_growth_at_rate(options), [wide, slow, wider, usual, compact])
+        self.assertIs(options[0], usual)
+
     def test_compact_concrete_prioritizes_space_only_at_equal_rate(self):
         from factorio_agent.production_site import _compact_at_rate
 

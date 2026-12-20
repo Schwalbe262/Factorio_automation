@@ -29,7 +29,7 @@ from factorio_agent.core.deterministic_builder import _plan
 
 from .manufacturing import connect_power_groups
 from .planning import overlap, preflight
-from . import planned_tap, remedy
+from . import planned_tap, remedy, row_growth
 from .production_layout import adapter_intrusions, audit_line, design_line, input_demand, rows
 from .production_sources import FEEDERS, ROUTE_TAP, resolve, route_tap_sites
 from .site.fit import orientations
@@ -570,6 +570,13 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     if not options:
         return {"ok": False, "reason": "no_layout_candidate_fits_a_site", "infeasible": choice["infeasible"][-6:]}
     if (
+        design.get("spec", {}).get("product") == "electric-engine-unit"
+        and design.get("fluid_source")
+        and not owner.endswith(row_growth.SIBLING_SUFFIX)
+        and choice["pool"] <= 1
+    ):
+        options = _motor_growth_at_rate(options)
+    if (
         design.get("fluid_source") == "concrete-water"
         and getattr(game, "backend", None) == "assisted"
         and choice["pool"] <= 1
@@ -677,19 +684,33 @@ def _processing_origin(blue, header, band, limit):
     return near_blue
 
 
-def _compact_at_rate(options):
+def _motor_growth_at_rate(options):
+    """Reserve up to four motor positions before a second row needs a new lubricant outlet."""
+
+    def priority(option):
+        main = option["candidate"]["line"]["main"]
+        slots = main["count"] + main.get("growth", {}).get("remaining_slots", 0)
+        return -min(4, slots)
+
+    return _rank_at_rate(options, priority)
+
+
+def _rank_at_rate(options, priority):
     options = list(options)
     rate = options[0]["candidate"]["line"]["rated_per_minute"]
     slots = [i for i, v in enumerate(options) if v["candidate"]["line"]["rated_per_minute"] == rate]
+    ranked = sorted((options[i] for i in slots), key=priority)
+    for i, option in zip(slots, ranked):
+        options[i] = option
+    return options
 
+
+def _compact_at_rate(options):
     def area(option):
         width, height = footprint_size(option["candidate"]["line"])
         return width * height
 
-    ranked = sorted((options[i] for i in slots), key=area)
-    for i, option in zip(slots, ranked):
-        options[i] = option
-    return options
+    return _rank_at_rate(options, area)
 
 
 def _brick_intake_failed(root, obs):
