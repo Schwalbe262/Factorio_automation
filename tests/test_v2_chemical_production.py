@@ -637,6 +637,17 @@ class ChemicalApronTests(unittest.TestCase):
             (expected["max_x"] - expected["min_x"] + 1) * (expected["max_y"] - expected["min_y"] + 1), 17388
         )
 
+    def test_remote_sulfur_water_uses_witnessed_shore_detours(self):
+        with patch(
+            "factorio_agent.chemical_production.route_trunks", return_value={"ok": False, "reason": "fixture"}
+        ) as route:
+            self.water_crossing(core_position=(234.5, 21.5))
+        args = route.call_args.kwargs
+        self.assertEqual(args["long_route_turns"], 20)
+        self.assertIn("crossing", args)
+        self.assertEqual(args["bounds"]["min_x"], 50.5)
+        self.assertEqual(args["max_nodes"], 200000)
+
     def test_distant_water_header_uses_surveyed_corridor_inside_cell_budget(self):
         with patch(
             "factorio_agent.chemical_production.route_trunks", return_value={"ok": False, "reason": "fixture"}

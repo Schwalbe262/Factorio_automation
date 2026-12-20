@@ -967,6 +967,16 @@ def plan_typed_fluid_connection(
     narrow_supply = (
         source["item"] in ("water", "petroleum-gas") and (width + 2 * margin) * (height + 2 * margin) > 40000
     )
+    # A remote sulfur plant may need both a shore detour and a witnessed
+    # buried crossing of the refinery feed. Use the same survey for a
+    # prospective intake and its commissioned replacement.
+    if (
+        source["item"] == "water"
+        and distance > 160
+        and "petroleum-gas" in core.get("fluid_groups", {})
+        and not core.get("inputs")
+    ):
+        remote_water = shore_detour = True
     if remote_acid or acid_feed or remote_water or narrow_supply:
         margin = 12
     if remote_water and (source["item"] == "crude-oil" or (shore_detour and source["item"] == "water")):
