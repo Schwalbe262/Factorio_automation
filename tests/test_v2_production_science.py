@@ -258,6 +258,40 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
         self.obs["inventory"][ps.PACK] = 3
         self.assertEqual(feed()["status"], "waiting")
 
+    @patch.object(ps, "_labs")
+    def test_blue_belt_in_transit_does_not_hide_dry_receivers(self, labs):
+        blue = "chemical-science-pack"
+        state = dict(commissioning_proof=dict(science_units=[12], lab_units=[1, 2, 3]))
+        line = dict(
+            self.m,
+            recipe=blue,
+            unit_number=12,
+            electric_network_connected=True,
+            inventory={"engine-unit": 2, "sulfur": 1},
+            output_inventory={},
+        )
+        belt = dict(name="transport-belt", belt_inventory={blue: 2 * ps.SCIENCE_COURIER_BATCH})
+        labs.return_value = [dict(status_name="missing_science_packs", inventory={}) for _ in range(3)]
+        needs = [dict(name=blue)]
+        self.ex.catalog.technologies = {ps.TECH: dict(ingredients=needs)}
+        self.obs.update(research=ps.TECH, entities=[line, belt])
+
+        def reserved():
+            return ps._reserve_blue_lane(self.ex, self.obs, state)
+
+        self.assertTrue(reserved())
+        belt["belt_inventory"][blue] = 3 * ps.SCIENCE_COURIER_BATCH
+        self.assertFalse(reserved())
+        belt["belt_inventory"][blue] = 2 * ps.SCIENCE_COURIER_BATCH
+        labs.return_value[0]["inventory"][blue] = 1
+        labs.return_value[1]["status_name"] = "working"
+        self.assertFalse(reserved())
+        labs.return_value[1]["status_name"] = "missing_science_packs"
+        needs.append(dict(name=ps.PACK))
+        self.assertFalse(reserved())
+        self.obs["inventory"][ps.PACK] = 20
+        self.assertTrue(reserved())
+
     def test_rail_trip_uses_fifty_stone_only_when_brick_reserve_remains(self):
         from factorio_agent.construction_supply import validate_take_many
 

@@ -133,6 +133,32 @@ class ScienceSteel(unittest.TestCase):
         self.obs["entities"][-1]["unit_number"] += 1
         self.assertIsNone(self.step())
 
+    @patch("factorio_agent.iron_recovery._district_coal")
+    def test_cold_tail_before_topups_and_only_use_overflow_after_power(self, overflow):
+        self.step()
+        for i, q in enumerate(self.plan["entities"]):
+            self.obs["entities"].append(dict(q, unit_number=100 + i, electric_network_connected=True, inventory={}))
+        ovens = [e for e in self.obs["entities"] if e["name"] == ss.FURNACE]
+        for e in ovens:
+            e.update(status_name="working", inventory={"coal": 1})
+        ovens[-1].update(status_name="no_fuel", inventory={ss.IRON: 10})
+        self.assertEqual(self.step()["unit_number"], ovens[-1]["unit_number"])
+        self.obs["inventory"].clear()
+        self.ex.bootstrap = Mock()
+        self.ex.bootstrap.ensure_item.return_value = {"status": "waiting"}
+        boiler = dict(ss.entity("boiler", 10, 10), unit_number=501, status_name="no_fuel")
+        self.obs["entities"].append(boiler)
+        self.assertIsNone(self.step())
+        overflow.assert_not_called()
+        boiler["status_name"] = "working"
+        overflow.return_value = dict(type="take_many", item="coal", count=50)
+        self.assertEqual(self.step()["count"], 50)
+        self.assertIsNone(self.step())
+        self.obs["tick"] += 600
+        ovens[-1]["status_name"] = "working"
+        self.assertIsNone(self.step())
+        overflow.assert_called_once_with(self.ex, self.obs)
+
     def test_reject_changed_power_world_or_depleted_feed(self):
         self.step()
         self.anchor["unit_number"] += 1

@@ -562,11 +562,21 @@ def _reserve_blue_lane(ex, obs, blue):
             for e in obs["entities"]
         )
 
-    # Leave moving circuits for the labs until a courier batch is available.
-    # When both colours are needed, allow purple to catch up as well.
+    # A long belt can hold several batches while the lab end is still empty.
+    # Protect the feed only while receivers are dry, with a cap for blocked belts.
     packs = stock(BLUE)
-    if packs >= SCIENCE_COURIER_BATCH or (uses_pack(ex, obs, PACK) and stock(PACK) <= packs):
+    if uses_pack(ex, obs, PACK) and stock(PACK) <= packs:
         return False
+    if packs >= SCIENCE_COURIER_BATCH:
+        if not blue.get("commissioning_proof", {}).get("lab_units"):
+            return False
+        labs = _labs(ex, obs)
+        if (
+            packs >= SCIENCE_COURIER_BATCH * len(labs)
+            or sum(lab.get("status_name") == "missing_science_packs" and not lab["inventory"].get(BLUE) for lab in labs)
+            < 2
+        ):
+            return False
     units = set(blue.get("commissioning_proof", {}).get("science_units", [])) | producing_units(ex, obs)
     for e in obs["entities"]:
         inv = e.get("inventory") or {}

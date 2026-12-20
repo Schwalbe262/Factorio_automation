@@ -256,7 +256,8 @@ def support(ex, obs, board):
         state["verified_tick"] = obs["tick"]
         _atomic_json(path, state)
     held = obs["inventory"]
-    for e in furnaces:
+    # A top-up at the head of the row must not keep a cold tail offline.
+    for e in sorted(furnaces, key=lambda m: (m.get("status_name") != "no_fuel", m["inventory"].get("coal", 0))):
         # Surplus wood can occupy the single fuel stack. A coal insert
         # would move nothing and indefinitely hide later furnaces.
         stock = e["inventory"]
@@ -266,6 +267,16 @@ def support(ex, obs, board):
             action = ex.bootstrap.ensure_item(obs, "coal", FUEL_BATCH * COUNT)
             if action.get("type") in ("take", "take_many"):
                 return action
+            if e.get("status_name") == "no_fuel" and obs["tick"] >= getattr(ex, "next_steel_overflow", 0):
+                from .iron_recovery import _district_coal
+
+                # Steam has priority on this reserve. Only bridge a real outage.
+                boilers = [m for m in obs["entities"] if m["name"] == "boiler"]
+                if boilers and all(m.get("status_name") in ("working", "full_output") for m in boilers):
+                    ex.next_steel_overflow = obs["tick"] + 600
+                    overflow = _district_coal(ex, obs)
+                    if overflow:
+                        return dict(overflow, reason="restart cold science steel furnaces from verified coal overflow")
             break
         return dict(
             type="insert",
