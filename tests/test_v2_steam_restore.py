@@ -8,6 +8,32 @@ from factorio_agent.steam_restore import restore
 
 
 class SteamRestore(TestCase):
+    @patch("factorio_agent.power_grid.plan_connection")
+    def test_join_loaded_and_buffered_steam_even_when_both_generate(self, plan):
+        from types import SimpleNamespace
+        from factorio_agent.power_grid import share_steam
+
+        ex = SimpleNamespace(game=Mock(), builder=Mock())
+
+        def pole(x, network):
+            return dict(
+                name="small-electric-pole", position=dict(x=x, y=0.5), unit_number=network, electric_network_id=network
+            )
+
+        hot = dict(name="steam-engine", energy=0, status_name="working", electric_network_id=1)
+        idle = dict(hot, electric_network_id=2, fluids={"steam": 200})
+        load = dict(name="assembling-machine-2", status_name="low_power", electric_network_id=1)
+        obs = dict(tick=1, entities=[hot, idle, load, pole(0.5, 1), pole(12.5, 2)])
+        self.assertIsNone(share_steam(ex, obs))
+        idle["energy"] = 15000
+        plan.return_value = dict(ok=True, entities=[pole(6.5, 3)])
+        ex.builder.ensure_plan.return_value = dict(type="build")
+        self.assertEqual(share_steam(ex, obs), dict(type="build"))
+        plan.assert_called_once_with(ex.game, ex.builder, obs, dict(x=0.5, y=0.5), sources={(12.5, 0.5)})
+        obs["tick"] = 100
+        idle["electric_network_id"] = 1
+        self.assertIsNone(share_steam(ex, obs))
+
     @patch("factorio_agent.steam_restore.preflight", return_value={"ok": True})
     def test_dry_expansion_restores_contiguous_original_water_feed_after_starter_engines_lost(self, check):
         from factorio_agent.steam_restore import _shared_intake

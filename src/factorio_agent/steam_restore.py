@@ -463,6 +463,10 @@ def restart(ex, obs):
     steam = getattr(ex, "steam_expansion", None)
     if not isinstance(getattr(steam, "path", None), Path) or ex.game.backend != "assisted":
         return None
+    from .power_grid import share_steam
+
+    if bridge := share_steam(ex, obs):
+        return bridge
     dry = {
         xy(e): e
         for e in obs.get("entities", ())

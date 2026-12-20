@@ -130,6 +130,49 @@ def reconnect_radars(game, builder, obs):
     return reconnect_network(game, builder, obs, "radar")
 
 
+def share_steam(ex, obs):
+    """Join a brownout to a separate generating network with buffered steam power."""
+    tick = obs.get("tick", 0)
+    if tick < vars(ex).get("next_steam_share", 0):
+        return None
+    nets = supplied_networks(obs) - {None}
+    if len(nets) < 2:
+        return None
+    loaded = {e.get("electric_network_id") for e in obs["entities"] if e.get("status_name") == "low_power"} & nets
+    if not loaded:
+        return None
+    spare = (
+        {
+            e.get("electric_network_id")
+            for e in obs["entities"]
+            if e["name"] == "steam-engine" and e.get("energy", 0) > 0 and (e.get("fluids") or {}).get("steam", 0) > 0
+        }
+        - loaded
+        - {None}
+    )
+    if not spare:
+        return None
+    ex.next_steam_share = tick + 300
+    poles = {
+        _key(e)[1:]: e.get("electric_network_id")
+        for e in obs["entities"]
+        if e["name"] == "small-electric-pole" and e.get("unit_number")
+    }
+    sources = {p for p, n in poles.items() if n in spare}
+    if not sources:
+        return None
+    targets = sorted((min(math.dist(p, s) for s in sources), p) for p, n in poles.items() if n in loaded)
+    for _, (x, y) in targets[:4]:
+        plan = plan_connection(ex.game, ex.builder, obs, dict(x=x, y=y), sources=sources)
+        if not plan.get("ok") or not any(_key(e)[1:] not in poles for e in plan["entities"]):
+            continue
+        action = ex.builder.ensure_plan(obs, plan)
+        if action.get("type") in ("build", "build_many", "take", "take_many", "craft"):
+            ex.next_steam_share = tick + 60
+            return action
+    return None
+
+
 def reconnect_network(game, builder, obs, consumer, *, unit=None):
     """Bridge a disconnected island, leaving a loaded but generating grid alone."""
     networks = supplied_networks(obs) - {None}
