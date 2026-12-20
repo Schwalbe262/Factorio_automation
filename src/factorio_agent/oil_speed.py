@@ -95,6 +95,8 @@ def fuel_upgrade(ex, obs, result):
             if action.get("type") == "insert":
                 return dict(action, reason="increase crude extraction on the parallel rocket fuel well")
             return action
+    if obs.get("enabled_recipes", {}).get(MODULE) and (action := _fuel_line(ex, obs)):
+        return action
     if shortage not in solid or shortage not in crude:
         return grow_fuel(ex, obs, shortage=False)
     if not obs.get("enabled_recipes", {}).get(MODULE):
@@ -106,6 +108,68 @@ def fuel_upgrade(ex, obs, result):
     if action and action.get("type") == "insert":
         return dict(action, reason="increase advanced crude supply for rocket fuel")
     return action or grow_fuel(ex, obs, shortage=True)
+
+
+def _fuel_line(ex, obs):
+    """Spend on a working machine with a full next batch on a verified row."""
+    rows = getattr(ex, "production_rows", None)
+    blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+    if (
+        not rows
+        or blue.get("phase") != "verified"
+        or blue.get("world_id") != obs["world_id"]
+        or blue.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or any(e.get("status_name") == "low_power" for e in obs["entities"])
+    ):
+        return None
+    candidates = []
+    for e in obs["entities"]:
+        if (
+            e.get("status_name") != "working"
+            or not e.get("electric_network_connected")
+            or not e.get("unit_number")
+            or e.get("free_speed_slots", 0) < 1
+        ):
+            continue
+        fluids = e.get("fluids") or {}
+        if e.get("recipe") == "rocket-fuel" and e.get("name") == "assembling-machine-2":
+            if fluids.get("light-oil", 0) >= 10 and (e.get("inventory") or {}).get("solid-fuel", 0) >= 10:
+                candidates.append(("rocket-fuel", e))
+        elif e.get("recipe") == "solid-fuel-from-petroleum-gas" and e.get("name") == "chemical-plant":
+            if fluids.get("petroleum-gas", 0) >= 20:
+                candidates.append(("solid-fuel__belt", e))
+    if not candidates:
+        return None
+    board = rows._board(obs) or {}
+    for key, e in sorted(candidates, key=lambda pair: -pair[1]["free_speed_slots"]):
+        state = rows.state(key) or {}
+        plan = state.get("plan") or {}
+        if (
+            state.get("phase") != "verified"
+            or state.get("world_id") != obs["world_id"]
+            or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+            or board.get("blocks", {}).get("production_row_" + key) != plan
+            or not any(
+                all(spec.get(k) == e[k] for k in ("name", "position", "recipe", "direction"))
+                for spec in plan.get("entities", ())
+            )
+        ):
+            continue
+        if not obs["inventory"].get(MODULE):
+            return buy_module(ex, obs, blue)
+        return dict(
+            type="insert",
+            name=e["name"],
+            position=e["position"],
+            unit_number=e["unit_number"],
+            world_id=obs["world_id"],
+            expected_recipe=e["recipe"],
+            item=MODULE,
+            count=1,
+            inventory="crafter_modules",
+            reason="accelerate supplied rocket fuel production",
+        )
+    return None
 
 
 def _upgrade(ex, obs, oil, well, inventory):

@@ -62,6 +62,52 @@ class OilSpeedTests(unittest.TestCase):
             self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
             row.update(before)
 
+    def test_fuel_machines_require_verified_plan_next_batch_and_power(self):
+        from factorio_agent.oil_speed import fuel_upgrade
+
+        wait = dict(status="waiting", evidence=dict(item="rocket-fuel"))
+        self.obs["inventory"]["speed-module"] = 1
+        for key, name, recipe, fluid, amount in (
+            ("solid-fuel__belt", "chemical-plant", "solid-fuel-from-petroleum-gas", "petroleum-gas", 20),
+            ("rocket-fuel", "assembling-machine-2", "rocket-fuel", "light-oil", 10),
+        ):
+            spec = dict(name=name, recipe=recipe, direction=0, position=dict(x=4.5, y=2.5))
+            machine = dict(
+                spec,
+                status_name="working",
+                unit_number=44,
+                free_speed_slots=2,
+                electric_network_connected=True,
+                fluids={fluid: amount},
+                inventory={"solid-fuel": 10},
+            )
+            self.obs["entities"] = [machine]
+            plan = {"entities": [spec]}
+            state = dict(phase="verified", world_id="w", catalog_fingerprint="c", plan=plan)
+            blocks = {"production_row_" + key: plan}
+            self.ex.production_rows = NS(
+                state=lambda k: state if k == key else {}, _board=lambda _: dict(blocks=blocks)
+            )
+            action = fuel_upgrade(self.ex, self.obs, wait)
+            self.assertEqual((action["unit_number"], action["expected_recipe"], action["count"]), (44, recipe, 1))
+            machine["fluids"][fluid] -= 1
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+            machine["fluids"][fluid] += 1
+            if recipe == "rocket-fuel":
+                machine["inventory"]["solid-fuel"] = 9
+                self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+                machine["inventory"]["solid-fuel"] = 10
+            for field, value in (("direction", 4), ("free_speed_slots", 0), ("electric_network_connected", False)):
+                old = machine[field]
+                machine[field] = value
+                self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+                machine[field] = old
+            self.obs["entities"].append(dict(status_name="low_power"))
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+            self.obs["entities"].pop()
+            blocks.clear()
+            self.assertIsNone(fuel_upgrade(self.ex, self.obs, wait))
+
     def test_paid_increment_only(self):
         act = upgrade(self.ex, self.obs)
         validate_take_many(act)
