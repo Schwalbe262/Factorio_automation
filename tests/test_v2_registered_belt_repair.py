@@ -415,6 +415,24 @@ end""")
         self.write("foreign.json", dict(bindings={"shared-belt": 101}))
         self.assertFalse(self.ctrl.prepare(self.obs)["ok"])
 
+    def test_paid_transit_inlet_requires_same_owner_neighbors_and_no_foreign_binding(self):
+        inlet = self.owner["core"]["ports"][0]
+        inlet["position"] = self.owner["plan"]["entities"][3]["position"]
+        self.board["blocks"]["advanced_circuit_production"] = deepcopy(self.owner["plan"])
+        self.write("advanced-circuits.json", self.owner)
+        self.write("pcb-board.json", self.board)
+        self.ref.state = deepcopy(self.owner)
+        self.write("consumer.json", dict(bindings={"input": 103}))
+        self.assertFalse(self.ctrl.prepare(self.obs)["ok"])
+        self.write("consumer.json", {})
+        action = self.ctrl.step(self.obs)
+        self.assertIsNotNone(action, self.ctrl.last_diagnostic)
+        receipt = execute_repair_registered_belts(self.game, action)
+        self.assertTrue(receipt["ok"], receipt)
+        self.assertEqual(receipt["paid_belts"], 3)
+        self.assertIsNone(self.ctrl.step(self.obs))
+        self.assertNotEqual(self.ref.state["bindings"]["transport-belt:0.5:3.5"], 103)
+
     def test_published_port_loss_and_unmarked_replacement_never_adopted(self):
         self.lua.execute('world["0.5:0.5"]=nil')
         self.assertFalse(self.ctrl.prepare(self.obs)["ok"])

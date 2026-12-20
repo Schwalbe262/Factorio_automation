@@ -99,6 +99,42 @@ def _contracts(owner, block=BLOCK):
     return {k: sorted(v) for k, v in types.items()}, sources, edges
 
 
+def _protected_ports(owner, block, contracts=None):
+    """A circuit core inlet can be internal to its owner's longer paid belt."""
+    ports = owner["core"]["ports"]
+    protected = {_key(dict(q, name="transport-belt")) for q in ports}
+    if block != BLOCK:
+        return protected
+    types, sources, edges = contracts or _contracts(owner, block)
+    source_keys = {_key(dict(q, name="transport-belt")) for q in sources}
+    owned = {_key(q): q for q in owner["plan"]["entities"] if q["name"] == "transport-belt"}
+    published = owner["plan"].get("ports", [])
+    for port in ports:
+        key = _key(dict(port, name="transport-belt"))
+        if (
+            port.get("direction") != "input"
+            or port.get("unit_number") is not None
+            or [q for q in published if q["position"] == port["position"]] != [port]
+            or sum(q["position"] == port["position"] for q in ports) != 1
+            or owned.get(key, {}).get("direction") != port["facing"]
+            or not any(q["item"] == port["item"] for q in sources)
+        ):
+            continue
+        before = [e["a"] for e in edges if e["b"] == key]
+        after = [e["b"] for e in edges if e["a"] == key]
+        if len(before) != 1 or len(after) != 1:
+            continue
+        run = {before[0], key, after[0]}
+        if (
+            len(run) == 3
+            and run <= owned.keys()
+            and not run.intersection(source_keys)
+            and all(types.get(k) == [port["item"]] for k in run)
+        ):
+            protected.discard(key)
+    return protected
+
+
 def _context(game, action, *, allow_legacy=False):
     fields = {"type", "transaction_id", "expected_world_id", "expected_actor_unit", "expected_catalog_fingerprint"}
     if (
@@ -147,6 +183,8 @@ def _context(game, action, *, allow_legacy=False):
     if not 1 <= len(repairs) <= BELT_REPAIR_LIMIT or len({q["old_unit"] for q in repairs}) != len(repairs):
         raise ValueError("bounded distinct belt loss identities required")
     ports = {_key(dict(q, name="transport-belt")) for q in owner["core"]["ports"]}
+    if any(_key(q["entity"]) in ports for q in repairs):
+        ports = _protected_ports(owner, block)
     for q in repairs:
         if (
             q["entity"]["name"] != "transport-belt"
@@ -568,7 +606,7 @@ class RegisteredBeltRepair:
             if not native.get("ok"):
                 return native
             by = {_key(q): q for q in owner["plan"]["entities"]}
-            ports = {_key(dict(q, name="transport-belt")) for q in owner["core"]["ports"]}
+            ports = _protected_ports(owner, block, (types, sources, edges))
             repairs = []
             for missing in native.get("missing", []) or []:
                 q = by.get(missing["key"])
