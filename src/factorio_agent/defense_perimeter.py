@@ -1081,13 +1081,16 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         # Planned world: off every planned area first; then the zone/strip that
         # hosts the scope may take a post on free land (bus/rail/corridors never).
         strict, relaxed = plan_exclusions(self._plan_areas(obs), areas)
-        chosen = None
-        for blocked in [strict] + ([relaxed] if relaxed != strict else []):
-            chosen = select_cover(
-                cells, existing, [p for p in candidates if outside_plan(p["position"], blocked)], radius
-            )
-            if chosen is not None:
-                break
+
+        def surveyed_cover(grid):
+            for blocked in [strict] + ([relaxed] if relaxed != strict else []):
+                sites = [p for p in candidates if outside_plan(p["position"], blocked)]
+                cover = select_cover(grid, existing, sites, radius)
+                if cover is not None:
+                    return cover
+            return None
+
+        chosen = surveyed_cover(cells)
         # A deferred post reserves its site but provides no protection. If
         # ordinary placement fails, fund surveyed deferred sites explicitly.
         # Smaller cells still require every corner inside one turret disk.
@@ -1117,6 +1120,15 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 fallback = select_cover(fine, existing, deferred, radius)
                 if fallback:
                     cells, activated, chosen = fine, fallback, []
+        if chosen is None and scope_id.startswith(("mining-", "mine-repair-")):
+            # Adjacent turrets may cover opposite halves of a coarse cell.
+            # Keep every corner within range and retain the original site exclusions.
+            try:
+                fine = coverage_cells(areas, cell_size=2)
+            except ValueError:
+                fine = None
+            if fine and (chosen := surveyed_cover(fine)) is not None:
+                cells = fine
         if chosen is None:
             return {
                 "ok": False,

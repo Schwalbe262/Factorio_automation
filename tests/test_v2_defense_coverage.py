@@ -129,6 +129,20 @@ class DefenseCoverageTests(unittest.TestCase):
         self.assertEqual(result["new_posts"], [])
         self.assertEqual(result["scope"]["covering_posts"], ["old"])
 
+    def test_mining_guard_shares_boundary_cell_without_leaving_a_gap(self):
+        c, obs = self.controller()
+        area = [[[13, 0], [17, 4]]]
+        candidate = {"position": {"x": 30, "y": 0}, "local_walk_access": True}
+        c.game.query.side_effect = None
+        c.game.query.return_value = dict(ok=True, range=18, magazine_size=10, candidates=[candidate])
+        result = c.prepare_coverage(obs, "mining-strip", area)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(len(result["new_posts"]), 1)
+        self.assertEqual(result["scope"]["cells"], coverage_cells(area, cell_size=2))
+        self.assertEqual(result["scope"]["geometry"]["uncovered_cells"], [])
+        candidate["position"]["x"] = 32
+        self.assertFalse(c.prepare_coverage(obs, "mining-strip", area)["ok"])
+
     def install(self, c, obs):
         prepared = c.prepare_coverage(obs, "stone-1", self.AREAS)
         self.assertTrue(prepared["ok"], prepared)
