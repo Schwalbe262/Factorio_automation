@@ -755,8 +755,8 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
         self._save()
         return None
 
-    def replenish_stone(self, obs):
-        """Extend a depleted dedicated pair inside its existing frame, retaining the live outlet."""
+    def replenish_stone(self, obs, *, demand_per_minute=0):
+        """Extend a depleted or undersized bank inside its frame, retaining the live outlet."""
         if self.purpose or not self._checkpoint_valid(self.state, obs["world_id"]):
             return None
         entry = self.state.get("supplies", {}).get("stone")
@@ -771,11 +771,22 @@ return select_mining_exit(args.source,args.zones,{},args.planned,args.exit_candi
             live = {xy(e): e for e in obs["entities"] if e["name"] == "electric-mining-drill"}
             if self._bind(obs, deepcopy(entry)):
                 return self._repair_stone(obs, entry)
-            if not drills or any(
-                live.get(xy(d), {}).get("status_name") not in ("no_minable_resources", "no_mineable_resources")
-                for d in drills
-            ):
+            if not drills or any(xy(d) not in live for d in drills):
                 return None
+            active = [
+                live[xy(d)]
+                for d in drills
+                if live[xy(d)].get("status_name") not in ("no_minable_resources", "no_mineable_resources")
+            ]
+            if active:
+                per_drill = bank["nominal_rate_per_minute"] / len(drills)
+                if (
+                    per_drill <= 0
+                    or len(active) * per_drill >= demand_per_minute
+                    or not all(d.get("status_name") == "working" for d in active)
+                    or plan["pair_count"] >= bank.get("reserved_pair_slots", 0)
+                ):
+                    return None
             if self._bind(obs, entry):
                 return None
             saved = self._outposts()

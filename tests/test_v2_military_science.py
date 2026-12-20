@@ -34,6 +34,14 @@ class MilitaryTests(unittest.TestCase):
             live.clear()
             self.assertIsNone(ms.wall_bricks(ex, obs))
             h.capacity_step.assert_not_called()
+            h.state["rated"]["raw_per_minute"] = 75
+            ex.material_supply = Mock()
+            ex.material_supply.replenish_stone.return_value = {"type": "build"}
+            growth.return_value = dict(grow=False, reason="a_built_furnace_waits_for_raw")
+            self.assertEqual(ms.wall_bricks(ex, obs)["type"], "build")
+            self.assertIsNone(ms.wall_bricks(ex, obs))
+            ex.material_supply.replenish_stone.assert_called_once_with(obs, demand_per_minute=75)
+            h.capacity_step.assert_not_called()
             growth.return_value = dict(grow=True, per_row=2)
             h.capacity_step.return_value = dict(type="build")
             self.assertEqual(ms.wall_bricks(ex, obs)["type"], "build")

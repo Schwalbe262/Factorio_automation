@@ -344,6 +344,27 @@ s.can_place_entity=function()return true end
         board = json.loads((self.root / "pcb-board.json").read_text())
         self.assertIn("stone_mining", board["blocks"])
 
+    def test_live_stone_growth_requires_shortfall_working_drills_and_space(self):
+        self.assertEqual(self.build("stone")["status"], "succeeded")
+        h = self.controller
+        source = h.sources_path.read_bytes()
+        b = h.state["supplies"]["stone"]["bank"]
+        drills = [e for e in self.obs["entities"] if e["name"] == "electric-mining-drill"]
+        drills[0]["status_name"] = "no_minable_resources"
+        drills[1]["status_name"] = "working"
+        self.outposts.prepare_extension = Mock(return_value={"ok": False})
+        h.replenish_stone(self.obs, demand_per_minute=75)
+        b["reserved_pair_slots"] = 2
+        h.replenish_stone(self.obs, demand_per_minute=30)
+        drills[1]["status_name"] = "no_power"
+        h.replenish_stone(self.obs, demand_per_minute=75)
+        self.outposts.prepare_extension.assert_not_called()
+        drills[1]["status_name"] = "working"
+        h.replenish_stone(self.obs, demand_per_minute=75)
+        self.outposts.prepare_extension.assert_called_once()
+        self.assertEqual(h.sources_path.read_bytes(), source)
+        self.assertEqual(h.state["supplies"]["stone"]["phase"], "verified")
+
     def test_depleted_pair_extends_once_and_rebinds_after_restart(self):
         self.assertEqual(self.build("stone")["status"], "succeeded")
         original = self.controller.sources_path.read_bytes()

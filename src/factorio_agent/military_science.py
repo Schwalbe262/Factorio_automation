@@ -116,6 +116,16 @@ def wall_bricks(ex, obs):
             return action
         growth = pf.growth_evidence(state, obs)
         if not growth["grow"]:
+            if growth.get("reason") in ("a_built_furnace_waits_for_raw", "raw_supply_not_backed_up") and obs[
+                "tick"
+            ] >= getattr(ex, "next_stone_growth", 0):
+                # The brick outlet cannot supply another batch. Feed the installed
+                # furnaces before committing steel and belts to a larger bank.
+                ex.next_stone_growth = obs["tick"] + 1800
+                result = ex.material_supply.replenish_stone(obs, demand_per_minute=state["rated"]["raw_per_minute"])
+                if result and result.get("type"):
+                    ex.next_stone_check = 0
+                    return result
             return None
         target = 2 * growth["per_row"] * pf.furnace_rate(state)
     else:
