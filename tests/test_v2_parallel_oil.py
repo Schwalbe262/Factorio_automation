@@ -104,6 +104,47 @@ class OilTests(unittest.TestCase):
             self.assertIs(native_science_turn(ex, obs, wait), wait)
             ex.site.parallel_oil.assert_called_once()
 
+    def test_fuel_branch_keeps_prior_well_and_resumes_on_intermittent_shortage(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ident = dict(world_id="w", catalog_fingerprint="c")
+            board = root / "pcb-board.json"
+            board.write_text(json.dumps(dict(ident, blocks={oil.NAME: {"prior": True}})))
+            pipe = dict(name="pipe", position=dict(x=1.5, y=0.5))
+            pump = dict(name="pumpjack", position=dict(x=3.5, y=1.5), direction=0)
+            tap = dict(pipe=dict(x=0.5, y=0.5), unit=1, owner="oil_gathering")
+            state = dict(ident, taps=[tap], plan=dict(entities=[pipe, pump]), bindings={})
+            ex = SimpleNamespace(site=Mock(), game=Mock(), catalog=SimpleNamespace(fingerprint="c"), builder=Mock())
+            ex.site.parallel_oil.return_value = state
+            ex.game.cfg.runtime_dir = root
+            ex.game.query.return_value = dict(ok=True)
+            ex.builder.ensure_plan.return_value = dict(type="build")
+            obs = dict(
+                world_id="w",
+                tick=1,
+                enabled_recipes={"pumpjack": True},
+                entities=[dict(name="pipe", position=tap["pipe"], unit_number=1)],
+            )
+            self.assertIsNone(oil.grow_fuel(ex, obs, shortage=False))
+            ex.site.parallel_oil.assert_not_called()
+            self.assertIsNone(oil.grow_fuel(ex, obs, shortage=True))
+            tap["owner"] = "oil_gathering_advanced_crude"
+            obs["tick"] += 3600
+            self.assertEqual(oil.grow_fuel(ex, obs, shortage=True)["type"], "build")
+            self.assertTrue(ex.site.parallel_oil.call_args.kwargs["fuel"])
+            self.assertEqual(ex.builder.ensure_plan.call_args.args[1]["entities"], [pipe])
+            blocks = json.loads(board.read_text())["blocks"]
+            self.assertEqual(blocks[oil.NAME], {"prior": True})
+            self.assertEqual(blocks[oil.FUEL], state["plan"])
+            obs["entities"].append(dict(pipe, unit_number=2))
+            obs["tick"] += 60
+            self.assertEqual(oil.grow_fuel(ex, obs, shortage=False)["type"], "build")
+            self.assertEqual(ex.builder.ensure_plan.call_args.args[1]["entities"], [pipe, pump])
+            obs["entities"].append(dict(pump, unit_number=3))
+            obs["tick"] += 60
+            self.assertIsNone(oil.grow_fuel(ex, obs, shortage=False))
+            self.assertTrue(json.loads((root / "fuel-oil.json").read_text())["complete"])
+
     def test_shortage_only_paid_trunk_before_pump_and_live_proof(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

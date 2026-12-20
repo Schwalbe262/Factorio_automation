@@ -11,6 +11,7 @@ from .planning import preflight
 from .transport import VECTORS, xy
 
 NAME = "parallel_oil"
+FUEL = "fuel_oil"
 SURVEY = """
 local a=helpers.json_to_table(PAYLOAD)
 local v={}
@@ -127,9 +128,10 @@ def _crossings(start, end, blocked, areas, span):
             yield pipes, route["underground_pairs"]
 
 
-def prepare(game, builder, obs, catalog, root):
+def prepare(game, builder, obs, catalog, root, *, fuel=False):
+    block_name = FUEL if fuel else NAME
     board = _read(root / "pcb-board.json")
-    if not pet._identity(obs, board, catalog) or NAME in board["blocks"]:
+    if not pet._identity(obs, board, catalog) or block_name in board["blocks"]:
         return None
     owners = ["oil-gathering"]
     link = _read(root / "crude-link.json")
@@ -138,7 +140,11 @@ def prepare(game, builder, obs, catalog, root):
     dedicated = None
     if pet._identity(obs, refinery, catalog) and refinery.get("phase") == "verified":
         dedicated = refinery.get("sources", {}).get("crude-oil", {}).get("unit_number")
-    if shared or dedicated:
+    if fuel:
+        if not dedicated:
+            return None
+        owners = ["oil-gathering-advanced-crude"]
+    elif shared or dedicated:
         owners.append("oil-gathering-advanced-crude")
     taps = []
     live = {e["unit_number"]: e for e in obs["entities"] if e.get("unit_number")}
@@ -149,7 +155,7 @@ def prepare(game, builder, obs, catalog, root):
         core = st["core"]
         if (
             name != "oil-gathering"
-            and not shared
+            and (fuel or not shared)
             and dedicated not in {st["bindings"].get(pet._key(p)) for p in core["pipes"]}
         ):
             continue
@@ -165,7 +171,8 @@ def prepare(game, builder, obs, catalog, root):
                 taps.append(dict(pipe=p["position"], unit=u, pump=anchor, owner=name.replace("-", "_")))
     if not taps:
         return None
-    survey = game.query(SURVEY.replace("PAYLOAD", pet._payload([t["pipe"] for t in taps[::3]])))
+    survey_lua = SURVEY.replace("radius=14", "radius=24") if fuel else SURVEY
+    survey = game.query(survey_lua.replace("PAYLOAD", pet._payload([t["pipe"] for t in taps[::3]])))
     wells = survey.get("wells", [])
     span = survey.get("span", 0) if obs.get("enabled_recipes", {}).get("pipe-to-ground") else 0
     blocked = set()
@@ -231,7 +238,7 @@ def prepare(game, builder, obs, catalog, root):
                 [],
                 clearance_world_id=obs["world_id"],
                 clear_obstacles=check.get("clear_obstacles", []),
-                layout_policy=NAME,
+                layout_policy=block_name,
                 underground_pairs=pairs,
             )
             state = dict(
@@ -372,12 +379,38 @@ def grow(ex, obs):
     if not state or state.get("complete") or not pet._identity(obs, state, ex.catalog):
         ex.next_parallel_oil = obs["tick"] + 3600
         return None
+    return _build(ex, obs, root, path, state, NAME)
+
+
+def grow_fuel(ex, obs, *, shortage):
+    """Keep the fuel branch separate from the early plastic supply."""
+    if not getattr(getattr(ex, "site", None), "parallel_oil", None):
+        return None
+    if obs.get("tick", 0) < getattr(ex, "next_fuel_oil", 0):
+        return None
+    root = Path(ex.game.cfg.runtime_dir)
+    path = root / "fuel-oil.json"
+    state = _read(path)
+    if not state:
+        if not shortage or not obs.get("enabled_recipes", {}).get("pumpjack"):
+            return None
+        ex.next_fuel_oil = obs["tick"] + 3600
+        state = ex.site.parallel_oil(ex.builder, obs, ex.catalog, fuel=True)
+    if not state or state.get("complete") or not pet._identity(obs, state, ex.catalog):
+        return None
+    if len(state["taps"]) != 1 or state["taps"][0].get("owner") != "oil_gathering_advanced_crude":
+        return None
+    ex.next_fuel_oil = obs["tick"] + 60
+    return _build(ex, obs, root, path, state, FUEL)
+
+
+def _build(ex, obs, root, path, state, block_name):
     bound = _bind(obs, state, OIL)
     if (
         bound is None
         or (state["plan"].get("underground_pairs") and not _isolated(obs, state))
         or not valid(ex.game, state, bound)
-        or not _publish(root, obs, ex.catalog, state, NAME)
+        or not _publish(root, obs, ex.catalog, state, block_name)
     ):
         return None
     plan = state["plan"]
