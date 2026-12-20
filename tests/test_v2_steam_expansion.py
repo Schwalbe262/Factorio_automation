@@ -314,6 +314,33 @@ class SteamExpansionTests(unittest.TestCase):
         self.assertNotIn("bank", result)
         self.assertEqual(route.call_args.args[3], tap["port"])  # the coal route starts at the tap port
 
+    def test_loaded_island_reconnects_to_preserved_factory_before_proof(self):
+        from factorio_agent.site.service import SiteService
+
+        obj, _, obs = self.fixture()
+        obj.game.cfg.runtime_dir = obj.path.parent
+        obj.site = SiteService(obj.game)
+        pair = [dict(entity("steam-engine", x, 2), electric_network_id=9, unit_number=x) for x in (12, 17)]
+        old = dict(entity("steam-engine", 1, 2), electric_network_id=1, unit_number=1, status_name="working")
+        factory = dict(entity("assembling-machine-2", 2, 8), electric_network_id=1)
+        poles = [dict(entity("small-electric-pole", n, 5), electric_network_id=n, unit_number=n + 30) for n in (1, 9)]
+        obs["entities"] = [*pair, old, factory, *poles]
+        obj.state.update(core=dict(entities=pair), preserved_engine_units=[1], samples=[{"tick": 1}])
+        obj.sample = Mock(return_value=dict(ok=False, reason="engine_waiting_for_steam_or_load"))
+        obj.builder.ensure_plan.return_value = dict(type="build", name="small-electric-pole")
+        plan = dict(ok=True, entities=[entity("small-electric-pole", 5, 5)])
+        with patch("factorio_agent.power_grid.plan_connection", return_value=plan) as connect:
+            self.assertEqual(obj._sample_to_proof(obs)["name"], "small-electric-pole")
+            self.assertEqual(connect.call_args.kwargs["sources"], {(1, 5)})
+            self.assertEqual(connect.call_args.args[3], {"x": 9, "y": 5})
+        self.assertFalse(obj.state["samples"])
+        old["unit_number"] = 99
+        self.assertIsNone(obj._split_grid(obs))
+        old["unit_number"] = 1
+        for engine in pair:
+            engine["electric_network_id"] = 1
+        self.assertIsNone(obj._split_grid(obs))
+
     def test_prepare_then_step_to_thirty_second_proof(self):
         obj, bank, obs = self.fixture()
         obj.state = {}

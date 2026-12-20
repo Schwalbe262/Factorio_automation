@@ -86,6 +86,26 @@ class SiteService:
 
         return reconnect_network(self.game, builder, obs, machine["name"], unit=machine["unit_number"])
 
+    def reconnect_steam_bank(self, builder, obs, factory, bank):
+        """Join two powered grids, excluding the isolated generators as source poles."""
+        from math import dist
+
+        from ..power_grid import plan_connection
+        from ..transport import xy
+
+        poles = [e for e in obs["entities"] if e["name"] == "small-electric-pole" and e.get("unit_number")]
+        sources = {xy(e) for e in poles if e.get("electric_network_id") == factory}
+        targets = {xy(e) for e in poles if e.get("electric_network_id") == bank}
+        if not sources or not targets or factory == bank:
+            return None
+        for x, y in sorted(targets, key=lambda t: (min(dist(t, s) for s in sources), t))[:4]:
+            plan = plan_connection(self.game, builder, obs, dict(x=x, y=y), sources=sources)
+            if plan.get("ok") and any(xy(e) not in sources | targets for e in plan["entities"]):
+                action = builder.ensure_plan(obs, plan)
+                if action.get("type"):
+                    return action
+        return None
+
     def steam_coal_bridge(self, builder, obs, board, sources, targets):
         from ..steam_bridge import prepare
 

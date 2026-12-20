@@ -511,8 +511,48 @@ return success{wet=false}
         _atomic_json(self.path, self.state)
         return action
 
+    def _split_grid(self, obs):
+        """A running pair can be isolated from the factory even with full steam."""
+        from collections import Counter
+
+        if not getattr(self, "site", None) or not self.state.get("preserved_engine_units"):
+            return None
+        positions = {xy(e) for e in self.state["core"]["entities"] if e["name"] == "steam-engine"}
+        if len(positions) != 2:
+            return None
+        prior = set(self.state["preserved_engine_units"])
+        grids, pair, loads = set(), {}, Counter()
+        for e in obs["entities"]:
+            net = e.get("electric_network_id")
+            if not net:
+                continue
+            if e["name"].startswith("assembling-machine-"):
+                loads[net] += 1
+            elif e["name"] == "steam-engine":
+                if xy(e) in positions:
+                    pair[xy(e)] = net
+                elif e.get("unit_number") in prior and generating(e):
+                    grids.add(net)
+        if len(pair) != 2 or len(set(pair.values())) != 1 or not loads:
+            return None
+        bank = next(iter(pair.values()))
+        factory = loads.most_common(1)[0][0]
+        if factory in grids and loads[factory] > sum(loads.values()) / 2 and factory != bank:
+            return factory, bank
+        return None
+
     def _sample_to_proof(self, obs):
         sample = self.sample(obs)
+        if sample and (sample.get("ok") or sample.get("reason") == "engine_waiting_for_steam_or_load"):
+            split = self._split_grid(obs)
+            if split:
+                if self.state.get("samples"):
+                    self.state["samples"] = []
+                    _atomic_json(self.path, self.state)
+                return self.site.reconnect_steam_bank(self.builder, obs, *split) or {
+                    "status": "waiting",
+                    "reason": "steam_bank_separated_from_factory_grid",
+                }
         if not sample or not sample.get("ok"):
             self.state["samples"] = []
             _atomic_json(self.path, self.state)
@@ -647,6 +687,8 @@ return result
 
     def proof(self, obs):
         if not self.state or self.state["world_id"] != obs["world_id"]:
+            return None
+        if self._split_grid(obs):
             return None
         history = self.state["samples"]
         if len(history) < 2 or history[-1]["tick"] - history[0]["tick"] < 1800:
