@@ -41,6 +41,33 @@ class EngineSupply(unittest.TestCase):
             self.assertIs(native_science_turn(self.ex, self.obs, dict(status="waiting")), iron)
             refill.assert_called_once_with(self.ex, self.obs)
 
+    def test_postlaunch_nonblue_waits_share_spare_greens_with_starved_red_line(self):
+        from unittest.mock import patch
+        from factorio_agent.science_engine_supply import native_science_turn
+
+        self.obs.update(
+            tick=600,
+            research="green",
+            launch=dict(status="succeeded", baseline=0, ordered=True, platform_hub_valid=True, rockets_launched=3),
+        )
+        wait = dict(status="waiting")
+        red = dict(
+            recipe="advanced-circuit", status_name="item_ingredient_shortage", inventory={"electronic-circuit": 2}
+        )
+        self.obs["entities"].append(red)
+        take = dict(type="take_many", item="electronic-circuit", count=30)
+        with patch("factorio_agent.parallel_circuits.feed_green", side_effect=[take, None]) as share:
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+            share.assert_not_called()
+            red["inventory"].clear()
+            self.obs["tick"] += 300
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), take)
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+            share.assert_called_once_with(self.ex, self.obs)
+            self.obs["tick"] += 300
+            self.assertIs(native_science_turn(self.ex, self.obs, wait), wait)
+            self.assertEqual(share.call_count, 2)
+
     def test_native_green_research_gets_iron_only_on_free_postlaunch_turns(self):
         from factorio_agent.science_engine_supply import native_science_turn
 

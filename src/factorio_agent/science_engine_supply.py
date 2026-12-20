@@ -257,7 +257,8 @@ def native_science_turn(ex, obs, result):
         ex.next_native_science = obs["tick"] + 300
         return finish_batch(ex, obs) or add_engine(ex, obs) or add_blue(ex, obs) or result
     ex.next_native_science = obs["tick"] + 300
-    if uses_pack(ex, obs):
+    blue_active = uses_pack(ex, obs)
+    if blue_active:
         from .circuit_split import share, surplus_for_science
         from .parallel_oil import grow
         from .parallel_engines import grow as grow_engine, recover_steel
@@ -288,13 +289,24 @@ def native_science_turn(ex, obs, result):
         oil = grow(ex, obs)
         if oil:
             return oil
-    return (
-        science_gears(
-            ex, obs, lambda machine: batch_iron(ex, obs, machine, "feed native research during a production wait")
-        )
-        or supplement(ex, obs)
-        or result
-    )
+    supply = science_gears(
+        ex, obs, lambda machine: batch_iron(ex, obs, machine, "feed native research during a production wait")
+    ) or supplement(ex, obs)
+    if supply:
+        return supply
+    # Red circuits also feed processors while research consumes only red/green
+    # packs. Use spare turns when the local green assembler loses its iron.
+    if not blue_active and getattr(ex, "production_rows", None):
+        from .parallel_circuits import RED, feed_green
+
+        if any(
+            e.get("recipe") == RED
+            and e.get("status_name") == "item_ingredient_shortage"
+            and (e.get("inventory") or {}).get("electronic-circuit", 0) < 2
+            for e in obs["entities"]
+        ):
+            return feed_green(ex, obs) or result
+    return result
 
 
 def science_gears(ex, obs, feed):
