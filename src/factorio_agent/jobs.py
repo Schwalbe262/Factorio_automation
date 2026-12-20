@@ -501,6 +501,11 @@ CAPABILITIES = {
         "requires": ["freighter_resources"],
         "effect": "collect all three asteroid types with native hub stock filters",
     },
+    "crusher_deck": {
+        "parameters": {},
+        "requires": ["freighter_intake"],
+        "effect": "deliver long inserters and foundations for three independent crusher lines",
+    },
     "military_science": {
         "parameters": {},
         "requires": ["orbital_logistics"],

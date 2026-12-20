@@ -304,7 +304,25 @@ end
             self.assertEqual(self.lua.execute(intake).status, "waiting")
             self.lua.globals().stock[name + "-asteroid-chunk"] = 1
         self.assertEqual(self.lua.execute(intake).status, "succeeded")
+        from factorio_agent.crusher_deck import KIT, SEND, SURVEY
+
+        self.lua.execute('items={};x={world_id="w",platform_index=2,hub=101,launches=6,engine=engine.unit_number}')
+        for item, qty in KIT.items():
+            self.lua.globals().held[item] = qty
+            self.lua.globals().stock[item] = 1
+            result = self.lua.execute(SEND)
+            self.assertEqual(result.item, item, result.reason)
+            self.assertEqual(self.lua.globals().held[item], 0)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.lua.execute("f.rockets_launched=7")
+        for item, qty in KIT.items():
+            self.lua.globals().stock[item] = qty
+            self.assertEqual(self.lua.execute(SURVEY).status, "in_transit")
+            self.lua.globals().stock[item] = qty + 1
+        self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
         self.lua.execute("intake_arm.get_control_behavior().circuit_set_filters=false")
+        self.assertFalse(self.lua.execute(SURVEY).ok)
         self.assertEqual(self.lua.execute(intake).reason, "intake_filter_changed")
 
     def test_reject_short_shipment_and_foreign_order(self):

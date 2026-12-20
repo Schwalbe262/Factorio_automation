@@ -5,13 +5,11 @@ from .freighter_drive import _PLAN
 from .freighter_guard import load_kit
 
 KIT = {"asteroid-collector": 2, "crusher": 3, "fast-inserter": 6, "decider-combinator": 3, "solar-panel": 16}
-_CHECK = (
-    _PLAN
-    + r"""
-local function equipment()
+_RECEIPT = r"""
+local function RECEIPT()
  local drive=mount()
  if not drive.ok or drive.status~="succeeded" then return failure("freighter_drive_required")end
- local trip=d.freighter_resources
+ local trip=d.PROJECT
  if trip and (trip.hub~=drive.hub or trip.platform_index~=drive.platform_index or trip.engine~=drive.unit)then
   return failure("freighter_equipment_destination_changed")
  end
@@ -33,21 +31,30 @@ local function equipment()
  return success{status=status,hub=drive.hub,platform_index=drive.platform_index,engine=drive.unit,
   launches=f.rockets_launched,loaded=trip and trip.loaded or {}}
 end
-""".replace("MANIFEST", _manifest(KIT))
-)
-SURVEY = _CHECK + "return equipment()"
-SEND = (
-    _CHECK
-    + r"""
-local q=equipment()
+"""
+
+
+def shipment(frame, project, kit, receipt):
+    check = frame + _RECEIPT.replace("RECEIPT", receipt).replace("PROJECT", project).replace("MANIFEST", _manifest(kit))
+    send = (
+        check
+        + r"""
+local q=RECEIPT()
 if not q.ok or q.status~="cargo" or x.world_id~=d.world_id or x.platform_index~=q.platform_index
  or x.hub~=q.hub or x.launches~=q.launches or x.engine~=q.engine then return failure("equipment_order_changed")end
-"""
-    + _CARGO.replace("d.first_rocket_launch", "d.vulcanus_freighter")
-    .replace("PROJECT", "freighter_resources")
-    .replace("MANIFEST", _manifest(KIT))
-    .replace("trip or {loaded={}", "trip or {hub=x.hub,engine=x.engine,loaded={}")
-)
+""".replace("RECEIPT", receipt)
+    )
+    send += (
+        _CARGO.replace("d.first_rocket_launch", "d.vulcanus_freighter")
+        .replace("PROJECT", project)
+        .replace("MANIFEST", _manifest(kit))
+        .replace("trip or {loaded={}", "trip or {hub=x.hub,engine=x.engine,loaded={}")
+    )
+    return check, send
+
+
+_CHECK, SEND = shipment(_PLAN, "freighter_resources", KIT, "equipment")
+SURVEY = _CHECK + "return equipment()"
 
 
 def proof(ex, obs, result, parameters):
