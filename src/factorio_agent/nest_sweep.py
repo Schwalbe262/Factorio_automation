@@ -640,8 +640,14 @@ class NestSweep(NestAssault):
             if p.get("coverage_scope")
             in {f"pollution:{self.polluted_spawner}", f"pollution:{self.polluted_spawner}:reserve"}
         ]
-        for fraction in (0.51, 0.55, 0.47):
-            x, y = (round(rear[k] + fraction * (center[k] - rear[k])) for k in ("x", "y"))
+        dx, dy = center["x"] - rear["x"], center["y"] - rear["y"]
+        # A post already close to the nest needs lateral room for the approach pairs.
+        offsets = [(0.51, 0), (0.55, 0), (0.47, 0)]
+        if _distance(rear, center) < 48:
+            offsets = [(0.18, 0.76), (0.18, -0.76)] + offsets
+        for forward, lateral in offsets:
+            x = round(rear["x"] + forward * dx - lateral * dy)
+            y = round(rear["y"] + forward * dy + lateral * dx)
             areas = [[[x - 11, y - 6], [x + 11, y + 6]]]
             plan = self.perimeter.prepare_coverage(obs, scope_id, areas)
             posts = plan.get("new_posts", [])
@@ -741,6 +747,31 @@ class NestSweep(NestAssault):
         operation = _hash(["single-sweep", obs["world_id"], self.catalog.fingerprint, targets, report["tick"]])
         selected = self._choose_wave(obs, report, targets, operation, fully_stocked_rears=False)
         if not selected.get("ok"):
+            if (
+                requested
+                and not selected.get("rear_witnesses")
+                and selected.get("reason") == "sweep_two_current_armed_rear_anchors_required"
+            ):
+                # A repeatedly lost outpost is a direction for a site search,
+                # never a witness for a live deployment.
+                state = getattr(self.perimeter, "state", None) or {}
+                if (
+                    state.get("world_id") == obs["world_id"]
+                    and state.get("catalog_fingerprint") == self.catalog.fingerprint
+                ):
+                    center = primary["position"]
+                    damaged = [
+                        post["position"]
+                        for post in state.get("posts", ())
+                        if len(post.get("lost_unit_numbers", ())) >= 3 and _distance(post["position"], center) <= 96
+                    ]
+                    if damaged:
+                        rear = min(damaged, key=lambda pos: _distance(pos, center))
+                        scope = getattr(self, "review_rear", None) or f"pollution:{requested}"
+                        if not getattr(self, "review_rear", None) and getattr(self, "alternate_rear", False):
+                            scope += ":reserve"
+                        selected["staging_areas"] = self._preview_rear(obs, targets, rear, center, scope)
+                return selected
             if (
                 requested
                 and selected.get("rear_witnesses")

@@ -483,7 +483,18 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
             self.assertEqual(result["staging_areas"], [[[7, -6], [29, 6]]])
             gun["ammo"]["full_normal_magazines"] = 0
             self.assertNotIn("staging_areas", self.op.prepare(self.obs))
+            post = dict(position=dict(x=8, y=0), lost_unit_numbers=[8, 9, 10])
+            self.perimeter.state = dict(world_id="w", catalog_fingerprint="c", posts=[post])
+            self.perimeter.prepare_coverage.return_value = dict(ok=True, new_posts=[{}, {}])
             wave.assert_not_called()
+            wave.return_value = dict(ok=True)
+            result = self.op.prepare(self.obs)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["rear_witnesses"], [])
+            self.assertEqual(result["staging_areas"], [[[3, 18], [25, 30]]])
+            self.assertIsNone(wave.call_args.args[-1])
+            self.perimeter.state["world_id"] = "another"
+            self.assertNotIn("staging_areas", self.op.prepare(self.obs))
         self.assertFalse(self.op.path.exists())
 
     def test_optional_compatible_unlaunched_intent_is_pinned_other_world_is_ignored_without_rewriting_history(self):
