@@ -274,6 +274,73 @@ def working_extension(ex, obs):
     return machine if valid(ex.game, state, bound) else None
 
 
+def _restore_branch(ex, obs, path, state):
+    """Reconnect a commissioned well through paid replacements of its plain pipes."""
+    from .plant_recovery import paid_builds
+
+    if not pet._identity(obs, state, ex.catalog) or len(state.get("taps", ())) != 1:
+        return None
+    specs = {pet._key(q): q for q in state["plan"]["entities"]}
+    original = state["bindings"]
+    if specs.keys() != original.keys():
+        return None
+    live = {pet._key(e): e for e in obs["entities"] if e.get("unit_number")}
+    changes = {k for k, u in original.items() if live.get(k, {}).get("unit_number") != u}
+    tap = dict(state["taps"][0])
+    if not changes or any(specs[k]["name"] != "pipe" for k in changes) or tap.get("owner") != "oil_gathering":
+        return None
+    board = ex.production_rows._board(obs) or {}
+    if board.get("blocks", {}).get(NAME) != state["plan"]:
+        return None
+    owner = _read(path.parent / "oil-gathering.json")
+    if not pet._identity(obs, owner, ex.catalog) or owner.get("phase") != "verified":
+        return None
+    key = pet._key(dict(name="pipe", position=tap["pipe"]))
+    if not any(pet._key(e) == key for e in board["blocks"].get("oil_gathering", {}).get("entities", [])):
+        return None
+    for record in owner.get("plant_repair_history", []):
+        if (
+            record.get("key") == key
+            and record.get("old_unit") == tap["unit"]
+            and record.get("intent")
+            and record.get("result")
+            and record["tick"] <= obs["tick"]
+        ):
+            tap["unit"] = record["unit_number"]
+    if owner["bindings"].get(key) != tap["unit"]:
+        return None
+    # A lost primary well must not prevent the secondary well feeding the
+    # original outlet. Keep the original pump witness for its own proof.
+    check_tap = dict(tap)
+    if tap.get("pump") and pet._key(dict(name="pumpjack", position=tap["pump"]["position"])) not in live:
+        check_tap.pop("pump")
+    check_state = dict(state, bindings={}, taps=[check_tap])
+    bound = _bind(obs, check_state, OIL)
+    if bound is None or not valid(ex.game, check_state, bound):
+        return None
+    replaced = {bound[k]: specs[k] for k in changes if k in bound}
+    if replaced:
+        paid = paid_builds(path.parent, obs["world_id"], obs["tick"], replaced)
+        if paid.keys() != replaced.keys():
+            return None
+        for unit, spec in replaced.items():
+            k = pet._key(spec)
+            state.setdefault("plant_repair_history", []).append(
+                dict(key=k, old_unit=original[k], unit_number=unit, **paid[unit])
+            )
+            original[k] = unit
+        state["taps"] = [tap]
+        pet._atomic_json(path, state)
+    missing = [q for k, q in specs.items() if k not in bound]
+    if not missing:
+        return None
+    check = preflight(ex.game, ex.builder, obs, missing)
+    if not check.get("ok") or check.get("clear_obstacles"):
+        return None
+    action = ex.builder.ensure_plan(obs, dict(ok=True, entities=missing))
+    return action if action.get("type") else None
+
+
 def grow(ex, obs):
     if (
         not obs.get("research")
@@ -285,6 +352,8 @@ def grow(ex, obs):
     root = Path(ex.game.cfg.runtime_dir)
     path = root / "parallel-oil.json"
     state = _read(path)
+    if state.get("complete"):
+        return _restore_branch(ex, obs, path, state)
     if not state:
         gas_short = any(
             e.get("recipe") == "plastic-bar" and e.get("status_name") == "fluid_ingredient_shortage"

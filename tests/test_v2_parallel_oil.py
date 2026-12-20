@@ -3,11 +3,44 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from factorio_agent import parallel_oil as oil
 
 
 class OilTests(unittest.TestCase):
+    def test_reconnect_only_published_pipe_after_paid_tap_repair(self):
+        ex = SimpleNamespace(
+            game=Mock(), builder=Mock(), production_rows=Mock(), catalog=SimpleNamespace(fingerprint="c")
+        )
+        tap = dict(name="pipe", position=dict(x=0.5, y=0.5))
+        pipe = dict(name="pipe", position=dict(x=1.5, y=0.5))
+        plan = dict(entities=[pipe])
+        meta = dict(world_id="w", catalog_fingerprint="c")
+        obs = dict(world_id="w", tick=33, entities=[dict(tap, unit_number=11)])
+        state = dict(
+            **meta,
+            complete=True,
+            plan=plan,
+            taps=[dict(owner="oil_gathering", pipe=tap["position"], unit=10)],
+            bindings={oil.pet._key(pipe): 20},
+        )
+        owner = dict(**meta, phase="verified", bindings={oil.pet._key(tap): 11})
+        ex.production_rows._board.return_value = dict(blocks={oil.NAME: plan, "oil_gathering": dict(entities=[tap])})
+        ex.builder.ensure_plan.return_value = dict(type="build")
+        path = Path("parallel-oil.json")
+        with (
+            patch.object(oil, "valid", return_value=True),
+            patch.object(oil, "preflight", return_value={"ok": True}),
+            patch.object(oil, "_read", return_value=owner),
+        ):
+            self.assertIsNone(oil._restore_branch(ex, obs, path, state))
+            owner["plant_repair_history"] = [
+                dict(key=oil.pet._key(tap), old_unit=10, unit_number=11, intent="x", result="r", tick=10)
+            ]
+            self.assertEqual(oil._restore_branch(ex, obs, path, state), dict(type="build"))
+            ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[pipe]))
+            self.assertEqual(state["taps"][0]["unit"], 10)
+
     def test_underground_well_crossing_rotates_and_keeps_both_turns_clear(self):
         start = (0.5, 0.5)
         for dx, dy in oil.VECTORS.values():
