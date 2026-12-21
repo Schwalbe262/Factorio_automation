@@ -568,6 +568,38 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
         with self.assertRaises(ValueError):
             deployment_wave(self.op.state)
 
+    def test_remote_pollution_requires_two_new_posts_and_full_preview_before_stocking(self):
+        self.op.state = {}
+        self.op.polluted_spawner = 1
+        self.perimeter.state = dict(world_id="w", catalog_fingerprint="c", posts=[])
+        self.op.threats.survey = Mock(
+            return_value=dict(
+                ok=True,
+                tick=100,
+                gun={"range": 18},
+                recipes_enabled={"piercing-rounds-magazine": True},
+                targets=[dict(self.target, name="biter-spawner", role="spawner", pollution=1, factory_distance=175)],
+                friendly_guns=[],
+            )
+        )
+        obs = dict(self.obs, entities=[dict(name="gun-turret", position=dict(x=-135, y=0))])
+        pair = [dict(position=dict(x=-2, y=y)) for y in (-4, 4)]
+        self.perimeter.prepare_coverage.return_value = dict(ok=True, new_posts=pair)
+        with patch.object(self.op, "_wave_from_rears", return_value=dict(ok=True)) as wave:
+            result = self.op.prepare(obs)
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["rear_witnesses"], [])
+            self.assertEqual(result["staging_areas"], [[[-13, -6], [9, 6]]])
+            self.assertEqual(wave.call_args.args[-2:], (pair, None))
+            wave.return_value = dict(ok=False)
+            self.assertIsNone(self.op.prepare(obs)["staging_areas"])
+            wave.reset_mock()
+            self.perimeter.prepare_coverage.return_value = dict(ok=True, new_posts=pair[:1])
+            self.assertIsNone(self.op.prepare(obs)["staging_areas"])
+            wave.assert_not_called()
+        self.perimeter.ensure_coverage.assert_not_called()
+        self.assertFalse(self.op.state)
+
     def test_lone_armed_rear_allows_staging_but_never_launches_a_wave(self):
         gun = dict(
             unit_number=10, position=dict(x=0, y=0), health=400, max_health=400, ammo=dict(full_normal_magazines=10)

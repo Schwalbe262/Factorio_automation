@@ -702,8 +702,12 @@ class NestSweep(NestAssault):
             return None
         center = {k: sum(t["position"][k] for t in targets) / len(targets) for k in ("x", "y")}
         rear = max(posts, key=lambda p: _distance(p["position"], center))["position"]
+        return self._approach(obs, targets, scope, center, rear, posts, (45, -45, 70, -70))
+
+    def _approach(self, obs, targets, scope, center, rear, posts, turns):
+        """Use the factory bearing for a search only. Require two new posts and a complete wave preview."""
         angle = math.atan2(rear["y"] - center["y"], rear["x"] - center["x"])
-        for turn in (45, -45, 70, -70):
+        for turn in turns:
             theta = angle + math.radians(turn)
             x, y = round(center["x"] + 42 * math.cos(theta)), round(center["y"] + 42 * math.sin(theta))
             areas = [[[x - 11, y - 6], [x + 11, y + 6]]]
@@ -874,6 +878,18 @@ class NestSweep(NestAssault):
                         if not getattr(self, "review_rear", None) and getattr(self, "alternate_rear", False):
                             scope += ":reserve"
                         selected["staging_areas"] = self._preview_rear(obs, targets, rear, center, scope)
+                    elif not getattr(self, "review_rear", None) and f"pollution:{requested}" not in state.get(
+                        "coverage_scopes", {}
+                    ):
+                        # Pollution can reach a nest well beyond the last defended factory block.
+                        # Never treat a distant post as support for the deployment itself.
+                        positions = [e["position"] for e in obs.get("entities", ()) if e["name"] == "gun-turret"]
+                        if positions:
+                            midpoint = {k: sum(t["position"][k] for t in targets) / len(targets) for k in ("x", "y")}
+                            rear = min(positions, key=lambda pos: _distance(pos, midpoint))
+                            selected["staging_areas"] = self._approach(
+                                obs, targets, f"pollution:{requested}", midpoint, rear, (), (0, 30, -30, 60, -60)
+                            )
                 return selected
             if (
                 requested
