@@ -108,6 +108,40 @@ class ProcessorRepair(TestCase):
         )
         self.ex.production_rows.step.assert_not_called()
 
+    def test_compact_pair_balances_modules_only_when_both_machines_are_supplied(self):
+        first = self.launch_row()
+        second = dict(self.machine, position=dict(x=5.5, y=1.5))
+        main = self.state["line"]["main"]
+        main.update(count=2, rated_per_minute=9, entities=[second, self.machine])
+        self.state["plan"]["entities"].append(second)
+        self.state["sibling"] = dict(key=ITEM + "__row2", rate=3.6)
+        self.state["line"]["stock_rate_per_minute"] = 9
+        red, green = self.obs["entities"][-2:]
+        red["belt_inventory"]["advanced-circuit"] = 51
+        green["belt_inventory"]["electronic-circuit"] = 504
+        self.assertIsNone(self.wait())
+        other = dict(first, **second, unit_number=82)
+        self.obs["entities"].append(other)
+        for target, key, value in [
+            (red["belt_inventory"], "advanced-circuit", 50),
+            (green["belt_inventory"], "electronic-circuit", 503),
+            (self.state["line"], "stock_rate_per_minute", 4.5),
+            (other, "recipe", "engine-unit"),
+            (other, "status_name", "no_ingredients"),
+            (first, "fluids", {}),
+            (other, "inventory", {}),
+        ]:
+            with patch.dict(target, {key: value}):
+                self.assertIsNone(self.wait())
+        self.assertEqual(self.wait()["unit_number"], 81)
+        first["free_speed_slots"] = 1
+        self.assertEqual(self.wait()["unit_number"], 82)
+        other["free_speed_slots"] = 0
+        self.assertEqual(self.wait()["unit_number"], 81)
+        first["free_speed_slots"] = 0
+        self.assertIsNone(self.wait())
+        self.ex.production_rows.step.assert_not_called()
+
     def test_paid_processor_module_rechecks_native_target(self):
         import json
         from factorio_agent.core.deterministic_game import DeterministicGame

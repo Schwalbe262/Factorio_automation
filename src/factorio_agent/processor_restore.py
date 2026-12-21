@@ -67,12 +67,12 @@ def _accelerate(ex, obs, machine):
         item=MODULE,
         count=1,
         inventory="crafter_modules",
-        reason="accelerate a supplied processor without room for a second assembler",
+        reason="accelerate a supplied processor without room for another assembler",
     )
 
 
 def grow(ex, obs, *, launch_demand=False):
-    """Fill the second reserved slot once the feed holds two minutes for both machines."""
+    """Fill a second slot or accelerate a full row with two minutes of input buffers."""
     timer = "next_launch_growth" if launch_demand else "next_processor_growth"
     if obs["tick"] < getattr(ex, timer, 0):
         return None
@@ -92,19 +92,23 @@ def grow(ex, obs, *, launch_demand=False):
     main = state["line"]["main"]
     if state["phase"] == "verified":
         compact = not main["growth"]["remaining_slots"]
-        if main["count"] != 1 or (not launch_demand and (compact or obs.get("research") != "rocket-silo")):
+        if main["count"] != 1 and not (compact and launch_demand and main["count"] > 1):
+            return None
+        if not launch_demand and (compact or obs.get("research") != "rocket-silo"):
             return None
         if state.get("sibling") and not compact:
             return None
         if (rows._board(obs) or {}).get("blocks", {}).get("production_row_" + ITEM) != state["plan"]:
             return None
         live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
-        machine = next((live.get((e["name"], xy(e))) for e in main["entities"] if e.get("recipe") == ITEM), None)
-        if (
+        sites = {(e["name"], xy(e)) for e in main["entities"] if e.get("recipe") == ITEM}
+        machines = [live.get(site) for site in sorted(sites)]
+        if len(sites) != main["count"] or any(
             not machine
             or machine.get("recipe") != ITEM
             or machine.get("status_name") != "working"
             or not machine.get("products_finished")
+            for machine in machines
         ):
             return None
         target = main["rated_per_minute"] * 2
@@ -114,8 +118,19 @@ def grow(ex, obs, *, launch_demand=False):
                 return None
             for ingredient in ex.catalog.recipes[ITEM]["ingredients"]:
                 storage = "fluids" if ingredient["type"] == "fluid" else "inventory"
-                if (machine.get(storage) or {}).get(ingredient["name"], 0) < ingredient["amount"]:
+                if any((m.get(storage) or {}).get(ingredient["name"], 0) < ingredient["amount"] for m in machines):
                     return None
+        if compact:
+            if any(m["name"] != MACHINE for m in machines):
+                return None
+            machine = max(machines, key=lambda m: m.get("free_speed_slots", 0))
+            if machine.get("free_speed_slots", 0) < 1:
+                return None
+            # Reserve for two normal speed modules (+20% each) in every AM2.
+            rated = main["rated_per_minute"]
+            if state["line"].get("stock_rate_per_minute", rated) < rated:
+                return None
+            target = rated * 1.4
         tiles = {xy(e): e["direction"] for e in state["plan"]["entities"] if e["name"] == "transport-belt"}
         belts = [
             e.get("belt_inventory") or {}
