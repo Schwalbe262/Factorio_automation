@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 from factorio_agent import freight_track as ft
 from factorio_agent import freight_feed as feed
+from factorio_agent import freight_fuel as fuel
 from factorio_agent import freight_terminals as terminals
 from factorio_agent.capability_registry import handler_for
 from factorio_agent.core.placement import placement_count
@@ -112,6 +113,8 @@ class FreightTrackTests(unittest.TestCase):
         self.assertFalse(ft.freight_nodes(jobs, nodes, self.obs, CAPABILITIES))
         jobs.append(dict(capability="freight_terminals", status="succeeded", parameters=self.params))
         self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], feed.CAPABILITY)
+        jobs.append(dict(capability="freight_feed", status="succeeded", parameters=self.params))
+        self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], fuel.CAPABILITY)
         jobs[0]["parameters"] = {"route": "0" * 64}
         self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
 
@@ -199,6 +202,69 @@ class FreightTrackTests(unittest.TestCase):
         self.assertFalse(targets())
         del live[(1.5, 1)]
         self.assertFalse(targets())
+
+    def test_fuel_build_before_cut_and_require_both_pickups(self):
+        from test_v2_mine_trunk import patch_bank, trunk_belts
+
+        self._powered()
+        self.ex.game.query.side_effect = lambda _: dict(ok=True, blocked=[], max_span=5)
+        bank = patch_bank()
+        (self.root / "mining-outposts.json").write_text(json.dumps(dict(world_id="w", banks=[bank])))
+        live = self.obs["entities"]
+        trunk = trunk_belts(bank, 5000)
+        live.extend(trunk)
+        self.obs["inventory"].update({"splitter": 1, "transport-belt": 300, "underground-belt": 100})
+        cut = False
+        for _ in range(100):
+            result = fuel.step(self.ex, self.obs, self.params)
+            if result.get("status") == "waiting":
+                break
+            if result.get("type") == "mine":
+                self.assertFalse(cut)
+                plan = json.loads(self.board.read_text())["blocks"][fuel.CAPABILITY]
+                self.assertTrue(all(ft._key(q) in {ft._key(e) for e in live} for q in plan["entities"]))
+                old = next(e for e in trunk if e["unit_number"] == result["expected_entity_unit"])
+                old["unit_number"] += 500
+                self.assertEqual(
+                    fuel.step(self.ex, self.obs, self.params)["reason"], "mine_trunk_tap_trunk_identity_changed"
+                )
+                old["unit_number"] -= 500
+                live.remove(old)
+                cut = True
+                continue
+            if result.get("type") == "configure_splitter":
+                e = next(e for e in live if e["name"] == "splitter")
+                e.update(fuel.mine_trunk.tap_priorities(plan["tap"]))
+                continue
+            for action in result.get("actions", [result]):
+                self.assertEqual(action.get("type"), "build", action)
+                self.obs["inventory"][action["item"]] -= 1
+                live.append(dict(action, unit_number=6000 + len(live)))
+        self.assertTrue(cut)
+        self.assertEqual(result.get("reason"), "freight_fuel_awaiting_surplus_coal")
+        self.assertEqual(fuel.mine_trunk.priority_side(plan["tap"]), "trunk")
+        for arm in [e for e in live if e["name"] == "inserter"]:
+            self.assertIsNone(fuel.proof(self.ex, self.obs, result, self.params))
+            pickup = feed._advance(feed.xy(arm), arm["direction"])
+            next(e for e in live if feed.xy(e) == pickup)["belt_inventory"] = {"coal": 2}
+        self.assertEqual(fuel.proof(self.ex, self.obs, result, self.params)["coal_at_pickups"], [2, 2])
+        last = next(e for e in live if feed.xy(e) == pickup)
+        last["belt_inventory"]["stone"] = 1
+        self.assertIsNone(fuel.proof(self.ex, self.obs, result, self.params))
+        del last["belt_inventory"]["stone"]
+        next(e for e in live if e["name"] == "splitter")["splitter_output_priority"] = "none"
+        self.assertIsNone(fuel.proof(self.ex, self.obs, result, self.params))
+
+    def test_unload_route_protects_future_fuel_inlet(self):
+        self._powered()
+        board = json.loads(self.board.read_text())
+        source, inlet = board["blocks"]["freight_unload"]["ports"]
+        with patch.object(feed.transport, "plan_connection", return_value={"ok": False}) as attempt:
+            feed._prepare(self.ex, self.obs, board, source, [inlet], self.params["route"])
+        protected = attempt.call_args.kwargs["keep_clear"]
+        for step in (1, 2):
+            self.assertIn(feed._advance(feed.xy(inlet), inlet["facing"], -step), protected)
+            self.assertNotIn(feed._advance(feed.xy(source), source["facing"], step), protected)
 
     def test_freight_district_merge(self):
         self._powered()

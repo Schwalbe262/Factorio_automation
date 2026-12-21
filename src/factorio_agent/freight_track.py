@@ -79,6 +79,8 @@ def freight_nodes(jobs, queue, obs, capabilities):
     name = "freight_terminals" if CAPABILITY in done else CAPABILITY
     if "freight_terminals" in done:
         name = "freight_feed"
+    if "freight_feed" in done:
+        name = "freight_fuel"
     if (
         name not in capabilities
         or not set(capabilities[name]["requires"]) <= done
@@ -106,6 +108,7 @@ def freight_nodes(jobs, queue, obs, capabilities):
                 CAPABILITY: "Build surveyed shuttle track and stops",
                 "freight_terminals": "Power the loading, unloading and refuelling equipment",
                 "freight_feed": "Side-load freight into the matching district feeder",
+                "freight_fuel": "Connect both locomotive pickups to surplus coal",
             }[name],
         )
     ]

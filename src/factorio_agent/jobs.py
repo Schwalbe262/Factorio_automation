@@ -412,6 +412,12 @@ CAPABILITIES = {
         "native_recipes": ["transport-belt", "underground-belt"],
         "effect": "connect the unloading belt to a matching single-item district feeder",
     },
+    "freight_fuel": {
+        "parameters": {"route": "fingerprint of the district-connected freight route"},
+        "requires": ["freight_feed"],
+        "native_recipes": ["transport-belt", "underground-belt", "splitter"],
+        "effect": "feed both locomotive pickups from a trunk-priority coal tap",
+    },
     "ammo_production": {
         "parameters": {},
         "requires": ["planned_main_bus"],

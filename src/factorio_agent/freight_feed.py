@@ -88,14 +88,22 @@ def receivers(district, source, item, live, *, taps=()):
 
 
 def _prepare(ex, obs, board, source, targets, route):
-    _, rail = feeder_obstacles(ex.site.plan(obs["world_id"]))
+    master = ex.site.plan(obs["world_id"])
+    stations, rail = feeder_obstacles(master)
+    # Keep the coal inlet and its two approach tiles free for the fuel run.
+    inlet = next(p for p in board["blocks"]["freight_unload"]["ports"] if p["direction"] == "input")
+    fuel = {_advance(xy(inlet), inlet["facing"], -i) for i in (1, 2)}
+    escape = {_advance(xy(source), source["facing"], i) for i in (1, 2)}
+    keep_clear = (stations - escape - {xy(source)}) | fuel
     start = xy(source)
 
     def distance(port):
         return sum(abs(x - y) for x, y in zip(start, xy(port)))
 
     for dest in sorted(targets, key=distance)[:8]:
-        link = transport.plan_connection(ex.game, ex.builder, obs, source, dest, tunnel_under=rail)
+        link = transport.plan_connection(
+            ex.game, ex.builder, obs, source, dest, tunnel_under=rail, keep_clear=keep_clear
+        )
         if not link.get("ok"):
             continue
         # The first tile belongs to the station. Build back from the junction.
