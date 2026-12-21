@@ -1,7 +1,7 @@
 """Rail construction uses the same upkeep and action journal as other builders."""
 
 from ..capability_registry import register
-from .. import freight_feed, freight_fuel, freight_loading, freight_terminals
+from .. import freight_feed, freight_fuel, freight_loading, freight_terminals, freight_train
 from ..freight_track import CAPABILITY, proof, step, validate
 from .upkeep import shared_upkeep
 
@@ -54,3 +54,13 @@ def loading_step(ex, obs, parameters):
 
 
 register(freight_loading.CAPABILITY, step=loading_step, proof=freight_loading.proof, validate=validate)
+
+
+def train_step(ex, obs, parameters):
+    early, _ = shared_upkeep(ex, obs, freight_train.CAPABILITY)
+    if early is not None:
+        return early
+    return freight_train.step(ex, obs, parameters)
+
+
+register(freight_train.CAPABILITY, step=train_step, proof=freight_train.proof, validate=validate)

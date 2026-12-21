@@ -424,6 +424,12 @@ CAPABILITIES = {
         "native_recipes": ["electric-mining-drill", "transport-belt", "underground-belt", "small-electric-pole"],
         "effect": "mine the station patch and verify powered production and matching cargo in loading buffers",
     },
+    "freight_train": {
+        "parameters": {"route": "fingerprint of the supplied shuttle"},
+        "requires": ["freight_loading", "freight_fuel"],
+        "native_recipes": ["locomotive", "cargo-wagon"],
+        "effect": "pay for the shuttle, start a native schedule and observe returned cargo",
+    },
     "ammo_production": {
         "parameters": {},
         "requires": ["planned_main_bus"],
@@ -1322,6 +1328,7 @@ JOB_DEADLINE_TICKS = 648000  # three game hours (game time only; a retry starts 
 # Exceptions that mean "this planner cannot read its inputs", never a game or connection failure.
 PLANNER_FAULTS = (FileNotFoundError, LookupError, TypeError, AttributeError, ValueError, StopIteration)
 UNKNOWN_BATCH_OUTCOMES = (
+    "freight_outcome_unknown",
     "build_batch_outcome_unknown",
     "mine_batch_outcome_unknown",
     "storage_transfer_outcome_unknown",

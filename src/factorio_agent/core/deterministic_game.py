@@ -744,7 +744,16 @@ return success{world_id=d.world_id,tick=game.tick,surface=s.name,position=pos(a.
         body += 'if not a or not a.valid then return failure("agent_dead") end; '
         body += "local inv=a.get_main_inventory(); "
         kind = action.get("type")
-        if kind == "recover_equipped_ammo":
+        if kind == "commission_freight":
+            from ..freight_train import ACT
+
+            body += "local strict=" + ("true" if self.backend == "character" else "false") + ";"
+            body += (
+                "local ok,r=pcall(function() "
+                + ACT
+                + ' end);if not ok then return failure("freight_outcome_unknown") end;return r'
+            )
+        elif kind == "recover_equipped_ammo":
             body += RECOVER_EQUIPPED_AMMO_LUA
         elif kind == "craft":
             body += f"local CRAFT_QUEUE_ENTRIES={CRAFT_QUEUE_ENTRIES};"

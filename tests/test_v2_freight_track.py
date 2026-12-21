@@ -12,6 +12,7 @@ from factorio_agent import freight_track as ft
 from factorio_agent import freight_feed as feed
 from factorio_agent import freight_fuel as fuel
 from factorio_agent import freight_loading as loading
+from factorio_agent import freight_train as train
 from factorio_agent import freight_terminals as terminals
 from factorio_agent.capability_registry import handler_for
 from factorio_agent.core.placement import placement_count
@@ -119,6 +120,11 @@ class FreightTrackTests(unittest.TestCase):
         self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], fuel.CAPABILITY)
         jobs.append(dict(capability="freight_fuel", status="waiting", parameters=self.params))
         self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], loading.CAPABILITY)
+        jobs[-1]["status"] = "succeeded"
+        jobs.append(dict(capability=loading.CAPABILITY, status="succeeded", parameters=self.params))
+        self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
+        self.obs["enabled_recipes"].update({"cargo-wagon": True, "locomotive": True})
+        self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], train.CAPABILITY)
         jobs[0]["parameters"] = {"route": "0" * 64}
         self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
 
@@ -362,6 +368,43 @@ class FreightTrackTests(unittest.TestCase):
             drill = next(q for q in connector["bank"]["plan"]["entities"] if q["name"] == "electric-mining-drill")
             next(e for e in live if ft._key(e) == ft._key(drill))["energy"] = 0
             self.assertIsNone(loading.proof(ex, self.obs, result, self.params))
+
+    def test_train_requires_returned_cargo_and_automatic_service(self):
+        self._powered()
+        board = json.loads(self.board.read_text())
+        for name in (loading.CAPABILITY, feed.CAPABILITY, fuel.CAPABILITY):
+            board["blocks"][name] = self.params
+        self.board.write_text(json.dumps(board))
+        query = self.ex.game.query
+        query.side_effect = None
+        self.ex.bootstrap = Mock()
+        query.return_value = dict(ok=True, running=False, count=0, position=dict(x=0, y=0))
+        train.step(self.ex, self.obs, self.params)
+        self.ex.bootstrap.ensure_item.assert_called_once_with(self.obs, "locomotive", 2)
+        self.obs["inventory"].update({"locomotive": 2, "cargo-wagon": 1})
+        for count in range(3):
+            query.return_value["count"] = count
+            action = train.step(self.ex, self.obs, self.params)
+            self.assertEqual(action["type"], "commission_freight")
+            self.assertEqual(action["count_stage"], count)
+        query.return_value.update(count=3, fuel=False)
+        self.assertEqual(train.step(self.ex, self.obs, self.params)["status"], "waiting")
+        query.return_value["fuel"] = True
+        self.assertEqual(train.step(self.ex, self.obs, self.params)["status"], "waiting")
+
+        def buffer(end):
+            row = next(q for q in board["blocks"]["freight_" + end]["entities"] if q["name"] == "iron-chest")
+            return next(e for e in self.obs["entities"] if ft._key(e) == ft._key(row))
+
+        item = self.route["resource"]
+        buffer("load")["inventory"] = {item: 200}
+        self.assertEqual(train.step(self.ex, self.obs, self.params)["count_stage"], 3)
+        query.return_value = dict(ok=True, running=True, started=99, train_id=11, cargo=0, at_home=True)
+        self.assertIsNone(train.proof(self.ex, self.obs, {}, self.params))
+        buffer("unload")["inventory"] = {item: 5}
+        self.assertEqual(train.proof(self.ex, self.obs, {}, self.params)["unloaded_buffer"], 5)
+        query.return_value["at_home"] = False
+        self.assertIsNone(train.proof(self.ex, self.obs, {}, self.params))
 
     def test_unload_route_protects_future_fuel_inlet(self):
         self._powered()
