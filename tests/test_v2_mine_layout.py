@@ -103,6 +103,14 @@ class Family(unittest.TestCase):
             self.assertFalse({t for t in tiles if 30 <= t[0] <= 40 and 0 <= t[1] <= 8})
             self.assertFalse({t for t in tiles if t[1] == 30.5})
 
+    def test_shift_cache_does_not_reuse_an_earlier_frames_clearance(self):
+        genome = mine.genomes(CATALOG)[0]
+        first = mine.frame(self.snapshot, genome)
+        self.assertTrue(first["ok"])
+        occupied = [[[-100, -100], [100, 100]]]
+        self.assertFalse(mine.frame(self.snapshot, genome, occupied)["ok"])
+        self.assertEqual(mine.frame(self.snapshot, genome), first)
+
     def test_selection_contexts(self):
         cands = self.found["candidates"]
         east = mine.rank(cands, mine.demand_for(60, tick=0), mine.consumer_point(self.snapshot, "E"))

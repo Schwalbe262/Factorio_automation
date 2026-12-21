@@ -178,20 +178,13 @@ def _tiles(x, y, size):
     return {(x + i, y + j) for i in range(-half, half + 1) for j in range(-half, half + 1)}
 
 
-def _row(ore, other, blocked, reserved, bounds, ox, top, columns, genome, radius):
+def _row(ore, other, blocked_tile, bounds, top, columns, genome, radius):
     """One row pair on the lattice (canonical): its drills, poles, collector and frame tiles, or None."""
-    from .planning import overlap
 
     g = pitches(genome.spacing, genome.drill)
     size, along, cy = g["size"], g["along"], top + g["collector"]
     span = math.floor(radius)
     lane_poles = genome.spacing == "compact"
-
-    def blocked_tile(t):
-        if t in blocked or t in other:
-            return True
-        box = [[t[0] - 0.49, t[1] - 0.49], [t[0] + 0.49, t[1] + 0.49]]
-        return any(overlap(box, r) for r in reserved)
 
     def site(x, y):
         if not (bounds[0][0] <= x - radius and x + radius < bounds[1][0]):
@@ -242,6 +235,18 @@ def frame(snapshot: dict, genome: MineGenome, reservations=(), *, forbidden=(), 
     if not ore:
         return {"ok": False, "reason": "mining_frame_patch_has_no_resource"}
     blocked = {back.point(x, y) for x, y in forbidden}
+    from functools import cache
+    from .planning import overlap
+
+    # All shifts of this frame use the same transformed patch and reservations.
+    # A new frame gets its own cache, even if only one forbidden tile changed.
+    @cache
+    def blocked_tile(t):
+        if t in blocked or t in other:
+            return True
+        box = [[t[0] - 0.49, t[1] - 0.49], [t[0] + 0.49, t[1] + 0.49]]
+        return any(overlap(box, r) for r in reserved)
+
     radius = DRILLS[genome.drill]["radius"] if genome.drill != ELECTRIC else snapshot["native"]["mining_radius"]
     g = pitches(genome.spacing, genome.drill)
     base = policy["grid_origin"]
@@ -259,7 +264,7 @@ def frame(snapshot: dict, genome: MineGenome, reservations=(), *, forbidden=(), 
         tops = [row0 + g["across"] * k for k in range(int((max(ys) + radius - row0) // g["across"]) + 1)]
         rows, covered, count = [], set(), 0
         for top in tops[:MAX_ROWS]:
-            found = _row(ore, other, blocked, reserved, bounds, ox, top, columns, genome, radius)
+            found = _row(ore, other, blocked_tile, bounds, top, columns, genome, radius)
             if found:
                 rows.append({"top_y": top, "drills": found})
                 count += len(found)
