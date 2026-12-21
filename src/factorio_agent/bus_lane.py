@@ -691,6 +691,112 @@ class BusLane:
         }
 
     # ----- execution -------------------------------------------------------------------
+    def _replacement_feed(self, obs, conflict):
+        """Keep the paid approach, replacing an unbuilt feed claimed by another block."""
+        state = self.state
+        if (
+            state.get("phase") != "build"
+            or state["source"]["kind"] != "board_port"
+            or not state.get("head_approach")
+            or not conflict
+        ):
+            return None
+        board = _read(self.root / "pcb-board.json")
+        name = block_name(self.item)
+        if (
+            board.get("world_id") != obs["world_id"]
+            or board.get("catalog_fingerprint") != self.catalog.fingerprint
+            or board["blocks"].get(name) != state["plan"]
+            or board["connections"].count(state["connection"]) != 1
+        ):
+            return None
+        board["blocks"].pop(name)
+        board["connections"].remove(state["connection"])
+        # _planned stores trunk + approach before the port-to-approach route.
+        entities = state["plan"]["entities"]
+        split = next((i for i, e in enumerate(entities) if xy(e) == xy(state["source"]["port"])), 0)
+        kept, feed = entities[:split], entities[split:]
+        if not kept or conflict not in feed or any(e not in kept for e in state["trunk_entities"]):
+            return None
+        live = {xy(e): e for e in obs["entities"] if e["name"] in ("transport-belt", "underground-belt", "splitter")}
+
+        def key(e):
+            return e["name"], xy(e), e.get("direction", 0), e.get("belt_to_ground_type")
+
+        owned = {key(e) for b in board["blocks"].values() for e in b.get("entities", [])}
+        if any(
+            (a := live.get(xy(q))) is None
+            or key(a) != key(q)
+            or not a.get("unit_number")
+            or set(a.get("belt_inventory") or {}) - {self.item}
+            for q in kept
+        ):
+            return None
+        if xy(conflict) not in live or key(live[xy(conflict)]) == key(conflict):
+            return None
+        if any((a := live.get(xy(q))) and key(a) not in owned for q in feed):
+            return None
+        tiles = {xy(q) for q in kept}
+        pairs = []
+        for pair in state["plan"].get("underground_pairs", []):
+            ends = [tuple(pair[k]) in tiles for k in ("input", "output")]
+            if any(ends) and not all(ends):
+                return None
+            if all(ends):
+                pairs.append(pair)
+        last = feed[-1]
+        dx, dy = VECTORS[last["direction"]]
+        x, y = xy(last)
+        inlet = next(
+            (
+                e
+                for e in kept
+                if xy(e) == (x + dx, y + dy) and e["name"] == "transport-belt" and e["direction"] == last["direction"]
+            ),
+            None,
+        )
+        if not inlet:
+            return None
+        end = dict(state["plan"]["ports"][0], position=inlet["position"], facing=inlet["direction"])
+        blocks = blocks_without_bus(board)
+        deadline = self.clock() + PLANNING_SECONDS
+        for kind, port, tap in self._sources(obs, board, blocks, end):
+            if self.clock() > deadline:
+                break
+            if kind != "mine_trunk_tap":
+                continue
+            extra = tap["entities"]
+            ignored = tuple(tap["remove_units"])
+            found = self._feed_route(obs, port, end, kept + extra, ignored)
+            if not found.get("ok") or surface_conflict(self.builder, obs, blocks, found["entities"]):
+                continue
+            accepted = self._accept(obs, kept, found, extra, ignored)
+            if isinstance(accepted, str):
+                continue
+            merged, check = accepted
+            tapped = {key(e) for e in extra}
+            own = [e for e in merged if key(e) not in tapped]
+            if any(e not in own for e in kept):
+                continue
+            plan = _plan(
+                own,
+                state["plan"]["ports"],
+                underground_pairs=pairs + found.get("underground_pairs", []),
+                clear_obstacles=check.get("clear_obstacles", []),
+                clearance_world_id=obs["world_id"],
+                layout_policy="pcb-bus-lane-v1",
+                owner=OWNER,
+            )
+            return dict(
+                state,
+                plan=plan,
+                source=dict(kind=kind, port=port, tap=tap),
+                route_metrics=found.get("route_metrics"),
+                replaced_connection=state["connection"],
+                connection=dict(state["connection"], source=port["position"]),
+            )
+        return None
+
     def _publish(self, obs) -> dict | None:
         """Board block (trunk + feed route), its connection and the patch tap's block (idempotent)."""
         path = self.root / "pcb-board.json"
@@ -701,6 +807,10 @@ class BusLane:
         name = block_name(self.item)
         if board.setdefault("blocks", {}).get(name) != self.state["plan"]:
             board["blocks"][name] = self.state["plan"]
+            changed = True
+        old = self.state.get("replaced_connection")
+        if old and old in board.get("connections", []):
+            board["connections"].remove(old)
             changed = True
         if self.state["connection"] not in board.setdefault("connections", []):
             board["connections"].append(self.state["connection"])
@@ -771,6 +881,14 @@ class BusLane:
         if blocked is not None:
             return blocked
         result = self.builder.ensure_plan(obs, self.state["plan"])
+        if result.get("reason") == "existing entity direction differs from reserved plan":
+            replacement = self._replacement_feed(
+                obs, (result.get("evidence") or {}).get("entity") or result.get("entity")
+            )
+            if replacement:
+                self.state = replacement
+                self._save()
+                return self._publish(obs) or dict(status="waiting", reason="bus_lane_republished_mine_feed")
         if result.get("status") != "succeeded":
             return result
         tap = self.state["source"].get("tap")

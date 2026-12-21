@@ -236,6 +236,61 @@ class LaneBuild(unittest.TestCase):
         )
         self.obs = {"world_id": "w", "tick": 5, "entities": []}
 
+    def test_mine_claimed_lane_feed_republishes_only_after_preserving_paid_approach(self):
+        from unittest.mock import patch
+
+        inlet = entity("transport-belt", 73.5, -45.5, 4)
+        tail = entity("transport-belt", 74.5, -45.5, 4)
+        conflict = entity("transport-belt", 70.5, -45.5, 4)
+        old = [conflict, entity("transport-belt", 71.5, -45.5, 4), entity("transport-belt", 72.5, -45.5, 4)]
+        plan = bus_lane._plan([tail, inlet, *old], [dict(self.port, position=tail["position"], direction="input")])
+        connection = dict(item="coal", source=conflict["position"], destination=tail["position"], owner="bus_lane")
+        lane = self.lane
+        lane.state = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            phase="build",
+            item="coal",
+            plan=plan,
+            trunk_entities=[tail],
+            source=dict(kind="board_port", port=self.port, tap=None),
+            head_approach=dict(side="left", row=-4),
+            connection=connection,
+        )
+        lane._save()
+        lane._publish(self.obs)
+        other = dict(conflict, direction=0)
+        self.obs["entities"] = [dict(q, unit_number=i) for i, q in enumerate([tail, inlet, other], 1)]
+        self.assertIsNone(lane._replacement_feed(self.obs, conflict))
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        board["blocks"]["coal_supply"]["entities"] = [other]
+        path.write_text(json.dumps(board))
+        self.obs["entities"][0]["belt_inventory"] = {"stone": 2}
+        self.assertIsNone(lane._replacement_feed(self.obs, conflict))
+        self.obs["entities"][0]["belt_inventory"] = {}
+        port = dict(self.port, position=dict(x=72.5, y=-46.5), facing=8)
+        tap = dict(entities=[entity("transport-belt", 72.5, -46.5, 8)], remove_units=[9])
+        lane._sources = Mock(return_value=[("mine_trunk_tap", port, tap)])
+        lane.route = Mock(return_value=dict(ok=True, entities=[*tap["entities"], old[-1], inlet]))
+        self.builder.ensure_plan.return_value = dict(
+            status="blocked",
+            reason="existing entity direction differs from reserved plan",
+            evidence=dict(entity=conflict),
+        )
+        with (
+            patch.object(bus_lane.mine_trunk, "record_tap", return_value=None),
+            patch.object(bus_lane.mine_trunk, "tap_plan", return_value={}),
+        ):
+            self.assertEqual(lane.step(self.obs)["reason"], "bus_lane_republished_mine_feed")
+            lane._publish(self.obs)
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved["connections"], [dict(connection, source=port["position"])])
+        self.assertEqual(saved["blocks"]["coal_supply"]["entities"], [other])
+        self.assertEqual(saved["blocks"]["bus_lane:coal"]["entities"], [tail, inlet, old[-1]])
+        self.assertEqual(json.loads(lane.path.read_text()), lane.state)
+        self.builder.ensure_plan.assert_called_once()
+
     def test_the_lane_is_planned_built_then_joins_the_bus_and_consumers_can_tap_it(self):
         planned = self.lane.prepare(self.obs)
         self.assertTrue(planned["ok"], planned)
