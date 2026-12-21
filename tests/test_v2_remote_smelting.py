@@ -40,6 +40,67 @@ def controller(root, data):
 
 
 class PatchRuleTests(unittest.TestCase):
+    def test_prepare_rejects_stranded_feed_before_planning_drills(self):
+        data = fixture()
+        bus = data["shared_main_bus"]
+        bus["stations"] = [dict(item="iron-plate", lane=0, along=10, demand_per_minute=120, built=True)]
+        with tempfile.TemporaryDirectory() as root:
+            ctl = controller(root, data)
+            ctl.resource = "iron-ore"
+            ctl.catalog = SimpleNamespace(fingerprint="f")
+            ctl.site = Mock()
+            ctl._board = Mock(return_value={"shared_main_bus": bus})
+            ctl.game.query.return_value = {"ok": True, "max_span": 5, "rate": 30}
+            ctl._feeds = Mock(return_value=[dict(item="iron-plate", side="right", lane=0, along=70)])
+            ctl._bank_on = Mock()
+            with unittest.mock.patch(
+                "factorio_agent.mining_site.other_patches", return_value=data["iron_patches"]["others"]
+            ):
+                result = ctl.prepare(dict(world_id=data["world_id"]), dict(rate_per_minute=79))
+            self.assertEqual(result["reason"], "remote_feed_beyond_plate_consumers")
+            self.assertEqual(result["plan_needs"]["kind"], "route")
+            ctl._bank_on.assert_not_called()
+
+    def test_farther_patch_with_an_upstream_inlet_beats_an_unusable_close_feed(self):
+        bus = fixture()["shared_main_bus"]
+        frame = planned_tap.BusView(bus).bus
+        near = dict(centroid=frame.local_point(10, 10))
+        far = dict(centroid=frame.local_point(10, -40))
+        station = dict(item="iron-plate", lane=0, built=True, along=100, demand_per_minute=165)
+        right = dict(item="iron-plate", lane=0, side="right", along=235)
+        left = dict(right, side="left", along=87)
+        order, feeds = rs.rank_patch_feeds(bus, [near, far], [right, left], [station], "iron-plate", 140)
+        self.assertEqual(order, [far, near])
+        self.assertEqual(feeds, [dict(left, downstream_per_minute=140)])
+        self.assertEqual(rs.rank_patch_feeds(bus, [near], [right], [station], "iron-plate", 140)[1], [])
+        station["along"] = 300
+        order, feeds = rs.rank_patch_feeds(bus, [near, far], [right, left], [station], "iron-plate", 140)
+        self.assertEqual(order, [near, far])
+        self.assertEqual(len(feeds), 2)
+
+    def test_feed_credit_limited_by_ore_and_downstream_built_consumers_once(self):
+        from factorio_agent.throughput_growth import routed_feed_supply
+
+        rates = dict(product_per_minute=187.5, raw_per_minute=187.5)
+        self.assertEqual(rs.feed_capacity(rates, 180), 180)
+        self.assertEqual(rs.feed_capacity(rates, 240), 187.5)
+        feed = dict(item="iron-plate", kind="planned_feed", lane=0, along=20, built=True, supply_per_minute=100)
+        tap = dict(item="iron-plate", kind="planned_tap", lane=0, along=40, built=True, demand_per_minute=150)
+        rows = [
+            feed,
+            tap,
+            dict(tap, lane=1),
+            dict(tap, along=20),
+            dict(tap, along=10),
+            dict(tap, built=False),
+            dict(tap, owner="production_row_x"),
+        ]
+        self.assertEqual(routed_feed_supply(rows, "iron-plate"), 100)
+        rows.append(dict(feed, along=30))
+        self.assertEqual(routed_feed_supply(rows, "iron-plate"), 150)
+        rows.append(dict(feed, along=5))
+        self.assertEqual(routed_feed_supply(rows, "iron-plate"), 250)
+
     def test_the_nearest_patch_with_lasting_ore_is_chosen_and_every_patch_has_a_verdict(self):
         row = fixture()["iron_patches"]
         patches = [{k: p[k] for k in ("centroid", "bbox", "distance", "amount", "tile_count")} for p in row["others"]]

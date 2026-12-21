@@ -230,6 +230,34 @@ def _bus_side(view, point) -> str:
     return "right" if lateral >= 0 else "left"
 
 
+def rank_patch_feeds(bus, patches, feeds, stations, product, target):
+    """Prefer the nearest patch whose side can relieve the requested downstream load."""
+    from .throughput_growth import continuous_tap, routed_feed_supply
+
+    view = planned_tap.BusView(bus)
+    current = routed_feed_supply(stations, product)
+    best = {}
+    scored = []
+    for row in feeds:
+        proposed = dict(row, kind="planned_feed", built=True, supply_per_minute=target)
+        gain = round(max(0, routed_feed_supply([*stations, proposed], product) - current), 3)
+        best[row["side"]] = max(best.get(row["side"], 0), gain)
+        scored.append(dict(row, downstream_per_minute=gain))
+
+    def priority(patch):
+        x, y = patch["centroid"]
+        return -best.get(_bus_side(view, dict(x=x, y=y)), 0)
+
+    if any(continuous_tap(s, product) and (s.get("demand_per_minute") or 0) > 0 for s in stations):
+        scored = [row for row in scored if row["downstream_per_minute"] > 0]
+    return sorted(patches, key=priority), scored
+
+
+def feed_capacity(rates, ore_rate):
+    output = float(rates["product_per_minute"])
+    return round(min(output, ore_rate * output / rates["raw_per_minute"]), 3)
+
+
 class RemoteSmelting(PlannedFurnaces):
     """One remote smelting block of ``resource``'s plate (module doc)."""
 
@@ -279,6 +307,7 @@ class RemoteSmelting(PlannedFurnaces):
         if per_drill is None:
             return self._fail("mining_rate_query_failed")
         drills = remedy.scaled_count(min(MAX_DRILLS, max(2, math.ceil(target / per_drill))))
+        drills += drills % 2
         patches = other_patches(self.site, obs["world_id"], self.resource)
         accepted, patch_rows = choose_patches(patches, drills * per_drill)
         if not accepted:
@@ -293,13 +322,35 @@ class RemoteSmelting(PlannedFurnaces):
                     % (self.resource, MIN_LIFE_MINUTES, MAX_PATCH_DISTANCE),
                 },
             )
+        from .diagnostics import plate_stations
+
+        blocked = {}
+        feeds = self._feeds(obs, bus, span, blocked)
+        accepted, useful = rank_patch_feeds(
+            bus, accepted, feeds, plate_stations(self.root, board, self.catalog), kind.product, target
+        )
+        if feeds and not useful:
+            from . import plan_needs
+
+            reason = "remote_feed_beyond_plate_consumers"
+            return self._fail(
+                reason,
+                patches=patch_rows,
+                plan_needs=plan_needs.make(
+                    "route",
+                    reason,
+                    item=kind.product,
+                    change="open a feed on the same lane before the continuous plate consumers",
+                ),
+            )
+        feeds = useful
         failures = []
         for patch in accepted[:MAX_PATCHES]:
             bank = self._bank_on(obs, patch, drills)
             if not bank.get("ok"):
                 failures.append({"patch": [round(c, 1) for c in patch["centroid"]], "reason": bank.get("reason")})
                 continue
-            planned = self._block_for_bank(obs, board, bus, bank, per_drill, span, patch, failures)
+            planned = self._block_for_bank(obs, board, bus, bank, per_drill, feeds, blocked, patch, failures)
             if planned is not None:
                 planned["patches"] = patch_rows
                 return planned
@@ -465,7 +516,7 @@ class RemoteSmelting(PlannedFurnaces):
             sources.append(("board_port", row["port"], None))
         return sources
 
-    def _block_for_bank(self, obs, board, bus, bank, per_drill, span, patch, failures):
+    def _block_for_bank(self, obs, board, bus, bank, per_drill, available, blocked, patch, failures):
         kind = self.kind
         drills = sum(e["name"] == "electric-mining-drill" for e in bank["plan"]["entities"])
         ore_rate = drills * per_drill
@@ -480,8 +531,7 @@ class RemoteSmelting(PlannedFurnaces):
         source = bank["plan"]["ports"][0]
         # No belt crosses the bus band: the block, its feed and the bank share one side of it.
         side = _bus_side(planned_tap.BusView(bus), source)
-        blocked = {}
-        feeds = self._feeds(obs, bus, span, blocked, sides=(side,))
+        feeds = [row for row in available if row["side"] == side]
         if not feeds:
             return self._fail_row(
                 failures, "no_bus_feed_row_for_remote_plates", item=kind.product, side=side, feeds=blocked
@@ -513,8 +563,12 @@ class RemoteSmelting(PlannedFurnaces):
             for placement in orientations(build, (LENGTH, BANK_DEPTH), rect, wants)[:ORIENTATIONS]:
                 block = dict(placement.plan, site_transform=placement.transform.to_dict())
                 out = block["ports"][2]
-                ranked = sorted(feed_rows, key=lambda row: _distance(row["port"], out))[:FEEDS]
-                result = self._connect_remote(obs, bank, block, ranked, coal, others, unbuilt)
+                ranked = sorted(
+                    feed_rows, key=lambda row: (-row["downstream_per_minute"], _distance(row["port"], out))
+                )[:FEEDS]
+                result = self._connect_remote(
+                    obs, bank, block, ranked, coal, others, unbuilt, feed_capacity(rates, ore_rate)
+                )
                 if not result["ok"]:
                     failures.append(
                         {
@@ -608,7 +662,7 @@ class RemoteSmelting(PlannedFurnaces):
         failures.append({"reason": reason, **extra})
         return None
 
-    def _connect_remote(self, obs, bank, block, feeds, coal, others, unbuilt) -> dict:
+    def _connect_remote(self, obs, bank, block, feeds, coal, others, unbuilt, supply) -> dict:
         """Raw route, coal tap/route, bus feed route, power and preflight for one turned block."""
         kind = self.kind
         growth = block["growth_entities"]
@@ -720,8 +774,7 @@ class RemoteSmelting(PlannedFurnaces):
             clear_obstacles=list(obstacles.values()),
             clearance_world_id=obs["world_id"],
         )
-        rated = smelting_rates(self.catalog, kind.raw, kind.product, max(2, 2 * block["per_side_count"]))
-        feed = dict(feed, supply_per_minute=round(float(rated["product_per_minute"]), 3))
+        feed = dict(feed, supply_per_minute=supply)
         return {
             "ok": True,
             "plan": plan,

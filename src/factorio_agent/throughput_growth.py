@@ -953,13 +953,49 @@ def expected_growth(catalog, jobs, observation, stations) -> dict[str, tuple[flo
 def feed_supply(stations, plate: str) -> float:
     """Nominal plates/min built bus feeds put on the ``plate`` trunk (``remote_smelting``).
 
-    A feed's plates serve the lane's taps alongside the district: its supply comes off the tap
-    rate the district bank must cover (``plate_facts``)."""
+    This is gross supply. District sizing uses the reachable share from
+    ``routed_feed_supply``."""
     return sum(
         float(s.get("supply_per_minute") or 0)
         for s in stations
         if isinstance(s, Mapping) and s.get("kind") == "planned_feed" and s.get("item") == plate and s.get("built")
     )
+
+
+def continuous_tap(station, plate):
+    return (
+        isinstance(station, Mapping)
+        and station.get("item") == plate
+        and station.get("built", True)
+        and station.get("kind") != "planned_feed"
+        and (station.get("continuous_engine_feed") or not str(station.get("owner") or "").startswith("production_row"))
+    )
+
+
+def routed_feed_supply(stations, plate):
+    """Match downstream continuous demand once, starting at the far end of each trunk."""
+    events = []
+    for station in stations:
+        if not isinstance(station, Mapping) or station.get("item") != plate:
+            continue
+        lane, along = station.get("lane"), station.get("along")
+        if type(lane) is not int or type(along) not in (int, float):
+            continue
+        if station.get("kind") == "planned_feed" and station.get("built"):
+            events.append((along, 1, lane, float(station.get("supply_per_minute") or 0)))
+        elif continuous_tap(station, plate):
+            events.append((along, 0, lane, float(station.get("demand_per_minute") or 0)))
+    pending = {}
+    supplied = 0.0
+    for _, feed, lane, amount in sorted(events, reverse=True):
+        need = pending.get(lane, 0.0)
+        if feed:
+            taken = min(need, max(0, amount))
+            supplied += taken
+            pending[lane] = need - taken
+        else:
+            pending[lane] = need + max(0, amount)
+    return supplied
 
 
 def plate_facts(
@@ -1023,21 +1059,13 @@ def plate_facts(
     connected, off_bus = _measured_split(measured, furnace_status, each, nominal)
     bill = _bill(plate, observation)
     module_items = dict(MINING_OUTPOST_BUILDS)
-    feeds = feed_supply(stations, plate)
+    feeds = routed_feed_supply(stations, plate)
     return PlateFacts(
         plate=plate,
         resource=resource,
         tap_rate=max(
             0.0,
-            sum(
-                float(s.get("demand_per_minute") or 0)
-                for s in stations
-                if isinstance(s, Mapping)
-                and s.get("item") == plate
-                and s.get("built", True)
-                and (s.get("continuous_engine_feed") or not str(s.get("owner") or "").startswith("production_row"))
-            )
-            - feeds,
+            sum(float(s.get("demand_per_minute") or 0) for s in stations if continuous_tap(s, plate)) - feeds,
         )
         + max(0.0, finite_number(growth_taps) or 0.0),
         growth_tap_rate=max(0.0, finite_number(growth_taps) or 0.0),
