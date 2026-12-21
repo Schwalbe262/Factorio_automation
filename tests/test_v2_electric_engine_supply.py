@@ -551,9 +551,23 @@ class ElectricSupply(unittest.TestCase):
         trip = processing_iron(ex, self.obs)
         validate_take_many(trip)
         self.assertEqual(trip["count"], 30)
+        # A stocked belt can still spare a delivery. At half stock the
+        # same two idle circuit assemblers should receive iron first.
+        src["line"]["entities"].append(second)
+        self.obs["entities"].append(second)
+        src["plan"] = dict(entities=src["line"]["entities"])
+        self.rows._board = lambda obs: dict(blocks={"production_row_" + src["key"]: src["plan"]})
+        self.assertEqual(processing_iron(ex, self.obs)["item"], CIRCUIT)
+        pu["plan"]["entities"] = pu["plan"]["entities"][:12]
+        refill = processing_iron(ex, self.obs)
+        self.assertEqual(refill["type"], "science_round")
+        self.assertEqual([(m["unit_number"], m["count"]) for m in refill["moves"]], [(73, 25), (74, 25)])
         self.obs["inventory"][CIRCUIT] = 30
         self.assertEqual(processing_iron(ex, self.obs)["position"], machine["position"])
         del self.obs["inventory"][CIRCUIT]
+        del src["plan"]
+        src["line"]["entities"].pop()
+        self.obs["entities"].pop()
         pu["plan"]["entities"] = pu["plan"]["entities"][:5]
         self.assertNotEqual((processing_iron(ex, self.obs) or {}).get("type"), "take_many")
         pu["plan"]["entities"] = []

@@ -657,6 +657,8 @@ def processing_iron(ex, obs, *, stock_target=270):
             copper = wire_copper(ex, obs, bound)
             if copper:
                 return copper
+    main = pu["line"].get("main", {})
+    reserve = 40 * main.get("rated_per_minute", pu.get("rate", 4.5))
     for machine in machines:
         if (
             obs.get("technologies", {}).get("rocket-silo")
@@ -687,6 +689,18 @@ def processing_iron(ex, obs, *, stock_target=270):
                 and e.get("direction", 0) == spec.get("direction", 0)
                 and set(e.get("belt_inventory") or {}) == {CIRCUIT}
             ]
+            # If the feed is below two minutes of stock, restart parallel
+            # producers before spending a trip moving their output by hand.
+            if (
+                src.get("plan")
+                and rows.game.backend == "assisted"
+                and sum(e["belt_inventory"][CIRCUIT] for e in belts) < reserve
+                and sum(1 for _ in starved_circuit_machines(src, find)) >= 2
+            ):
+                from .production_science import _green_supply
+
+                if refill := _green_supply(ex, obs, refill_only=True):
+                    return refill
             action = _collect_surplus(obs, belts, CIRCUIT, 40, "shorten the processor circuit delivery trip")
             if action:
                 return action
@@ -703,8 +717,6 @@ def processing_iron(ex, obs, *, stock_target=270):
         for spec in pu.get("plan", {}).get("entities", ())
         if spec["name"] == "transport-belt"
     )
-    main = pu["line"].get("main", {})
-    reserve = 40 * main.get("rated_per_minute", pu.get("rate", 4.5))
     if (
         obs.get("research") == "rocket-silo"
         and main.get("count") == 1
