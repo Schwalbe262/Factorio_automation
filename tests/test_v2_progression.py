@@ -30,6 +30,19 @@ def ids(nodes):
 
 
 class RoadmapConsistencyTests(unittest.TestCase):
+    def test_blue_engine_feed_is_sized_at_admission_only(self):
+        blue = pg._by_id()["chemical_science"].parameters["rate_per_minute"]
+        for item, output, rate, expected in (
+            ("engine-unit", "belt", 3.3, blue),
+            ("engine-unit", "belt", 15, 15),
+            ("engine-unit", "stock_chest", 3.3, 3.3),
+            ("electronic-circuit", "belt", 3.3, 3.3),
+        ):
+            step = pg.Step("feed", "produce", dict(item=item, output=output, rate_per_minute=rate))
+            params, _ = pg._sized_parameters(step, {})
+            self.assertEqual(params["rate_per_minute"], expected)
+            self.assertEqual(step.parameters["rate_per_minute"], rate)
+
     def test_ids_are_unique_and_after_refers_to_earlier_steps(self):
         seen = set()
         for step in pg.ROADMAP:

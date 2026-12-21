@@ -53,6 +53,7 @@ BULK_THRESHOLD = 20
 COVER_MINUTES = 5.0
 PRODUCE_MAX_RATE = 600.0
 PRODUCE_MIN_RATE = 1.0
+BLUE_PACKS_PER_MINUTE = 10
 # Growth of the staged red science block (``science_growth_nodes``).
 SCIENCE_GROWTH_CAPABILITY = "science_growth"
 # Default for speculative growth. Science admission can move a confirmed bottleneck forward.
@@ -319,7 +320,7 @@ ROADMAP: tuple[Step, ...] = (
     Step(
         "advanced_circuit_production",
         "advanced_circuit_production",
-        {"rate_per_minute": 15},
+        {"rate_per_minute": BLUE_PACKS_PER_MINUTE * 3 // 2},
         after=("research_advanced_circuit",),
     ),
     Step("water_distribution", "water_distribution", {}, after=("research_sulfur_processing",)),
@@ -333,7 +334,7 @@ ROADMAP: tuple[Step, ...] = (
     Step(
         "chemical_science",
         "chemical_science",
-        {"rate_per_minute": 10},
+        {"rate_per_minute": BLUE_PACKS_PER_MINUTE},
         after=("research_chemical_science_pack",),
     ),
 )
@@ -400,6 +401,17 @@ def _sized_parameters(step: Step, observation: Mapping) -> tuple[dict, str]:
     parameters = dict(step.parameters)
     pack = RATE_SIZED_CAPABILITIES.get(step.capability)
     default = parameters.get("rate_per_minute")
+    # The silo bill averages demand across the run. The dedicated blue feed needs
+    # one engine per pack while labs run. Size at admission so old proofs still match.
+    if (
+        step.capability == PRODUCE_CAPABILITY
+        and parameters.get("item") == "engine-unit"
+        and parameters.get("output") == "belt"
+        and type(default) in (int, float)
+        and 0 < default < BLUE_PACKS_PER_MINUTE
+    ):
+        parameters["rate_per_minute"] = BLUE_PACKS_PER_MINUTE
+        return parameters, f"; engine feed for {BLUE_PACKS_PER_MINUTE} chemical science packs/min"
     receipt = observation.get("research_capacity")
     if pack is None or not isinstance(default, (int, float)) or not isinstance(receipt, Mapping):
         return parameters, ""
