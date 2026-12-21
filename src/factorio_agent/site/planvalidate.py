@@ -250,6 +250,17 @@ def _check_rail(plan) -> list[str]:
         vx, vy = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}.get(station.growth, (0, 0))
         if vx * (sx - bx) + vy * (sy - by) <= 0:
             problems.append(f"rail:unload track axis {station.growth or '-'} does not point away from the bus")
+    shuttle = plan.corridor("corridor:rail:shuttle")
+    if shuttle is not None:
+        target = plan.zone(shuttle.target)
+        if not station or shuttle.source != station.name or shuttle.from_side != station.growth:
+            problems.append("rail shuttle missing aligned unloading station")
+        elif not target or not target.name.startswith("rail:load:") or target.name.endswith(":primary"):
+            problems.append("rail shuttle missing remote loading station")
+        elif shuttle.to_side not in ("EW" if target.rect.width > target.rect.height else "NS"):
+            problems.append("rail shuttle enters across the loading tracks")
+        else:
+            problems += _check_corridor_geometry(shuttle, station.rect, target.rect)
     trunk = plan.corridor("rail:trunk")
     if trunk is not None:
         b = plan.bounds

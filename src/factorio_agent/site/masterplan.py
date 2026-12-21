@@ -286,8 +286,9 @@ def plan_summary(plan: MasterPlan) -> str:
     for s in plan.floor or ():
         tag = " fixed" if s.fixed else ""
         lines.append(f"floor {s.name} {s.side} along {s.along0}-{s.along1} built {s.built}{tag}")
+    rail = "corridor:rail:shuttle" if plan.corridor("corridor:rail:shuttle") else "rail:trunk"
     for crossing in plan.rail_crossings:
-        lines.append(f"rail:trunk crosses {crossing['corridor']} at {crossing['rect']}")
+        lines.append(f"{rail} crosses {crossing['corridor']} at {crossing['rect']}")
     for warning in plan.warnings:
         lines.append(f"WARNING {warning}")
     return "\n".join(lines)

@@ -102,6 +102,47 @@ class RailPlanTests(unittest.TestCase):
 
 
 class RailDirectionTests(unittest.TestCase):
+    def test_shuttle_station_preserves_feeders_when_long_tracks_are_blocked(self):
+        from factorio_agent.site.planbuild import Draft
+        from factorio_agent.site.planrail import plan_unload
+        from factorio_agent.site.planzones import Zone
+        from factorio_agent.site.tilegrid import Occupancy, TileGrid
+
+        world = blank(96)
+        smelter = Zone("smelting", "smelting", Rect(-24, -24, 24, 24), "W", "W", "E")
+        occupancy = Occupancy(TileGrid(world))
+        occupancy.taken.extend(
+            [
+                smelter.rect,
+                Rect(-96, -96, 96, -24),
+                Rect(-96, 24, 96, 96),
+                Rect(-96, -24, -64, 24),
+                Rect(-64, -24, -24, -6),
+                Rect(-64, 6, -24, 24),
+            ]
+        )
+        draft = Draft(world=world, config=SiteConfig(), start=(0, 0), occupancy=occupancy, zones={"smelting": smelter})
+        plan_unload(draft)
+        self.assertEqual(draft.zones["rail:unload"].rect, Rect(-64, -6, -24, 6))
+        self.assertEqual(draft.zones["smelting"].port("ore", "in").side, "W")
+        self.assertTrue(any("one-wagon" in w for w in draft.warnings))
+
+    def test_island_reserves_direct_outpost_shuttle_without_boundary_exit(self):
+        world = west_outpost_world()
+        paint(world, Rect(-137, -175, -115, -151), "coal")
+        for v in range(-256, 256):
+            for x, y in ((v, -256), (v, 255), (-256, v), (255, v)):
+                world.set_terrain(x, y, "water")
+        plan = plan_site(world)
+        self.assertIsNone(plan.corridor("rail:trunk"))
+        shuttle = plan.corridor("corridor:rail:shuttle")
+        self.assertEqual(shuttle.target, "rail:load:coal:1")
+        self.assertEqual(len(shuttle.segments), 3)
+        self.assertEqual(plan.validate(world), [])
+        self.assertEqual(MasterPlan.from_json(plan.to_json()).corridor(shuttle.name), shuttle)
+        for leg in shuttle.rects:
+            self.assertTrue(all(world.reserved_by(x, y) and not world.resource_at(x, y) for x, y in leg.tiles()))
+
     def test_trunk_leaves_towards_the_western_outposts(self):
         world = west_outpost_world()
         plan = plan_site(world)

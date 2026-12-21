@@ -14,6 +14,8 @@ Rules (all geometric, no fixed compass default):
   ``rail_unload_width`` along that edge by ``rail_unload_length`` outwards,
   so its track axis (the zone's ``growth``) points away from smelting and
   the bus; positions along the edge are tried from the centre outwards.
+  If the full station cannot fit, try a single track with the same train
+  length, then a bidirectional shuttle with one wagon and two locomotives.
   Smelting gets an ``ore`` entry port on that edge.
 * **Trunk** ``rail:trunk``: a straight or single-elbow right-of-way
   ``rail_trunk_width`` wide from the station's far edge to the survey
@@ -36,7 +38,7 @@ from __future__ import annotations
 from dataclasses import replace
 import math
 
-from .corridors import OPPOSITE_SIDE, route_sided
+from .corridors import OPPOSITE_SIDE, route_double, route_sided
 from .geometry import Rect
 from .orientation import edge_point, edge_range, sides_facing
 from .planzones import Corridor, Port, Zone
@@ -138,9 +140,9 @@ def _trunk(draft, station: Rect, side: str, direction: str, legs):
     return found
 
 
-def _place_unload(draft, smelting: Zone, direction: str, legs):
+def _place_unload(draft, smelting: Zone, direction: str, legs, *, config=None):
     """Best (cost, side, station, route, direction) or the first clean station without a trunk."""
-    config = draft.config
+    config = config or draft.config
     used = {p.side for p in smelting.ports if p.role == "in"}
     facing = sides_facing(smelting.rect, _toward(smelting.rect, direction))
     sides = [s for s in facing if s != smelting.output_side]
@@ -200,6 +202,16 @@ def plan_unload(draft) -> None:
     direction = outpost_direction(draft, smelting)
     legs = _corridor_legs(draft)
     best, preferred = _place_unload(draft, smelting, direction, legs)
+    if best is None and draft.config.rail_unload_tracks > 1:
+        single = replace(draft.config, rail_unload_tracks=1)
+        best, preferred = _place_unload(draft, smelting, direction, legs, config=single)
+        if best is not None:
+            draft.warnings.append("rail:unload: single track only, full train length")
+    if best is None and draft.config.rail_train_tiles > 21:
+        shuttle = replace(draft.config, rail_unload_tracks=1, rail_train_tiles=21)
+        best, preferred = _place_unload(draft, smelting, direction, legs, config=shuttle)
+        if best is not None:
+            draft.warnings.append("rail:unload: single track for a two-locomotive, one-wagon shuttle")
     if best is None:
         draft.warnings.append("rail:unload: no clean station land beside smelting off its output edge")
         return
@@ -303,8 +315,43 @@ def plan_loading(draft) -> None:
             draft.add_zone(Zone("rail", f"rail:load:{resource.name}:primary", station, "", "", ""))
 
 
+def _direct_shuttle(draft):
+    """Without a boundary trunk, protect a route to an actual remote loading station."""
+    station = draft.zones.get("rail:unload")
+    if not station or draft.rail_trunk:
+        return
+    legs = _corridor_legs(draft)
+    width = draft.config.rail_trunk_width
+    options = dict(others=[(leg,) for _, leg in legs], crossing_weight=draft.config.crossing_weight)
+    best = None
+    for zone in draft.zones.values():
+        if not zone.name.startswith("rail:load:") or zone.name.endswith(":primary"):
+            continue
+        for side in "EW" if zone.rect.width > zone.rect.height else "NS":
+            args = (draft.occupancy, station.rect, station.growth, zone.rect, side, width)
+            found = route_sided(*args, **options) or route_double(*args, **options)
+            if found and found[0].segments and (best is None or found[1] < best[0]):
+                best = found[1], found[0], zone, side
+    if best:
+        _, route, zone, side = best
+        draft.rail_shuttle = Corridor(
+            "corridor:rail:shuttle",
+            "rail",
+            "train",
+            station.name,
+            zone.name,
+            width,
+            station.growth,
+            side,
+            route.segments,
+        )
+        draft.rail_crossings = _crossings(route, legs)
+        draft.occupancy.taken.extend(route.rects)
+
+
 def plan_rail(draft) -> None:
     """Outpost land, then the unload station and trunk, then loading stations."""
     plan_outposts(draft)
     plan_unload(draft)
     plan_loading(draft)
+    _direct_shuttle(draft)

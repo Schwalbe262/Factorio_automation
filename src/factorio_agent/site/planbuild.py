@@ -63,6 +63,7 @@ class Draft:
     bus: Bus | None = None
     depth: int = 0
     rail_trunk: Corridor | None = None
+    rail_shuttle: Corridor | None = None
     rail_crossings: list = field(default_factory=list)
 
     def add_zone(self, zone: Zone) -> None:
@@ -334,6 +335,8 @@ def corridors_of(draft: Draft) -> list[Corridor]:
         corridors.append(draft.power_corridor)
     if draft.rail_trunk is not None:
         corridors.append(draft.rail_trunk)
+    if draft.rail_shuttle is not None:
+        corridors.append(draft.rail_shuttle)
     return corridors
 
 
