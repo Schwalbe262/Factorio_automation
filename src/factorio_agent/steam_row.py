@@ -383,6 +383,20 @@ def _parallel_links(point, pipes, mouths, rotation):
             dict(first=list(first), last=list(last), direction=direction, span=depth - 3),
         )
 
+    # A pole can occupy the straight inlet. Shift the crossing one tile
+    # toward the belt and turn into the water port beyond the tunnel.
+    for sign in (-1, 1):
+        depth = next((n for n in range(14, 17) if point(sign * n, -1) in pipes), None)
+        if depth is None or any(point(sign * i, -1) in mouths for i in range(2, depth)):
+            continue
+        end = depth - 11
+        first, last = point(sign * (depth - 1), -1), point(sign * end, -1)
+        direction = (rotation - 4 * sign) % 16
+        link = [entity("pipe-to-ground", *first, (direction + 8) % 16), entity("pipe-to-ground", *last, direction)]
+        link.extend(entity("pipe", *point(sign * i, -1)) for i in range(end - 1, 1, -1))
+        link.append(entity("pipe", *point(sign * 2, -2)))
+        yield link, dict(first=list(first), last=list(last), direction=direction, span=10)
+
 
 def parallel_banks(core, feed, existing, *, live_poles=()):
     """Feed a bank from a parallel water header on either side of the coal belt."""

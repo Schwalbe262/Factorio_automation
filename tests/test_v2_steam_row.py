@@ -104,6 +104,32 @@ class SteamRow(unittest.TestCase):
                         block = steam_row.entity(name, *steam_row.world_point(frame, x, y))
                         self.assertFalse(list(steam_row.parallel_banks(core, [belt], existing + [block])))
 
+    def test_offset_header_clears_pole_without_another_coal_tap(self):
+        for rotation in DIRECTIONS:
+            frame = dict(anchor=dict(x=10.5, y=20.5), rotation=rotation)
+
+            def at(name, x, y, d=0, frame=frame):
+                return steam_row.entity(name, *steam_row.world_point(frame, x, y), d)
+
+            for sign in (-1, 1):
+                for depth in (14, 15, 16):
+                    boiler = at("boiler", sign * (depth + 2), -1.5, rotation)
+                    pipe = at("pipe", sign * depth, -1)
+                    core = dict(entities=[boiler, pipe])
+                    belt = at("transport-belt", 0, 0, (rotation + 4) % 16)
+                    pole = at("small-electric-pole", sign * 3, -2)
+                    existing = [boiler, pipe, belt, pole]
+                    [(layout, found)] = steam_row.parallel_banks(core, [belt], existing)
+                    self.assertEqual(found["coal_port"]["position"], belt["position"])
+                    self.assertFalse(overlaps(existing, found["entities"]))
+                    self.assertFalse(any(e["name"] == "transport-belt" for e in found["entities"]))
+                    pairs = found["fluid_underground_pairs"]
+                    self.assertTrue(
+                        water_connected(existing + found["entities"], layout["old_boiler"], found["boiler"], pairs)
+                    )
+                    block = at("pipe-to-ground", sign * 6, -1)
+                    self.assertFalse(list(steam_row.parallel_banks(core, [belt], existing + [block])))
+
     def test_parallel_water_header_under_live_feed(self):
         for rotation in DIRECTIONS:
             frame = dict(anchor=dict(x=10.5, y=20.5), rotation=rotation)
