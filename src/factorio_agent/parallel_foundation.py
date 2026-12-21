@@ -181,12 +181,13 @@ def cable_supply(ex, obs, row, missing):
     return None
 
 
-def steel_batch(ex, obs):
+def steel_batch(ex, obs, *, refuel=False):
     from .science_steel import foundation_surplus
 
-    return foundation_surplus(ex, obs) or ex.bootstrap._take_output(
-        dict(obs, feeding_foundation=True), "steel-plate", 50
-    )
+    if action := foundation_surplus(ex, obs, refuel=refuel):
+        return action
+    haul = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), "steel-plate", 50)
+    return haul if haul and haul.get("type") == "take_many" and haul.get("count") == 50 else None
 
 
 def _extension_supply(ex, obs, row):

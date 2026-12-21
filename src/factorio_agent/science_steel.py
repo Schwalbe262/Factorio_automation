@@ -190,8 +190,8 @@ def restart_iron(ex, obs, board):
     )
 
 
-def foundation_surplus(ex, obs):
-    """Free a full output stack without consuming the science bank's last half."""
+def foundation_surplus(ex, obs, *, refuel=False):
+    """Keep half the bank in reserve and restart cold furnaces when needed."""
     from pathlib import Path
     from .construction_supply import MAX_ITEMS
     from .gas_link_build import _read
@@ -220,24 +220,70 @@ def foundation_surplus(ex, obs):
     if len(furnaces) != COUNT:
         return None
     amounts = [(e.get("output_inventory") or {}).get(STEEL, 0) for e in furnaces]
-    if sum(amounts) < (COUNT + 1) * MAX_ITEMS:
-        return None
-    for e, n in zip(furnaces, amounts):
-        if n >= 2 * MAX_ITEMS and e.get("status_name") == "full_output":
-            return dict(
-                type="take_many",
-                world_id=obs["world_id"],
-                item=STEEL,
-                count=MAX_ITEMS,
-                sources=[dict(kind="output", name=FURNACE, position=e["position"], unit_number=e["unit_number"])],
-                reason="free a full science furnace for platform foundations",
-            )
+    if sum(amounts) >= (COUNT + 1) * MAX_ITEMS:
+        # A cold furnace can still hold a full stack. Use its paid output too.
+        source = furnaces[amounts.index(max(amounts))]
+        return dict(
+            type="take_many",
+            world_id=obs["world_id"],
+            item=STEEL,
+            count=MAX_ITEMS,
+            sources=[dict(kind="output", name=FURNACE, position=source["position"], unit_number=source["unit_number"])],
+            reason="draw a surplus steel batch for platform foundations",
+        )
+    if refuel:
+        boilers = [e for e in obs["entities"] if e["name"] == "boiler"]
+        if boilers and all(e.get("status_name") in ("working", "full_output") for e in boilers):
+            cold = [e for e in furnaces if e.get("status_name") == "no_fuel" and e["inventory"].get(IRON, 0) >= 5]
+            if cold:
+                return _fuel_bank(ex, obs, cold)
+    return None
+
+
+def _fuel_bank(ex, obs, furnaces):
+    from .construction_supply import FUEL_BATCH
+
+    held = obs["inventory"]
+    # A top-up at the head of the row must not keep a cold tail offline.
+    for e in sorted(furnaces, key=lambda m: (m.get("status_name") != "no_fuel", m["inventory"].get("coal", 0))):
+        # Surplus wood can occupy the single fuel stack. A coal insert
+        # would move nothing and indefinitely hide later furnaces.
+        stock = e["inventory"]
+        if stock.get("coal", 0) > 1 or set(stock) - {IRON, STEEL, "coal"} or e.get("status_name") == "full_output":
+            continue
+        if held.get("coal", 0) < FUEL_BATCH:
+            action = ex.bootstrap.ensure_item(obs, "coal", FUEL_BATCH * COUNT)
+            if action.get("type") in ("take", "take_many"):
+                return action
+            if e.get("status_name") == "no_fuel" and obs["tick"] >= getattr(ex, "next_steel_overflow", 0):
+                from .iron_recovery import _district_coal
+
+                # Steam has priority on this reserve. Only bridge a real outage.
+                boilers = [m for m in obs["entities"] if m["name"] == "boiler"]
+                if boilers and all(m.get("status_name") in ("working", "full_output") for m in boilers):
+                    ex.next_steel_overflow = obs["tick"] + 600
+                    overflow = _district_coal(ex, obs)
+                    if overflow:
+                        return dict(overflow, reason="restart cold science steel furnaces from verified coal overflow")
+            break
+        return dict(
+            type="insert",
+            name=FURNACE,
+            unit_number=e["unit_number"],
+            position=e["position"],
+            inventory="fuel",
+            item="coal",
+            count=FUEL_BATCH,
+            world_id=obs["world_id"],
+            science_steel=True,
+            reason="fuel additional science steel furnace",
+        )
     return None
 
 
 def support(ex, obs, board):
     """Build during ongoing research. A lack of expansion space must not stall the lab bank."""
-    from .construction_supply import FUEL_BATCH, MAX_ITEMS
+    from .construction_supply import MAX_ITEMS
     from .core.deterministic_state import _atomic_json
     from .gas_link_build import _read
 
@@ -301,40 +347,8 @@ def support(ex, obs, board):
         state["verified_tick"] = obs["tick"]
         _atomic_json(path, state)
     held = obs["inventory"]
-    # A top-up at the head of the row must not keep a cold tail offline.
-    for e in sorted(furnaces, key=lambda m: (m.get("status_name") != "no_fuel", m["inventory"].get("coal", 0))):
-        # Surplus wood can occupy the single fuel stack. A coal insert
-        # would move nothing and indefinitely hide later furnaces.
-        stock = e["inventory"]
-        if stock.get("coal", 0) > 1 or set(stock) - {IRON, STEEL, "coal"} or e.get("status_name") == "full_output":
-            continue
-        if held.get("coal", 0) < FUEL_BATCH:
-            action = ex.bootstrap.ensure_item(obs, "coal", FUEL_BATCH * COUNT)
-            if action.get("type") in ("take", "take_many"):
-                return action
-            if e.get("status_name") == "no_fuel" and obs["tick"] >= getattr(ex, "next_steel_overflow", 0):
-                from .iron_recovery import _district_coal
-
-                # Steam has priority on this reserve. Only bridge a real outage.
-                boilers = [m for m in obs["entities"] if m["name"] == "boiler"]
-                if boilers and all(m.get("status_name") in ("working", "full_output") for m in boilers):
-                    ex.next_steel_overflow = obs["tick"] + 600
-                    overflow = _district_coal(ex, obs)
-                    if overflow:
-                        return dict(overflow, reason="restart cold science steel furnaces from verified coal overflow")
-            break
-        return dict(
-            type="insert",
-            name=FURNACE,
-            unit_number=e["unit_number"],
-            position=e["position"],
-            inventory="fuel",
-            item="coal",
-            count=FUEL_BATCH,
-            world_id=obs["world_id"],
-            science_steel=True,
-            reason="fuel additional science steel furnace",
-        )
+    if action := _fuel_bank(ex, obs, furnaces):
+        return action
     ready = [e for e in furnaces if e.get("output_inventory", {}).get(STEEL)]
     # take_many drains in source order. Empty the fullest outputs first
     # so late furnaces do not sit at stack capacity between rail batches.

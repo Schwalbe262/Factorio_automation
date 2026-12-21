@@ -65,10 +65,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
         working, _, machine = min(candidates, key=lambda candidate: candidate[:2])
         spare = obs["inventory"].get(steel, 0) - needs.get(steel, 0)
         if spare < 20:
-            action = steel_batch(ex, obs)
-            if action and action.get("type") == "take_many" and action["count"] == 50:
-                return action
-            return steel_supply(ex, obs, foundation=True)
+            return steel_batch(ex, obs, refuel=True) or steel_supply(ex, obs, foundation=True)
         return dict(
             type="insert",
             item=steel,

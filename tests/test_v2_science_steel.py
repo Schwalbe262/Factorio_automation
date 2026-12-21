@@ -159,6 +159,18 @@ class ScienceSteel(unittest.TestCase):
         self.assertEqual(take["count"], 50)
         self.assertEqual(take["sources"][0]["unit_number"], furnaces[0]["unit_number"])
         self.assertIsNone(ss.foundation_surplus(self.ex, dict(self.obs, world_id="other")))
+        for e in furnaces:
+            e.update(status_name="no_fuel", inventory={ss.IRON: 6}, output_inventory={ss.STEEL: 57})
+        self.assertEqual(ss.foundation_surplus(self.ex, self.obs)["count"], 50)
+        furnaces[-1]["output_inventory"][ss.STEEL] = 50
+        boiler = dict(name="boiler", status_name="no_fuel")
+        self.obs["entities"].append(boiler)
+        self.assertIsNone(ss.foundation_surplus(self.ex, self.obs, refuel=True))
+        boiler["status_name"] = "working"
+        self.assertIsNone(ss.foundation_surplus(self.ex, self.obs))
+        fuel = ss.foundation_surplus(self.ex, self.obs, refuel=True)
+        self.assertEqual((fuel["type"], fuel["item"], fuel["count"]), ("insert", "coal", 8))
+        furnaces[-1]["output_inventory"][ss.STEEL] = 100
         furnaces[-1]["unit_number"] += 1
         self.assertIsNone(ss.foundation_surplus(self.ex, self.obs))
 
