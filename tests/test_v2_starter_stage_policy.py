@@ -2,10 +2,65 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from factorio_agent.mining import StarterCapacity, funded_batch
+from factorio_agent.mining import StarterCapacity, funded_batch, plate_extensions
 
 
 class StarterStageTests(unittest.TestCase):
+    def test_plate_grid_fills_three_by_two_in_all_orientations(self):
+        for direction, dx, dy in ((0, 0, -2), (4, 2, 0), (8, 0, 2), (12, -2, 0)):
+            cells = []
+            x, y = -16, 14
+            occupied = set()
+            for n in range(6):
+                if n:
+                    x, y, rx, ry, facing, rank = max(plate_extensions(cells), key=lambda row: row[-1])
+                    self.assertEqual((rx, ry, facing), (x + dx, y + dy, direction))
+                    self.assertGreaterEqual(rank, 8 * n)
+                self.assertTrue(occupied.isdisjoint({(x, y), (x + dx, y + dy)}))
+                occupied.update({(x, y), (x + dx, y + dy)})
+                cells.append(
+                    dict(
+                        drill=dict(name="burner-mining-drill", direction=direction, position=dict(x=x, y=y)),
+                        receiver=dict(name="stone-furnace", position=dict(x=x + dx, y=y + dy)),
+                    )
+                )
+            self.assertEqual(len({x for x, y in occupied}), 4 if dx else 3)
+            self.assertEqual(len({y for x, y in occupied}), 3 if dx else 4)
+
+    def test_native_grid_survey_rejects_mixed_ore_and_reserved_furnace(self):
+        import json
+
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("Lua runtime unavailable")
+        lua = LuaRuntime()
+        lua.globals().decode = lambda data: lua.table_from(json.loads(data), recursive=True)
+        setup = """
+local helpers={json_to_table=decode}
+local s={can_place_entity=function() return true end,find_entities_filtered=function(q)
+ if q.radius then return {{position={x=1.5,y=1.5}}} end
+ local x=q.area[1][1]+1
+ local t={}
+ for i=1,4 do t[i]={name=(mixed and x==10 and i==4) and "coal" or "iron-ore",amount=1000} end
+ return t
+end}
+"""
+        self.c.game = SimpleNamespace(query=lambda body: lua.execute(setup + body))
+        self.c.path = SimpleNamespace(parent="unused")
+        anchor = dict(
+            drill=dict(name="burner-mining-drill", direction=4, position=dict(x=10, y=10)),
+            receiver=dict(name="stone-furnace", position=dict(x=12, y=10)),
+        )
+        with patch(
+            "factorio_agent.board.starter_keepouts", side_effect=lambda *_: dict(areas=[[13, 8, 17, 12], [5, 8, 9, 12]])
+        ):
+            pick = self.c.choose_site("iron-ore", self.obs, cells=[anchor])
+            self.assertEqual((pick.drill.direction, pick.drill.position.x), (4, 10))
+            lua.globals().mixed = True
+            pick = self.c.choose_site("iron-ore", self.obs, cells=[anchor])
+            self.assertEqual((pick.drill.position.x, pick.drill.position.y), (1, 1))
+
     def test_funded_kits_account_for_both_furnaces_and_limit_to_remaining_target(self):
         def kits(stone, iron, remaining=8, **stock):
             obs = {"inventory": {"stone": stone, "iron-plate": iron, **stock}}

@@ -21,6 +21,40 @@ WORKING_DRILL = frozenset({"working", "waiting_for_space_in_destination"})
 STARTER_KIT_BATCH = 6
 
 
+def plate_extensions(cells):
+    """Grow a three-wide, two-deep rectangle around working direct-feed pairs."""
+    groups = {}
+    for cell in cells:
+        drill, receiver = cell.get("drill") or {}, cell.get("receiver") or {}
+        if drill.get("name") != "burner-mining-drill" or receiver.get("name") != "stone-furnace":
+            continue
+        direction = drill.get("direction", 0)
+        dx, dy = {0: (0, -2), 4: (2, 0), 8: (0, 2), 12: (-2, 0)}[direction]
+        x, y = drill["position"]["x"], drill["position"]["y"]
+        if receiver["position"] == {"x": x + dx, "y": y + dy}:
+            groups.setdefault((direction, dx, dy), set()).add((x, y))
+    result = []
+    for (direction, dx, dy), occupied in groups.items():
+        ranks = {}
+        for x, y in occupied:
+            for start in range(-2, 1):
+                for depth in (-1, 0):
+                    slots = {
+                        (x - i * dy + j * 2 * dx, y + i * dx + j * 2 * dy)
+                        for i in range(start, start + 3)
+                        for j in (depth, depth + 1)
+                    }
+                    filled = slots & occupied
+                    for u, v in slots - filled:
+                        lateral = int((u + dy, v - dx) in filled) + int((u - dy, v + dx) in filled)
+                        parallel = (u + 2 * dx, v + 2 * dy) in filled or (u - 2 * dx, v - 2 * dy) in filled
+                        if lateral or parallel:
+                            ranks[u, v] = max(ranks.get((u, v), 0), 8 * len(filled) + 2 * lateral + parallel)
+        for (x, y), rank in sorted(ranks.items()):
+            result.append([x, y, x + dx, y + dy, direction, rank])
+    return result
+
+
 def funded_batch(obs, remaining, *, receiver_built, drill_built):
     """Count affordable plate cells, including the furnace consumed inside each drill."""
     if remaining < 2 or obs.get("crafting_queue"):
@@ -81,12 +115,14 @@ class StarterCapacity:
             raise RuntimeError(result.get("reason", "cell_survey_failed"))
         return [c for c in result.get("cells", []) if c.get("receiver") and c.get("remaining", 0) > 0]
 
-    def choose_site(self, resource: str, obs: dict | None = None) -> dict:
+    def choose_site(self, resource: str, obs: dict | None = None, *, cells=()) -> dict:
         """The best new cell site; with ``obs`` it avoids every board block and planned-unbuilt entity."""
         from .board import KEEPOUT_LUA, starter_keepouts
 
         receiver = "stone-furnace" if resource in {"iron-ore", "copper-ore"} else "wooden-chest"
         keepouts = starter_keepouts(self.path.parent, obs) if obs is not None else {"areas": [], "tiles": []}
+        if resource in BULK_RESOURCES:
+            keepouts["extensions"] = plate_extensions(cells)
         return self.game.query(
             """
 local resource="""
@@ -104,24 +140,31 @@ local function kept_out(p,r)
  return keepout_hit(r.x-1,r.y-1,r.x+1,r.y+1)
 end
 local seen={};local best=nil;local best_score=-math.huge
-for _,ore in pairs(s.find_entities_filtered{position={0,0},radius=384,name=resource,limit=2000}) do
- local x=math.floor(ore.position.x);local y=math.floor(ore.position.y);local key=x..":"..y
- if not seen[key] then
-  seen[key]=true
-  local p={x=x,y=y};local r={x=x,y=y-2}
-  if receiver_name=="wooden-chest" then r={x=x-0.5,y=y-1.5} end
-  if not kept_out(p,r) and s.can_place_entity{name="burner-mining-drill",position=p,direction=0,force=f}
+local function consider(x,y,r,direction,rank)
+  local p={x=x,y=y}
+  if not kept_out(p,r) and s.can_place_entity{name="burner-mining-drill",position=p,direction=direction,force=f}
     and s.can_place_entity{name=receiver_name,position=r,direction=0,force=f} then
    local richness=0;local tiles=0;local mixed=false
    for _,entity in pairs(s.find_entities_filtered{area={{x-1,y-1},{x+1,y+1}},type="resource"}) do
     if entity.name==resource then richness=richness+entity.amount;tiles=tiles+1 else mixed=true end
    end
-   local score=math.min(tiles,4)*1000000+math.min(richness,1000)-x*x-y*y
+   local score=math.min(tiles,4)*1000000+math.min(richness,1000)-x*x-y*y+rank*4000
    if richness>0 and not mixed and score>best_score then
-    best_score=score;best={ok=true,drill={name="burner-mining-drill",position=p,direction=0},
+    best_score=score;best={ok=true,drill={name="burner-mining-drill",position=p,direction=direction},
      receiver={name=receiver_name,position=r,direction=0}}
    end
   end
+end
+for _,slot in ipairs(keepouts.extensions or {}) do
+ consider(slot[1],slot[2],{x=slot[3],y=slot[4]},slot[5],slot[6])
+end
+for _,ore in pairs(s.find_entities_filtered{position={0,0},radius=384,name=resource,limit=2000}) do
+ local x=math.floor(ore.position.x);local y=math.floor(ore.position.y);local key=x..":"..y
+ if not seen[key] then
+  seen[key]=true
+  local r={x=x,y=y-2}
+  if receiver_name=="wooden-chest" then r={x=x-0.5,y=y-1.5} end
+  consider(x,y,r,0,0)
  end
 end
 return best or {ok=false,reason="no_clear_starter_capacity_site"}
@@ -214,7 +257,8 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
         fuel = self.bootstrap.maintain_fuel(obs)
         if fuel:
             return fuel
-        if len(self.cells(resource)) >= wanted:
+        cells = self.cells(resource)
+        if len(cells) >= wanted:
             proof = self.proof(obs, parameters)
             return (
                 {"status": "succeeded", "reason": "starter capacity has live machine output", "evidence": proof}
@@ -226,7 +270,7 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
             self.state["pending"].pop(resource)
             pending = None
         if pending is None:
-            pending = self.choose_site(resource, obs)
+            pending = self.choose_site(resource, obs, cells=cells)
             if not pending.get("ok"):
                 return {"status": "blocked", "reason": pending.get("reason", "capacity_survey_failed")}
             self.state["pending"][resource] = pending
