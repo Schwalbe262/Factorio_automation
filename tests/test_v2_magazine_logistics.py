@@ -5,6 +5,28 @@ from factorio_agent.magazine_logistics import RETIRE, YELLOW, RED, bus_step
 
 
 class NetworkTests(unittest.TestCase):
+    def test_new_executor_continues_failed_ammo_site_after_cooldown(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from factorio_agent import remedy
+
+        with TemporaryDirectory() as tmp, patch("factorio_agent.production_sources.resolve", return_value={}):
+            rows = Mock(root=Path(tmp))
+            rows._board.return_value = {"shared_main_bus": {"frame": True}}
+            rows.state.side_effect = lambda key: {} if key == RED["item"] else {"phase": "verified"}
+            obs = dict(world_id="w", tick=100, enabled_recipes={RED["item"]: True})
+            attempts = []
+
+            def fail(obs, params):
+                attempts.append(remedy.option("ammo_layout_index"))
+                return dict(status="blocked", next_ammo_layout=3)
+
+            rows.step.side_effect = fail
+            for tick, world in [(100, "w"), (300, "w"), (1900, "w"), (2000, "other")]:
+                obs.update(tick=tick, world_id=world)
+                bus_step(NS(production_rows=rows, builder=Mock()), obs, commissioning=True)
+            self.assertEqual(attempts, [0, 3, 0])
+
     def test_probe_advances_through_sites_then_layouts_then_wraps(self):
         from factorio_agent import production_site as ps, remedy
 

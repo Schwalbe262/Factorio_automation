@@ -162,8 +162,22 @@ def bus_step(ex, obs, *, commissioning=False):
             board = rows._board(obs) or {}
             if not board.get("shared_main_bus"):
                 return None
+            # A route search can outlast the entire executor slice. Preserve
+            # the next candidate when the next slice creates a new executor.
+            import json
+
+            root = getattr(rows, "root", None)
+            path = root / "ammo-search.json" if isinstance(root, Path) else None
+            key = _probe_key(obs, board, params)
+            identity = json.dumps([board.get("catalog_fingerprint"), key], sort_keys=True)
             prior, index, until = getattr(ex, "ammo_probe", (None, 0, 0))
-            if prior is None or prior != _probe_key(obs, board, params):
+            if prior is None and path:
+                saved = _read(path)
+                if saved.get("identity") == identity and saved["tick"] <= obs["tick"]:
+                    if obs["tick"] < saved["resume_tick"]:
+                        return None
+                    prior, index = key, saved["index"]
+            if prior != key:
                 index = 0
             elif time.monotonic() < until:
                 return None
@@ -174,7 +188,15 @@ def bus_step(ex, obs, *, commissioning=False):
         if not state and a.get("status") == "blocked" and not rows.state(row_key(params)):
             # Measure from completion: a failed search can outlast a tick-based retry.
             following = a.get("next_ammo_layout", 0)
-            ex.ammo_probe = (_probe_key(obs, board, params), following, time.monotonic() + (30 if following else 300))
+            delay = 30 if following else 300
+            ex.ammo_probe = (key, following, time.monotonic() + delay)
+            if path:
+                from .core.deterministic_state import _atomic_json
+
+                _atomic_json(
+                    path,
+                    dict(identity=identity, index=following, tick=obs["tick"], resume_tick=obs["tick"] + 60 * delay),
+                )
             return None
         ex.ammo_probe = None, 0, 0
         if a.get("type"):
