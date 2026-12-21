@@ -258,11 +258,13 @@ ROADMAP: tuple[Step, ...] = (
     Step("steam_expansion", "steam_expansion", {}),
     _research("gun-turret"),
     Step("defense_perimeter", "defense_perimeter", {}, after=("research_gun_turret", "steam_expansion")),
-    _research("advanced-material-processing"),
-    _research("automation-2"),
+    # Engine rows use assembler 1. Build them while labs unlock pumpjacks,
+    # then research steel furnaces during the well and pipeline build.
     _research("engine"),
+    _research("automation-2"),
     _research("fluid-handling"),
     _research("oil-gathering"),
+    _research("advanced-material-processing"),
     # The hand-served starter coal cells stand on the best coal sites; the
     # dedicated bank found its only site obstructed by them (seed 4176033748),
     # so it waits until they are retired.

@@ -514,6 +514,15 @@ REAL_CATALOG = Path("C:/Users/NEC/Documents/git/factorio_automation/runtime/v2/e
 
 
 class LookaheadDemandTests(unittest.TestCase):
+    def test_first_green_queue_unlocks_engine_rows_before_oil_and_furnace_retrofits(self):
+        jobs = done_through("defense_perimeter")
+        wanted = pg.roadmap_wanted_technologies(jobs, {})
+        self.assertEqual(
+            wanted[:5], ["engine", "automation-2", "fluid-handling", "oil-gathering", "advanced-material-processing"]
+        )
+        remaining = pg.roadmap_wanted_technologies(jobs, {"engine": True})
+        self.assertEqual(remaining[:4], wanted[1:5])
+
     def test_research_step_is_unit_count_times_pack_cost(self):
         step = pg.Step("r", "starter_research", {"technology": "automation"})
         self.assertEqual(pg._research_items(FakeCatalog(), step), {"automation-science-pack": 10})
