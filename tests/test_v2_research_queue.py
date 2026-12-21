@@ -49,6 +49,21 @@ def obs(**extra):
 
 
 class PlanTests(unittest.TestCase):
+    def test_midgame_freight_after_blue_without_interrupting_research(self):
+        done = dict.fromkeys(["chemical-science-pack", "engine", "circuit-network"], True)
+        state = obs(research="liked", technologies=done, research_queue=["liked", "wanted"])
+        chain = ["logistics-2", "railway", "automated-rail-transportation"]
+        for i, name in enumerate(chain):
+            self.catalog.technologies[name] = tech(prerequisites=chain[:i], ingredients=(RED, GREEN))
+        for name in chain:
+            self.assertNotIn(name, self.plan(state))
+            plan = self.plan(state, supplied_packs={RED["name"], GREEN["name"]})
+            self.assertEqual(plan[:2], ["liked", name])
+            self.assertEqual(refinery_queue_action(state, plan)["technologies"], [name])
+            self.assertIsNone(refinery_queue_action(dict(state, research_queue=plan), plan))
+            self.assertIsNone(refinery_queue_action(dict(state, research_queue=["liked", "rocket-silo"]), plan))
+            done[name] = True
+
     def test_solar_panels_follow_silo_before_full_queue_of_optional_upgrades(self):
         self.catalog.technologies["rocket-silo"] = tech()
         self.catalog.technologies["solar-energy"] = tech(prerequisites=["base"], ingredients=(RED, GREEN))

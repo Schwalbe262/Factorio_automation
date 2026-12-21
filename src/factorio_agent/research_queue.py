@@ -62,6 +62,9 @@ def _queueable(catalog, name: str, done: set[str], planned: list[str], supplied:
     return all(p in done or p in planned for p in tech.get("prerequisites", []))
 
 
+FREIGHT_TECHS = ("logistics-2", "railway", "automated-rail-transportation")
+
+
 def plan_queue(
     catalog,
     obs: Mapping[str, Any],
@@ -107,6 +110,17 @@ def plan_queue(
                     plan.append(upgrade)
                     break
 
+    # Reserve one midgame slot at a time. Leave the silo and its shipment alone.
+    if (
+        {"chemical-science-pack", "engine", "circuit-network"} <= done
+        and "automated-rail-transportation" in catalog.technologies
+        and "rocket-silo" not in native_queue(obs)
+        and len(plan) < size
+    ):
+        freight = next((name for name in FREIGHT_TECHS if name not in done), None)
+        if freight and _queueable(catalog, freight, done, plan, supplied):
+            plan.append(freight)
+
     def extend(target: str) -> None:
         for name in unlock_path(catalog, done, target).lab_order:
             if len(plan) >= size:
@@ -137,6 +151,20 @@ def refinery_queue_action(obs, plan):
     queue = native_queue(obs)
     current = obs.get("research")
     from .oil_speed import gas_limited
+
+    if (
+        current
+        and len(plan or []) > 1
+        and plan[0] == current
+        and queue[:1] == [current]
+        and plan[1] in FREIGHT_TECHS
+        and queue[1:2] != plan[1:2]
+        and "rocket-silo" not in queue
+        and obs.get("technologies", {}).get("chemical-science-pack")
+        and obs.get("technologies", {}).get("circuit-network")
+        and obs.get("technologies", {}).get("engine")
+    ):
+        return dict(type="research_queue", technologies=plan[1:2], reason="unlock automated freight for remote mines")
 
     if (
         current == "rocket-silo"

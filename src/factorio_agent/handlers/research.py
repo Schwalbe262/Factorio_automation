@@ -354,11 +354,11 @@ def research_step(ex, obs, parameters):
     plan = None
     if hasattr(ex, "research_queue_plan") and isinstance(parameters.get("technology"), str):
         plan = ex.research_queue_plan(obs, first=parameters["technology"])
-        # The roadmap target may be waiting for blue while a different
-        # technology runs. Red/green oil upgrades can still unblock blue.
-        if parameters["technology"] == obs.get("research") or (plan and plan[1:2] in (["modules"], ["speed-module"])):
-            from ..research_queue import refinery_queue_action
+        from ..research_queue import FREIGHT_TECHS, refinery_queue_action
 
+        if parameters["technology"] == obs.get("research") or (
+            len(plan or []) > 1 and plan[1] in ("modules", "speed-module", *FREIGHT_TECHS)
+        ):
             priority = refinery_queue_action(obs, plan)
             if priority:
                 return priority
