@@ -757,6 +757,11 @@ class ConsumerTests(unittest.TestCase):
     def test_steel_shares_iron_only_with_a_live_downstream_circuit_tap(self):
         self._restore_branch("steel_production")
 
+    def test_early_science_and_acid_share_with_downstream_circuits_on_existing_buses(self):
+        for owner in ("automation_science", "fluid_product_sulfuric-acid"):
+            with self.subTest(owner=owner):
+                self._restore_branch(owner)
+
     def test_processor_green_feed_shares_iron_only_with_live_downstream_red_circuits(self):
         self._restore_branch("production_row_electronic-circuit__belt")
 

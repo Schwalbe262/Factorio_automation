@@ -123,6 +123,10 @@ def feed_priorities(feed: dict) -> dict:
 
 
 SCIENCE_IRON_BRANCHES = {
+    # Repeated construction pickups can keep these early branches drawing
+    # plates even when their science and acid machines are buffered.
+    "automation_science",
+    "fluid_product_sulfuric-acid",
     "logistic_science",
     # The processor feed can consume the iron needed by the red circuit
     # line's own green assembler farther down the same trunk.
