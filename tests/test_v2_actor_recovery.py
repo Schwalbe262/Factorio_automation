@@ -83,6 +83,23 @@ game={tick=100,surfaces={s},get_player=function(key)if key==1 or key=="FactoryAu
         self.assertEqual(result["successor_inventory"]["ammo"]["totals"]["firearm-magazine"], 10)
         self.assertTrue(self.lua.eval("d.actor==old and d.crafting_actor_unit_number==11 and d.actor_successions==nil"))
 
+    def test_distant_owned_corpse_uses_same_surface_limit_as_recovery(self):
+        self.lua.execute("""
+corpse.position={x=-462,y=47}
+d.actor_last_known_position={x=0,y=0}
+local find=s.find_entities_filtered
+s.find_entities_filtered=function(q)
+ if q.type=="character-corpse" then
+  assert(q.limit==65 and not q.position and not q.radius)
+  return {corpse,{valid=true,character_corpse_player_index=2}}
+ end
+ return find(q)
+end
+""")
+        result = inspect_actor_recovery(self.game)
+        self.assertEqual(len(result["matching_owner_corpses"]), 1)
+        self.assertEqual(result["matching_owner_corpses"][1]["position"]["x"], -462)
+
     def test_absent_corpse_reports_uncertainty_instead_of_asserting_no_death(self):
         self.lua.execute("corpses={}")
         result = inspect_actor_recovery(self.game)

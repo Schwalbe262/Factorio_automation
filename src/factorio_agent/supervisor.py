@@ -1433,12 +1433,24 @@ class Supervisor:
             )
             corpses = inspected.get("matching_owner_corpses")
             corpses = [c for c in corpses if isinstance(c, dict)] if isinstance(corpses, list) else []
-            ticks = [c["tick_of_death"] for c in corpses if type(c.get("tick_of_death")) is int]
-            tick = max(ticks) if ticks else None
+            # Several engine respawns can occur between two successful observations.
+            # The first corpse often holds the entire construction inventory.
+            ticks = sorted({c["tick_of_death"] for c in corpses if type(c.get("tick_of_death")) is int})
+            last = death.get("last_tick")
+            ticks = [t for t in ticks if t >= last] if type(last) is int else ticks[-1:]
+            if (inspected.get("corpse_survey") or {}).get("truncated"):
+                self._event("corpse_survey_truncated", old_unit=old, new_unit=new)
+                ticks = []
+            tick = ticks[-1] if ticks else None
             corpse = next((c.get("position") for c in corpses if c.get("tick_of_death") == tick), None)
-            if tick is not None:
+            for t in ticks:
                 actor_death.record_player_death(
-                    self.root, tick, old_unit=old, new_unit=new, corpse=corpse, detected_at=death["detected_at"]
+                    self.root,
+                    t,
+                    old_unit=old if t == ticks[0] else None,
+                    new_unit=new if t == tick else None,
+                    corpse=next(c.get("position") for c in corpses if c.get("tick_of_death") == t),
+                    detected_at=death["detected_at"],
                 )
             self._event(
                 "actor_respawned",
@@ -1450,12 +1462,16 @@ class Supervisor:
                 corpse=corpse,
             )
             if tick is not None:
-                self._owe_belongings(tick, new, None)
+                prior = self.state.get("belongings_due") or {}
+                pending = [prior, *prior.get("queue", [])]
+                observed = {c["tick_of_death"] for c in corpses if type(c.get("tick_of_death")) is int}
+                ticks = sorted(set(ticks) | {p["death_tick"] for p in pending if p.get("death_tick") in observed})
+                self._owe_belongings(ticks[0], new, None, remaining=ticks[1:])
         self._reconcile_after_death()
         self.errors = 0
         self._save(status="running", actor_death=None, last_error=None)
 
-    def _owe_belongings(self, death_tick, actor_unit, items):
+    def _owe_belongings(self, death_tick, actor_unit, items, *, remaining=()):
         if type(death_tick) is not int or type(actor_unit) is not int:
             return
         if items == 0:
@@ -1463,7 +1479,19 @@ class Supervisor:
                 self.root, death_tick, dict(status="succeeded", belongings=dict(status="recovered", recovered_items=0))
             )
             return
-        self._save(belongings_due=dict(death_tick=death_tick, actor_unit=actor_unit, next_at=self.clock(), attempts=0))
+        now = self.clock()
+        queue = [dict(death_tick=t, actor_unit=actor_unit, next_at=now, attempts=0) for t in remaining]
+        self._save(
+            belongings_due=dict(death_tick=death_tick, actor_unit=actor_unit, next_at=now, attempts=0, queue=queue)
+        )
+
+    def _advance_belongings(self, due, retry=None):
+        # An inventory-full or spare-tool delay must not hold up other corpses.
+        queue = list(due.get("queue", []))
+        if retry:
+            queue.append({k: v for k, v in retry.items() if k != "queue"})
+        queue.sort(key=lambda row: row["next_at"])
+        self._save(belongings_due=dict(queue[0], queue=queue[1:]) if queue else None)
 
     def _reconcile_after_death(self):
         """A job whose last action has an unknown outcome is reconciled (fresh observation, re-plan), never retried."""
@@ -1503,10 +1531,8 @@ class Supervisor:
             actor_death.record_belongings(self.root, due["death_tick"], receipt)
             if reason != due.get("last_reason"):
                 self._event("belongings_deferred", death_tick=due["death_tick"], reason=reason)
-            self._save(
-                belongings_due=dict(
-                    due, attempts=attempts, last_reason=reason, next_at=self.clock() + BELONGINGS_RETRY_SECONDS
-                )
+            self._advance_belongings(
+                due, dict(due, attempts=attempts, last_reason=reason, next_at=self.clock() + BELONGINGS_RETRY_SECONDS)
             )
             return bool(receipt.get("moved"))
         if status == "waiting":
@@ -1518,7 +1544,7 @@ class Supervisor:
             reason=receipt.get("reason"),
             items=(receipt.get("belongings") or {}).get("recovered_items", receipt.get("total_transferred_items")),
         )
-        self._save(belongings_due=None)
+        self._advance_belongings(due)
         return True
 
     def _note_technologies(self, observation):

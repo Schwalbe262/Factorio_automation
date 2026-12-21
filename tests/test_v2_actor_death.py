@@ -589,6 +589,32 @@ class SupervisorDeathTests(unittest.TestCase):
             game.query.return_value = dict(ok=False)
             self.assertFalse(rebind_live_player(self.root, "w", status))
 
+    def test_multiple_respawns_recover_earliest_inventory_before_newer_corpses(self):
+        self.s.state["last_observed_tick"] = 800
+        self.cli.actor = dict(
+            ok=True,
+            world_id="w",
+            recovery_ready=True,
+            old_unit=18,
+            successor={"valid": True, "unit_number": 77},
+            matching_owner_corpses=[dict(tick_of_death=t, position=dict(x=-462, y=47)) for t in (900, 600, 850)],
+        )
+        self.cli.belongings = [
+            dict(status="waiting", reason="spare_repair_tools_retained_in_owned_corpse", total_transferred_items=2885),
+            dict(status="succeeded", total_transferred_items=0),
+            dict(status="succeeded", total_transferred_items=2886),
+        ]
+        self.s._actor_dead()
+        self.s._belongings()
+        self.assertEqual(self.s.state["belongings_due"]["death_tick"], 900)
+        self.s._belongings()
+        self.assertEqual(self.s.state["belongings_due"]["attempts"], 1)
+        self.clock.advance(31)
+        self.s._belongings()
+        calls = [c for c in self.cli.calls if c[0] == "recover-belongings"]
+        self.assertEqual([c[c.index("--death-tick") + 1] for c in calls], ["850", "900", "850"])
+        self.assertIsNone(self.s.state["belongings_due"])
+
     def test_a_connected_player_is_rebound_to_its_engine_respawned_successor(self):
         self.cli.dead = True
         status = dict(

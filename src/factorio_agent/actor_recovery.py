@@ -111,10 +111,7 @@ if owner and owner.character and owner.character.valid then
   inventory[group[1]]={items=items,totals=total}
  end end
 end
-local center=f.get_spawn_position(s);local center_source="force_spawn";local last=d.actor_last_known_position
-if type(last)=="table"and type(last.x)=="number"and type(last.y)=="number"then center=last;center_source="framework_last_known_position"end
-local radius=center_source=="force_spawn"and 256 or 64
-local corpses=s.find_entities_filtered{position=center,radius=radius,type="character-corpse",limit=33}
+local corpses=s.find_entities_filtered{type="character-corpse",limit=65}
 local matches={}
 for _,corpse in pairs(corpses)do
  if corpse.valid and owner and corpse.character_corpse_player_index==owner.index then
@@ -135,8 +132,8 @@ return {ok=true,tick=game.tick,world_id=d.world_id,surface_index=s.index,pinned_
  owner=owner and {name=owner.name,index=owner.index,connected=owner.connected,controller_type=owner.controller_type}or nil,
  owner_error=owner_error,old_unit=old,old_pointer=old_pointer,live_old_character=live and character_row(live)or nil,
  character_survey_error=scan_error,successor=successor,successor_inventory=inventory,inventory_truncated=truncated,
- matching_owner_corpses=matches,corpse_survey={center=pos(center),center_source=center_source,radius=radius,
-  force_filter=false,matched_player_index=owner and owner.index or nil,truncated=#corpses>=33},
+ matching_owner_corpses=matches,corpse_survey={surface_index=s.index,
+  force_filter=false,matched_player_index=owner and owner.index or nil,truncated=#corpses>=65},
  classification=classification,recovery_ready=ready,native_repair_pending=pending,
  detached=detached_actor(),detached_record=d.detached_actor,
  pending_native_repair=type(repair)=="table"and {actor_unit=repair.actor_unit,world_id=repair.world_id,request=repair.request,phase=repair.phase}or nil,
