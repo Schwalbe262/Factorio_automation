@@ -213,18 +213,25 @@ def _target(state, obs, tap, catalog=None):
 
 def _balance(rows, obs, state, tap):
     target = _target(state, obs, tap, rows.catalog)
-    original = dict(tap, serve="after" if target == "balanced" else "balanced")
+    return publish_split(
+        rows, obs, state, tap, key=UNIT, target=target, prior="after" if target == "balanced" else "balanced"
+    )
+
+
+def publish_split(rows, obs, state, tap, *, key, target, prior):
+    """Publish a verified route priority before requesting its native change."""
+    original = dict(tap, serve=prior)
     if not mine_trunk.tap_standing(obs, original):
         return None
     spec = tap["splitter"]
-    tiles = route_tap_tiles(rows.root, obs["world_id"], tapped_block=tap["tapped_block"])
+    tiles = route_tap_tiles(rows.root, obs["world_id"], tapped_block=tap.get("tapped_block"))
     expected = {k: spec[k] for k in ("name", "position", "direction")}
     if not tap["remove"] or any(tiles.get((p["x"], p["y"])) != expected for p in tap["remove"]):
         return None
     board = rows._board(obs)
     if not board:
         return None
-    published = board["blocks"].get(BLOCK_PREFIX + UNIT)
+    published = board["blocks"].get(BLOCK_PREFIX + key)
     previous = deepcopy(state["plan"])
     matches = [e for e in previous["entities"] if e["name"] == "splitter" and xy(e) == xy(spec)]
     if len(matches) != 1 or matches[0].get("direction") != spec["direction"]:
@@ -241,7 +248,7 @@ def _balance(rows, obs, state, tap):
         if e["name"] == "splitter" and xy(e) == xy(spec):
             e.update(wanted)
     if changed:
-        rows.save(UNIT, state)
+        rows.save(key, state)
     if rows._publish(obs, state) is None:
         return mine_trunk.configure(rows.builder, obs, tap)
     return None

@@ -9,6 +9,45 @@ from factorio_agent.transport import xy
 
 
 class DensityTests(unittest.TestCase):
+    @patch("factorio_agent.circuit_split.publish_split", return_value={"type": "configure_splitter"})
+    def test_shared_steel_requires_backlog_same_trunk_or_pending_publication(self, publish):
+        tap = dict(
+            kind="route_tap",
+            item="steel-plate",
+            serve="first",
+            built=True,
+            released=True,
+            tapped_connection={"owner": "engine"},
+        )
+        state = dict(
+            key="engine-unit__belt",
+            item="engine-unit",
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            route_taps=[tap],
+        )
+        ex = Mock()
+        ex.catalog.fingerprint = "c"
+        ex.production_rows.state.return_value = state
+        row = dict(route_taps=[dict(tap)])
+        stock = {"engine-unit": 199}
+        obs = dict(world_id="w", entities=[dict(belt_inventory=stock)])
+        self.assertIsNone(pd._share_steel(ex, obs, row))
+        stock["engine-unit"] = 200
+        self.assertEqual(pd._share_steel(ex, obs, row)["type"], "configure_splitter")
+        publish.assert_called_once_with(
+            ex.production_rows, obs, state, tap, key=state["key"], target="balanced", prior="first"
+        )
+        tap["serve"] = "balanced"
+        stock.clear()
+        self.assertTrue(pd._share_steel(ex, obs, row))
+        tap["tapped_connection"] = {"owner": "other"}
+        self.assertIsNone(pd._share_steel(ex, obs, row))
+        tap["tapped_connection"] = {"owner": "engine"}
+        tap["released"] = False
+        self.assertIsNone(pd._share_steel(ex, obs, row))
+
     def setUp(self):
         self.builder = FactoryBuilder.__new__(FactoryBuilder)
         self.source = [

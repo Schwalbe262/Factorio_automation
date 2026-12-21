@@ -167,6 +167,46 @@ def _cap(ex, obs, chest, slots):
         return dict(type="bar", name=chest["name"], position=chest["position"], slots=slots)
 
 
+def _share_steel(ex, obs, row):
+    """Release priority when buffered engines compete with density for the same trunk."""
+    from .circuit_split import publish_split
+
+    key = "engine-unit__belt"
+    state = ex.production_rows.state(key)
+    if (
+        not isinstance(state, dict)
+        or state.get("phase") != "verified"
+        or state.get("key") != key
+        or state.get("item") != "engine-unit"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or state.get("refit")
+    ):
+        return None
+
+    def connection(s):
+        taps = [
+            t
+            for t in s.get("route_taps", ())
+            if t.get("kind") == "route_tap" and t.get("item") == "steel-plate" and t.get("built") and t.get("released")
+        ]
+        return taps[0] if len(taps) == 1 else {}
+
+    tap = connection(state)
+    if (
+        tap.get("serve") not in ("first", "balanced")
+        or not tap.get("tapped_connection")
+        or tap["tapped_connection"] != connection(row).get("tapped_connection")
+    ):
+        return None
+    if (
+        tap["serve"] == "first"
+        and sum((e.get("belt_inventory") or {}).get("engine-unit", 0) for e in obs["entities"]) < 200
+    ):
+        return None
+    return publish_split(ex.production_rows, obs, state, tap, key=key, target="balanced", prior="first")
+
+
 def supply_steel(ex, obs):
     """Serve the small steel input across a bus that separates the two feeder belts."""
     steel = "steel-plate"
@@ -226,7 +266,7 @@ def supply_steel(ex, obs):
             # iron when the other two ingredients are already at the machine.
             from .silo_steel_supply import supply
 
-            return supply(ex, obs, feed_only=True)
+            return _share_steel(ex, obs, row) or supply(ex, obs, feed_only=True)
         held = obs["inventory"].get(steel, 0)
         if held < 20:
             action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
