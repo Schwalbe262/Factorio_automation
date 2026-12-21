@@ -74,12 +74,39 @@ return success{status="running",reason="replacement_stage_verified",stage=x.stag
     )
 
 
+def _next_deck(ex, obs, stage, result):
+    """Use transit and assembly waits to stock the next known foundation shipment."""
+    if result.get("type") or result.get("status") != "waiting" or obs.get("crafting_queue"):
+        return None
+    item = "space-platform-foundation"
+
+    def shipment(index):
+        handler = module(index)
+        return getattr(handler, "KIT", None) or getattr(handler, "BRIDGE_KIT", {})
+
+    current = shipment(stage)
+    # Do not count an outstanding shipment a second time or redirect its supplies.
+    if current.get(item) and not result.get("cargo_in_transit"):
+        return None
+    for following in range(stage + 1, len(STAGES) + 1):
+        kit = shipment(following)
+        if not kit.get(item):
+            continue
+        from .handlers.rocket import _foundation_steel
+
+        target = dict(kit)
+        steel = "steel-plate"
+        target[steel] = current.get(steel, 0) + kit.get(steel, 0)
+        return _foundation_steel(ex, obs, orbital=target)
+    return None
+
+
 def step(ex, obs, progress):
     stage = progress["stage"]
     handler = module(stage)
     result = handler.step(ex, obs, {})
     if result.get("status") != "succeeded":
-        return result
+        return _next_deck(ex, obs, stage, result) or result
     if not handler.proof(ex, obs, result, {}) or not progress.get("hub"):
         return dict(status="waiting", reason="replacement_awaiting_fresh_proof")
     return dict(

@@ -20,6 +20,50 @@ def cell(dx, dy, fx, fy):
 
 
 class FoundationGrowth(TestCase):
+    def test_steel_can_arrive_before_shared_cable_but_ready_cell_wins(self):
+        from factorio_agent.parallel_foundation import steel_targets
+
+        line = cell(1, 0, 0, 1)
+        main = line["entities"][0]
+        extra = layout(line)["entities"][1]
+        live = {
+            (q["name"], xy(q)): dict(
+                q,
+                products_finished=2,
+                electric_network_connected=True,
+                inventory={"copper-cable": 10},
+                status_name="item_ingredient_shortage",
+            )
+            for q in (main, extra)
+        }
+        row = dict(line=line)
+        self.assertEqual(len(steel_targets(row, extra, live, 4)[1]), 2)
+        self.assertFalse(steel_targets(row, None, live, 4)[1])
+        self.assertFalse(steel_targets(row, extra, live, 1)[1])
+        ready = live[extra["name"], xy(extra)]
+        ready["inventory"]["copper-cable"] = 20
+        self.assertEqual(steel_targets(row, extra, live, 4)[1], [(False, 0, ready)])
+        ready["inventory"]["steel-plate"] = 20
+        self.assertEqual(steel_targets(row, extra, live, 2), (1, []))
+
+    @patch("factorio_agent.handlers.rocket._foundation_steel")
+    def test_next_deck_only_uses_free_turns(self, feed):
+        from factorio_agent.freighter_rebuild import _next_deck, STAGES
+
+        stage = STAGES.index("crusher_deck") + 1
+        waiting = dict(status="waiting", cargo_in_transit=True)
+        ex = Mock()
+        for result in (dict(waiting, type="build"), dict(status="blocked"), dict(status="waiting", reason="stocking")):
+            self.assertIsNone(_next_deck(ex, {}, stage, result))
+        self.assertIsNone(_next_deck(ex, dict(crafting_queue=[1]), stage, waiting))
+        self.assertIsNone(_next_deck(ex, {}, len(STAGES), waiting))
+        feed.assert_not_called()
+        feed.return_value = dict(type="insert")
+        self.assertEqual(_next_deck(ex, {}, stage, waiting), feed.return_value)
+        self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 20)
+        self.assertEqual(_next_deck(ex, {}, stage + 1, dict(status="waiting")), feed.return_value)
+        self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 20)
+
     def test_original_wire_cell_restarts_without_a_parallel_extension(self):
         from factorio_agent.parallel_foundation import OWNER, cable_supply
 

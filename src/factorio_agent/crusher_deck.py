@@ -32,7 +32,7 @@ def deliver(ex, obs, survey, kit, capability, description):
     if q["status"] == "succeeded":
         return dict(status="succeeded", reason=description + " delivered", evidence=q)
     if q["status"] != "cargo":
-        return dict(status="waiting", reason=description + " in transit")
+        return dict(status="waiting", reason=description + " in transit", cargo_in_transit=True)
     action = load_kit(ex, obs, q, kit, capability, "ship " + description)
     if action.get("type") == capability:
         action["engine"] = q["engine"]

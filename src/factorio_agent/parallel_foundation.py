@@ -18,6 +18,7 @@ NAME = "parallel_foundation"
 def steel_targets(row, extra, live, missing):
     """Count unfunded foundations and rank idle assemblers before active ones."""
     candidates = []
+    staging = []
     for spec in row["line"]["entities"] + ([extra] if extra else []):
         if spec.get("recipe") != ITEM:
             continue
@@ -35,7 +36,11 @@ def steel_targets(row, extra, live, missing):
         missing -= int(working) + min(plates, cable) // 20
         if plates < 20 and cable >= 20:
             candidates.append((working, plates, machine))
-    return missing, candidates
+        elif extra and plates < 20 and cable > 0 and machine.get("products_finished", 0) > 0:
+            # Both assemblers may be waiting for their share of the same cable
+            # output. Use that time to stage steel, after fully supplied cells.
+            staging.append((working, plates, machine))
+    return missing, candidates or (staging if missing >= 2 else [])
 
 
 def layout(line):
