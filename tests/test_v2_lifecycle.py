@@ -747,6 +747,7 @@ class BatchMenuTests(unittest.TestCase):
             # No wrappers, Python package, runtime, or config exists in this fixture.
             result = subprocess.run(
                 self.command(menu, "--help"),
+                creationflags=subprocess.CREATE_NO_WINDOW,
                 cwd=root.parent,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -788,6 +789,7 @@ class BatchMenuTests(unittest.TestCase):
                 shutil.copyfile(repo / "tools/windows" / path.name, path)
                 result = subprocess.run(
                     self.command(path, "--fixture", "17"),
+                    creationflags=subprocess.CREATE_NO_WINDOW,
                     cwd=root.parent,
                     env=env,
                     stdin=subprocess.DEVNULL,
