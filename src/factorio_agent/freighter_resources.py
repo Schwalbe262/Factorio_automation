@@ -34,8 +34,18 @@ end
 """
 
 
-def shipment(frame, project, kit, receipt):
-    check = frame + _RECEIPT.replace("RECEIPT", receipt).replace("PROJECT", project).replace("MANIFEST", _manifest(kit))
+def shipment(frame, project, kit, receipt, *, legacy_foundations=None):
+    manifest = "{" + _manifest(kit) + "}"
+    if legacy_foundations:
+        old = _manifest({"space-platform-foundation": legacy_foundations})
+        manifest = (
+            '(trip and trip.loaded["space-platform-foundation"] and not trip.loaded.pump and {'
+            + old
+            + "} or "
+            + manifest
+            + ")"
+        )
+    check = frame + _RECEIPT.replace("RECEIPT", receipt).replace("PROJECT", project).replace("{MANIFEST}", manifest)
     send = (
         check
         + r"""
@@ -47,7 +57,7 @@ if not q.ok or q.status~="cargo" or x.world_id~=d.world_id or x.platform_index~=
     send += (
         _CARGO.replace("d.first_rocket_launch", "d.vulcanus_freighter")
         .replace("PROJECT", project)
-        .replace("MANIFEST", _manifest(kit))
+        .replace("{MANIFEST}", manifest)
         .replace("trip or {loaded={}", "trip or {hub=x.hub,engine=x.engine,loaded={}")
     )
     return check, send

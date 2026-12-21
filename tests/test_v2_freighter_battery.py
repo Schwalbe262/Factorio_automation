@@ -502,16 +502,22 @@ table.remove(queued,15)
         self.lua.execute("""
 items={}
 x={world_id="w",platform_index=2,hub=101,launches=9,engine=engine.unit_number}
-held["space-platform-foundation"]=50
+held["space-platform-foundation"]=48
+held.pump=2
+stock.pump=0
 stock["space-platform-foundation"]=2
 """)
+        self.assertEqual(self.lua.execute(SEND).item, "pump")
         self.assertEqual(self.lua.execute(SEND).item, "space-platform-foundation")
         self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
         self.assertFalse(self.lua.execute(SEND).ok)
-        self.lua.execute('f.rockets_launched=10;stock["space-platform-foundation"]=51')
+        self.lua.execute('f.rockets_launched=10;stock["space-platform-foundation"]=50')
         self.assertEqual(self.lua.execute(wings).status, "in_transit")
-        self.lua.execute('stock["space-platform-foundation"]=52')
+        self.lua.execute("stock.pump=2")
         self.assertEqual(self.lua.execute(wings).status, "succeeded")
+        self.lua.execute('d.freighter_wings.loaded.pump=nil;stock["space-platform-foundation"]=52')
+        self.assertEqual(self.lua.execute(wings).status, "succeeded")
+        self.lua.execute('d.freighter_wings.loaded.pump=true;stock["space-platform-foundation"]=50')
         self.check_propellant()
         self.lua.execute('east.fluidbox[1].name="steam"')
         self.assertEqual(self.lua.execute(water).reason, "water_header_contamination")
@@ -634,7 +640,7 @@ function equip_wings()
  intake_arm=old_intake
 end
 """)
-        for stage, count in ((1, 45), (2, 22), (3, 3), (4, 0)):
+        for stage, count in ((1, 45), (2, 20), (3, 3), (4, 0)):
             q = self.lua.execute(propellant)
             self.assertEqual(q.stage, stage, q.reason)
             q.world_id = "w"
@@ -653,6 +659,19 @@ engine.fluidbox[1]={name="thruster-fuel",amount=10}
         self.assertEqual(self.lua.execute(propellant).reason, "waiting_for_thruster-oxidizer")
         self.lua.execute('engine.fluidbox[2]={name="thruster-oxidizer",amount=10}')
         self.assertEqual(self.lua.execute(propellant).status, "succeeded")
+        self.lua.execute("""
+for _,side in ipairs({-1,1})do
+ local pump=s.find_entity("pump",{x=h.position.x+side*3,y=h.position.y+8.5})
+ assert(pump and pump.direction==(side==-1 and 4 or 12))
+ local cb=pump.get_control_behavior()
+ assert(cb.circuit_enable_disable and cb.circuit_condition.constant==60)
+ assert(h.get_control_behavior().read_speed and h.get_control_behavior().speed_signal.name=="signal-V")
+ governor_cb=cb
+end
+governor_cb.circuit_condition.constant=999
+""")
+        self.assertEqual(self.lua.execute(propellant).reason, "propellant_governor_changed")
+        self.lua.execute("governor_cb.circuit_condition.constant=60")
         self.check_solar()
         self.lua.execute('engine.fluidbox[1].name="water"')
         self.assertEqual(self.lua.execute(propellant).reason, "thruster_fluid_mismatch")
@@ -838,7 +857,7 @@ p.paused=false
                 self.lua.execute("""
 levels={0,0}
 segments={41,42}
-for i,x in ipairs({-4.5,4.5})do
+for i,x in ipairs({-4.5,5.5})do
  local t=aft(x,10.5)
  local pipe=aft(x-1,8.5)
  assert(t.name=="storage-tank" and pipe.name=="pipe")

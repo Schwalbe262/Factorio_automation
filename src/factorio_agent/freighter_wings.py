@@ -1,10 +1,11 @@
-"""Deliver a full foundation payload for both propellant lines."""
+"""Deliver the two metering pumps and foundations in one rocket."""
 
 from .crusher_deck import deliver
 from .freighter_resources import shipment
 from .freighter_water import _PLAN
 
-KIT = {"space-platform-foundation": 50}
+# Load pumps first so even a partial legacy shipment is unambiguous.
+KIT = {"pump": 2, "space-platform-foundation": 48}
 _READY = (
     _PLAN
     + """
@@ -12,7 +13,13 @@ local wet=water()
 if not wet.ok or wet.status~="succeeded" then return failure("freighter_water_required")end
 """
 )
-_CHECK, SEND = shipment(_READY, "freighter_wings", KIT, "wing_delivery")
+_CHECK, SEND = shipment(
+    _READY,
+    "freighter_wings",
+    KIT,
+    "wing_delivery",
+    legacy_foundations=50,
+)
 SURVEY = _CHECK + "return wing_delivery()"
 
 

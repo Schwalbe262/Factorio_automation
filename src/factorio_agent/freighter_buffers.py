@@ -26,7 +26,7 @@ local function tank_layout(h)
   table.insert(groups[stage],{name=name,direction=0,position={x=h.position.x+x,y=h.position.y+y}})
  end
  for _,side in ipairs({-1,1})do
-  local x=side*4.5
+  local x=side==1 and metered and 5.5 or side*4.5
   for j=0,2 do for i=-1,1 do part(1,tile,x+i,9.5+j)end end
   -- North-facing tanks have their north port at the west corner.
   part(2,"storage-tank",x,10.5)

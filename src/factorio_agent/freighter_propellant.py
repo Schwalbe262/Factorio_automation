@@ -6,6 +6,8 @@ from .platform_install import proposal
 _PLAN = (
     _CHECK
     + r"""
+-- Completed legacy shipments have no pumps. Keep their bound pipe orders readable.
+local metered=d.freighter_wings and d.freighter_wings.loaded and d.freighter_wings.loaded.pump
 local function propellant_layout(h)
  local groups={{},{},{}}
  local function part(stage,n,x,y,dir)
@@ -41,7 +43,11 @@ local function propellant_layout(h)
    for i=5,7 do part(2,"pipe",side*(i+.5),6.5)end
    part(2,"pipe",side*5.5,7.5)
   end
-  for i=2,5 do part(2,"pipe",side*(i+.5),8.5)end
+  for i=metered and 4 or 2,5 do part(2,"pipe",side*(i+.5),8.5)end
+ end
+ if metered then
+  part(2,"pump",-3,8.5,4)
+  part(2,"pump",3,8.5,12)
  end
  part(3,"fast-inserter",-4.5,3.5,4)
  part(3,"long-handed-inserter",5.5,3.5,12)
@@ -53,6 +59,54 @@ local function propellant_layout(h)
 end
 local propellants={"thruster-fuel","thruster-oxidizer"}
 local inputs={"carbon","iron-ore"}
+local function governor(h,built,install)
+ if not metered then return true end
+ local id=defines.wire_connector_id.circuit_green
+ local hub=h.get_wire_connector(id,install)
+ local control=h.get_control_behavior()
+ if not hub or not control then return false end
+ local signal={type="virtual",name="signal-V"}
+ local limit=60
+ local pumps,links={},{}
+ for _,device in ipairs(built[2])do if device.name=="pump" then pumps[#pumps+1]=device end end
+ if #pumps~=2 then return false end
+ if install and #hub.connections>0 then return false end
+ for i=1,2 do
+  local pump,arm=pumps[i],built[3][i]
+  local relay=arm.get_wire_connector(id,install)
+  local port=pump.get_wire_connector(id,install)
+  if not relay or not port then return false end
+  if install then
+   if #relay.connections>0 or #port.connections>0 or not hub.can_wire_reach(relay)
+    or not relay.can_wire_reach(port) then return false end
+   links[#links+1]={hub,relay}
+   links[#links+1]={relay,port}
+  elseif not hub.is_connected_to(relay) or not relay.is_connected_to(port)
+   or #hub.connections~=2 or #relay.connections~=2 or #port.connections~=1 then return false end
+ end
+ for j,link in ipairs(links)do
+  if not link[1].connect_to(link[2],false,defines.wire_origin.player)then
+   for k=1,j-1 do links[k][1].disconnect_from(links[k][2])end
+   return false
+  end
+ end
+ for i,pump in ipairs(pumps)do
+  local arm=built[3][i]
+  if install then
+   arm.get_or_create_control_behavior().circuit_enable_disable=false
+   local cb=pump.get_or_create_control_behavior()
+   cb.circuit_condition={first_signal=signal,comparator="<",constant=limit}
+   cb.circuit_enable_disable=true
+  end
+  local cb=pump.get_control_behavior()
+  local c=cb and cb.circuit_condition
+  c=c and (c.condition or c)
+  if not c or not cb.circuit_enable_disable or not c.first_signal or c.first_signal.name~=signal.name
+   or c.second_signal or c.comparator~="<" or c.constant~=limit then return false end
+ end
+ if install then control.speed_signal=signal;control.read_speed=true end
+ return control.read_speed and control.speed_signal and control.speed_signal.name==signal.name
+end
 local function propellant()
  local ticket=wing_delivery()
  if not ticket.ok or ticket.status~="succeeded" then return failure("wing_shipment_required")end
@@ -101,6 +155,7 @@ local function propellant()
  if not row.complete then
   return success{status="ready",stage=4,index=0,hub=h.unit_number,platform=p.index,engine=ticket.engine},built,amounts
  end
+ if not governor(h,built,false) then return failure("propellant_governor_changed")end
  if pending then return success{status="waiting",reason=pending}end
  return success{status="succeeded",reason="both native propellant lines supplied the thruster",
   platform=p.index,hub=h.unit_number,engine=ticket.engine,fuel=amounts[1],oxidizer=amounts[2]}
@@ -117,6 +172,7 @@ if not q.ok or q.status~="ready" or x.world_id~=d.world_id or q.platform~=x.plat
 local p=d.vulcanus_freighter.platform
 local row=d.freighter_propellant or {hub=q.hub,platform=q.platform,engine=q.engine,orders={}}
 if q.stage==4 then
+ if not governor(p.hub,built,true) then return failure("propellant_governor_rejected")end
  row.baseline={}
  row.before=amounts
  for i,n in ipairs(propellants)do
