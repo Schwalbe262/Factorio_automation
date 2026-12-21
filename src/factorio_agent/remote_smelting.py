@@ -886,13 +886,11 @@ OPEN = frozenset({"pending", "ready", "running", "waiting"})
 
 
 def remote_smelting_nodes(jobs, queue_nodes, observation, capabilities) -> list[dict]:
-    """One ``remote_smelting`` node per plate ore whose home growth is blocked for want of a site.
+    """One remote feed per ore when a full bank cannot supply its taps or home mining is blocked.
 
-    Trigger: a ``mining_outpost`` job of a plate ore blocked with a home-exhausted reason (no bank
-    site left on the patch, or the new module's ore has no corridor to the district). The node
-    asks for the missing ore draw (target minus what the job proved, within ``MIN_RATE`` ..
-    ``MAX_RATE``). Never twice: an open or unfinished job / queued node of the capability and ore
-    stops it (the ladder and auto-retry own a blocked one)."""
+    Size the feed for the larger of the sustained deficit and a blocked mine's
+    missing draw. The saved remote plan is keyed by ore, so a completed job
+    already owns the same site even when a later request has a higher rate."""
     if CAPABILITY not in capabilities:
         return []
     jobs = list(jobs)
@@ -900,7 +898,23 @@ def remote_smelting_nodes(jobs, queue_nodes, observation, capabilities) -> list[
     if not set(capabilities[CAPABILITY].get("requires", ())) <= succeeded:
         return []  # no planned bus or mine yet: the remote block has nowhere to put its plates
     nodes = []
+    growth = observation.get("throughput_growth") or {}
+    plates = growth.get("plates") if isinstance(growth, dict) else None
     for resource in sorted(PLATES):
+        forecast = max(
+            (
+                row["remote_rate_per_minute"]
+                for row in (plates if isinstance(plates, list) else ())
+                if isinstance(row, dict)
+                and row.get("resource") == resource
+                and row.get("plate") == PLATES[resource]
+                and row.get("next_unit") == "another_bank"
+                and row.get("bottleneck") == "furnaces"
+                and type(row.get("remote_rate_per_minute")) in (int, float)
+                and math.isfinite(row["remote_rate_per_minute"])
+            ),
+            default=0,
+        )
         blocked = [
             j
             for j in jobs
@@ -912,7 +926,7 @@ def remote_smelting_nodes(jobs, queue_nodes, observation, capabilities) -> list[
                 or (j.get("evidence") or {}).get("upstream_extension_failure") in HOME_EXHAUSTED
             )
         ]
-        if not blocked:
+        if not blocked and forecast <= 0:
             continue
 
         def mine(row, resource=resource):
@@ -920,12 +934,20 @@ def remote_smelting_nodes(jobs, queue_nodes, observation, capabilities) -> list[
 
         if any(mine(n) and n.get("status", "pending") in OPEN for n in queue_nodes):
             continue
-        if any(mine(j) and j.get("status") != "succeeded" for j in jobs):
+        if any(mine(j) for j in jobs):
             continue
-        job = max(blocked, key=lambda j: float((j.get("parameters") or {}).get("rate_per_minute", 0)))
-        target = float(job["parameters"].get("rate_per_minute", 0))
-        proven = float((job.get("evidence") or {}).get("dry_run_active_rate") or 0) or target / 2
-        rate = round(min(MAX_RATE, max(MIN_RATE, target - proven)))
+        need = forecast
+        reason = (
+            f"full {resource} furnace bank: continuous taps need a remote feed of {forecast:g}/min including margin"
+        )
+        if blocked:
+            job = max(blocked, key=lambda j: float((j.get("parameters") or {}).get("rate_per_minute", 0)))
+            target = float(job["parameters"].get("rate_per_minute", 0))
+            proven = float((job.get("evidence") or {}).get("dry_run_active_rate") or 0) or target / 2
+            if target - proven >= need or forecast <= 0:
+                need = target - proven
+                reason = f"{resource} cannot grow at home ({job.get('reason')}): smelt at the next patch"
+        rate = math.ceil(min(MAX_RATE, max(MIN_RATE, need)))
         node_id = f"{NODE_PREFIX}{resource}_{rate}"
         if any(n.get("id") == node_id for n in queue_nodes):
             continue
@@ -936,7 +958,7 @@ def remote_smelting_nodes(jobs, queue_nodes, observation, capabilities) -> list[
                 "parameters": {"resource": resource, "rate_per_minute": rate},
                 "priority": NODE_PRIORITY,
                 "depends_on": [],
-                "reason": f"{resource} cannot grow at home ({job.get('reason')}): smelt at the next patch",
+                "reason": reason,
             }
         )
     return nodes

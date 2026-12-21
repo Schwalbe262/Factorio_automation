@@ -150,6 +150,26 @@ class DecisionTests(unittest.TestCase):
         self.assertFalse(row["grow"])
         self.assertIn("paired_bank_full_next_growth_is_another_bank", row["reason"])
         self.assertEqual(row["next_unit"], "another_bank")
+        self.assertEqual(row["remote_rate_per_minute"], 0)
+
+    def test_full_bank_with_continuous_deficit_triggers_one_remote_feed(self):
+        from factorio_agent.remote_smelting import remote_smelting_nodes
+
+        jobs = [dict(capability=k, status="succeeded") for k in ("planned_main_bus", "mining_outpost")]
+        for facts in (IRON, COPPER):
+            full = replace(facts, per_side=12, furnace_nominal=450, ore_nominal=600, bill=0)
+
+            def propose(taps, queued=(), prior=()):
+                obs = receipt(tg.decide(replace(full, tap_rate=taps)))
+                return remote_smelting_nodes(jobs + list(prior), queued, obs, CAPABILITIES)
+
+            self.assertFalse(propose(415.5))
+            self.assertFalse(propose(450))
+            (node,) = propose(480.5)
+            self.assertEqual(node["parameters"], dict(resource=facts.resource, rate_per_minute=79))
+            self.assertFalse(propose(536, queued=[node]))
+            self.assertFalse(propose(536, prior=[dict(node, status="succeeded")]))
+            self.assertEqual(propose(800)[0]["parameters"]["rate_per_minute"], 240)
 
     def test_full_mining_bank_grows_through_a_connected_module(self):
         row = tg.decide(replace(IRON, pairs_built=3))

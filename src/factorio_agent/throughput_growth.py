@@ -625,12 +625,19 @@ def decide(facts: PlateFacts) -> dict[str, Any]:
     if stage == "belt":
         return dict(row, reason=f"{why}; next unit: another bank in the zone's free half (not automated)")
     if stage == "furnaces" and facts.per_side >= facts.capacity_slots:
+        # Only continuous draw above the physical ceiling makes waiting
+        # unbounded. A finite construction bill or margin alone does not.
+        remote = (taps * COVER_MARGIN - capacity) if capacity > 0 and taps > capacity + EPSILON else 0.0
         return dict(
             row,
             reason="paired_bank_full_next_growth_is_another_bank: every reserved furnace slot is built; "
-            "next unit: a second paired bank of the same plate in the district zone's free half, "
-            "fed by a splitter off the ore trunk, output merged onto the same bus lane (not automated)",
+            + (
+                "continuous deficit requires an upstream remote feed"
+                if remote
+                else "no sustained deficit for a remote feed"
+            ),
             next_unit="another_bank",
+            remote_rate_per_minute=round(remote, 3),
         )
     target = demand * COVER_MARGIN
     candidates = packages(facts, capacity, stage, max(target, expected * COVER_MARGIN))
