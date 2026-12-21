@@ -419,6 +419,9 @@ class RocketTailTests(unittest.TestCase):
         repeat = next(r for r in tail if r["id"] == "freighter_repeat")
         self.assertEqual(repeat["after"], ["freighter_reserve"])
         self.assertEqual(CAPABILITIES[repeat["capability"]]["requires"], repeat["after"])
+        drop = next(r for r in tail if r["id"] == "vulcanus_drop")
+        self.assertEqual(drop["after"], ["freighter_repeat"])
+        self.assertEqual(CAPABILITIES[drop["capability"]]["requires"], drop["after"])
         prior = "orbital_collection"
         for row, expected in zip(
             next_trip["tail"][-12:],

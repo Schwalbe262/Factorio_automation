@@ -1006,6 +1006,7 @@ end
         )
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
         self._repeat_trip()
+        self._vulcanus_drop()
         self.lua.execute("ore_arm.get_control_behavior().circuit_condition.constant=650")
         self.assertEqual(self.lua.execute(RESERVE_SURVEY).reason, "reserve_circuit_changed")
 
@@ -1044,6 +1045,71 @@ end
         self.lua.execute("p.paused=true")
         self.assertEqual(step()["reason"], "reserve_itinerary_changed")
         self.lua.execute("p.paused=false")
+
+    def _vulcanus_drop(self):
+        from factorio_agent.vulcanus_drop import SURVEY, SEND
+
+        self.lua.execute("""
+defines.inventory.cargo_unit=71
+defines.inventory.chest=72
+defines.cargo_destination={surface=3}
+local name="cargo-landing-pad"
+local old=h.get_inventory
+local stack={valid_for_read=true,count=1}
+function h.get_inventory(k)
+ local i=old(k)
+ i.find_item_stack=function(item)assert(item.name==name and item.quality=="normal");return stack end
+ return i
+end
+busy=true
+sent=0
+landed=0
+local cargo={is_empty=function()return sent==0 end,get_item_count=function()return sent end}
+cargo[1]={transfer_stack=function(src,n)
+ assert(src==stack and stock[name]==1 and n==1)
+ stock[name]=0;sent=sent+1;return true
+end}
+function h.create_cargo_pod()
+ if busy then return nil end
+ pod={valid=true,get_inventory=function(k)assert(k==71);return cargo end}
+ return pod
+end
+local box={unit_number=234,position={x=3,y=7},get_inventory=function(k)
+ assert(k==72);return {get_item_count=function(item)assert(item.name==name);return landed end}
+end}
+local s={index=44,count_entities_filtered=function()return 0 end,find_entities_filtered=function(q)
+ assert(q.name=="cargo-pod-container" and q.force==f);return {box}
+end}
+game.planets={vulcanus={create_surface=function()game.planets.vulcanus.surface=s;return s end}}
+""")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "vulcanus_drop_waiting_for_orbit")
+        self.lua.execute('p.space_location={name="vulcanus"};p.completed_trips=13;p.schedule.current=2')
+        q = self.lua.execute(SURVEY)
+        self.assertEqual(q.status, "ready", q.reason)
+        self.lua.globals().x = q
+        for key, value in (("world_id", "other"), ("index", 11), ("hub", -1), ("platform", -1)):
+            q.world_id = "w"
+            original = q[key]
+            q[key] = value
+            self.assertFalse(self.lua.execute(SEND).ok)
+            q[key] = original
+        self.assertEqual(self.lua.execute(SEND).reason, "vulcanus_hatch_busy")
+        self.lua.execute("busy=false")
+        self.assertEqual(self.lua.execute(SEND).reason, "vulcanus_pad_dispatched")
+        self.assertFalse(self.lua.execute(SEND).ok)
+        self.assertEqual(self.lua.eval('stock["cargo-landing-pad"]'), 0)
+        self.assertEqual(self.lua.eval("sent"), 1)
+        self.assertEqual(self.lua.eval("pod.cargo_pod_destination.surface.index"), 44)
+        self.assertEqual(self.lua.execute(SURVEY).reason, "vulcanus_pod_in_flight")
+        self.lua.execute("pod.valid=false;game.tick=900")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "vulcanus_landing_unconfirmed")
+        self.lua.execute("landed=1")
+        result = self.lua.execute(SURVEY)
+        self.assertTrue(result.unloading_verified)
+        self.assertEqual((result.status, result.count, result.container), ("succeeded", 1, 234))
+        self.lua.execute("landed=2")
+        self.assertFalse(self.lua.execute(SURVEY).ok)
+        self.lua.execute('p.space_location={name="nauvis"};p.completed_trips=14;p.schedule.current=1')
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

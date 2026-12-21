@@ -13,6 +13,7 @@ from .. import (
     freighter_propellant,
     freighter_resources,
     freighter_route,
+    vulcanus_drop,
     freighter_solar,
     freighter_thruster,
     freighter_water,
@@ -171,6 +172,7 @@ register(
     "freighter_reserve", step=freighter_route.reserve_step, proof=freighter_route.reserve_proof, validate=_no_parameters
 )
 register("freighter_route", step=freighter_route.step, proof=freighter_route.proof, validate=_no_parameters)
+register("vulcanus_drop", step=vulcanus_drop.step, proof=vulcanus_drop.proof, validate=_no_parameters)
 register(
     "freighter_repeat", step=freighter_route.repeat_step, proof=freighter_route.repeat_proof, validate=_no_parameters
 )

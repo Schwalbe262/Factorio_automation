@@ -1270,6 +1270,10 @@ return success{status="running"}
             from ..freighter_route import SEND
 
             body += SEND
+        elif kind == "vulcanus_drop":
+            from ..vulcanus_drop import SEND
+
+            body += SEND
         elif kind == "freighter_reserve":
             from ..freighter_route import REFIT
 
