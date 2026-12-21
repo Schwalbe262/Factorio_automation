@@ -317,7 +317,7 @@ def plan_loading(draft) -> None:
 
 def _direct_shuttle(draft):
     """Without a boundary trunk, protect a route to an actual remote loading station."""
-    from .freight import station_pair
+    from .freight import extra_clearance, station_pair
 
     station = draft.zones.get("rail:unload")
     if not station or draft.rail_trunk:
@@ -333,10 +333,15 @@ def _direct_shuttle(draft):
             args = (draft.occupancy, station.rect, station.growth, zone.rect, side, width)
             found = route_sided(*args, **options) or route_double(*args, **options)
             if found and found[0].segments and (best is None or found[1] < best[0]):
-                if station_pair(station, zone, side, found[0].segments):
-                    best = found[1], found[0], zone, side
+                pair = station_pair(station, zone, side, found[0].segments)
+                if pair:
+                    extra = extra_clearance(pair, [station.rect, zone.rect, *found[0].rects])
+                    if all(_clean(draft, rect, legs) for rect in extra):
+                        best = found[1], found[0], zone, side, extra
     if best:
-        _, route, zone, side = best
+        _, route, zone, side, extra = best
+        for i, rect in enumerate(extra):
+            draft.add_zone(Zone("rail", f"rail:curve:{i}", rect))
         draft.rail_shuttle = Corridor(
             "corridor:rail:shuttle",
             "rail",

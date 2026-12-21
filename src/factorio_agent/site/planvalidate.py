@@ -261,8 +261,18 @@ def _check_rail(plan) -> list[str]:
             problems.append("rail shuttle enters across the loading tracks")
         else:
             problems += _check_corridor_geometry(shuttle, station.rect, target.rect)
-            if not plan.freight_stations():
-                problems.append("rail shuttle cannot fit aligned cargo and fuel transfer equipment")
+            pair = plan.freight_stations()
+            if not pair:
+                problems.append("rail shuttle cannot fit aligned terminals and connecting track")
+            else:
+                from .freight import extra_clearance
+
+                extra = extra_clearance(pair, [station.rect, target.rect, *shuttle.rects])
+                if any(
+                    not plan.zone(f"rail:curve:{i}") or plan.zone(f"rail:curve:{i}").rect != r
+                    for i, r in enumerate(extra)
+                ):
+                    problems.append("rail shuttle missing clearance inside a bend")
     trunk = plan.corridor("rail:trunk")
     if trunk is not None:
         b = plan.bounds

@@ -1,7 +1,7 @@
 """Station ends for a bidirectional locomotive / cargo wagon / locomotive shuttle.
 
-Only the straight station tracks are included. The connecting line, power
-feed and external ore and fuel connections need independent route checks.
+Power, belt crossings and external ore and fuel connections still need
+independent route checks before construction.
 """
 
 from collections import Counter
@@ -98,20 +98,119 @@ def _station(zone, side, approach, resource, *, loading):
 
 def station_pair(unload, load, side, segments):
     """Compile both ends against the actual route bands; no terrain changes."""
-    if not segments or not load.name.startswith("rail:load:"):
+    if not segments or not load.name.startswith("rail:load:") or side not in FACING:
+        return None
+    if segments[0].direction != unload.growth or any(s.direction not in FACING for s in segments):
+        return None
+    if (FACING[segments[-1].direction] - FACING[side]) % 16 != 8:
         return None
     resource = load.name.split(":")[2]
     base = _station(unload, unload.growth, segments[0].rect, resource, loading=False)
     mine = _station(load, side, segments[-1].rect, resource, loading=True)
     if not base or not mine:
         return None
-    if len(segments) == 1:
-        cross = "y" if unload.growth in "EW" else "x"
-        if base["approach"][cross] != mine["approach"][cross]:
-            return None
+    track = _connect(base, mine, segments)
+    if track is None:
+        return None
+    bill = Counter(base["required_items"]) + Counter(mine["required_items"])
+    bill["rail"] += sum(row.get("count", 1) for row in track)
     return dict(
         resource=resource,
         unload=base,
         load=mine,
-        required_items=dict(Counter(base["required_items"]) + Counter(mine["required_items"])),
+        track=track,
+        required_items=dict(bill),
     )
+
+
+def _turn(x, y, incoming, outgoing):
+    """Factorio 2 quarter turn. Tangent straight rail centres are 14 tiles away."""
+    dx, dy = FORWARD[incoming]
+    ux, uy = FORWARD[outgoing]
+    clockwise = (outgoing - incoming) % 16 == 4
+    first = (incoming + (2 if clockwise else 0)) % 16
+    last = (outgoing + (8 if clockwise else 10)) % 16
+    for a, b, kind, direction in ((11, 0, "a", first), (6, 2, "b", first), (2, 6, "b", last), (0, 11, "a", last)):
+        yield dict(
+            name="curved-rail-" + kind,
+            position=dict(x=x - a * dx + b * ux, y=y - a * dy + b * uy),
+            direction=direction,
+            item="rail",
+            count=3,
+        )
+
+
+def _trim(terminal, count):
+    """Short approaches can borrow unused station track beyond the rear engine."""
+    if count <= 0:
+        return True
+    if terminal["required_items"]["rail"] - count < 12:
+        return False
+    del terminal["entities"][:count]
+    terminal["required_items"]["rail"] -= count
+    terminal["approach"] = terminal["entities"][0]["position"]
+    return True
+
+
+def _connect(base, mine, segments):
+    directions = [(FACING[s.direction] + 8) % 16 for s in segments]
+    axes = []
+    for i, (s, d) in enumerate(zip(segments, directions)):
+        key = "y" if d % 8 else "x"
+        lo, hi = edge_range(s.rect, s.direction)
+        if i == 0:
+            axis = base["approach"][key]
+        elif i == len(segments) - 1:
+            axis = mine["approach"][key]
+        else:
+            axis = min(range(lo + 1, hi), key=lambda v: (v % 2 == 0, abs(2 * v - lo - hi)), default=None)
+        if axis is None or not axis % 2:
+            return None
+        axes.append(axis)
+    points = [(base["approach"]["x"], base["approach"]["y"])]
+    for i, d in enumerate(directions[:-1]):
+        if (d - directions[i + 1]) % 8 != 4:
+            return None
+        points.append((axes[i + 1], axes[i]) if d % 8 else (axes[i], axes[i + 1]))
+    points.append((mine["approach"]["x"], mine["approach"]["y"]))
+    rows = []
+    for i, d in enumerate(directions):
+        x, y = points[i]
+        u, v = points[i + 1]
+        dx, dy = FORWARD[d]
+        length = (u - x) * dx + (v - y) * dy
+        if (u, v) != (x + dx * length, y + dy * length) or length % 2:
+            return None
+        first, last = i == 0, i == len(segments) - 1
+        if first and last:
+            if length < 2:
+                return None
+        elif first or last:
+            if not _trim(base if first else mine, (14 - length) // 2):
+                return None
+        elif length < 26:
+            return None
+        for j in range(2 if first else 14, length if last else length - 12, 2):
+            pos = dict(x=x + dx * j, y=y + dy * j)
+            rows.append(dict(name="straight-rail", position=pos, direction=d % 8, item="rail"))
+        if not last:
+            rows.extend(_turn(u, v, d, directions[i + 1]))
+    return rows
+
+
+def extra_clearance(pair, rects):
+    """Reserve the inside of each bend beyond the rectangular route bands."""
+    from .corridors import subtract_rects
+    from .geometry import Rect
+
+    extra = []
+    for row in pair["track"]:
+        x, y = row["position"]["x"], row["position"]["y"]
+        px = py = 1
+        if row["name"] == "curved-rail-b":
+            px = py = 3
+        elif row["name"] == "curved-rail-a":
+            px, py = (4, 2) if row["direction"] & 4 else (2, 4)
+        area = Rect(x - px, y - py, x + px, y + py)
+        extra.extend(subtract_rects(area, [*rects, *extra]))
+    return extra

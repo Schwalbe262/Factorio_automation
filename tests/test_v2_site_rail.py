@@ -167,6 +167,31 @@ class RailDirectionTests(unittest.TestCase):
         self.assertEqual(draft.zones["smelting"].port("ore", "in").side, "W")
         self.assertTrue(any("one-wagon" in w for w in draft.warnings))
 
+    def test_quarter_turns_match_both_hands_and_rotations(self):
+        from factorio_agent.site.freight import _turn
+
+        for side, x, directions in [(4, 1, [6, 6, 0, 0]), (12, -1, [12, 12, 2, 2])]:
+            offsets = [(-11 * x, 0), (-6 * x, 2), (-2 * x, 6), (0, 11)]
+            for rotation in range(0, 16, 4):
+                rows = list(_turn(-7, 11, (side + rotation) % 16, (8 + rotation) % 16))
+                self.assertEqual([r["direction"] for r in rows], [(d + rotation) % 16 for d in directions])
+                self.assertEqual([r["position"] for r in rows], [dict(x=-7 + a, y=11 + b) for a, b in offsets])
+                self.assertEqual([r["name"] for r in rows], ["curved-rail-" + k for k in "abba"])
+                offsets = [(-b, a) for a, b in offsets]
+
+    def test_direct_line_and_short_station_guard(self):
+        from factorio_agent.site.freight import _connect
+        from factorio_agent.site.planzones import Segment
+
+        start = dict(approach=dict(x=1, y=3), required_items={"rail": 12})
+        end = dict(approach=dict(x=11, y=3))
+        legs = [Segment(Rect(2, 0, 10, 8), "E")]
+        self.assertEqual([r["position"]["x"] for r in _connect(start, end, legs)], [3, 5, 7, 9])
+        end["approach"]["y"] = 5
+        self.assertIsNone(_connect(start, end, legs))
+        legs.append(Segment(Rect(10, 0, 18, 32), "S"))
+        self.assertIsNone(_connect(start, end, legs))
+
     def test_island_reserves_direct_outpost_shuttle_without_boundary_exit(self):
         world = west_outpost_world()
         paint(world, Rect(-137, -175, -115, -151), "coal")
@@ -184,6 +209,11 @@ class RailDirectionTests(unittest.TestCase):
         self.assertEqual(pair["required_items"]["train-stop"], 2)
         self.assertEqual(pair["required_items"]["fast-inserter"], 16)
         self.assertEqual(pair["resource"], "coal")
+        rows = pair["track"] + pair["load"]["entities"] + pair["unload"]["entities"]
+        rails = [row for row in rows if row.get("item") == "rail"]
+        self.assertEqual(len({tuple(r["position"].values()) for r in rails}), len(rails))
+        self.assertEqual(sum(r["name"].startswith("curved") for r in rails), 8)
+        self.assertEqual(pair["required_items"]["rail"], len(rails) + 16)
         self.assertEqual(MasterPlan.from_json(plan.to_json()).freight_stations(), pair)
         self.assertIn("station materials", plan.summary())
         for leg in shuttle.rects:
