@@ -40,6 +40,71 @@ def read(path, default=None):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+# Only the two audited vanilla Space Age catalogs. Recycling times, steam
+# minimum temperature metadata and a depleted drill proxy changed. Existing
+# Nauvis construction footprints, inputs and belt geometry did not.
+CATALOG_2120 = "284d4776bc3ab0b4cab69291afd367fac84c46ea17689a20010eb68de609f26d"
+CATALOG_2128 = "04704c43e319d90b3a46589c0e2c35dfb9ef5b6568f8f4970102dd66ef8bf6c2"
+
+
+def migrate_paused_catalog(root):
+    """Under the writer lock, validate every affected document before publishing any."""
+    pause = read(root / PAUSE, {})
+    settings = read(root / "world-settings.json", {})
+    world = settings.get("world_id")
+    if settings.get("version") != "2.1.28" or not world or not (root / "catalog.json").exists():
+        return
+    if (
+        pause.get("kind") != "lifecycle-operator-pause-v1"
+        or pause.get("phase") != "paused"
+        or pause.get("world_id") != world
+    ):
+        return
+    pending = {}
+
+    def migrate(value):
+        if isinstance(value, list):
+            return sum(migrate(row) for row in value)
+        if not isinstance(value, dict):
+            return 0
+        if value.get("world_id", world) != world:
+            raise ValueError("catalog migration crossed worlds")
+        changed = value.get("catalog_fingerprint") == CATALOG_2120
+        if changed:
+            value["catalog_fingerprint"] = CATALOG_2128
+        return int(changed) + sum(migrate(row) for row in value.values())
+
+    for path in root.glob("*.json"):
+        if CATALOG_2120.encode() not in path.read_bytes():
+            continue
+        data = read(path)
+        if migrate(data):
+            if data.get("world_id") != world or path.is_symlink():
+                raise ValueError("unbound catalog migration document")
+            pending[path] = data
+    if not pending:
+        return
+    game = runtime.game_for(root)
+    check = game.query("return {ok=true,paused=game.tick_paused,tick=game.tick,version=helpers.game_version}")
+    if (
+        not check.get("ok")
+        or not check.get("paused")
+        or check.get("version") != "2.1.28"
+        or check["tick"] < pause["paused_tick"]
+    ):
+        raise RuntimeError("catalog migration requires matching paused game")
+    if runtime.catalog_for(root, game).fingerprint != CATALOG_2128:
+        raise RuntimeError("unreviewed catalog upgrade")
+    backup = root / "catalog-backup-2.1.20"
+    backup.mkdir(exist_ok=True)
+    for path in pending:
+        target = backup / path.name
+        if not target.exists():
+            shutil.copy2(path, target)
+    for path, data in pending.items():
+        _atomic_json(path, data)
+
+
 def _inside(path, parent):
     try:
         Path(path).resolve().relative_to(Path(parent).resolve())
@@ -409,6 +474,7 @@ class Lifecycle:
             pass
         self._client(root, visible=visible)
         with RunLock(root / "writer.lock"):
+            migrate_paused_catalog(root)
             self._clear_stops(root)
             self._game_pause(root, False)
         env = os.environ.copy()

@@ -15,6 +15,44 @@ import zipfile
 from factorio_agent.lifecycle import Lifecycle, Processes, matches, command_argv, STATE, PROCESS, STOP, PAUSE, LOCAL_ACK
 
 
+class CatalogMigrationTests(unittest.TestCase):
+    def test_only_reviewed_paused_world_rebinds_plans_preserving_originals(self):
+        from factorio_agent import lifecycle as lc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / PAUSE).write_text(
+                json.dumps(dict(kind="lifecycle-operator-pause-v1", phase="paused", world_id="w", paused_tick=55))
+            )
+            (root / "world-settings.json").write_text(json.dumps(dict(version="2.1.28", world_id="w")))
+            (root / "catalog.json").write_text("{}")
+            plan = root / "defense-perimeter.json"
+            old = dict(world_id="w", posts=[dict(catalog_fingerprint=lc.CATALOG_2120)], note=lc.CATALOG_2120)
+            plan.write_text(json.dumps(old))
+            game = Mock()
+            game.query.return_value = dict(ok=True, paused=True, tick=54, version="2.1.28")
+            with (
+                patch.object(lc.runtime, "game_for", return_value=game),
+                patch.object(lc.runtime, "catalog_for") as catalog,
+            ):
+                with self.assertRaises(RuntimeError):
+                    lc.migrate_paused_catalog(root)
+                game.query.return_value["tick"] = 55
+                with self.assertRaises(RuntimeError):
+                    lc.migrate_paused_catalog(root)
+                catalog.return_value.fingerprint = lc.CATALOG_2128
+                other = root / "other.json"
+                other.write_text(json.dumps(dict(old, world_id="foreign")))
+                with self.assertRaises(ValueError):
+                    lc.migrate_paused_catalog(root)
+                self.assertEqual(lc.read(plan), old)
+                other.unlink()
+                lc.migrate_paused_catalog(root)
+                lc.migrate_paused_catalog(root)
+                self.assertEqual(lc.read(plan), dict(old, posts=[dict(catalog_fingerprint=lc.CATALOG_2128)]))
+                self.assertEqual(lc.read(root / "catalog-backup-2.1.20" / plan.name), old)
+
+
 class NativeInspectionTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "Linux process inspection")
     def test_linux_exact_child_and_reused_pid_guard(self):
