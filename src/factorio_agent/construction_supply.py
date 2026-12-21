@@ -348,8 +348,8 @@ def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
     return set()
 
 
-def _pending_tail(bus, owners):
-    """A future tap can move the published surplus window past the built trunk."""
+def _extension_tails(bus, owners):
+    """Keep the original trunk's surplus accessible across a jointly owned extension."""
     from .planned_tap import BusView, WINDOW_ROWS
     from .starter_retirement import SURPLUS_GAP
 
@@ -360,10 +360,10 @@ def _pending_tail(bus, owners):
         view = BusView(bus)
         for item, lane in view.items.items():
             stations = sorted((s for s in view.stations if s["lane"] == lane), key=lambda s: s["along"])
-            if item not in ("iron-plate", "copper-plate") or not stations or stations[-1].get("built") is not False:
+            if item not in ("iron-plate", "copper-plate") or not stations:
                 continue
             last = stations[-1]
-            if not last.get("splitter") or last["along"] >= view.lengths[lane]:
+            if type(last.get("built")) is not bool or not last.get("splitter") or last["along"] >= view.lengths[lane]:
                 continue
             start = stations[-2]["along"] + WINDOW_ROWS + SURPLUS_GAP if len(stations) > 1 else 0
             keys = []
@@ -371,8 +371,23 @@ def _pending_tail(bus, owners):
                 p = view.world(row, view.lanes[lane].offset)
                 key = ("transport-belt", p["x"], p["y"])
                 if owners.get(key) == {"shared_main_bus", last.get("owner")}:
-                    if len(keys) >= 16:
-                        tails[item] = (keys[-16:], key, view.facing, last["splitter"])
+                    if len(keys) < 16:
+                        break
+                    extension = []
+                    if last["built"]:
+                        if view.lengths[lane] - last["along"] < WINDOW_ROWS + 4:
+                            break
+                        for index in range(row, view.lengths[lane]):
+                            if index == last["along"]:
+                                continue
+                            pos = view.world(index, view.lanes[lane].offset)
+                            tile = ("transport-belt", pos["x"], pos["y"])
+                            if owners.get(tile) != owners[key] or view.tiles[tile[1:]].get("direction") != view.facing:
+                                break
+                            extension.append(tile)
+                        if len(extension) != view.lengths[lane] - row - 1:
+                            break
+                    tails[item] = (keys[-16:], key, view.facing, last["splitter"], extension)
                     break
                 if owners.get(key) != {"shared_main_bus"} or view.tiles[key[1:]].get("direction") != view.facing:
                     keys.clear()
@@ -386,21 +401,24 @@ def _pending_tail(bus, owners):
 def _packed_tail(entities, item, tail):
     if not tail:
         return set()
-    keys, boundary, facing, splitter = tail
+    keys, boundary, facing, splitter, extension = tail
     live = {}
+    connected = False
     for e in entities:
         p = e.get("position")
         if not _position(p):
             continue
         if e.get("name") == "splitter" and p == splitter:
-            return set()
+            if not extension or not e.get("unit_number") or e.get("direction") != facing:
+                return set()
+            connected = True
         if e.get("name") == "transport-belt":
             live[("transport-belt", p["x"], p["y"])] = e
-    # Only a stopped, fully loaded end followed by an unbuilt gap qualifies.
-    # Keep the last eight tiles and offer one haul upstream of that reserve.
-    if boundary in live:
+    # No withdrawals during cutover. Even after commissioning, leave the
+    # entire extension and eight packed tiles on the original trunk intact.
+    if (extension and not connected) or (not extension and boundary in live):
         return set()
-    for k in keys:
+    for k in keys + extension:
         e = live.get(k, {})
         if (
             not e.get("unit_number")
@@ -522,7 +540,7 @@ class V2Bootstrap(DeterministicBootstrap):
                     key = (e["name"], e["position"]["x"], e["position"]["y"])
                     if e["name"] == "transport-belt" and owners.get(key) == {name}:
                         row_inputs[key] = name
-            pending = _pending_tail(board.get("shared_main_bus"), owners) if phase == "verified" else {}
+            pending = _extension_tails(board.get("shared_main_bus"), owners) if phase == "verified" else {}
             self._stock_ownership_cache = (version, ownership, points, surplus, feeds, row_inputs, row_outputs, pending)
         ownership = self._stock_ownership_cache[1]
         self._collection_points = self._stock_ownership_cache[2]

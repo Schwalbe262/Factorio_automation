@@ -428,6 +428,18 @@ class CollectionPointTests(unittest.TestCase):
             tap["built"] = True
             path.write_text(json.dumps(data), encoding="utf-8")
             self.assertIsNone(take())
+            for i, belt in enumerate(extension):
+                if belt["position"]["y"] != 56.5:
+                    obs["entities"].append(dict(belt, unit_number=500 + i, belt_inventory={"iron-plate": 8}))
+            self.assertIsNone(take())
+            splitter = dict(name="splitter", position=tap["splitter"], unit_number=999, direction=8)
+            obs["entities"].append(splitter)
+            self.assertEqual(take()["sources"], action["sources"])
+            splitter["direction"] = 4
+            self.assertIsNone(take())
+            splitter["direction"] = 8
+            obs["entities"][-2]["belt_inventory"]["iron-plate"] = 7
+            self.assertIsNone(take())
 
     def test_tail_tiles_are_never_taken(self):
         with tempfile.TemporaryDirectory() as tmp:
