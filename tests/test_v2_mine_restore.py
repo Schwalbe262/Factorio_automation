@@ -45,6 +45,21 @@ class MineRestore(TestCase):
         )
         self.assertEqual(mr.restore(self.ex, self.obs)["mine_ghost"], 12)
 
+    def test_restore_ore_collector_before_drill_and_reject_wrong_resource(self):
+        plan = self.ex.outposts.state["banks"][0]["plan"]
+        for ore in ("iron-ore", "copper-ore"):
+            plan["resource"] = ore
+            self.belt["mining_resource"] = ore
+            self.obs["tick"] = self.ex.next_mine_ghost + 300
+            action = mr.restore(self.ex, self.obs)
+            self.assertEqual((action["mine_cargo"], action["item"], action["mine_ghost"]), (ore, mr.BELT, 12))
+            self.obs["tick"] += 300
+            with patch.dict(self.obs, entities=self.obs["entities"][1:]):
+                self.assertIsNone(mr.restore(self.ex, self.obs))
+                self.obs["tick"] += 300
+                with patch.dict(self.drill, mining_resource=ore):
+                    self.assertEqual(mr.restore(self.ex, self.obs)["mine_ghost"], 13)
+
     def test_supply_and_rejections(self):
         self.obs["inventory"].clear()
         self.ex.bootstrap.ensure_item.return_value = dict(type="craft", item=mr.DRILL)

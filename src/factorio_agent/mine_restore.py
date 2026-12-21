@@ -1,4 +1,4 @@
-"""Paid repairs to native ghosts on a commissioned paired coal mine."""
+"""Paid repairs to native ghosts on commissioned paired mines."""
 
 import json
 
@@ -9,7 +9,7 @@ from .transport import xy
 ORDER = (DRILL, BELT, POLE)
 
 
-def _repair(ex, obs, q, unit):
+def _repair(ex, obs, q, unit, resource):
     payload = json.dumps(json.dumps(dict(q, unit=unit)))
     witness = ex.game.query(
         "local x=helpers.json_to_table("
@@ -45,7 +45,8 @@ return success{matched=false}
         item=name,
         world_id=obs["world_id"],
         mine_ghost=unit,
-        reason="replace a destroyed coal mine component",
+        mine_cargo=resource,
+        reason=f"replace a destroyed {resource} mine component",
     )
 
 
@@ -69,7 +70,8 @@ def restore(ex, obs):
             return None
     for bank in state.get("banks", []):
         plan = bank.get("plan") or {}
-        if plan.get("resource") != "coal" or bank.get("material_supply_id"):
+        resource = plan.get("resource")
+        if resource not in ("coal", "iron-ore", "copper-ore") or bank.get("material_supply_id"):
             continue
         strips = list(candidates(bank, board, obs, ex.catalog))
         if not strips:
@@ -83,13 +85,17 @@ def restore(ex, obs):
             q
             for q in active["entities"]
             if q["name"] in ORDER
+            and q.get("mining_resource", resource) == resource
+            and (q["name"] != DRILL or q.get("mining_resource") == resource)
             and specs.get(xy(q)) == q
             and ghosts[xy(q)].get("direction", 0) == q.get("direction", 0)
         ]
         if not lost or ex.outposts._construction_coverage(obs, bank) is not None:
             continue
-        q = min(lost, key=lambda q: ORDER.index(q["name"]))
-        action = _repair(ex, obs, q, ghosts[xy(q)]["unit_number"])
+        # A broken collector can strand several still-working drills.
+        order = ORDER if resource == "coal" else (BELT, POLE, DRILL)
+        q = min(lost, key=lambda q: order.index(q["name"]))
+        action = _repair(ex, obs, q, ghosts[xy(q)]["unit_number"], resource)
         if action:
             ex.next_mine_ghost = obs["tick"] + 60
             return action

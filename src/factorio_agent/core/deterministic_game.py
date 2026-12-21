@@ -817,10 +817,12 @@ return success{status="succeeded"}
 if x.science_ghost and (not x.previous_unit or
  (x.name~="small-electric-pole" and x.name~="assembling-machine-2")) then return failure("invalid_science_rebuild") end
 if x.grid_ghost and x.name~="small-electric-pole" then return failure("invalid_grid_rebuild") end
+local mine_cargo=x.mine_cargo or "coal"
 if x.mine_ghost and (x.steam_ghost or x.science_ghost or x.grid_ghost or x.processor_ghost or
+ (mine_cargo~="coal" and mine_cargo~="iron-ore" and mine_cargo~="copper-ore") or
  (x.name~="electric-mining-drill" and x.name~="transport-belt" and x.name~="small-electric-pole") or
- (x.name=="electric-mining-drill" and x.mining_resource~="coal") or
- (x.mining_resource and x.mining_resource~="coal")) then return failure("invalid_coal_rebuild") end
+ (x.name=="electric-mining-drill" and x.mining_resource~=mine_cargo) or
+ (x.mining_resource and x.mining_resource~=mine_cargo)) then return failure("invalid_mine_rebuild") end
 local loss_ghost=x.mine_ghost or x.steam_ghost or x.science_ghost or x.grid_ghost or x.processor_ghost
 local processor=x.processor_ghost and x.name=="assembling-machine-2"
 if processor and not (f.recipes["processing-unit"] and f.recipes["processing-unit"].enabled) then return failure("recipe_locked") end

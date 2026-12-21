@@ -9,6 +9,25 @@ from test_v2_rocket_stages import LuaRuntime, _one_line
 
 class Spill(unittest.TestCase):
     @unittest.skipUnless(LuaRuntime, "Lua runtime required")
+    def test_mine_collector_accepts_only_its_ore_and_matching_ghost(self):
+        from factorio_agent.core.deterministic_spill import CABLE_PICKUP
+
+        lua = LuaRuntime()
+        lua.execute("""
+function failure(reason)return reason end
+item="transport-belt"
+d={world_id="w"}
+x={name=item,world_id="w",position={x=0,y=0},mine_ghost=42,mine_cargo="iron-ore",mining_resource="iron-ore"}
+rows={{type="resource",name="iron-ore"},{type="entity-ghost",unit_number=42}}
+s={find_entities_filtered=function()return rows end}
+""")
+        self.assertIsNone(lua.execute(CABLE_PICKUP))
+        lua.execute('rows[1].name="coal"')
+        self.assertEqual(lua.execute(CABLE_PICKUP), "cable_site_obstructed")
+        lua.execute('rows[1].name="iron-ore";rows[2].unit_number=43')
+        self.assertEqual(lua.execute(CABLE_PICKUP), "cable_site_obstructed")
+
+    @unittest.skipUnless(LuaRuntime, "Lua runtime required")
     def test_circuit_rebuild_validates_entire_mixed_spill_before_pickup(self):
         from factorio_agent.core.deterministic_spill import CIRCUIT_PICKUP
 
