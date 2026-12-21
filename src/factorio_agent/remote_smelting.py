@@ -59,6 +59,7 @@ from .planned_furnaces import (
     _route_failure,
 )
 from .planning import overlap
+from .power_grid import branch_connection
 from .production_sources import free_board_ports
 from .smelting import BANK_DEPTH, RESERVED_TILE, growth_keepouts, merge_entities
 from .steel_production import smelting_rates
@@ -797,17 +798,19 @@ class RemoteSmelting(PlannedFurnaces):
         if coal_tap:
             ignored += list(coal_tap["remove_units"])
         pole = next(e for e in block["entities"] if e["name"] == "small-electric-pole")
-        power = self.power(
+        cut = _feed_hardware(feed) + (list(coal_tap["entities"]) if coal_tap else [])
+        power = branch_connection(
             self.game,
             self.builder,
             obs,
             pole["position"],
-            [e for e in entities if e["name"] != "small-electric-pole"] + keepouts + bank_entities,
+            [e for e in entities if e["name"] != "small-electric-pole"] + keepouts + cut,
+            bank_entities,
+            self.power,
         )
         if not power.get("ok"):
             return {"ok": False, "reason": power.get("reason", "power_failed")}
         entities = merge_entities(entities, [e for e in power["entities"] if e["name"] != RESERVED_TILE])
-        cut = _feed_hardware(feed) + (list(coal_tap["entities"]) if coal_tap else [])
         try:  # a route's end belt is the feed's (or the coal tap's) port belt: the same entity once
             whole = merge_entities(entities, cut)
         except ValueError:

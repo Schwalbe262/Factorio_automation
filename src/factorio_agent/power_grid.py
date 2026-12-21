@@ -228,6 +228,41 @@ def _plan_corridors(game, world_id, goal):
     return [[[x0, y0], [x1, y1]] for x0, y0, x1, y1 in rects if not (x0 <= goal[0] <= x1 and y0 <= goal[1] <= y1)]
 
 
+def branch_connection(game, builder, obs, destination, reserved, upstream, fallback):
+    """Branch off a prerequisite built first, without treating planned poles as live power.
+
+    Only ordinary poles reachable in seven-tile hops from a generating network
+    may start a branch. The prerequisite owns and pays for the shared section.
+    Keep the independent route available when the local branch is obstructed.
+    """
+    networks = supplied_networks(obs) - {None}
+    live = [
+        e for e in obs["entities"] if e["name"] == "small-electric-pole" and e.get("electric_network_id") in networks
+    ]
+    pending = {_key(e)[1:]: e for e in upstream if e["name"] == "small-electric-pole" and not e.get("mining_resource")}
+    frontier = [_key(e)[1:] for e in live]
+    connected = {}
+    while pending and frontier:
+        start = frontier.pop()
+        for point in list(pending):
+            if math.dist(start, point) <= 7:
+                connected[point] = pending.pop(point)
+                frontier.append(point)
+    goal = destination["x"], destination["y"]
+    if (
+        connected
+        and goal not in connected
+        and min(math.dist(goal, p) for p in connected) < min(math.dist(goal, _key(e)[1:]) for e in live)
+    ):
+        obstacles = list(reserved) + [e for e in upstream if connected.get(_key(e)[1:]) is not e]
+        anchors = list(connected.values())
+        corridors = _plan_corridors(game, obs.get("world_id"), goal)
+        result = _connect(game, builder, obs, destination, obstacles, anchors, anchors, corridors)
+        if result.get("ok"):
+            return result
+    return fallback(game, builder, obs, destination, list(reserved) + list(upstream))
+
+
 def plan_connection(game, builder, obs, destination, reserved=(), *, keep_out=(), sources=None):
     """Pole hops from the supplied network to ``destination``; no new pole on ore, in a mining
     reservation, on another block or its planned hardware, on ``reserved`` tiles, or touching a

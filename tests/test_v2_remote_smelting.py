@@ -44,6 +44,51 @@ def controller(root, data):
     return ctl
 
 
+class BranchPowerTests(unittest.TestCase):
+    def test_short_paid_branch_only_from_continuous_mine_bridge(self):
+        from factorio_agent.power_grid import plan_connection
+
+        def query(lua):
+            payload = lua.split("helpers.json_to_table(", 1)[1].split(");local clear", 1)[0]
+            points = json.loads(json.loads(payload))["points"]
+            return dict(ok=True, clear=list(range(1, len(points) + 1)))
+
+        def pole(x):
+            return dict(name="small-electric-pole", position=dict(x=x + 0.5, y=0.5))
+
+        obs = dict(
+            world_id="w",
+            entities=[
+                dict(pole(0), unit_number=1, electric_network_id=3),
+                dict(name="steam-engine", electric_network_id=3, energy=1),
+            ],
+        )
+        goal = dict(x=120.5, y=12.5)
+        bridge = [pole(x) for x in range(6, 121, 6)]
+        belt = dict(name="transport-belt", position=dict(x=120.5, y=4.5))
+        with tempfile.TemporaryDirectory() as root:
+            game = SimpleNamespace(cfg=SimpleNamespace(runtime_dir=root), query=query)
+            direct = plan_connection(game, GEOMETRY, obs, goal, bridge + [belt])
+            branch = rs.branch_connection(game, GEOMETRY, obs, goal, [belt], bridge, plan_connection)
+            self.assertTrue(direct["ok"])
+            self.assertTrue(branch["ok"])
+            self.assertLess(branch["wire_hops"], direct["wire_hops"] / 4)
+            self.assertIn(branch["source_position"], [e["position"] for e in bridge])
+            self.assertFalse({rs.xy(e) for e in bridge + [belt]} & {rs.xy(e) for e in branch["entities"]})
+            fallback = Mock(return_value=dict(ok=False))
+            occupied = bridge[-1]["position"]
+            self.assertFalse(rs.branch_connection(game, GEOMETRY, obs, occupied, [], bridge, fallback)["ok"])
+            fallback.assert_called_with(game, GEOMETRY, obs, occupied, bridge)
+            blocked = dict(belt, position=goal)
+            self.assertFalse(rs.branch_connection(game, GEOMETRY, obs, goal, [blocked], bridge, fallback)["ok"])
+            fallback.assert_called_with(game, GEOMETRY, obs, goal, [blocked] + bridge)
+            for broken in (bridge[1:], [dict(bridge[0], mining_resource="iron-ore")] + bridge[1:]):
+                self.assertFalse(rs.branch_connection(game, GEOMETRY, obs, goal, [belt], broken, fallback)["ok"])
+                fallback.assert_called_with(game, GEOMETRY, obs, goal, [belt] + broken)
+            obs["entities"][1]["energy"] = 0
+            self.assertFalse(rs.branch_connection(game, GEOMETRY, obs, goal, [], bridge, plan_connection)["ok"])
+
+
 class PatchRuleTests(unittest.TestCase):
     def test_prepare_rejects_stranded_feed_before_planning_drills(self):
         data = fixture()
