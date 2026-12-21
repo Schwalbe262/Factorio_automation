@@ -1110,6 +1110,83 @@ game.planets={vulcanus={create_surface=function()game.planets.vulcanus.surface=s
         self.lua.execute("landed=2")
         self.assertFalse(self.lua.execute(SURVEY).ok)
         self.lua.execute('p.space_location={name="nauvis"};p.completed_trips=14;p.schedule.current=1')
+        self._receiver()
+        delivery = self.lua.execute(SURVEY)
+        self.assertEqual((delivery.status, delivery.container, delivery.installed_tick), ("succeeded", 234, 900))
+
+    def _receiver(self):
+        import json
+        from types import SimpleNamespace
+        from factorio_agent import vulcanus_receiver as receiver
+        from factorio_agent.core.deterministic_game import DeterministicGame
+        from factorio_agent.site.service import SiteService
+
+        self.lua.execute("""
+landed=1
+local s=game.planets.vulcanus.surface
+local name="cargo-landing-pad"
+local box=s.find_entities_filtered{name="cargo-pod-container",force=f}[1]
+defines.inventory.cargo_landing_pad_main=73
+prototypes={entity={[name]={items_to_place_this={{name=name,count=1}}}}}
+local inv=box.get_inventory(72)
+inv.valid=true
+function box.get_inventory()return inv end
+function inv.remove(cost)
+ assert(cost.name==name and cost.count==1 and cost.quality=="normal" and landed==1)
+ landed=0;return 1
+end
+function inv.insert(cost)assert(landed==0 and cost.name==name);landed=1;return 1 end
+function s.count_entities_filtered(q)
+ if q.name==name then return installed and 1 or 0 end
+ assert(q.type=="resource" and q.area[2][1]-q.area[1][1]==8)
+ return (all_ore or q.area[1][1]==6) and 1 or 0
+end
+function s.can_place_entity(q)
+ assert(q.force==f and q.name==name and q.position.x%2==0 and q.position.y%2==0)
+ return not blocked and q.position.y<=8
+end
+function s.create_entity(q)
+ assert(q.force==f and q.name==name and not installed and landed==0)
+ if refuse then return nil end
+ installed={force=f,valid=true,name=name,surface=s,unit_number=505,position=q.position,
+  get_inventory=function(k)assert(k==73);return {} end}
+ return installed
+end
+a={valid=true,get_main_inventory=function()return {} end}
+""")
+        self.lua.globals().helpers = self.lua.table_from(
+            dict(json_to_table=lambda raw: self.lua.table_from(json.loads(raw), recursive=True))
+        )
+        game = DeterministicGame.__new__(DeterministicGame)
+        game.backend = "assisted"
+        game.query = lambda code: dict(self.lua.execute(code))
+        game._record_action = lambda action, result: result
+        site = SiteService.__new__(SiteService)
+        site.game = game
+        ex = SimpleNamespace(game=game, site=site)
+        obs = dict(world_id="w")
+        action = receiver.step(ex, obs, {})
+        self.assertEqual(action["type"], "vulcanus_receiver")
+        action["position"] = dict(action["position"])
+        self.assertEqual(action["position"], dict(x=-2, y=8))
+        game.backend = "character"
+        self.assertEqual(receiver.step(ex, obs, {})["status"], "blocked")
+        with self.assertRaises(ValueError):
+            game.act(action)
+        game.backend = "assisted"
+        for change in (dict(world_id="other"), dict(surface=3), dict(container=0), dict(position=dict(x=10, y=8))):
+            self.assertFalse(game.act(dict(action, **change))["ok"])
+        for flag in ("blocked", "all_ore", "refuse"):
+            self.lua.execute(flag + "=true")
+            self.assertFalse(game.act(action)["ok"])
+            self.assertEqual(self.lua.eval("landed"), 1)
+            self.lua.execute(flag + "=false")
+        self.assertEqual(game.act(action)["status"], "succeeded")
+        self.assertEqual(self.lua.eval("landed"), 0)
+        self.assertFalse(game.act(action)["ok"])
+        self.assertEqual(receiver.proof(ex, obs, {}, {})["unit"], 505)
+        self.lua.execute("installed.valid=false")
+        self.assertIsNone(receiver.proof(ex, obs, {}, {}))
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

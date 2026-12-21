@@ -1270,6 +1270,12 @@ return success{status="running"}
             from ..freighter_route import SEND
 
             body += SEND
+        elif kind == "vulcanus_receiver":
+            from ..vulcanus_receiver import BUILD
+
+            if self.backend != "assisted":
+                raise ValueError("vulcanus_receiver requires the assisted backend")
+            body += BUILD
         elif kind == "vulcanus_drop":
             from ..vulcanus_drop import SEND
 

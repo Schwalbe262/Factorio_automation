@@ -422,6 +422,9 @@ class RocketTailTests(unittest.TestCase):
         drop = next(r for r in tail if r["id"] == "vulcanus_drop")
         self.assertEqual(drop["after"], ["freighter_repeat"])
         self.assertEqual(CAPABILITIES[drop["capability"]]["requires"], drop["after"])
+        receiver = next(r for r in tail if r["id"] == "vulcanus_receiver")
+        self.assertEqual(receiver["after"], ["vulcanus_drop"])
+        self.assertEqual(CAPABILITIES[receiver["capability"]]["requires"], receiver["after"])
         prior = "orbital_collection"
         for row, expected in zip(
             next_trip["tail"][-12:],

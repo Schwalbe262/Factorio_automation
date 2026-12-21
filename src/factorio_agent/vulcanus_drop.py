@@ -40,6 +40,12 @@ local function survey()
   end
   if not order.sent then return failure("vulcanus_drop_reconcile_required")end
   if order.pod.valid then return success{status="waiting",reason="vulcanus_pod_in_flight"}end
+  local built=order.receiver
+  if built and built.container and built.origin and built.tick>=order.tick and built.tick<=game.tick then
+   return success{status="succeeded",reason="delivered pad consumed by Vulcanus construction",
+    platform=p.index,hub=order.hub,surface=s.index,container=built.container,position=built.origin,
+    sent_tick=order.tick,installed_tick=built.tick,item=pad.name,count=1,unloading_verified=true}
+  end
   local box,conflict=landed(s)
   if conflict or not box then return failure("vulcanus_landing_unconfirmed")end
   return success{status="succeeded",reason="landing pad received in a Vulcanus cargo pod",

@@ -582,6 +582,11 @@ CAPABILITIES = {
         "requires": ["freighter_route"],
         "effect": "raise native hub production and schedule reserves for repeated yellow ammunition trips after the armed return",
     },
+    "vulcanus_receiver": {
+        "parameters": {},
+        "requires": ["vulcanus_drop"],
+        "effect": "consume the delivered landing pad to commission the Vulcanus receiver in assisted mode",
+    },
     "vulcanus_drop": {
         "parameters": {},
         "requires": ["freighter_repeat"],

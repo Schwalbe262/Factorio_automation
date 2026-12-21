@@ -191,6 +191,12 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, state, mirror=True)
 
+    def vulcanus_receiver(self):
+        """Survey the cargo pod's own surface without reusing Nauvis site coordinates."""
+        from ..vulcanus_receiver import SURVEY
+
+        return self.game.query(SURVEY)
+
     def parallel_cable(self, builder, obs, board, row):
         from ..parallel_cable import prepare
 
