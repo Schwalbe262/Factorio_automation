@@ -20,11 +20,63 @@ ORDER = (
 )
 
 
-def grow(ex, obs):
-    """Fill the second reserved slot once the feed holds two minutes for both machines."""
-    if obs["tick"] < getattr(ex, "next_processor_growth", 0):
+def grow_during_wait(ex, obs, result):
+    """Spend a sustained rocket shortfall on the existing acid-connected row."""
+    evidence = result.get("evidence") or {}
+    need = evidence.get("need")
+    if (
+        result.get("status") != "waiting"
+        or evidence.get("item") != ITEM
+        or type(need) is not int
+        or need < 10
+        or not obs.get("technologies", {}).get("rocket-silo")
+        or not obs.get("enabled_recipes", {}).get(ITEM)
+        or getattr(getattr(ex, "game", None), "backend", None) != "assisted"
+        or any(e.get("status_name") == "low_power" for e in obs["entities"])
+    ):
         return None
-    ex.next_processor_growth = obs["tick"] + 180
+    return grow(ex, obs, launch_demand=True)
+
+
+def _accelerate(ex, obs, machine):
+    from .oil_speed import MODULE, buy_module
+
+    if (
+        machine["name"] != MACHINE
+        or machine.get("free_speed_slots", 0) < 1
+        or not obs["technologies"].get(MODULE)
+        or not obs["enabled_recipes"].get(MODULE)
+    ):
+        return None
+    if not obs["inventory"].get(MODULE):
+        blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+        if (
+            blue.get("phase") == "verified"
+            and blue.get("world_id") == obs["world_id"]
+            and blue.get("catalog_fingerprint") == ex.catalog.fingerprint
+        ):
+            return buy_module(ex, obs, blue)
+        return None
+    return dict(
+        type="insert",
+        name=MACHINE,
+        position=machine["position"],
+        unit_number=machine["unit_number"],
+        world_id=obs["world_id"],
+        expected_recipe=ITEM,
+        item=MODULE,
+        count=1,
+        inventory="crafter_modules",
+        reason="accelerate a supplied processor without room for a second assembler",
+    )
+
+
+def grow(ex, obs, *, launch_demand=False):
+    """Fill the second reserved slot once the feed holds two minutes for both machines."""
+    timer = "next_launch_growth" if launch_demand else "next_processor_growth"
+    if obs["tick"] < getattr(ex, timer, 0):
+        return None
+    setattr(ex, timer, obs["tick"] + 180)
     rows = ex.production_rows
     state = rows.state(ITEM) or {}
     if (
@@ -34,12 +86,15 @@ def grow(ex, obs):
         or state.get("item") != ITEM
         or not state.get("bar_set")
         or state.get("refit")
-        or state.get("sibling")
+        or (state.get("sibling") and not launch_demand)
     ):
         return None
     main = state["line"]["main"]
     if state["phase"] == "verified":
-        if main["count"] != 1 or not main["growth"]["remaining_slots"] or obs.get("research") != "rocket-silo":
+        compact = not main["growth"]["remaining_slots"]
+        if main["count"] != 1 or (not launch_demand and (compact or obs.get("research") != "rocket-silo")):
+            return None
+        if state.get("sibling") and not compact:
             return None
         if (rows._board(obs) or {}).get("blocks", {}).get("production_row_" + ITEM) != state["plan"]:
             return None
@@ -53,6 +108,14 @@ def grow(ex, obs):
         ):
             return None
         target = main["rated_per_minute"] * 2
+        if launch_demand:
+            chest = state["line"]["tail"]["chest"]
+            if (chest["name"], xy(chest)) not in live:
+                return None
+            for ingredient in ex.catalog.recipes[ITEM]["ingredients"]:
+                storage = "fluids" if ingredient["type"] == "fluid" else "inventory"
+                if (machine.get(storage) or {}).get(ingredient["name"], 0) < ingredient["amount"]:
+                    return None
         tiles = {xy(e): e["direction"] for e in state["plan"]["entities"] if e["name"] == "transport-belt"}
         belts = [
             e.get("belt_inventory") or {}
@@ -65,7 +128,9 @@ def grow(ex, obs):
                 and sum(b.get(ingredient["name"], 0) for b in belts) < 2 * target * ingredient["amount"]
             ):
                 return None
-    elif state["phase"] == "build" and state.get("extended") == 1 and main["count"] == 2:
+        if compact:
+            return _accelerate(ex, obs, machine)
+    elif not launch_demand and state["phase"] == "build" and state.get("extended") == 1 and main["count"] == 2:
         target = state["requested_rate"]
     else:
         return None

@@ -1013,12 +1013,13 @@ end
                     body += """
 local recipe=(e.name=="oil-refinery" or e.name=="assembling-machine-2" or e.name=="chemical-plant") and e.get_recipe()
 local allowed={["advanced-circuit"]=true,["engine-unit"]=true,["chemical-science-pack"]=true,["rocket-fuel"]=true,
- ["low-density-structure"]=true}
+ ["low-density-structure"]=true,["processing-unit"]=true}
 local valid=recipe and ((e.name=="oil-refinery" and ((recipe.name=="basic-oil-processing" and not x.expected_recipe)
  or (recipe.name=="advanced-oil-processing" and recipe.name==x.expected_recipe)))
  or (e.name=="chemical-plant" and recipe.name=="solid-fuel-from-petroleum-gas" and recipe.name==x.expected_recipe)
  or (e.name=="assembling-machine-2" and allowed[recipe.name] and recipe.name==x.expected_recipe))
 if not valid or e.force~=f or e.unit_number~=x.unit_number
+ or (recipe.name=="processing-unit" and (not d or not x.world_id or d.world_id~=x.world_id))
  or x.item~="speed-module" or x.count~=1 or not f.technologies["speed-module"].researched
  or not e.get_module_inventory() or e.get_module_inventory().index~=defines.inventory.crafter_modules
  then return failure("crafter_upgrade_changed") end

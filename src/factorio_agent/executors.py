@@ -1638,7 +1638,14 @@ class StarterExecutors:
                     wire = grow_cable(self, obs)
                     if wire:
                         return wire
-                    if capability in ("research", "rocket_silo"):
+                    if capability in (
+                        "research",
+                        "rocket_silo",
+                        "rocket_parts",
+                        "rocket_launch",
+                        "orbital_delivery",
+                        "orbital_workshop",
+                    ):
                         expansion = grow_processors(self, obs)
                         if expansion:
                             return expansion
@@ -1671,6 +1678,18 @@ class StarterExecutors:
                 if repair:
                     return repair
             result = handler_for(capability).step(self, obs, parameters)
+            if result and capability in (
+                "rocket_silo",
+                "rocket_parts",
+                "rocket_launch",
+                "orbital_delivery",
+                "orbital_workshop",
+            ):
+                from .processor_restore import grow_during_wait
+
+                expansion = grow_during_wait(self, obs, result)
+                if expansion:
+                    return expansion
             if (
                 result
                 and result.get("status") == "waiting"

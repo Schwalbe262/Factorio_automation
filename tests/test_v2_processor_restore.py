@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from factorio_agent.processor_restore import restore, ITEM, MACHINE
+from factorio_agent.processor_restore import restore, grow_during_wait, ITEM, MACHINE
 
 
 class ProcessorRepair(TestCase):
@@ -49,6 +49,103 @@ class ProcessorRepair(TestCase):
     def step(self):
         self.obs["tick"] += 301
         return restore(self.ex, self.obs)
+
+    def launch_row(self, spare=0):
+        self.obs.update(inventory={"speed-module": 1})
+        self.obs["technologies"]["speed-module"] = True
+        self.obs["enabled_recipes"]["speed-module"] = True
+        self.state["line"]["main"] = dict(
+            count=1, growth=dict(remaining_slots=spare), rated_per_minute=1, entities=[self.machine]
+        )
+        self.obs["entities"].pop()
+        machine = dict(
+            self.machine,
+            unit_number=81,
+            status_name="working",
+            products_finished=55,
+            free_speed_slots=2,
+            inventory={"advanced-circuit": 2, "electronic-circuit": 20},
+            fluids={"sulfuric-acid": 5},
+        )
+        self.obs["entities"].append(machine)
+        inputs = [dict(type="fluid", name="sulfuric-acid", amount=5)]
+        for i, (name, count) in enumerate(machine["inventory"].items()):
+            inputs.append(dict(type="item", name=name, amount=count))
+            spec = dict(name="transport-belt", direction=4, position=dict(x=i + 3.5, y=4.5))
+            self.state["plan"]["entities"].append(spec)
+            self.obs["entities"].append(dict(spec, unit_number=84 + i, belt_inventory={name: 4 * count}))
+        self.ex.catalog.recipes = {ITEM: dict(ingredients=inputs)}
+        return machine
+
+    def wait(self, need=19):
+        self.obs["tick"] += 181
+        return grow_during_wait(self.ex, self.obs, dict(status="waiting", evidence=dict(item=ITEM, need=need)))
+
+    def test_post_research_doubles_supplied_row_in_reserved_slot(self):
+        self.launch_row(spare=1)
+        self.ex.production_rows.step.return_value = dict(type="build")
+        self.assertIsNone(self.wait(1))
+        self.assertEqual(self.wait()["type"], "build")
+        self.ex.production_rows.step.assert_called_once_with(self.obs, dict(item=ITEM, rate_per_minute=2))
+
+    def test_failed_sibling_siting_does_not_freeze_compact_row(self):
+        m = self.launch_row()
+        self.state["sibling"] = dict(key=ITEM + "__row2", rate=1.5)
+        for target, key, value in [
+            (m, "fluids", {}),
+            (m, "inventory", {}),
+            (m, "status_name", "low_power"),
+            (m, "free_speed_slots", 0),
+            (self.obs["technologies"], "speed-module", False),
+            (self.board, "blocks", {}),
+            (self.state, "world_id", "other"),
+        ]:
+            with patch.dict(target, {key: value}):
+                self.assertIsNone(self.wait())
+        act = self.wait()
+        self.assertEqual(
+            (act["type"], act["unit_number"], act["expected_recipe"], act["item"]), ("insert", 81, ITEM, "speed-module")
+        )
+        self.ex.production_rows.step.assert_not_called()
+
+    def test_paid_processor_module_rechecks_native_target(self):
+        import json
+        from factorio_agent.core.deterministic_game import DeterministicGame
+
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("optional Lua runtime")
+        self.launch_row()
+        act = self.wait()
+        lua = LuaRuntime()
+        lua.globals().helpers = lua.table_from(
+            dict(json_to_table=lambda raw: lua.table_from(json.loads(raw), recursive=True))
+        )
+        lua.execute("""
+function success(x) return x.moved end
+function failure(r) return r end
+d={world_id="w"}
+f={technologies={["speed-module"]={researched=true}}}
+defines={inventory={crafter_modules=7}}
+held=1
+installed=0
+a={valid=true,get_main_inventory=function()return {
+ get_item_count=function()return held end,remove=function(t)held=held-t.count end}end}
+local slots={index=7,insert=function(t) installed=installed+t.count return t.count end}
+function target()return {name="assembling-machine-2",unit_number=81,force=f,
+ get_recipe=function()return {name="processing-unit"}end,get_module_inventory=function()return slots end,
+ get_inventory=function()return slots end} end
+""")
+        game = DeterministicGame.__new__(DeterministicGame)
+        game.backend = "assisted"
+        game._record_action = lambda action, result: result
+        game.query = lua.execute
+        for change in (dict(world_id="other"), dict(unit_number=82), dict(expected_recipe="engine-unit")):
+            self.assertEqual(game.act(dict(act, **change)), "crafter_upgrade_changed")
+        self.assertEqual(game.act(act), 1)
+        self.assertEqual(game.act(act), 0)
+        self.assertEqual((lua.globals().held, lua.globals().installed), (0, 1))
 
     def test_double_only_after_two_minutes_of_both_feeds_and_finish_after_research(self):
         from factorio_agent.processor_restore import grow
