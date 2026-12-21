@@ -172,6 +172,54 @@ class LineDesignTests(unittest.TestCase):
 
 @unittest.skipIf(real_catalog() is None, "real eval-780299489 catalog not available")
 class RealLineTests(unittest.TestCase):
+    def test_filled_engine_stock_row_keeps_poles_and_all_ports_on_upgrade(self):
+        from types import SimpleNamespace
+        from factorio_agent import row_refit
+
+        c = real_catalog()
+        enabled = sorted(c.recipes)
+        genome = dict(form="row", machine=AM1, spare="default", modules={}, beacons=[])
+        start = design_line(
+            c,
+            "engine-unit",
+            6,
+            inserter="fast-inserter",
+            enabled=enabled,
+            sourced=PLATES.__contains__,
+            chest="steel-chest",
+            genome=genome,
+        )
+        line = extend_line(c, start, 2)
+        line["spec"]["rate_per_minute"] = 12
+        state = dict(
+            item="engine-unit",
+            phase="verified",
+            line=line,
+            canonical=line,
+            extended=2,
+            layout=dict(genome=genome),
+            plan=dict(entities=line["entities"]),
+            transform=dict(origin=[0, 0], rotation=0, mirror=None),
+        )
+        needs = dict(ok=True, enabled=enabled, inserter="fast-inserter")
+        rows = SimpleNamespace(catalog=c, _requirements=lambda *_: needs)
+        obs = dict(entities=[dict(e, unit_number=i) for i, e in enumerate(line["entities"], 1)])
+        box = next(e for e in obs["entities"] if e["name"] == "steel-chest")
+        box["inventory"] = {"engine-unit": 12}
+        self.assertIsNone(row_refit.stock_engine_upgrade(rows, obs, state, 22))
+        obs["inventory"] = {"assembling-machine-2": 4}
+        for stock, draw in ((0, 22), (150, 22), (12, 12), (12, 14)):
+            box["inventory"] = {"engine-unit": stock}
+            self.assertIsNone(row_refit.stock_engine_upgrade(rows, obs, state, draw))
+        change = row_refit.stock_engine_upgrade(rows, obs, state, 22)
+        self.assertEqual(change["materials"], {"assembling-machine-2": 4})
+        self.assertEqual(change["rate"], 18)
+        self.assertEqual(row_refit._ports(line), row_refit._ports(change["world"]))
+        self.assertEqual({xy(e) for e in line["entities"]}, {xy(e) for e in change["world"]["entities"]})
+        self.assertFalse(audit_line(c, change["world"]))
+        next(e for e in obs["entities"] if e["name"] == AM1 and e.get("recipe") == "engine-unit")["recipe"] = "pipe"
+        self.assertIsNone(row_refit.stock_engine_upgrade(rows, obs, state, 22))
+
     def test_buffered_engine_refit_preserves_belt_ports_before_science(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

@@ -36,9 +36,16 @@ def _changes(old, new, live):
     return swaps
 
 
-def prepare(rows, obs, state, target, needs, options):
+def prepare(rows, obs, state, target, needs, options, *, filled_engine=False):
     line = state["line"]
     genome = line.get("genome")
+    if filled_engine:
+        # An extended row has consumed its original spare slots. Recreating
+        # the original spare policy would move the output beyond the frame.
+        genome = genome or (state.get("layout") or {}).get("genome")
+        if not genome or genome.get("form") != "row" or genome.get("machine") != "assembling-machine-1":
+            return None
+        genome = dict(genome, spare="none")
     if (
         not genome
         or (is_belt_output(line) and state["item"] != "engine-unit")
@@ -64,7 +71,8 @@ def prepare(rows, obs, state, target, needs, options):
     if not buffer:
         return None
     inputs = {p["item"] for p in line["inputs"]}
-    for machine in dict.fromkeys([genome["machine"], "assembling-machine-2"]):
+    machines = ["assembling-machine-2"] if filled_engine else [genome["machine"], "assembling-machine-2"]
+    for machine in dict.fromkeys(machines):
         if machine not in needs["enabled"]:
             continue
         try:
@@ -80,13 +88,22 @@ def prepare(rows, obs, state, target, needs, options):
             )
             design = dict(design_line(rows.catalog, **args), arguments=args)
             canonical = builder_for(rows.catalog, design)(*state["canonical"]["reserved_area"][0])
+            if filled_engine:
+                # Extending in stages can leave extra power poles. Keep
+                # them in the published layout and audit their footprints.
+                occupied = {xy(e) for e in canonical["entities"]}
+                canonical["entities"].extend(
+                    e
+                    for e in state["canonical"]["entities"]
+                    if e["name"] == "small-electric-pole" and xy(e) not in occupied
+                )
             world = turned(state, canonical)
         except ValueError:
             continue
         if world["stock_rate_per_minute"] + 1e-6 < target or audit(rows.catalog, world):
             continue
         changes = _changes(line, world, live)
-        if not changes or (belt and any(c["new"].get("recipe") != "engine-unit" for c in changes)):
+        if not changes or ((belt or filled_engine) and any(c["new"].get("recipe") != "engine-unit" for c in changes)):
             continue
         seconds = 2 * len(changes) * SECONDS_PER_ENTITY + TRIP_SECONDS
         lost = max(0.0, seconds - buffer * 60 / target)
@@ -103,6 +120,55 @@ def prepare(rows, obs, state, target, needs, options):
             rate=target,
         )
     return None
+
+
+def stock_engine_upgrade(rows, obs, state, demand):
+    """Compare a buffered, in-place upgrade with ten minutes of projected science draw."""
+    from .progression import raw_cost
+    from .research_capacity import _evidence_from_supply, _fund
+    from .row_growth import options
+    from .throughput_growth import MAX_RATIO, MIN_SAVING_SECONDS
+
+    line = state["line"]
+    main = line["main"]
+    if (
+        state["item"] != "engine-unit"
+        or is_belt_output(line)
+        or main.get("machine") != "assembling-machine-1"
+        or main["growth"]["remaining_slots"]
+        or not state.get("canonical")
+        or not state.get("extended")
+    ):
+        return None
+    current = line["stock_rate_per_minute"]
+    target = min(24, current * 1.5)
+    if demand <= current or target <= current:
+        return None
+    needs = rows._requirements(obs, state["item"])
+    if not needs["ok"] or "assembling-machine-2" not in needs["enabled"]:
+        return None
+    chest = line["tail"]["chest"]
+    stock = next(
+        (
+            e.get("inventory", {}).get(state["item"], 0)
+            for e in obs["entities"]
+            if e["name"] == chest["name"] and xy(e) == xy(chest)
+        ),
+        0,
+    )
+    remaining = 10 * demand - stock
+    if not stock or remaining <= 10 * current:
+        return None
+    change = prepare(rows, obs, state, target, needs, options(state, target), filled_engine=True)
+    if not change:
+        return None
+    missing = Counter(change["materials"]) - Counter(obs.get("inventory", {}))
+    funding = _fund(raw_cost(rows.catalog, missing), _evidence_from_supply(obs)) if missing else 0
+    wait = remaining * 60 / current
+    expand = max(600, funding + change["seconds"] + change["lost_output_seconds"] + remaining * 60 / target)
+    if wait - expand < MIN_SAVING_SECONDS or expand > MAX_RATIO * wait:
+        return None
+    return dict(change, saved_seconds=round(wait - expand), funding_seconds=round(funding))
 
 
 def engine_upgrade(rows, obs):

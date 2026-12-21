@@ -59,6 +59,19 @@ class ParallelScienceTests(unittest.TestCase):
         machine["status_name"] = "working"
         self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
         self.assertEqual(rows.step.call_args.args[1]["rate_per_minute"], 23.4375)
+        state["line"]["main"].update(
+            count=4, rated_per_minute=12, machine="assembling-machine-1", growth=dict(remaining_slots=0)
+        )
+        state.update(requested_rate=12, extended=2)
+        rows.save = Mock()
+        with patch("factorio_agent.row_refit.stock_engine_upgrade", return_value={"rate": 18}) as upgrade:
+            self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+            upgrade.assert_called_once_with(rows, self.obs, state, 18.75)
+            rows.save.assert_called_once_with("engine-unit", state)
+        self.obs["research"] = None
+        self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+        self.assertEqual(rows.step.call_args.args[1]["rate_per_minute"], 18)
+        state.pop("refit")
         self.obs["research"] = None
         state.update(phase="build", extended=2, requested_rate=12)
         self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")

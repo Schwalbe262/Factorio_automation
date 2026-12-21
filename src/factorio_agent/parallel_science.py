@@ -245,7 +245,7 @@ def _units(ex, obs, file):
 
 
 def grow_engines(ex, obs):
-    """Use the stock row's free slots once commissioned blue machines need engines."""
+    """Fill free slots, then price a buffered upgrade for a saturated engine row."""
     from .planned_products import ENGINE_ROW
 
     rows = getattr(ex, "production_rows", None)
@@ -254,7 +254,7 @@ def grow_engines(ex, obs):
         return None
     item = ENGINE_ROW["item"]
     state = rows.state(item)
-    if not state or state.get("key") != item or state.get("item") != item or state.get("refit") or state.get("sibling"):
+    if not state or state.get("key") != item or state.get("item") != item or state.get("sibling"):
         return None
     if any(
         s.get("world_id") != obs["world_id"] or s.get("catalog_fingerprint") != ex.catalog.fingerprint
@@ -262,13 +262,22 @@ def grow_engines(ex, obs):
     ):
         return None
     base = ENGINE_ROW["rate_per_minute"]
-    if state["phase"] == "verified":
+    if state.get("refit"):
+        target = state["refit"]["rate"]
+    elif state["phase"] == "verified":
         if not obs.get("research"):
             return None
         main = state["line"]["main"]
         slots = main["growth"]["remaining_slots"]
         ceiling = min(4 * base, main["rated_per_minute"] * (main["count"] + slots) / main["count"])
-        if state["requested_rate"] >= ceiling:
+        full = state["requested_rate"] >= ceiling
+        if full and (
+            slots
+            or ceiling >= 4 * base
+            or main.get("machine") != "assembling-machine-1"
+            or not obs.get("enabled_recipes", {}).get(MACHINE)
+            or obs["tick"] < getattr(ex, "next_stock_engine_upgrade", 0)
+        ):
             return None
         parallel = producing_units(ex, obs)
         units = set(blue.get("commissioning_proof", {}).get("science_units", [])) | parallel
@@ -286,7 +295,8 @@ def grow_engines(ex, obs):
         engines = next(i["amount"] for i in recipe["ingredients"] if i["name"] == item)
         speed = sum(ex.catalog.entities[name]["crafting_speed"] for name in active.values())
         # Allow a quarter of the science draw for other consumers and delivery gaps.
-        demand = 1.25 * speed * 60 * engines / recipe["energy"]
+        draw = speed * 60 * engines / recipe["energy"]
+        demand = 1.25 * draw
         short = any(
             e.get("unit_number") in active
             and e.get("status_name") == "item_ingredient_shortage"
@@ -296,7 +306,17 @@ def grow_engines(ex, obs):
             for e in obs["entities"]
         )
         target = min(ceiling, max(2 * base if short or parallel.intersection(active) else base, demand))
-        if target <= state["requested_rate"]:
+        if full:
+            from .row_refit import stock_engine_upgrade
+
+            ex.next_stock_engine_upgrade = obs["tick"] + 600
+            change = stock_engine_upgrade(rows, obs, state, draw)
+            if not change:
+                return None
+            state["refit"] = change
+            rows.save(item, state)
+            target = change["rate"]
+        elif target <= state["requested_rate"]:
             return None
     elif state["phase"] == "build" and state.get("extended") and base < state["requested_rate"] <= 4 * base:
         target = state["requested_rate"]
