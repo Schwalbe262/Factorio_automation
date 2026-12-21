@@ -95,8 +95,13 @@ class FurnaceUpgrade:
         banks = [b for b in mining.get("banks", []) if b.get("ready") and b["plan"]["resource"] == resource]
         if getattr(self, "outposts", None) is not None:
             proofs = [self.outposts.bank_proof(obs, deepcopy(b)) for b in banks]
-            if any(p is None for p in proofs):
-                return {"ok": False, "reason": "restore_existing_mining_before_furnace_upgrade"}
+            for bank, proof in zip(banks, proofs):
+                if proof is None:
+                    return dict(
+                        ok=False,
+                        reason="restore_existing_mining_before_furnace_upgrade",
+                        defense_scope_id=bank.get("defense_scope_id"),
+                    )
             return {
                 "ok": True,
                 "available": sum(p["nominal_rate_per_minute"] for p in proofs),
@@ -329,6 +334,28 @@ class FurnaceUpgrade:
         self._save()
         return None
 
+    def _supply_block(self, obs, resource, error):
+        # A quiet-start mine can lose its defense exemption after commissioning.
+        # Reuse the mine's paid deployment path before starting a replacement.
+        scope = error.get("defense_scope_id")
+        if scope and error.get("reason") == "restore_existing_mining_before_furnace_upgrade":
+            state = self.outposts.state
+            if (
+                state.get("world_id") == obs["world_id"]
+                and state.get("catalog_fingerprint") == self.catalog.fingerprint
+            ):
+                for bank in state.get("banks", []):
+                    if (
+                        bank.get("ready")
+                        and bank.get("defense_scope_id") == scope
+                        and bank["plan"]["resource"] == resource
+                    ):
+                        action = self.outposts._construction_coverage(obs, bank)
+                        if action:
+                            return action
+                        break
+        return {"status": "blocked", **error}
+
     def step(self, obs, parameters):
         validate_upgrade(parameters)
         if self.state and (
@@ -345,7 +372,7 @@ class FurnaceUpgrade:
         if not self.state:
             prepared = self.prepare(obs, parameters)
             if not prepared.get("ok"):
-                return {"status": "blocked", **prepared}
+                return self._supply_block(obs, parameters["resource"], prepared)
             self.state = prepared
             self._save()
         actual = {(e["name"], *xy(e)): e for e in obs["entities"]}
@@ -406,7 +433,7 @@ class FurnaceUpgrade:
             # again before starting another physical replacement transaction.
             mining_error = self._mining_guard(obs, self.state["resource"], self.state["requested_rate"])
             if mining_error:
-                return {"status": "blocked", **mining_error}
+                return self._supply_block(obs, self.state["resource"], mining_error)
             current = actual.get(("stone-furnace", *xy(target)))
             if (
                 not current

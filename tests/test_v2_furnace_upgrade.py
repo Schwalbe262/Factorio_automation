@@ -226,6 +226,26 @@ class FurnaceUpgradeTests(unittest.TestCase):
         )
         self.assertFalse(self.controller.path.exists())
 
+    def test_lapsed_mine_defense_is_serviced_before_retrofit(self):
+        path = self.root / "mining-outposts.json"
+        state = json.loads(path.read_text())
+        state.update(catalog_fingerprint="catalog")
+        bank = state["banks"][0]
+        bank.update(defense_scope_id="mine")
+        path.write_text(json.dumps(state))
+        outposts = self.controller.outposts = Mock(state=state)
+        outposts.bank_proof.return_value = None
+        outposts._construction_coverage.return_value = {"type": "take_full_magazines"}
+        self.assertEqual(self.controller.step(self.obs, self.request)["type"], "take_full_magazines")
+        outposts._construction_coverage.assert_called_once_with(self.obs, bank)
+        state["world_id"] = "other"
+        self.assertEqual(self.controller.step(self.obs, self.request)["status"], "blocked")
+        state["world_id"] = "w"
+        bank["defense_scope_id"] = "different"
+        self.assertEqual(self.controller.step(self.obs, self.request)["status"], "blocked")
+        outposts._construction_coverage.assert_called_once()
+        self.assertFalse(self.controller.path.exists())
+
     def test_supply_drop_blocks_new_transaction_but_finishes_an_already_mined_gap(self):
         self.controller.state = self.controller.prepare(self.obs, self.request)
         self.controller.outposts = Mock()
