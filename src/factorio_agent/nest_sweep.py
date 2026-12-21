@@ -1001,9 +1001,13 @@ class NestSweep(NestAssault):
                         if action:
                             return action
             if prior:
-                names = set(prior["new_posts"])
+                # A scope can borrow an existing oil guard as its second anchor.
+                # Its previous losses predate this approach and must not retire
+                # the new site. Include it in current repair costs and authority.
+                added = set(prior["new_posts"])
+                names = added | set(prior.get("covering_posts", ()))
                 posts = [p for p in self.perimeter.state["posts"] if p["name"] in names]
-                if any(len(p.get("lost_unit_numbers", [])) >= 3 for p in posts):
+                if any(p["name"] in added and len(p.get("lost_unit_numbers", [])) >= 3 for p in posts):
                     return dict(status="blocked", reason="pollution_rear_repeated_losses_need_new_site")
                 live = {
                     tuple(e["position"][k] for k in ("x", "y")) for e in obs["entities"] if e["name"] == "gun-turret"

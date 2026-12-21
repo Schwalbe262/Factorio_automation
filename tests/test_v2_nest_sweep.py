@@ -211,6 +211,38 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
         self.assertEqual(self.op.pollution_step(self.obs, 14)["status"], "blocked")
         self.assertTrue(self.op.alternate_rear)
 
+    def test_existing_oil_anchor_counts_toward_prepaid_rear_and_repair(self):
+        self.op.state = {}
+        scope = dict(new_posts=["rear"], covering_posts=["rear", "oil"], areas=[])
+        self.perimeter.state = dict(
+            coverage_scopes={"pollution:14": scope},
+            posts=[
+                dict(name="oil", position=dict(x=1, y=2), lost_unit_numbers=[1, 2, 3, 4]),
+                dict(name="rear", position=dict(x=25, y=2)),
+            ],
+        )
+        self.bootstrap.ensure_item.return_value = dict(type="craft")
+        self.assertEqual(self.op.pollution_step(self.obs, 14), dict(type="craft"))
+        self.bootstrap.ensure_item.assert_called_once_with(self.obs, "gun-turret", 12)
+        self.obs["inventory"]["gun-turret"] = 12
+        self.op.ammo_source = Mock()
+        self.op.ammo_source.ensure_full_magazines.return_value = None
+        source = self.perimeter.ammo_source = Mock(commissioned=True)
+        source.ensure_full_magazines.return_value = dict(type="take_full_magazines")
+        self.assertEqual(self.op.pollution_step(self.obs, 14)["type"], "take_full_magazines")
+        self.op.ammo_source.ensure_full_magazines.assert_called_once_with(self.obs, 200)
+        source.ensure_full_magazines.assert_called_once_with(self.obs, 40)
+        self.perimeter.ensure_coverage.assert_not_called()
+        source.ensure_full_magazines.return_value = None
+        self.perimeter.ensure_coverage.return_value = dict(
+            status="blocked", reason="existing_defense_post_missing_requires_explicit_repair", evidence=dict(post="oil")
+        )
+        self.perimeter.step.return_value = dict(type="build")
+        self.assertEqual(self.op.pollution_step(self.obs, 14), dict(type="build"))
+        self.perimeter.step.assert_called_once_with(self.obs, required_posts={"rear", "oil"})
+        self.perimeter.ensure_coverage.return_value["evidence"]["post"] = "unrelated"
+        self.assertEqual(self.op.pollution_step(self.obs, 14)["status"], "blocked")
+
     def test_reviewed_rear_needs_distinct_sites_and_complete_native_preview(self):
         self.op.polluted_spawner = 14
         rear = dict(x=0, y=0)
