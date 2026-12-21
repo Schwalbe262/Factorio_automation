@@ -130,6 +130,50 @@ class RateEvidenceTests(unittest.TestCase):
             self.assertEqual(row["observed_remaining_nominal_ore_supply"], 30)
             self.assertEqual(row["partial_upper_bound_per_minute"], 30)
 
+    def test_both_loaded_furnace_lanes_can_outgrow_registered_station_demand(self):
+        from factorio_agent.diagnostics import smelting_throughput_bounds
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            furnaces = [dict(name="stone-furnace", position=dict(x=i * 4, y=0)) for i in range(2)]
+            bank = dict(
+                resource="iron-ore",
+                product="iron-plate",
+                entities=furnaces,
+                producer_rows={"left": furnaces[:1], "right": furnaces[1:]},
+            )
+            drill = dict(name="electric-mining-drill", position=dict(x=12, y=12))
+            mine = dict(ready=True, nominal_rate_per_minute=60, plan=dict(resource="iron-ore", entities=[drill]))
+            bus = dict(stations=[dict(item="iron-plate", demand_per_minute=25)])
+            for name, fields in (
+                ("smelting-district", dict(banks=[bank])),
+                ("mining-outposts", dict(banks=[mine])),
+                ("pcb-board", dict(shared_main_bus=bus)),
+            ):
+                (root / (name + ".json")).write_text(json.dumps(dict(world_id="w", **fields)))
+            catalog = SimpleNamespace(
+                entities={"stone-furnace": {"crafting_speed": 1}, "steel-furnace": {"crafting_speed": 2}},
+                recipes={"iron-plate": {"energy": 3.2, "products": [{"name": "iron-plate", "amount": 1}]}},
+            )
+            working = [
+                dict(
+                    e, status_name="working", products_finished=10, remaining_burning_fuel=5, inventory={"iron-ore": 2}
+                )
+                for e in furnaces
+            ]
+            miner = dict(drill, electric_network_connected=True, energy=100, status_name="working")
+            obs = dict(world_id="w", entities=[*working, miner])
+
+            def target():
+                return smelting_throughput_bounds(root, obs, catalog)["banks"][0]["steel_upgrade_rate"]
+
+            self.assertEqual(target(), 56.25)
+            working[1]["output_inventory"] = {"iron-plate": 5}
+            self.assertIsNone(target())
+            working[1].pop("output_inventory")
+            miner["status_name"] = "no_minable_resources"
+            self.assertIsNone(target())
+
     def test_electrical_peak_excludes_burner_thermal_consumption(self):
         with tempfile.TemporaryDirectory() as directory:
             catalog = SimpleNamespace(

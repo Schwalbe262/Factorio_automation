@@ -127,8 +127,19 @@ def smelting_throughput_bounds(root, obs, catalog):
             if e["name"] == "stone-furnace"
             and upgrade_ready(actual.get((e["name"], e["position"]["x"], e["position"]["y"])), bank["resource"])
         ]
+        # Construction pickups are absent from registered tap demand. Require
+        # both producer lanes to be working with ore, fuel and cleared outputs.
+        loaded = all(
+            bank["producer_rows"].get(side)
+            and all(
+                upgrade_ready(actual.get((e["name"], e["position"]["x"], e["position"]["y"])), bank["resource"])
+                for e in bank["producer_rows"][side]
+            )
+            for side in ("left", "right")
+        )
         upgrade = None
-        if candidates and observed_ore and claimed >= nominal * 0.9 and not state.get("paired"):
+        demand = claimed >= nominal * 0.9 or (claimed > 0 and loaded)
+        if candidates and observed_ore and demand and not state.get("paired"):
             gain = bank_capacities(catalog, [dict(bank, entities=candidates[:1])])[bank["resource"]]
             if gain > 0 and nominal + gain <= min(observed_ore, 2 * (belt_per_lane or 450)):
                 upgrade = nominal + gain
@@ -141,6 +152,7 @@ def smelting_throughput_bounds(root, obs, catalog):
                 # Every reserved slot built (smelting_capacity's ceiling for this bank).
                 "full_bank_capacity_per_minute": full,
                 "steel_upgrade_rate": upgrade,
+                "both_producer_lanes_loaded": loaded,
                 "claimed_bus_demand_per_minute": claimed,
                 "independent_producer_capacity_per_lane": capacities,
                 "unstacked_belt_capacity_per_lane": belt_per_lane,
