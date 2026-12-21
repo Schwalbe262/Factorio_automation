@@ -245,6 +245,32 @@ class TriggerTests(unittest.TestCase):
 
 
 class FeedTests(unittest.TestCase):
+    def test_perpendicular_edge_belt_is_preserved_by_the_feed_tunnel(self):
+        data = fixture()
+        edge = dict(name="transport-belt", position=dict(x=79.5, y=-79.5), direction=0, unit_number=987654)
+        obs = dict(world_id=data["world_id"], entities=[*data["entities"], edge])
+        with tempfile.TemporaryDirectory() as root:
+            ctl = controller(root, data)
+
+            def feeds():
+                return ctl._feeds(obs, data["shared_main_bus"], 5, sides=("left",))
+
+            feed = feeds()[0]
+            self.assertEqual(feed["along"], 30)
+            self.assertEqual(rs.xy(feed["port"]), (76.5, -79.5))
+            self.assertNotIn(edge["unit_number"], rs._feed_units(feed))
+            self.assertNotIn(rs.xy(edge), GEOMETRY._occupied_by_plan(feed["entities"]))
+            self.assertTrue(
+                any(p["input"] == [78.5, -79.5] and p["output"] == [80.5, -79.5] for p in feed["underground_pairs"])
+            )
+            edge["direction"] = 4
+            self.assertNotIn(30, [row["along"] for row in feeds()])
+            edge["direction"] = 0
+            obs["entities"].append(
+                dict(edge, name="underground-belt", position=dict(x=74.5, y=-79.5), direction=4, unit_number=987655)
+            )
+            self.assertNotIn(30, [row["along"] for row in feeds()])
+
     def test_east_feeds_meet_the_crude_pipe_and_a_bridged_port_beyond_it_fits(self):
         data = fixture()
         obs = {"world_id": data["world_id"], "entities": data["entities"]}

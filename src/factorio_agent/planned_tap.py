@@ -477,12 +477,13 @@ def layout(
 FEED = "feed"  # tap record kind of a feed: plates enter the bus instead of leaving it
 
 
-def feed_layout(view: BusView, item: str, side: str, along: int, *, span: int, reach: int = 0) -> dict:
+def feed_layout(view: BusView, item: str, side: str, along: int, *, span: int, reach: int = 0, edge_belts=()) -> dict:
     """One *feed* of ``item`` from ``side``: a tap mirrored about its splitter row ``s = along + 3``.
 
     ``reach`` moves the port that many tiles farther out on the branch row (the belts between
     are the feed's): a route then ends beyond a line that runs beside the band, such as a pipe
-    the feed bridges (``remote_smelting``).
+    the feed bridges (``remote_smelting``). Include a standing perpendicular
+    belt in ``edge_belts`` to put both underground mouths inside the feed.
 
     A block that makes ``item`` away from the district (a remote smelting block) puts its
     plates onto the built trunk of ``item`` (``remote_smelting``). Rows, bus-local::
@@ -560,7 +561,7 @@ def feed_layout(view: BusView, item: str, side: str, along: int, *, span: int, r
         if lat in lane_offsets and lat not in dived_offsets
     ]
     route = {"ok": True, "segments": segments, "metrics": {"length": len(segments), "turns": 1}}
-    branch = compile_crossings(route, virtual, maximum_span=span)
+    branch = compile_crossings(route, virtual + list(edge_belts), maximum_span=span)
     if not branch.get("ok"):
         return {"ok": False, "reason": "feed_branch_cannot_tunnel_under_lanes", "detail": branch.get("reason")}
     entities += branch["entities"]

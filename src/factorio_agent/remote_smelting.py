@@ -508,6 +508,7 @@ class RemoteSmelting(PlannedFurnaces):
             return False
 
         axis = VECTORS[view.facing]
+        underground = [e for e in obs["entities"] if e["name"] == "underground-belt"]
 
         def accept_with(bridging):
             def accept(row):
@@ -516,6 +517,25 @@ class RemoteSmelting(PlannedFurnaces):
                 ]
                 if not all(type(u) is int for u in units):
                     return refuse("feed_trunk_belt_not_observed")
+                # A crossing one tile before the port cannot surface on the
+                # incoming route. Extend the feed and own both mouths instead.
+                port = row["port"]
+                x, y = xy(port)
+                dx, dy = VECTORS[port["facing"]]
+                edge = tiles.get((x - dx, y - dy))
+                if edge and edge["name"] == "transport-belt" and not bridging:
+                    extended = planned_tap.feed_layout(
+                        view,
+                        self.kind.product,
+                        row["side"],
+                        row["along"],
+                        span=span,
+                        reach=4,
+                        edge_belts=[edge, *underground],
+                    )
+                    if not extended.get("ok"):
+                        return refuse("feed_edge_crossing_unavailable", edge)
+                    row.update(extended)
                 removed = {tuple(xy({"position": p})) for p in row["remove"]}
                 hits = {}
                 for e in row["entities"]:
