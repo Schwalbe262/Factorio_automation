@@ -107,6 +107,36 @@ class OilGatheringTests(unittest.TestCase):
         ).start()
         self.addCleanup(patch.stopall)
 
+    @patch("factorio_agent.power_grid.replan_power_bridge")
+    def test_radar_over_unbuilt_bridge_republishes_before_build(self, reroute):
+        pole = dict(name="small-electric-pole", position=dict(x=1.5, y=2.5), direction=0)
+        self.power.return_value["entities"] = [pole]
+        self.c.state = self.c.prepare(self.obs)
+        self.assertIsNone(self.c._reserve(self.obs))
+        original = self.c.state["plan"]
+        new = dict(pole, position=dict(x=4.5, y=2.5))
+        reroute.return_value = dict(
+            ok=True, entities=[new if e == pole else e for e in original["entities"]], wire_hops=2
+        )
+        blocked = dict(status="blocked", reason="reserved block placement is obstructed", evidence={"entity": pole})
+        self.builder.ensure_plan.side_effect = [blocked, {"type": "build"}]
+        self.assertEqual(self.c.step(self.obs), {"type": "build"})
+        self.assertEqual(reroute.call_args.kwargs["avoid"], [pole["position"]])
+        saved = json.loads((self.root / "pcb-board.json").read_text())["blocks"][self.c.block_id]
+        self.assertEqual(saved["entities"], self.builder.ensure_plan.call_args.args[1]["entities"])
+        self.assertIn(new, saved["entities"])
+        self.assertNotIn(pole, saved["entities"])
+        self.assertEqual(saved["ports"], original["ports"])
+        self.assertNotIn("previous_bridge_plan", self.c.state)
+
+    @patch("factorio_agent.power_grid.replan_power_bridge")
+    def test_oil_core_pole_never_replaced_as_bridge(self, reroute):
+        self.c.state = self.c.prepare(self.obs)
+        pole = self.c.state["core"]["power_port"]
+        blocked = dict(status="blocked", reason="reserved block placement is obstructed", evidence={"entity": pole})
+        self.assertEqual(self.c._reroute_power(self.obs, blocked), blocked)
+        reroute.assert_not_called()
+
     def install(self):
         self.c.state = self.c.prepare(self.obs)
         self.assertTrue(self.c.state["ok"], self.c.state)

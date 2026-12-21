@@ -573,6 +573,53 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
         self._save()
         return {"status": "waiting", "reason": "oil_replacing_exposed_empty_claim"}
 
+    def _reroute_power(self, obs, result):
+        from .power_grid import replan_power_bridge
+
+        if (
+            result.get("status") != "blocked"
+            or result.get("reason") != "reserved block placement is obstructed"
+            or self.state["phase"] != "build"
+            or self.state.get("bridge_replans", 0) >= 3
+        ):
+            return result
+        core, plan = self.state["core"], self.state["plan"]
+        fixed = {_key(e) for e in core["entities"]}
+        bridge = [e for e in plan["entities"] if e["name"] == "small-electric-pole" and _key(e) not in fixed]
+        blocked = (result.get("evidence") or {}).get("entity")
+        if blocked not in bridge or _key(blocked) in self.state["bindings"]:
+            return result
+        route = replan_power_bridge(
+            self.game,
+            self.builder,
+            obs,
+            plan,
+            power_port=core["power_port"]["position"],
+            bridge=bridge,
+            reserved=[e for e in core["entities"] if e["name"] != "small-electric-pole"],
+            avoid=[blocked["position"]],
+        )
+        if not route.get("ok"):
+            return result
+        check = preflight(self.game, self.builder, obs, route["entities"])
+        if not check.get("ok"):
+            return result
+        # Record both sides of the board swap before publishing any construction.
+        self.state["previous_bridge_plan"] = dict(plan, defense_scope_id=self.state["defense_scope_id"])
+        self.state["plan"] = dict(
+            plan,
+            **_plan(
+                route["entities"],
+                plan["ports"],
+                clear_obstacles=check["clear_obstacles"],
+                clearance_world_id=obs["world_id"],
+            ),
+        )
+        self.state["wire_hops"] = route["wire_hops"]
+        self.state["bridge_replans"] = self.state.get("bridge_replans", 0) + 1
+        self._save()
+        return self._reserve(obs) or self.builder.ensure_plan(obs, self.state["plan"])
+
     def _reserve(self, obs):
         path = self.path.parent / "pcb-board.json"
         board = json.loads(path.read_text(encoding="utf-8"))
@@ -581,6 +628,16 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
         name = self.block_id
         area = self.state["core"]["reserved_area"]
         old = board["blocks"].get(name)
+        prior = self.state.get("previous_bridge_plan")
+        if prior:
+            if old == prior:
+                retained = {_key(e) for e in self.state["plan"]["entities"]}
+                dropped = {_key(e) for e in prior["entities"]} - retained
+                if any(_key(e) in dropped for e in obs["entities"]):
+                    return {"status": "blocked", "reason": "oil_bridge_claim_no_longer_empty"}
+                old = None
+            elif old != dict(self.state["plan"], defense_scope_id=self.state["defense_scope_id"]):
+                return {"status": "blocked", "reason": "oil_previous_bridge_changed"}
         previous = self.state.get("empty_claim")
         if previous:
             if old == previous:
@@ -622,6 +679,9 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
             return {"status": "blocked", "reason": "oil_gathering_reservation_conflict"}
         board["blocks"][name] = dict(self.state["plan"], defense_scope_id=self.state["defense_scope_id"])
         _atomic_json(path, board)
+        if prior:
+            del self.state["previous_bridge_plan"]
+            self._save()
         if previous:
             del self.state["empty_claim"]
             self._save()
@@ -656,6 +716,8 @@ for _,spec in ipairs(specs)do if spec.name=="pipe"then local p=spec.position
         if result is not None:
             return self._replace_exposed(obs, result)
         result = self.builder.ensure_plan(obs, self.state["plan"])
+        if result.get("status") == "blocked":
+            result = self._reroute_power(obs, result)
         if result.get("status") != "succeeded":
             return result
         evidence = self.proof(obs)
