@@ -400,6 +400,12 @@ CAPABILITIES = {
         "native_recipes": ["rail", "train-stop"],
         "effect": "build a paid shuttle track and both stops and verify their positions and directions",
     },
+    "freight_terminals": {
+        "parameters": {"route": "fingerprint of the completed track and stops"},
+        "requires": ["freight_track"],
+        "native_recipes": ["fast-inserter", "iron-chest", "transport-belt", "small-electric-pole", "inserter"],
+        "effect": "build loading, unloading and refuelling hardware and verify powered arms at both stops",
+    },
     "ammo_production": {
         "parameters": {},
         "requires": ["planned_main_bus"],

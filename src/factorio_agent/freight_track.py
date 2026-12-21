@@ -12,6 +12,7 @@ from .core.deterministic_state import _atomic_json
 from .core.placement import RAIL_COST, rail_bounds
 from .planning import preflight
 from .site.masterplan import MasterPlan
+from .site.geometry import plan_rect
 
 CAPABILITY = "freight_track"
 
@@ -75,18 +76,33 @@ def freight_nodes(jobs, queue, obs, capabilities):
     if not key or CAPABILITY not in capabilities or not _ready(obs):
         return []
     done = {j.get("capability") for j in jobs if j.get("status") == "succeeded"}
-    if not set(capabilities[CAPABILITY]["requires"]) <= done or any(
-        j.get("capability") == CAPABILITY for j in (*jobs, *queue)
+    name = "freight_terminals" if CAPABILITY in done else CAPABILITY
+    if (
+        name not in capabilities
+        or not set(capabilities[name]["requires"]) <= done
+        or any(j.get("capability") == name for j in (*jobs, *queue))
     ):
         return []
+    if name != CAPABILITY:
+        from .freight_terminals import ready
+
+        if not ready(obs) or not any(
+            j.get("capability") == CAPABILITY
+            and j.get("status") == "succeeded"
+            and j.get("parameters") == {"route": key}
+            for j in jobs
+        ):
+            return []
     return [
         dict(
-            id="auto_freight_track",
-            capability=CAPABILITY,
+            id="auto_" + name,
+            capability=name,
             parameters=dict(route=key),
             priority=SCIENCE_GROWTH_PRIORITY - 2,
             depends_on=[],
-            reason="Build surveyed ore shuttle tracks and both stops during spare capacity",
+            reason="Build surveyed shuttle track and stops"
+            if name == CAPABILITY
+            else "Power the loading, unloading and refuelling equipment",
         )
     ]
 
@@ -116,7 +132,11 @@ def _conflict(ex, obs, board, plan):
     blocks = board["blocks"]
     rows = plan["entities"]
     for row in rows:
-        left, top, right, bottom = rail_bounds(row)
+        if row["name"] in RAIL_COST:
+            left, top, right, bottom = rail_bounds(row)
+        else:
+            rect = plan_rect(row)
+            left, top, right, bottom = rect.x0, rect.y0, rect.x1, rect.y1
         for block in blocks.values():
             area = block.get("reserved_area")
             if area and left < area[1][0] and right > area[0][0] and top < area[1][1] and bottom > area[0][1]:
@@ -174,6 +194,10 @@ def step(ex, obs, params):
 
 def proof(ex, obs, result, params):
     ctx = _context(ex, obs, params)
+    return track_evidence(ctx, obs)
+
+
+def track_evidence(ctx, obs):
     if not ctx or CAPABILITY not in ctx[1]["blocks"]:
         return None
     plan = ctx[2]

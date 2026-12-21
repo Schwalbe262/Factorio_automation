@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from factorio_agent import freight_track as ft
+from factorio_agent import freight_terminals as terminals
 from factorio_agent.capability_registry import handler_for
 from factorio_agent.core.placement import placement_count
 from factorio_agent.jobs import CAPABILITIES
@@ -99,3 +100,73 @@ class FreightTrackTests(unittest.TestCase):
         self.ex.game.query.side_effect = [{"ok": True}, {"ok": False, "reason": "far_obstruction"}]
         self.assertEqual(ft.step(self.ex, self.obs, self.params)["reason"], "far_obstruction")
         self.assertEqual(json.loads(self.board.read_text())["blocks"], {})
+
+    def test_terminal_gate_needs_completed_matching_route_and_recipes(self):
+        jobs = [dict(capability="freight_track", status="succeeded", parameters=self.params)]
+        self.obs[ft.CAPABILITY] = self.params["route"]
+        self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
+        self.obs["enabled_recipes"].update(dict.fromkeys(terminals.EQUIPMENT, True))
+        nodes = ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)
+        self.assertEqual(nodes[0]["capability"], terminals.CAPABILITY)
+        self.assertFalse(ft.freight_nodes(jobs, nodes, self.obs, CAPABILITIES))
+        jobs[0]["parameters"] = {"route": "0" * 64}
+        self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
+
+    def test_powered_terminals_replay(self):
+        def query(lua):
+            if ");local clear={}" not in lua or "args.points" not in lua:
+                return {"ok": True}
+            encoded = lua.split("helpers.json_to_table(", 1)[1].split(");local clear", 1)[0]
+            points = json.loads(json.loads(encoded))["points"]
+            return dict(ok=True, clear=list(range(1, len(points) + 1)))
+
+        self.ex.game.query.side_effect = query
+        board = json.loads(self.board.read_text())
+        board["blocks"][ft.CAPABILITY] = self.route
+        self.board.write_text(json.dumps(board))
+        self.obs["enabled_recipes"].update(dict.fromkeys(terminals.EQUIPMENT, True))
+        self.obs["inventory"].update(dict.fromkeys(terminals.EQUIPMENT, 200))
+
+        def built(q, i):
+            return dict(q, unit_number=i, electric_network_id=1, electric_network_connected=True, energy=100)
+
+        entities = self.obs["entities"]
+        entities.extend(built(q, i) for i, q in enumerate(self.route["entities"], 1))
+        entities.append(built(dict(name="steam-engine", position=dict(x=1, y=1)), 1001))
+        entities.append(built(dict(name="small-electric-pole", position=dict(x=3.5, y=3.5)), 1002))
+        for i in range(300):
+            result = terminals.step(self.ex, self.obs, self.params)
+            if result.get("status") == "succeeded":
+                break
+            for action in result.get("actions", [result]):
+                self.assertEqual(action.get("type"), "build", action)
+                self.obs["inventory"][action["item"]] -= 1
+                self.assertNotIn(ft._key(action), {ft._key(e) for e in entities})
+                entities.append(built(action, 1100 + len(entities)))
+        self.assertEqual(result.get("status"), "succeeded")
+
+        def proof():
+            return terminals.proof(self.ex, self.obs, result, self.params)
+
+        self.assertEqual(proof()["powered_arms"], 18)
+        poles = [e["position"] for e in entities if e["name"] == terminals.POLE]
+        for e in entities:
+            if e["name"] in terminals.ARMS | {"train-stop"}:
+                radius = 3 if e["name"] == "train-stop" else 2
+                self.assertTrue(any(max(abs(p[k] - e["position"][k]) for k in ("x", "y")) <= radius for p in poles), e)
+        connected = [poles.pop(0)]
+        for p in connected:
+            for q in poles.copy():
+                if sum((q[k] - p[k]) ** 2 for k in ("x", "y")) <= 7.5**2:
+                    connected.append(q)
+                    poles.remove(q)
+        self.assertFalse(poles)
+        for name in ("fast-inserter", "inserter", "train-stop", "steam-engine"):
+            row = next(e for e in entities if e["name"] == name)
+            row["energy"] = 0
+            self.assertIsNone(proof())
+            row["energy"] = 100
+        belt = next(e for e in entities if e["name"] == "transport-belt")
+        belt["direction"] = (belt["direction"] + 8) % 16
+        self.assertIsNone(proof())
+        self.assertEqual(terminals.step(self.ex, self.obs, self.params)["status"], "blocked")

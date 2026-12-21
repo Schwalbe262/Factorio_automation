@@ -56,7 +56,7 @@ def _station(zone, side, approach, resource, *, loading):
         add("iron-chest", along, 2.5)
         add("fast-inserter", along, 3.5, pickup)
     for along in (-1.5, -6.5, -11.5):
-        add("medium-electric-pole", along, 2.5)
+        add("small-electric-pole", along, 2.5)
     front = (right - stop if dx + dy > 0 else stop - left) - 0.5
     for i in range(int(front + 10.5) + 1):
         row = add("transport-belt", front - i, 4.5, belt)
@@ -75,7 +75,7 @@ def _station(zone, side, approach, resource, *, loading):
         for along in (-2.5, -16.5):
             add("inserter", along, -1.5, (direction + 12) % 16)
         for along in (-2.5, -9.5, -16.5):
-            add("medium-electric-pole", along, -3.5)
+            add("small-electric-pole", along, -3.5)
         for i in range(int(front + 16.5) + 1):
             row = add("transport-belt", front - i, -2.5, (direction + 8) % 16)
             if i == 0:
