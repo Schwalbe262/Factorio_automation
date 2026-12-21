@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from factorio_agent.construction_supply import HANDCRAFT_LIMIT, V2Bootstrap, validate_take_many
 from factorio_agent.core.deterministic_bootstrap import DeterministicBootstrap
-from factorio_agent.machine_stock import STALL_TICKS, MachineStock
+from factorio_agent.machine_stock import STALL_TICKS, MachineStock, restore_belt_supply
 from factorio_agent.production_rows import BLOCK_PREFIX, ProductionRows
 
 ITEM = "transport-belt"
@@ -72,6 +72,40 @@ class Fixture(unittest.TestCase):
 
 
 class MachineStockTests(Fixture):
+    def damaged_row(self):
+        obs = self.obs()
+        plan = self.rows._board(obs)["blocks"][BLOCK_PREFIX + ITEM]
+        self.rows.save(ITEM, dict(self.state, plan=plan, catalog_fingerprint="fp"))
+        obs["entities"].pop(1)
+        return obs, dict(evidence=dict(machine=self.stock(obs, ITEM)))
+
+    @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
+    def test_repair_only_verified_empty_source(self, check):
+        obs, result = self.damaged_row()
+        self.rows.builder.ensure_plan.return_value = dict(BELT, type="build")
+        self.assertEqual(restore_belt_supply(self.rows, obs, result)["type"], "build")
+        with patch("factorio_agent.planned_tap.released_tiles", return_value={(8.5, 0.5)}):
+            self.assertIsNone(restore_belt_supply(self.rows, obs, result))
+        obs["entities"][-1]["inventory"][ITEM] = 1
+        self.assertIsNone(restore_belt_supply(self.rows, obs, result))
+        obs["entities"][-1]["inventory"][ITEM] = 0
+        result["evidence"]["machine"]["chest"] = dict(CHEST, position=MACHINE["position"])
+        self.assertIsNone(restore_belt_supply(self.rows, obs, result))
+        check.assert_called_once()
+
+    @patch("factorio_agent.planning.preflight")
+    def test_repair_only_collects_loose_items(self, check):
+        obs, result = self.damaged_row()
+        check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="iron-chest")
+        self.assertIsNone(restore_belt_supply(self.rows, obs, result))
+        check.return_value["entity"] = "item-on-ground"
+        pickup = self.rows.builder._recover_resource_cell_obstruction
+        pickup.return_value = dict(type="mine")
+        self.assertIsNone(restore_belt_supply(self.rows, obs, result))
+        pickup.return_value = dict(type="take")
+        self.assertEqual(restore_belt_supply(self.rows, obs, result), pickup.return_value)
+        self.rows.builder.ensure_plan.assert_not_called()
+
     def test_second_row_supplies_its_own_stock_even_during_primary_repair(self):
         key = ITEM + "__row2"
         self.rows.save(ITEM, dict(self.state, sibling=dict(key=key)))

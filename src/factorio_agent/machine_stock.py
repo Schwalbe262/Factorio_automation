@@ -26,6 +26,64 @@ from .transport import xy
 STALL_TICKS = 3600  # one game minute without a finished product
 
 
+def restore_belt_supply(rows, obs, result):
+    """Repair the empty belt source a construction job is waiting on, including pre-robot losses."""
+    from .core.deterministic_builder import _plan
+    from .planned_tap import released_tiles
+    from .planning import preflight
+
+    item = "transport-belt"
+    evidence = result.get("evidence") or {}
+    source = (evidence.get("machine") or {}).get("chest")
+    if not source or rows.game.backend != "assisted":
+        return None
+    state = rows.state(item)
+    plan = state.get("plan")
+    if (
+        not plan
+        or state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or state.get("item") != item
+        or state.get("refit")
+        or (rows._board(obs) or {}).get("blocks", {}).get("production_row_transport-belt") != plan
+    ):
+        return None
+    chest = state["line"]["tail"]["chest"]
+    live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
+    output = live.get((chest["name"], xy(chest)))
+    if (
+        not output
+        or output.get("inventory", {}).get(item)
+        or any(source.get(k) != chest[k] for k in ("name", "position"))
+    ):
+        return None
+    if not any(
+        q.get("recipe") == item and live.get((q["name"], xy(q)), {}).get("recipe") == item for q in plan["entities"]
+    ):
+        return None
+    released = released_tiles(rows.root, obs["world_id"], include_pending=True)
+    order = ("small-electric-pole", "fast-inserter", "inserter", "long-handed-inserter", item)
+    missing = [q for q in plan["entities"] if q["name"] in order and (q["name"], xy(q)) not in live]
+    for q in sorted(missing, key=lambda q: order.index(q["name"])):
+        if xy(q) in released or ("entity-ghost", xy(q)) in live:
+            continue
+        check = preflight(rows.game, rows.builder, obs, [q])
+        repair = _plan([q], [])
+        if not check.get("ok"):
+            if check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground":
+                pickup = rows.builder._recover_resource_cell_obstruction(obs, repair, q)
+                if pickup and pickup.get("type") == "take":
+                    return pickup
+            continue
+        if check.get("clear_obstacles"):
+            continue
+        action = rows.builder.ensure_plan(obs, repair)
+        if action.get("type") in ("craft", "take", "take_many", "build", "build_many"):
+            return action
+    return None
+
+
 class MachineStock:
     def __init__(self, rows):
         self.rows = rows

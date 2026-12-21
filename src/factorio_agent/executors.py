@@ -1665,6 +1665,16 @@ class StarterExecutors:
                     if expansion:
                         return expansion
             result = handler_for(capability).step(self, obs, parameters)
+            if (
+                result
+                and result.get("status") == "waiting"
+                and result.get("reason") == "waiting for machine-made transport-belt"
+            ):
+                from .machine_stock import restore_belt_supply
+
+                repair = restore_belt_supply(self.production_rows, obs, result)
+                if repair:
+                    return repair
             if not is_research and obs.get("research") and obs.get("launch"):
                 from .science_engine_supply import native_science_turn
 
