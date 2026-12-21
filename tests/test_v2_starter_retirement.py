@@ -245,6 +245,29 @@ class RetirementJobTests(unittest.TestCase):
         action = self.step()
         self.assertEqual((action["type"], action["name"]), ("mine", "stone-furnace"))
 
+    def test_shared_stone_chest_waits_for_last_drill_even_when_first_is_gone(self):
+        self.jobs = PLATES_DONE + STONE_DONE
+        self.board = board(blocks=STONE_BANK)
+        self.write()
+        chest = entity("wooden-chest", 0.5, 0.5, 42, inventory={"stone": 2})
+        drills = [
+            entity("burner-mining-drill", x, y, i, inventory={}, status_name="no_fuel")
+            for i, (x, y) in enumerate([(1, 2), (-1, 1)], 50)
+        ]
+        self.cells["stone"] = [dict(drill=d, receiver=chest) for d in drills]
+        self.obs["entities"] = [chest, *drills]
+        step = lambda: self.retirement.step(self.obs, {"resource": "stone"})
+        drills[1]["status_name"] = "working"
+        action = step()
+        self.assertEqual(action["expected_entity_unit"], 50)
+        self.obs["entities"].remove(drills[0])
+        chest["inventory"] = {}
+        self.assertEqual(step()["status"], "waiting")
+        drills[1]["status_name"] = "no_fuel"
+        self.assertEqual(step()["expected_entity_unit"], 51)
+        self.obs["entities"].remove(drills[1])
+        self.assertEqual(step()["expected_entity_unit"], 42)
+
     def test_small_stock_waits_while_the_drill_still_burns(self):
         self.drill.update(inventory={"coal": 4}, status_name="working")
         self.furnace.update(output_inventory={"iron-plate": 12}, status_name="working")

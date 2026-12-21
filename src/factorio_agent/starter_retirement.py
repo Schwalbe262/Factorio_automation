@@ -362,12 +362,13 @@ class StarterRetirement:
         collect = self._collect(obs, resource, live)
         if collect is not None:
             return collect
+        feeding = {_key(c["receiver"]) for c in entry["cells"] if _key(c["drill"]) in by_key}
         for c, drill, receiver in live:
             target = None
             if drill is not None:
                 if _fuel(drill) == 0 and drill.get("status_name") != "working":
                     target = (c, drill)
-            elif receiver is not None and self._cold_and_empty(receiver, resource):
+            elif receiver is not None and _key(receiver) not in feeding and self._cold_and_empty(receiver, resource):
                 target = (c, receiver)
             if target is None:
                 continue
@@ -409,14 +410,18 @@ class StarterRetirement:
 
     def _collect(self, obs, resource, live):
         """One large trip of the remaining stock: at COLLECT_BATCH, or whatever is left once the drill stopped."""
-        rows = []
+        by_unit = {}
         for _, drill, receiver in live:
             if receiver is None or type(receiver.get("unit_number")) is not int:
                 continue
             stock = self._stock(receiver, resource)
             stopped = drill is None or (_fuel(drill) == 0 and drill.get("status_name") != "working")
             if stock > 0:
-                rows.append((stock, stopped, receiver))
+                unit = receiver["unit_number"]
+                if unit in by_unit:
+                    stopped = stopped and by_unit[unit][1]
+                by_unit[unit] = (stock, stopped, receiver)
+        rows = list(by_unit.values())
         if not rows:
             return None
         rows.sort(key=lambda r: (-r[0], r[2]["unit_number"]))

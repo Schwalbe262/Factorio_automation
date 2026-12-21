@@ -6,6 +6,7 @@ The model chooses the absolute cell target rather than individual placements.
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 from pathlib import Path
 
@@ -19,6 +20,39 @@ BULK_RESOURCES = frozenset({"iron-ore", "copper-ore"})
 CELLS_AFTER_UNLOCK = 2  # a plate resource keeps (or recovers) at most this many burner cells after the unlock
 WORKING_DRILL = frozenset({"working", "waiting_for_space_in_destination"})
 STARTER_KIT_BATCH = 6
+
+
+def _receiver_key(cell):
+    p = cell["receiver"]["position"]
+    return p["x"], p["y"]
+
+
+def _can_share(chest):
+    if not chest or not chest.get("unit_number"):
+        return False
+    stock = chest.get("inventory") or {}
+    # Fuel upkeep skips a stocked receiver, so a new drill there cannot start.
+    return not set(stock) - {"stone"} and stock.get("stone", 0) < FUEL_SKIP_STOCK
+
+
+def stone_extensions(cells, obs):
+    """Rotate the burner output tile around an existing dedicated stone chest."""
+    slots = []
+    seen = set()
+    for cell in cells:
+        receiver = cell.get("receiver") or {}
+        if receiver.get("name") != "wooden-chest" or cell.get("drill", {}).get("name") != "burner-mining-drill":
+            continue
+        chest = StarterCapacity.matching(obs, receiver)
+        if not _can_share(chest):
+            continue
+        x, y = _receiver_key(cell)
+        if (x, y) in seen:
+            continue
+        seen.add((x, y))
+        for direction, dx, dy in ((0, 0.5, 1.5), (4, -1.5, 0.5), (8, -0.5, -1.5), (12, 1.5, -0.5)):
+            slots.append([x + dx, y + dy, x, y, direction, 20, chest["unit_number"]])
+    return slots
 
 
 def plate_extensions(cells):
@@ -123,6 +157,8 @@ class StarterCapacity:
         keepouts = starter_keepouts(self.path.parent, obs) if obs is not None else {"areas": [], "tiles": []}
         if resource in BULK_RESOURCES:
             keepouts["extensions"] = plate_extensions(cells)
+        elif resource == "stone" and obs:
+            keepouts["extensions"] = stone_extensions(cells, obs)
         return self.game.query(
             """
 local resource="""
@@ -140,23 +176,27 @@ local function kept_out(p,r)
  return keepout_hit(r.x-1,r.y-1,r.x+1,r.y+1)
 end
 local seen={};local best=nil;local best_score=-math.huge
-local function consider(x,y,r,direction,rank)
+local function consider(x,y,r,direction,rank,unit)
   local p={x=x,y=y}
+  if unit then
+   local chest=target(r,receiver_name)
+   if not chest or chest.unit_number~=unit or chest.force~=f then return end
+  end
   if not kept_out(p,r) and s.can_place_entity{name="burner-mining-drill",position=p,direction=direction,force=f}
-    and s.can_place_entity{name=receiver_name,position=r,direction=0,force=f} then
+    and (unit or s.can_place_entity{name=receiver_name,position=r,direction=0,force=f}) then
    local richness=0;local tiles=0;local mixed=false
    for _,entity in pairs(s.find_entities_filtered{area={{x-1,y-1},{x+1,y+1}},type="resource"}) do
     if entity.name==resource then richness=richness+entity.amount;tiles=tiles+1 else mixed=true end
    end
    local score=math.min(tiles,4)*1000000+math.min(richness,1000)-x*x-y*y+rank*4000
    if richness>0 and not mixed and score>best_score then
-    best_score=score;best={ok=true,drill={name="burner-mining-drill",position=p,direction=direction},
+    best_score=score;best={ok=true,shared_unit=unit,drill={name="burner-mining-drill",position=p,direction=direction},
      receiver={name=receiver_name,position=r,direction=0}}
    end
   end
 end
 for _,slot in ipairs(keepouts.extensions or {}) do
- consider(slot[1],slot[2],{x=slot[3],y=slot[4]},slot[5],slot[6])
+ consider(slot[1],slot[2],{x=slot[3],y=slot[4]},slot[5],slot[6],slot[7])
 end
 for _,ore in pairs(s.find_entities_filtered{position={0,0},radius=384,name=resource,limit=2000}) do
  local x=math.floor(ore.position.x);local y=math.floor(ore.position.y);local key=x..":"..y
@@ -188,9 +228,27 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
         resource, count = parameters["resource"], parameters["cells"]
         cells = self.cells(resource)
         productive = []
+        feeds = Counter(_receiver_key(c) for c in cells) if resource == "stone" else {}
+        credited = set()
         for cell in cells:
             receiver = self.matching(obs, cell["receiver"])
             if not receiver:
+                continue
+            if feeds and feeds[_receiver_key(cell)] > 1:
+                drill = self.matching(obs, cell["drill"])
+                if not drill or drill.get("status_name") not in WORKING_DRILL:
+                    continue
+                key = _receiver_key(cell)
+                stock = (receiver.get("inventory") or {}).get("stone", 0)
+                productive.append(
+                    dict(
+                        drill=cell["drill"],
+                        receiver=cell["receiver"],
+                        observed_output=0 if key in credited else stock,
+                        shared_receiver=True,
+                    )
+                )
+                credited.add(key)
                 continue
             # Fuel upkeep deliberately stops feeding a cell whose receiver
             # already holds FUEL_SKIP_STOCK finished items. Such a cell is idle
@@ -266,6 +324,11 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
                 else {"status": "waiting", "reason": "waiting for every target cell to produce"}
             )
         pending = self.state["pending"].get(resource)
+        if pending and pending.get("shared_unit"):
+            chest = self.matching(obs, pending["receiver"]) or {}
+            if chest.get("unit_number") != pending["shared_unit"] or not _can_share(chest):
+                self.state["pending"].pop(resource)
+                pending = None
         if pending and all(self.matching(obs, p) for p in (pending["receiver"], pending["drill"])):
             self.state["pending"].pop(resource)
             pending = None

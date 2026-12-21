@@ -6,6 +6,59 @@ from factorio_agent.mining import StarterCapacity, funded_batch, plate_extension
 
 
 class StarterStageTests(unittest.TestCase):
+    def test_stone_grid_reuses_only_the_same_clean_chest(self):
+        import json
+
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("Lua runtime unavailable")
+        lua = LuaRuntime()
+        lua.globals().decode = lambda text: lua.table_from(json.loads(text), recursive=True)
+        setup = """
+local helpers={json_to_table=decode}
+local f={}
+local function target(p,name) return {unit_number=unit,force=f} end
+local s={can_place_entity=function(q)
+ return q.name=="burner-mining-drill" and q.position.x==-1 and q.position.y==1
+end, find_entities_filtered=function(q)
+ if q.radius then return {} end
+ return {{name="stone",amount=250}}
+end}
+"""
+        chest = dict(name="wooden-chest", position=dict(x=0.5, y=0.5), unit_number=31, inventory={"stone": 15})
+        self.obs.update(entities=[chest])
+        self.c.game = SimpleNamespace(query=lambda body: lua.execute(setup + body))
+        self.c.path = SimpleNamespace(parent="unused")
+        cells = [dict(receiver=chest, drill=dict(name="burner-mining-drill"))]
+        with patch("factorio_agent.board.starter_keepouts", side_effect=lambda *_: {}):
+            lua.globals().unit = 31
+            result = self.c.choose_site("stone", self.obs, cells=cells)
+            self.assertEqual((result.shared_unit, result.drill.direction), (31, 4))
+            lua.globals().unit = 32
+            self.assertFalse(self.c.choose_site("stone", self.obs, cells=cells).ok)
+            lua.globals().unit = 31
+            chest["inventory"]["coal"] = 1
+            self.assertFalse(self.c.choose_site("stone", self.obs, cells=cells).ok)
+            chest["inventory"] = {"stone": 50}
+            self.assertFalse(self.c.choose_site("stone", self.obs, cells=cells).ok)
+
+    def test_shared_stock_never_proves_an_unfuelled_drill(self):
+        chest = dict(name="wooden-chest", position=dict(x=0.5, y=0.5), inventory={"stone": 60})
+        drills = [
+            dict(name="burner-mining-drill", position=dict(x=x, y=y), status_name="working")
+            for x, y in [(1, 2), (-1, 1), (0, -1)]
+        ]
+        c = StarterCapacity.__new__(StarterCapacity)
+        c.cells = Mock(return_value=[dict(drill=d, receiver=chest) for d in drills])
+        obs = dict(tick=41, entities=[chest, *drills])
+        params = dict(resource="stone", cells=3)
+        proof = c.proof(obs, params)
+        self.assertEqual(proof["productive_cells"], 3)
+        self.assertEqual(sum(row["observed_output"] for row in proof["cells"]), 60)
+        drills[-1]["status_name"] = "no_fuel"
+        self.assertIsNone(c.proof(obs, params))
+
     def test_plate_grid_fills_three_by_two_in_all_orientations(self):
         for direction, dx, dy in ((0, 0, -2), (4, 2, 0), (8, 0, 2), (12, -2, 0)):
             cells = []
