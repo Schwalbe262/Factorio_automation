@@ -421,6 +421,7 @@ class RadarNetwork:
             obs, board, posts, oil=oil, effective_range=native_range - 2, keepout_cells=cells, extra_areas=extra
         )
         failures = []
+        power_failure = {}
         for x, y in sites:
             if budget.expired():
                 break
@@ -486,6 +487,8 @@ class RadarNetwork:
                 continue
             power = self._power_guard(budget.game, obs, board, source, preserved, 2 if oil else 1)
             if not power.get("ok"):
+                if not oil and power.get("reason") == "radar_measured_power_headroom_insufficient":
+                    power_failure = {"power": power}
                 failures.append(power.get("reason", "radar_power_margin_unproven"))
                 continue
             if type(power.get("force_index")) is not int or power["force_index"] < 1:
@@ -521,7 +524,7 @@ class RadarNetwork:
         return {
             "ok": False,
             "reason": "no_safe_powered_oil_radar_reservation" if oil else "no_safe_powered_base_radar_site",
-            "evidence": {"candidate_count": len(sites), "failures": failures[-6:]},
+            "evidence": {"candidate_count": len(sites), "failures": failures[-6:], **power_failure},
         }
 
     def prepare(self, obs, parameters=None):
@@ -783,7 +786,8 @@ for name in pairs(stats.output_counts)do output=output+stats.get_flow_count{name
 local measured=math.max(input,output);local reserve=math.max(300000,offered*(args.defense_ammo and .05 or .2))
 local headroom=offered-math.max(demand,measured)-args.scheduled_watts-args.additional_watts
 if offered<=0 or flow.consumption_satisfaction<.999 or headroom<reserve then
- return {ok=false,reason="radar_measured_power_headroom_insufficient",offered_watts=offered,demand_watts=demand,
+ return {ok=false,reason="radar_measured_power_headroom_insufficient",tick=game.tick,network_id=source.electric_network_id,
+ offered_watts=offered,demand_watts=demand,
  measured_5s_watts=measured,scheduled_watts=args.scheduled_watts,additional_watts=args.additional_watts,reserve_watts=reserve,headroom_watts=headroom}
 end
 return {ok=true,tick=game.tick,network_id=source.electric_network_id,force_index=f.index,offered_watts=offered,

@@ -1128,6 +1128,9 @@ class MiningOutposts:
                         dx, dy = VECTORS[previous]
                         p = (p[0] + dx, p[1] + dy)
                         continue
+                    # None of the upstream side loads can reach the consumer
+                    # through a missing or turned registered splitter.
+                    targets.clear()
                 if traced:
                     return {"ok": False, "reason": "owned_ore_trunk_missing_before_expansion", "position": list(p)}
                 break

@@ -123,6 +123,42 @@ def _silo_shortfall_kw(jobs, tick):
     return 0
 
 
+def _radar_capacity_kw(jobs, tick, engines):
+    """Size the main grid for the radar guard's measured load and its 20% reserve."""
+    from .rocket_stages import POWER_RECHECK_TICKS
+
+    latest = max(
+        (j.get("last_tick") or 0 for j in jobs if j.get("capability") == CAPABILITY and j.get("status") == "succeeded"),
+        default=0,
+    )
+    for job in jobs:
+        if job.get("capability") != "radar_network" or job.get("status") != "blocked":
+            continue
+        reading = job.get("evidence") or {}
+        if job.get("reason") == "no_safe_powered_base_radar_site":
+            reading = reading.get("power") or {}
+        elif job.get("reason") != "radar_native_power_margin_changed":
+            continue
+        sampled = reading.get("tick")
+        grid = reading.get("network_id")
+        if (
+            reading.get("reason") != "radar_measured_power_headroom_insufficient"
+            or type(sampled) is not int
+            or sampled <= latest
+            or not 0 <= tick - sampled < POWER_RECHECK_TICKS
+            or not grid
+            or not any(e.get("electric_network_id") == grid for e in engines)
+        ):
+            continue
+        offered, free, reserve = (reading.get(key) for key in ("offered_watts", "headroom_watts", "reserve_watts"))
+        if not all(type(n) in (int, float) and math.isfinite(n) for n in (offered, free, reserve)):
+            continue
+        if offered > 0 and free < reserve and reserve > 0:
+            load = offered - free
+            return math.ceil(max(load + reserve, load / 0.8) / 1000)
+    return 0
+
+
 def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dict:
     """``power_growth`` receipt: capacity, demand, brownout, upcoming loads, needed pairs (pure)."""
     from .power_grid import generating
@@ -183,6 +219,8 @@ def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dic
     measured = _silo_shortfall_kw(jobs or (), observation.get("tick", 0))
     if measured:
         needed = max(needed, capacity + math.ceil(measured))
+    radar = _radar_capacity_kw(jobs or (), observation.get("tick", 0), engines)
+    needed = max(needed, radar)
     pairs = max(0, math.ceil((needed - capacity) / pair - 1e-9)) if pair > 0 else 0
     done, open_ = _stages(jobs)
     return {
@@ -193,6 +231,7 @@ def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dic
         "upcoming_kw": round(upcoming, 1),
         "upcoming": sources,
         "needed_kw": needed,
+        "radar_required_kw": radar,
         "pair_kw": round(pair, 1),
         "pairs_short": pairs,
         "grow": pairs > 0 and bool(engines),

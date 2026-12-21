@@ -140,7 +140,7 @@ class DeadEndBankTests(unittest.TestCase):
 
         def legal(body):
             payload, _ = json.JSONDecoder().raw_decode(body.split("helpers.json_to_table(", 1)[1])
-            return {"ok": True, "indices": [1] if json.loads(payload)["targets"] else []}
+            return {"ok": True, "indices": list(range(1, len(json.loads(payload)["targets"]) + 1))}
 
         self.found.game = SimpleNamespace(query=legal)
         with (
@@ -149,7 +149,11 @@ class DeadEndBankTests(unittest.TestCase):
             patch("factorio_agent.outposts.mining_reservations", return_value=[]),
         ):
             obs = {"world_id": "w", "entities": belts + [tap]}
-            self.assertEqual(self.found._trunk_targets(obs, self.trunk)["targets"][0]["target"], belts[-1])
+            targets = self.found._trunk_targets(obs, self.trunk)["targets"]
+            self.assertEqual([t["target"] for t in targets], [belts[1], belts[1], belts[-1], belts[-1]])
+            self.assertEqual([t["bypassed_taps"] for t in targets], [0, 0, 1, 1])
+            obs["entities"] = belts + [dict(tap, direction=8)]
+            self.assertEqual(self.found._trunk_targets(obs, self.trunk)["targets"], [])
             obs["entities"] = belts
             self.assertEqual(self.found._trunk_targets(obs, self.trunk)["targets"], [])
 
@@ -371,6 +375,37 @@ class PowerGrowthTests(unittest.TestCase):
             [{"capability": "rocket_silo_x", "status": "waiting", "reason": "rocket_silo_power_headroom_short"}],
         )
         self.assertTrue(headroom["grow"])
+
+    def test_base_radar_shortfall_requests_a_fresh_stage_only_on_its_own_grid(self):
+        from factorio_agent import power_growth as pg
+
+        obs = dict(
+            tick=100, entities=[dict(name="steam-engine", status_name="working", energy=5, electric_network_id=3)] * 6
+        )
+        power = dict(
+            reason="radar_measured_power_headroom_insufficient",
+            tick=98,
+            network_id=3,
+            headroom_watts=469587.4,
+            reserve_watts=1080000,
+            offered_watts=5400000,
+        )
+        job = dict(
+            capability="radar_network",
+            status="blocked",
+            reason="no_safe_powered_base_radar_site",
+            evidence=dict(power=power),
+        )
+        steam = dict(capability="steam_expansion", status="succeeded", last_tick=90)
+        result = pg.power_receipt(obs, self.CATALOG, [job, steam])
+        self.assertEqual((result["radar_required_kw"], result["pairs_short"]), (6164, 1))
+        direct = dict(job, reason="radar_native_power_margin_changed", evidence=power)
+        self.assertTrue(pg.power_receipt(obs, self.CATALOG, [direct, steam])["grow"])
+        self.assertFalse(pg.power_receipt(obs, self.CATALOG, [job, dict(steam, last_tick=99)])["grow"])
+        for change in (dict(network_id=1), dict(tick=101), dict(headroom_watts=1080000), dict(offered_watts=0)):
+            altered = dict(job, evidence=dict(power=dict(power, **change)))
+            self.assertFalse(pg.power_receipt(obs, self.CATALOG, [altered, steam])["grow"])
+        self.assertFalse(pg.power_receipt(dict(obs, tick=4000), self.CATALOG, [job, steam])["grow"])
 
     def test_refinery_replan_can_request_one_fresh_power_stage(self):
         from factorio_agent import power_growth as pg

@@ -266,6 +266,7 @@ class RadarNetworkTests(unittest.TestCase):
         result = self.c.prepare(self.obs)
         self.assertFalse(result["ok"])
         self.assertIn("radar_measured_power_headroom_insufficient", result["evidence"]["failures"])
+        self.assertEqual(result["evidence"]["power"]["reason"], "radar_measured_power_headroom_insufficient")
         self.assertEqual(self.c.state, {})
         self.builder.ensure_plan.assert_not_called()
 
@@ -646,6 +647,11 @@ foe={position={x=45,y=.5},prototype=worm};s.find_entities_filtered=function(q)re
         self.assertEqual(result["measured_5s_watts"], 480000)
         self.assertEqual(result["reserve_watts"], 720000)
         self.assertEqual(result["headroom_watts"], 2320000)
+        self.lua.execute("flow.maximum_consumption=59000")
+        failed = self.power()
+        self.assertEqual(failed["reason"], "radar_measured_power_headroom_insufficient")
+        self.assertEqual((failed["network_id"], failed["tick"]), (2, self.lua.eval("game.tick")))
+        self.lua.execute("flow.maximum_consumption=6000")
         for change, restore in (
             ("flow.secondary_output=15000", "flow.secondary_output=60000"),
             ("flow.consumption_satisfaction=.9", "flow.consumption_satisfaction=1"),
