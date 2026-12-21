@@ -435,6 +435,15 @@ class CollectionPointTests(unittest.TestCase):
             splitter = dict(name="splitter", position=tap["splitter"], unit_number=999, direction=8)
             obs["entities"].append(splitter)
             self.assertEqual(take()["sources"], action["sources"])
+            upstream = dict(lane=0, along=28, built=False)
+            trunk["stations"].append(upstream)
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.assertEqual({e["position"]["y"] for e in take()["sources"]}, {i + 0.5 for i in range(33, 41)})
+            upstream["along"] = 36
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.assertIsNone(take())
+            upstream["along"] = 28
+            path.write_text(json.dumps(data), encoding="utf-8")
             splitter["direction"] = 4
             self.assertIsNone(take())
             splitter["direction"] = 8

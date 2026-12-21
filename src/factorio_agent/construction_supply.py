@@ -371,7 +371,11 @@ def _extension_tails(bus, owners):
                 p = view.world(row, view.lanes[lane].offset)
                 key = ("transport-belt", p["x"], p["y"])
                 if owners.get(key) == {"shared_main_bus", last.get("owner")}:
-                    if len(keys) < 16:
+                    # A new upstream station shortens the exclusive stretch.
+                    # Count confirmed extension tiles before the splitter toward
+                    # the reserve, but never use them as collection sources.
+                    before_split = last["along"] - row if last["built"] else 0
+                    if len(keys) < 8 or len(keys) + before_split < 16:
                         break
                     extension = []
                     if last["built"]:
@@ -415,7 +419,7 @@ def _packed_tail(entities, item, tail):
         if e.get("name") == "transport-belt":
             live[("transport-belt", p["x"], p["y"])] = e
     # No withdrawals during cutover. Even after commissioning, leave the
-    # entire extension and eight packed tiles on the original trunk intact.
+    # entire extension and at least eight packed tiles before the splitter intact.
     if (extension and not connected) or (not extension and boundary in live):
         return set()
     for k in keys + extension:
