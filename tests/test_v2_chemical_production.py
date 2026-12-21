@@ -1004,6 +1004,23 @@ class ChemicalControllerTests(unittest.TestCase):
                 self.assertFalse(result["ok"])
                 self.assertEqual(result["failures"][0]["stage"], "core_land")
 
+    def test_remote_south_headers_try_gas_first_then_restore_water_first_fallback(self):
+        self.c.site = SimpleNamespace(world=Mock(), allocate_candidates=lambda *a, **k: [], keep_only=Mock())
+        water = dict(self.gas, item="water", facing=8, position=dict(x=0.5, y=0.5))
+        gas = dict(self.gas, facing=8, position=dict(x=129.5, y=248.5))
+        self.sources.return_value = dict(ok=True, sources={"water": water, "petroleum-gas": gas})
+        self.connection.side_effect = None
+        self.connection.return_value = dict(ok=False, reason="no_clean_trunk_corridor")
+        with (
+            patch("factorio_agent.block_sites.fluid_sites", side_effect=lambda a, b, c, p, **kw: [p]),
+            patch("factorio_agent.block_sites.survey_fluid_window") as survey,
+        ):
+            result = self.c.prepare(self.obs, dict(product="sulfur"))
+        self.assertEqual(survey.call_args.args[3], (151.5, 198.5))
+        self.assertEqual([a.args[3]["item"] for a in self.connection.call_args_list], ["petroleum-gas", "water"])
+        self.assertEqual(result["evidence"]["candidate_count"], 2)
+        self.assertFalse(result["ok"])
+
     def test_reserved_bus_sites_fall_back_to_surveyed_gas_site_with_dedicated_coal(self):
         from factorio_agent.chemical_production import BUS_TAP
 

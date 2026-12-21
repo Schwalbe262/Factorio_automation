@@ -1648,6 +1648,7 @@ end;return {ok=true,snapshots=snapshots}"""
         reservations += [r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")]
         bus = block_sites.planned_bus(self.path.parent, obs)
         coal_rate = chemical_rates(self.catalog, product)["inputs_per_minute"].get("coal", 0)
+        gas_first = []
         if sited is not None:
             preferred = anchors[0]
             anchors = list(allocations)
@@ -1702,7 +1703,21 @@ end;return {ok=true,snapshots=snapshots}"""
                             reserved=reservations,
                         )
                         anchors = list(dict.fromkeys(anchors + local))
-            if not anchors:
+                        if (
+                            dy > 160
+                            and 0 < dx < dy
+                            and source.get("facing") == ready["sources"]["water"].get("facing") == 8
+                        ):
+                            # Both outlets point south. Leave room east of gas to
+                            # turn north into the upper inlet before routing water.
+                            def build(ax, ay):
+                                return chemical_core(self.catalog, product, ax, ay)
+
+                            _, height, _, _ = block_sites.footprint(build)
+                            near = (sx + 2 * height, sy - round(dy / 5))
+                            block_sites.survey_fluid_window(self.site, obs, build, near)
+                            gas_first = block_sites.fluid_sites(self.site, obs, build, near, reserved=reservations)[:2]
+            if not anchors and not gas_first:
                 return {
                     "ok": False,
                     "reason": "chemical_no_site_allocation",
@@ -1734,7 +1749,7 @@ end;return {ok=true,snapshots=snapshots}"""
         attempts = 0
         legal_sites = 0
         bypass_tried = False
-        for x, y in anchors:
+        for x, y in gas_first + anchors:
             if time.monotonic() > deadline:
                 break
             attempts += 1
@@ -1807,7 +1822,10 @@ end;return {ok=true,snapshots=snapshots}"""
             fluid_plans = {}
             handoffs = {}
             prior = []
-            for item, destination in core["fluid_ports"].items():
+            ports = core["fluid_ports"]
+            order = sorted(ports, key=lambda name: name != "petroleum-gas") if attempts <= len(gas_first) else ports
+            for item in order:
+                destination = ports[item]
                 kwargs = {}
                 if (
                     product == "sulfur"
@@ -2010,7 +2028,7 @@ end;return {ok=true,snapshots=snapshots}"""
             "product": product,
             "attempted_candidates": attempts,
             "legal_sites": legal_sites,
-            "candidate_count": len(anchors),
+            "candidate_count": len(gas_first) + len(anchors),
             "planning_seconds": round(now - started, 3),
             "planning_budget_seconds": 20,
             "budget_exhausted": now > deadline,
