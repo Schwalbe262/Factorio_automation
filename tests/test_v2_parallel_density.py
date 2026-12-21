@@ -29,6 +29,49 @@ class DensityTests(unittest.TestCase):
         self.row = dict(phase="verified", world_id="w", catalog_fingerprint="c", line=self.line, plan=self.block)
         self.board = dict(blocks={pd.OWNER: self.block})
 
+    def test_speed_only_for_supplied_parallel_machine_below_launch_stock(self):
+        machine = dict(
+            entity(pd.MACHINE, 4.5, 2.5, recipe=pd.ITEM),
+            unit_number=30,
+            status_name="working",
+            inventory={"steel-plate": 2},
+            free_speed_slots=1,
+        )
+        chest = dict(entity(pd.CHEST, 3.5, 4.5), inventory={pd.ITEM: 48})
+        extra = dict(entity(pd.CHEST, 4.5, 4.5), inventory={pd.ITEM: 1})
+        obs = dict(self.obs, launch=dict(rockets_launched=1), inventory={"speed-module": 1})
+        obs["enabled_recipes"]["speed-module"] = True
+        catalog = SimpleNamespace(
+            entities={"rocket-silo": dict(rocket_parts_required=50)},
+            recipes={
+                "rocket-part": dict(ingredients=[dict(name=pd.ITEM, amount=1)]),
+                pd.ITEM: dict(ingredients=[dict(name="steel-plate", amount=2)]),
+            },
+        )
+        live = {pd._key(q): q for q in (machine, chest, extra)}
+
+        def check():
+            return pd._accelerate(
+                SimpleNamespace(catalog=catalog),
+                obs,
+                dict(line=dict(tail=dict(chest=chest))),
+                dict(entities=[machine, extra]),
+                live,
+            )
+
+        action = check()
+        self.assertEqual(
+            (action["unit_number"], action["expected_recipe"], action["inventory"]), (30, pd.ITEM, "crafter_modules")
+        )
+        obs["inventory"][pd.ITEM] = 1
+        self.assertIsNone(check())
+        obs["inventory"].pop(pd.ITEM)
+        for key, value in (("inventory", {}), ("free_speed_slots", 0), ("status_name", "item_ingredient_shortage")):
+            with patch.dict(machine, {key: value}):
+                self.assertIsNone(check())
+        obs["entities"].append(dict(status_name="low_power"))
+        self.assertIsNone(check())
+
     def test_steel_delivery_needs_current_split_row_and_both_belt_inputs(self):
         rows = Mock()
         rows.state.return_value = self.row

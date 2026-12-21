@@ -997,7 +997,8 @@ end
                 if action.get("inventory") == "crafter_modules":
                     body += """
 local recipe=(e.name=="oil-refinery" or e.name=="assembling-machine-2" or e.name=="chemical-plant") and e.get_recipe()
-local allowed={["advanced-circuit"]=true,["engine-unit"]=true,["chemical-science-pack"]=true,["rocket-fuel"]=true}
+local allowed={["advanced-circuit"]=true,["engine-unit"]=true,["chemical-science-pack"]=true,["rocket-fuel"]=true,
+ ["low-density-structure"]=true}
 local valid=recipe and ((e.name=="oil-refinery" and ((recipe.name=="basic-oil-processing" and not x.expected_recipe)
  or (recipe.name=="advanced-oil-processing" and recipe.name==x.expected_recipe)))
  or (e.name=="chemical-plant" and recipe.name=="solid-fuel-from-petroleum-gas" and recipe.name==x.expected_recipe)

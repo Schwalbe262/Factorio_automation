@@ -252,6 +252,60 @@ def _first_launch_stocked(catalog, row, live):
     )
 
 
+def _accelerate(ex, obs, row, plan, live):
+    """Spend one module on a supplied parallel cell below one launch in stock."""
+    from .oil_speed import MODULE, buy_module
+
+    if not obs.get("enabled_recipes", {}).get(MODULE) or not obs.get("launch", {}).get("rockets_launched"):
+        return None
+    if any(e.get("status_name") == "low_power" for e in obs["entities"]):
+        return None
+    catalog = ex.catalog
+    parts = catalog.entities["rocket-silo"]["rocket_parts_required"]
+    per_part = sum(i["amount"] for i in catalog.recipes["rocket-part"]["ingredients"] if i["name"] == ITEM)
+    outputs = [row["line"]["tail"]["chest"], *(q for q in plan["entities"] if q["name"] == CHEST)]
+    if any(_key(q) not in live for q in outputs):
+        return None
+    stock = obs["inventory"].get(ITEM, 0) + sum(live[_key(q)].get("inventory", {}).get(ITEM, 0) for q in outputs)
+    if stock >= parts * per_part:
+        return None
+    for spec in plan["entities"]:
+        if spec["name"] != MACHINE:
+            continue
+        machine = live[_key(spec)]
+        if (
+            machine.get("status_name") != "working"
+            or machine.get("free_speed_slots", 0) < 1
+            or any(
+                machine.get("inventory", {}).get(i["name"], 0) < i["amount"]
+                for i in catalog.recipes[ITEM]["ingredients"]
+            )
+        ):
+            continue
+        if not obs["inventory"].get(MODULE):
+            blue = getattr(getattr(ex, "blue", None), "state", {}) or {}
+            if (
+                blue.get("phase") == "verified"
+                and blue.get("world_id") == obs["world_id"]
+                and blue.get("catalog_fingerprint") == catalog.fingerprint
+            ):
+                return buy_module(ex, obs, blue)
+            return None
+        return dict(
+            type="insert",
+            name=MACHINE,
+            position=machine["position"],
+            unit_number=machine["unit_number"],
+            world_id=obs["world_id"],
+            expected_recipe=ITEM,
+            item=MODULE,
+            count=1,
+            inventory="crafter_modules",
+            reason="accelerate supplied parallel low-density structures below one launch reserve",
+        )
+    return None
+
+
 def grow(ex, obs):
     if not obs.get("enabled_recipes", {}).get(MACHINE) or obs["tick"] < getattr(ex, "next_density", 0):
         return None
@@ -318,4 +372,10 @@ def grow(ex, obs):
         if q["name"] == CHEST and _key(q) in live:
             if action := _cap(ex, obs, q, 1):
                 return action
-    return commission(ex, obs, plan, path, state, ITEM, plan["count"], "next_density")
+
+    def verified():
+        action = _accelerate(ex, obs, row, plan, live)
+        ex.next_density = obs["tick"] + (120 if action else 3600)
+        return action
+
+    return commission(ex, obs, plan, path, state, ITEM, plan["count"], "next_density", on_verified=verified)
