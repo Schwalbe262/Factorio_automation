@@ -56,6 +56,52 @@ return {ok=true,tick=game.tick,ports=ports,scope="instantaneous lane inventories
     )
 
 
+def plate_stations(root, board, catalog):
+    """Project current draw on the published bus without changing saved tap ownership."""
+    from .parallel_engines import OWNER, planned_iron_draw
+    from .planned_furnaces import scaled_taps
+
+    bus = board.get("shared_main_bus")
+    stations = bus.get("stations", []) if isinstance(bus, dict) else []
+    if not board.get("catalog_fingerprint") or board["catalog_fingerprint"] != getattr(catalog, "fingerprint", None):
+        return stations
+    steel_path = Path(root) / "planned-steel.json"
+    floors = {}
+    if board.get("blocks", {}).get("steel_production") and steel_path.exists():
+        try:
+            steel = json.loads(steel_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            steel = {}
+        if (
+            isinstance(steel, dict)
+            and steel.get("world_id") == board.get("world_id")
+            and steel.get("catalog_fingerprint") == catalog.fingerprint
+            and steel.get("phase") in ("verified", "growing")
+            and steel.get("owner") == "steel_production"
+            and steel.get("plan")
+            and steel["plan"] == board.get("blocks", {}).get("steel_production")
+        ):
+            floors = {
+                t["name"]: t["demand_per_minute"]
+                for t in scaled_taps(steel, steel["bank"]["per_side_count"])
+                if t.get("item") == "iron-plate"
+            }
+    draw = planned_iron_draw(board, catalog)
+    result = []
+    for station in stations:
+        if not isinstance(station, dict) or station.get("item") != "iron-plate":
+            result.append(station)
+            continue
+        name = station.get("name")
+        declared = float(station.get("demand_per_minute") or 0)
+        if station.get("owner") == "steel_production" and name in floors:
+            station = dict(station, demand_per_minute=max(declared, floors[name]))
+        elif draw and station.get("owner") == OWNER and name == OWNER + ":iron-plate":
+            station = dict(station, demand_per_minute=max(declared, draw), continuous_engine_feed=True)
+        result.append(station)
+    return result
+
+
 def smelting_throughput_bounds(root, obs, catalog):
     from .furnace_upgrade import upgrade_ready
     from .smelting import bank_capacities
@@ -73,8 +119,7 @@ def smelting_throughput_bounds(root, obs, catalog):
         board = json.loads(board_path.read_text(encoding="utf-8")) if board_path.exists() else {}
     except (OSError, ValueError):
         board = {}
-    bus = board.get("shared_main_bus") if board.get("world_id") == obs["world_id"] else None
-    stations = bus.get("stations", []) if isinstance(bus, dict) else []
+    stations = plate_stations(root, board, catalog) if board.get("world_id") == obs["world_id"] else []
     rows = []
     for bank in state["banks"]:
         if not bank.get("producer_rows"):

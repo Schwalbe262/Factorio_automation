@@ -213,6 +213,18 @@ def registered_source(root: Path, world_id: str, fingerprint, key: str, item: st
     return copy.deepcopy(source), ""
 
 
+def scaled_taps(state, per_row):
+    """Carry the raw and fuel commitments of every furnace pair, preserving higher reservations."""
+    raw, coal, _ = rated_per_furnace(state)
+    rates = {state["bank"]["resource"]: raw, "coal": coal}
+    return [
+        dict(t, demand_per_minute=max(float(t.get("demand_per_minute") or 0), round(2 * per_row * rates[t["item"]], 3)))
+        if t.get("item") in rates
+        else t
+        for t in state.get("taps", [])
+    ]
+
+
 def grown(state: dict, per_row: int) -> dict:
     """``state`` with ``per_row`` slots built per row: reserved slot entities move into the plan (pure).
 
@@ -229,7 +241,7 @@ def grown(state: dict, per_row: int) -> dict:
         growth_entities=bank["growth_entities"],
     )
     plan["required_items"] = _plan(plan["entities"], [])["required_items"]
-    return dict(state, bank=bank, plan=plan, per_row=per_row)
+    return dict(state, bank=bank, plan=plan, per_row=per_row, taps=scaled_taps(state, per_row))
 
 
 def growth_evidence(state: dict, obs: dict) -> dict:
@@ -803,7 +815,9 @@ class PlannedFurnaces:
                 changed = True
         if changed:
             _atomic_json(path, board)
-        return planned_tap.publish(self.root, obs["world_id"], self.state.get("taps", []))
+        return planned_tap.publish(
+            self.root, obs["world_id"], self.state.get("taps", []), raise_demand=self.state.get("phase") == "growing"
+        )
 
     def _prepared(self, obs) -> dict | None:
         """Plan, publish and build the taps first; a status/action dict or None when all stand."""

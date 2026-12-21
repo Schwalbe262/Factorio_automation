@@ -435,6 +435,13 @@ class SteelGrowthTests(unittest.TestCase):
             self.assertTrue(old < new)
             self.assertEqual(new, reserved)  # the grown plan is published on the board before building
             self.assertGreaterEqual(built_rate(steel.state), target)
+            stations = world.board()["shared_main_bus"]["stations"]
+            for tap in steel.state["taps"]:
+                station = next(s for s in stations if s["name"] == tap["name"])
+                self.assertEqual(station["demand_per_minute"], tap["demand_per_minute"])
+                self.assertTrue(station["built"])
+            iron = next(t for t in steel.state["taps"] if t["item"] == "iron-plate")
+            self.assertEqual(iron["demand_per_minute"], 5 * built_rate(steel.state))
             self.assertIsNone(capacity.proof(world.obs))
             too_much = capacity.step(world.obs, {"rate_per_minute": 1000})
             self.assertEqual(too_much["reason"], "furnace_capacity_exceeds_reserved_slots")

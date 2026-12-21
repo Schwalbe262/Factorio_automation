@@ -1028,7 +1028,7 @@ def plate_facts(
                 if isinstance(s, Mapping)
                 and s.get("item") == plate
                 and s.get("built", True)
-                and not str(s.get("owner") or "").startswith("production_row")
+                and (s.get("continuous_engine_feed") or not str(s.get("owner") or "").startswith("production_row"))
             )
             - feeds,
         )
@@ -1117,8 +1117,9 @@ def growth_receipt(root, catalog, jobs, observation) -> dict | None:
     if not district.get("banks"):
         return None
     mining = read("mining-outposts.json")
-    bus = read("pcb-board.json").get("shared_main_bus")
-    stations = bus.get("stations", []) if isinstance(bus, Mapping) else []
+    from .diagnostics import plate_stations
+
+    stations = plate_stations(root, read("pcb-board.json"), catalog)
     bounds = observation.get("smelting_throughput_bounds")
     bound_rows = {r.get("resource"): r for r in (bounds or {}).get("banks", []) if isinstance(r, Mapping)}
     jobs = list(jobs)

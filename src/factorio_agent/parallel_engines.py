@@ -19,9 +19,9 @@ BLUE_OWNER = "chemical_science_production"
 ITEM = "engine-unit"
 
 
-def planned_steel_draw(board, catalog):
-    """Steel/min for the belt row and published extensions sharing its steel inlet."""
-    if catalog is None or board.get("catalog_fingerprint") != catalog.fingerprint:
+def _planned_crafts(board, catalog):
+    """Engine crafts/min on a published belt row with parallel extensions."""
+    if not board.get("catalog_fingerprint") or board["catalog_fingerprint"] != getattr(catalog, "fingerprint", None):
         return 0.0
     blocks = board.get("blocks", {})
     base = [e for e in blocks.get(OWNER, {}).get("entities", ()) if e.get("recipe") == ITEM]
@@ -43,9 +43,30 @@ def planned_steel_draw(board, catalog):
     if len(machines) < 2:
         return 0.0
     recipe = catalog.recipes[ITEM]
-    steel = sum(i["amount"] for i in recipe["ingredients"] if i["name"] == "steel-plate")
     speed = sum(catalog.entities[name]["crafting_speed"] for name in machines.values())
-    return 60 * speed * steel / recipe["energy"]
+    return 60 * speed / recipe["energy"]
+
+
+def planned_steel_draw(board, catalog):
+    crafts = _planned_crafts(board, catalog)
+    if not crafts:
+        return 0.0
+    return crafts * sum(i["amount"] for i in catalog.recipes[ITEM]["ingredients"] if i["name"] == "steel-plate")
+
+
+def planned_iron_draw(board, catalog):
+    """Only count the two local sub-rows. Steel has its own bus tap."""
+    from .progression import raw_cost
+
+    crafts = _planned_crafts(board, catalog)
+    if not crafts:
+        return 0.0
+    parts = {
+        i["name"]: i["amount"] * crafts
+        for i in catalog.recipes[ITEM]["ingredients"]
+        if i["name"] in ("pipe", "iron-gear-wheel")
+    }
+    return raw_cost(catalog, parts).get("iron-plate", 0.0)
 
 
 def layout(main, *, outlet=False, mirror=False, legacy=False):

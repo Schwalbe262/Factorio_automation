@@ -870,7 +870,7 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def publish(root, world_id: str, taps) -> dict | None:
+def publish(root, world_id: str, taps, *, raise_demand=False) -> dict | None:
     """Record ``taps`` in the bus state and on the board (idempotent); a blocked status or None."""
     if not taps:
         return None
@@ -886,6 +886,13 @@ def publish(root, world_id: str, taps) -> dict | None:
     for tap in taps:
         old = known.get(tap["name"])
         if old is not None and (old.get("built") or old == tap):
+            # A growing furnace bank keeps the installed splitter and all
+            # downstream priorities. Only its demand can increase here.
+            if raise_demand and all(old.get(k) == tap.get(k) for k in ("owner", "item")):
+                demand = float(tap.get("demand_per_minute") or 0)
+                if demand > float(old.get("demand_per_minute") or 0):
+                    old["demand_per_minute"] = demand
+                    changed = True
             continue
         known[tap["name"]] = tap
         changed = True

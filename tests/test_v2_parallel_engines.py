@@ -25,6 +25,63 @@ def main(d):
 
 
 class EngineGrowth(unittest.TestCase):
+    def test_iron_budget_separates_steel_and_the_local_gear_and_pipe_rows(self):
+        from factorio_agent.diagnostics import plate_stations
+
+        recipes = {
+            pe.ITEM: dict(
+                energy=10,
+                ingredients=[
+                    dict(name="steel-plate", amount=1),
+                    dict(name="iron-gear-wheel", amount=1),
+                    dict(name="pipe", amount=2),
+                ],
+            ),
+            "steel-plate": dict(ingredients=[dict(name="iron-plate", amount=5)]),
+            "iron-gear-wheel": dict(ingredients=[dict(name="iron-plate", amount=2)]),
+            "pipe": dict(ingredients=[dict(name="iron-plate", amount=1)]),
+        }
+        cat = SimpleNamespace(
+            fingerprint="f",
+            recipes=recipes,
+            recipe_for_product=recipes.get,
+            entities={pe.MACHINE: dict(crafting_speed=0.75)},
+        )
+        m = main(0)
+        extension = dict(pe.layout(m), interface_units={"pin": 51}, clearance_world_id="w")
+        steel = dict(
+            owner="steel_production", name="steel_production:iron-plate", item="iron-plate", demand_per_minute=37.5
+        )
+        engine = dict(owner=pe.OWNER, name=pe.OWNER + ":iron-plate", item="iron-plate", demand_per_minute=13.2)
+        plan = dict(layout_policy="paired")
+        board = dict(
+            world_id="w",
+            catalog_fingerprint="f",
+            blocks={pe.OWNER: m, pe.NAME: extension, "steel_production": plan},
+            shared_main_bus=dict(stations=[steel, engine]),
+        )
+        state = dict(
+            owner="steel_production",
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="f",
+            plan=plan,
+            bank=dict(resource="iron-plate", per_side_count=4),
+            rated=dict(furnace_count=2, raw_per_minute=37.5),
+            taps=[steel],
+        )
+        with TemporaryDirectory() as root:
+            Path(root, "planned-steel.json").write_text(json.dumps(state))
+            stations = plate_stations(root, board, cat)
+            self.assertEqual([s["demand_per_minute"] for s in stations], [150, 36])
+            self.assertTrue(stations[1]["continuous_engine_feed"])
+            self.assertEqual([steel["demand_per_minute"], engine["demand_per_minute"]], [37.5, 13.2])
+            board["blocks"]["steel_production"] = {}
+            engine["demand_per_minute"] = 60
+            self.assertEqual([s["demand_per_minute"] for s in plate_stations(root, board, cat)], [37.5, 60])
+            board["catalog_fingerprint"] = "other"
+            self.assertEqual(plate_stations(root, board, cat), [steel, engine])
+
     def test_shared_steel_inlet_prices_each_published_machine_once(self):
         catalog = SimpleNamespace(
             fingerprint="f",
