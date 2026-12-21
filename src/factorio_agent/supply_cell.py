@@ -1091,7 +1091,11 @@ class SupplyCell:
         bar = self._bar(obs, state)
         if bar is not None:
             return bar
-        evidence = self.proof(obs)
+        observed = dict(state.get("output_observations", {}))
+        evidence = self._output_proof(obs, state, observed)
+        changed = observed != state.get("output_observations", {})
+        if changed:
+            state["output_observations"] = observed
         if evidence is not None:
             state["phase"] = "verified"
             self._save(state)
@@ -1100,6 +1104,8 @@ class SupplyCell:
                 "reason": "hand-fed supply cell stocks machine-made items",
                 "evidence": evidence,
             }
+        if changed:
+            self._save(state)
         feed = self.feed_action(obs, reserve=0, acquire=True, minimum=PROOF_UNITS)
         if feed is not None:
             return feed
@@ -1153,40 +1159,64 @@ class SupplyCell:
         )
 
     def proof(self, obs):
-        """Every product: its machines exist with the recipe and have finished products, its chest holds stock."""
         state = self._live(obs)
         if not state or state.get("phase") == "retired":
             return None
+        return self._output_proof(obs, state, dict(state.get("output_observations", {})))
+
+    def _output_proof(self, obs, state, observed):
+        """Shared outputs can be consumed by their neighbours between observations."""
         chest = self._chest_name(state)
         rows = []
+        complete = True
+        legacy = state.get("phase") == "verified" and "output_observations" not in state
         gone = dismantled_products(state)
         for row in state["products"]:
             if row["item"] in gone:
                 continue
             machines = [self._find(obs, MACHINE, node["machine"]) for node in row["nodes"]]
             if any(m is None or m.get("products_finished", 0) < 1 for m in machines):
-                return None
+                observed.pop(row["item"], None)
+                complete = False
+                continue
             if any(m.get("recipe") != node_recipe for m, node_recipe in zip(machines, self._node_recipes(state, row))):
                 return None
             box = self._find(obs, chest, row["output"])
-            stock = int(((box or {}).get("inventory") or {}).get(row["item"], 0))
-            # Once the step has verified the cell, an empty chest only means the
-            # stock was collected or fed onward between the step and this check
-            # (seed 4176033748: job blocked postcondition_not_verified after 183 actions).
-            if stock < 1 and state.get("phase") != "verified":
+            if not box:
                 return None
+            item = row["item"]
+            stock = int((box.get("inventory") or {}).get(item, 0))
+            units = [box.get("unit_number"), *(m.get("unit_number") for m in machines)]
+            counts = [m["products_finished"] for m in machines]
+            prior = observed.get(item)
+            if prior and (
+                prior["units"] != units
+                or prior["tick"] > obs["tick"]
+                or any(now < before for now, before in zip(counts, prior["counts"]))
+            ):
+                del observed[item]
+                prior = None
+            if not legacy and not prior and stock > 0 and all(units):
+                prior = observed[item] = dict(units=units, counts=counts, tick=obs["tick"], stock=stock)
+            # Legacy verified cells predate per-output observations.
+            if not legacy and not prior:
+                complete = False
             rows.append(
                 {
                     "item": row["item"],
-                    "chest_unit": (box or {}).get("unit_number"),
+                    "chest_unit": box.get("unit_number"),
                     "chest_stock": stock,
-                    "machine_products_finished": [m.get("products_finished") for m in machines],
+                    "observed_stock": prior and prior["stock"],
+                    "observed_tick": prior and prior["tick"],
+                    "machine_products_finished": counts,
                 }
             )
+        if not complete:
+            return None
         return {
             "tick": obs.get("tick"),
             "products": rows,
-            "scope": "machine output in the capped chest of each product",
+            "scope": "machine output observed in each capped chest during commissioning",
         }
 
     def _node_recipes(self, state, row):
@@ -1218,6 +1248,12 @@ class SupplyCell:
         only = None if demand is None else set(demand)  # an explicit demand feeds only its products
         upcoming = self.demand(obs) if demand is None else demand
         current = self.current_demand(obs) if demand is None and contested else upcoming
+        # Stop feeding a proof batch once it was seen, unless another
+        # unproven product still needs it as an intermediate.
+        pending = None
+        if minimum and demand is None and state.get("output_observations"):
+            missing = [r["item"] for r in state["products"] if r["item"] not in state["output_observations"]]
+            pending = _closure(state, missing)
         chest = self._chest_name(state)
         carried = obs.get("inventory") or {}
         rows = []
@@ -1232,7 +1268,8 @@ class SupplyCell:
                 inside = (self._find(obs, chest, node["chest"]) or {}).get("inventory") or {}
                 for item, per_unit in node["raw"].items():
                     wanted = (current if item in contested else upcoming).get(row["item"], 0)
-                    need = max(minimum, wanted - stock)
+                    floor = minimum if pending is None or row["item"] in pending else 0
+                    need = max(floor, wanted - stock)
                     target = min(FEED_CAP, math.ceil(need * per_unit - 1e-9))
                     deficit = target - int(inside.get(item, 0))
                     if deficit > 0 and deficit >= min(FEED_BATCH, target):

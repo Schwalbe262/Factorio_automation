@@ -279,6 +279,42 @@ def _lua_literal(value):
 
 
 class BuildAndProofTests(Cell):
+    def test_first_batch_only_repeats_for_unproven_products_and_their_inputs(self):
+        gear = "iron-gear-wheel"
+        state = self.built([BELT, gear])
+        obs = self.obs(self.live(state))
+        with patch.object(self.cell, "demand", return_value={}):
+            both = self.cell.feed_targets(obs, state, minimum=2)
+            state["output_observations"] = {gear: {}}
+            self.assertEqual(self.cell.feed_targets(obs, state, minimum=2), both)
+            state["output_observations"] = {BELT: {}}
+            remaining = self.cell.feed_targets(obs, state, minimum=2)
+            self.assertTrue(remaining)
+            self.assertLess(len(remaining), len(both))
+            self.assertTrue(self.cell.feed_targets(obs, state, minimum=2, demand={BELT: 8}))
+
+    def test_outputs_can_be_collected_between_commissioning_samples(self):
+        gear = "iron-gear-wheel"
+        params = {"products": [BELT, gear]}
+        state = self.built(params["products"])
+        first = self.live(state, finished=3, stocks={gear: 2})
+        with patch.object(self.cell, "feed_action", return_value=None):
+            self.assertEqual(self.cell.step(self.obs(first), params)["status"], "waiting")
+        saved = self.cell.state()
+        self.assertEqual(set(saved["output_observations"]), {gear})
+        second = self.live(state, finished=4, stocks={BELT: 6})
+        self.assertIsNone(self.cell.proof(self.obs(second, tick=999)))
+        self.assertIsNone(self.cell.proof(self.obs(self.live(state, finished=1, stocks={BELT: 6}))))
+        for unit in saved["output_observations"][gear]["units"]:
+            swapped = [dict(e, unit_number=9999) if e["unit_number"] == unit else e for e in second]
+            self.assertIsNone(self.cell.proof(self.obs(swapped, tick=1001)))
+        self.assertEqual(self.cell.state(), saved)
+        result = self.cell.step(self.obs(second, tick=1001), params)
+        self.assertEqual(result["status"], "succeeded")
+        row = next(r for r in result["evidence"]["products"] if r["item"] == gear)
+        self.assertEqual((row["chest_stock"], row["observed_stock"], row["observed_tick"]), (0, 2, 1000))
+        self.assertTrue(self.cell.proof(self.obs(self.live(state, finished=5), tick=1002)))
+
     def test_build_bar_feed_then_proof(self):
         state = self.built()
         live = self.live(state, finished=0)
