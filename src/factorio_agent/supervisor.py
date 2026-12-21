@@ -2707,6 +2707,13 @@ class Supervisor:
         servicing = any(
             j.get("capability") == "research"
             or (j.get("capability") or "").startswith(("rocket_", "freighter_", "orbital_"))
+            # Rocket inputs are ordinary produce jobs. Protect paid construction
+            # across slice boundaries, but let a material wait seek a new mine.
+            or (
+                j.get("capability") == "produce"
+                and j.get("actions", 0) > 0
+                and (j["status"] == "running" or j.get("reason") == "execution_slice_complete")
+            )
             for j in active
         )
         # A resumed factory needs a service window before the first long

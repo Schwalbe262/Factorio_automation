@@ -534,6 +534,9 @@ class SupervisorLadderTests(LadderFixture):
         self.assertEqual(len(ladder.what_ifs), 1)
         self.assertEqual(self.s._remedy["fuel"]["checks"], 1)
 
+    def test_paid_production_build_keeps_time_between_mine_searches_until_iron_stalls(self):
+        self.check_route_cooldown("produce")
+
     def check_route_cooldown(self, capability):
         self.s.max_seconds = None
 
@@ -543,6 +546,10 @@ class SupervisorLadderTests(LadderFixture):
 
         ladder = LadderCLI(self.cli, expensive)
         self.cli.jobs["science"] = job("science", capability, status="running")
+        if capability == "produce":
+            self.cli.jobs["science"].update(
+                parameters={"item": "space-platform-foundation"}, actions=82, reason="build_many"
+            )
         for resource in ("coal", "iron-ore"):
             self.blocked(
                 resource,
@@ -555,13 +562,18 @@ class SupervisorLadderTests(LadderFixture):
         self.clock.advance(REMEDY_CHECK_SECONDS + 1)
         self.s._auto_retry(self.s._snapshot())
         self.clock.advance(269)
+        if capability == "produce":
+            self.cli.jobs["science"].update(status="waiting", reason="execution_slice_complete")
         self.s._auto_retry(self.s._snapshot())
         self.assertEqual(ladder.what_ifs, ["shrink:half_drills"])
         self.assertEqual(self.s._remedy["iron-ore"]["checks"], 0)
         self.clock.advance(1)
         self.s._auto_retry(self.s._snapshot())
         self.assertEqual(self.s._remedy["iron-ore"]["checks"], 1)
-        del self.cli.jobs["science"]
+        if capability == "produce":
+            self.cli.jobs["science"]["reason"] = "waiting for drill-fed iron-plate production"
+        else:
+            del self.cli.jobs["science"]
         self.s._auto_retry(self.s._snapshot())
         self.assertEqual(ladder.what_ifs, ["shrink:half_drills", "shrink:half_drills", "shrink:two_drills"])
 
