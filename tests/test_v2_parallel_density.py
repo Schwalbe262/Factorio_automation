@@ -107,6 +107,16 @@ class DensityTests(unittest.TestCase):
         self.assertIsNone(step())
         ex.bootstrap._take_output.return_value["count"] = 50
         self.assertEqual(step()["type"], "take_many")
+        self.block.pop("assisted_inputs")
+        self.row["sources"] = [dict(item="steel-plate", block="steel_production", kind="route_tap")]
+        with patch("factorio_agent.silo_steel_supply.supply") as feed:
+            self.assertIsNone(step())
+            self.row["phase"] = "verified"
+            self.assertIs(step(), feed.return_value)
+            feed.assert_called_once_with(ex, self.obs, feed_only=True)
+            machine["inventory"]["steel-plate"] = 2
+            self.assertIsNone(step())
+            machine["inventory"].pop("steel-plate")
         self.board["blocks"].clear()
         self.assertIsNone(step())
 

@@ -186,8 +186,15 @@ def supply_steel(ex, obs):
         or row.get("world_id") != obs["world_id"]
         or row.get("catalog_fingerprint") != ex.catalog.fingerprint
         or row.get("item") != ITEM
-        or row.get("plan", {}).get("assisted_inputs") != {steel: {"kind": "crafter_input"}}
     ):
+        return None
+    assisted = row.get("plan", {}).get("assisted_inputs")
+    belt = (
+        not assisted
+        and row["phase"] == "verified"
+        and dict(item=steel, block="steel_production", kind="route_tap") in row.get("sources", [])
+    )
+    if not belt and assisted != {steel: {"kind": "crafter_input"}}:
         return None
     board = rows._board(obs)
     if not board or board["blocks"].get(OWNER) != row["plan"]:
@@ -214,6 +221,12 @@ def supply_steel(ex, obs):
             or inv.get("copper-plate", 0) < 20
         ):
             continue
+        if belt:
+            # Keep the steel on its installed route. The furnace bank needs
+            # iron when the other two ingredients are already at the machine.
+            from .silo_steel_supply import supply
+
+            return supply(ex, obs, feed_only=True)
         held = obs["inventory"].get(steel, 0)
         if held < 20:
             action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)

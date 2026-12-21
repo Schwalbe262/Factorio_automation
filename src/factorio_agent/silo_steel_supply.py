@@ -1,11 +1,13 @@
-def supply(ex, obs, *, foundation=False):
+def supply(ex, obs, *, foundation=False, feed_only=False):
     """Keep the paid steel bank producing during silo research and platform construction."""
     from .construction_supply import PLATE_BATCH
     from .transport import xy
 
     industry = getattr(ex, "industrial_operations", None)
     if not industry or not (
-        obs.get("technologies", {}).get("rocket-silo") if foundation else obs.get("research") == "rocket-silo"
+        obs.get("technologies", {}).get("rocket-silo")
+        if foundation or feed_only
+        else obs.get("research") == "rocket-silo"
     ):
         return None
     controller = industry.planned("steel", obs)
@@ -25,19 +27,20 @@ def supply(ex, obs, *, foundation=False):
         for e in obs["entities"]
         if e.get("type") == "furnace" and e.get("unit_number") and (e["name"], xy(e)) in sites
     ]
-    if foundation:
+    if foundation or feed_only:
         if (
             not state.get("plan")
             or (ex.production_rows._board(obs) or {}).get("blocks", {}).get("steel_production") != state["plan"]
         ):
             return None
+    if foundation and not feed_only:
         recovery = _recover(ex, obs, state, furnaces)
         if recovery:
             return recovery
         surplus = _engine_surplus(ex, obs)
         if surplus:
             return surplus
-    limit = 8 if foundation else 5
+    limit = 8 if foundation or feed_only else 5
     if sum(e.get("status_name") == "working" or e["inventory"].get("iron-plate", 0) >= need for e in furnaces) >= limit:
         return None
     for e in furnaces:
@@ -63,7 +66,9 @@ def supply(ex, obs, *, foundation=False):
             inventory="crafter_input",
             item="iron-plate",
             count=PLATE_BATCH,
-            reason="feed the commissioned steel furnaces for the first launch",
+            reason="feed iron to the structure steel line"
+            if feed_only
+            else "feed the commissioned steel furnaces for the first launch",
         )
     return None
 

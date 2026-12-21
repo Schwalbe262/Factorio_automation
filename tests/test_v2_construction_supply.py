@@ -116,6 +116,10 @@ class ConstructionSupplyTests(unittest.TestCase):
         batch = recover()
         validate_take_many(batch)
         self.assertEqual(batch["count"], 20)
+        self.assertIsNone(supply(ex, obs, feed_only=True))
+        furnace["inventory"].pop(steel)
+        self.assertEqual(supply(ex, obs, feed_only=True)["item"], "iron-plate")
+        furnace["inventory"][steel] = 20
         furnace["output_inventory"].clear()
         self.assertIs(recover(), ex.site.reconnect_machine.return_value)
         ex.site.reconnect_machine.assert_called_once_with(ex.builder, obs, arm)
