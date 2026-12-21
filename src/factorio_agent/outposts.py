@@ -895,6 +895,14 @@ class MiningOutposts:
             # A bend or another block can seal the far end. Probe just inside it
             # before discarding this site and surveying another mining bank.
             probes.extend(row for row in ranked[-4:-1] if row not in probes)
+        # A replacement mine joining beyond an old splitter cannot feed its
+        # boilers. Try the two closest upstream inlets before bypassing a tap.
+        if any(row.get("bypassed_taps") for row in ranked):
+            earliest = min(row.get("bypassed_taps", 0) for row in ranked)
+            first = [row for row in ranked if row.get("bypassed_taps", 0) == earliest][:2]
+            probes = sorted(
+                first + [row for row in probes if row not in first], key=lambda row: row.get("bypassed_taps", 0)
+            )
         probes = ([head] if head else []) + probes
         routing = {} if guide is None else {"guide": guide}
         tried = {"routes": 0, "failures": []}
@@ -1063,18 +1071,20 @@ class MiningOutposts:
             ),
             None,
         )
+        from .mine_trunk import tap_passthrough
+
+        taps = tap_passthrough(self.path.parent, obs["world_id"], primary)
+        bypassed = 0
         traced = None
         if destination:
             from .bus_factory import trace_corridor
-
-            from .mine_trunk import tap_passthrough
 
             # A splitter tap replaced (and released) a trunk belt: the trace passes it.
             traced = trace_corridor(
                 consumer["plan"],
                 primary["plan"]["ports"][0],
                 destination,
-                passthrough=tap_passthrough(self.path.parent, obs["world_id"], primary),
+                passthrough=taps,
             )
             if not traced.get("ok"):
                 return {"ok": False, "reason": "owned_ore_trunk_trace_failed", "trace": traced}
@@ -1095,13 +1105,12 @@ class MiningOutposts:
                     }
         targets = []
         if not traced:
-            from .mine_trunk import tap_passthrough
-
-            taps = tap_passthrough(self.path.parent, obs["world_id"], primary)
             splitters = {xy(e): e for e in obs["entities"] if e["name"] == "splitter"}
         for step in range(min(160, len(traced["entities"])) if traced else 30):
             spec = traced["entities"][step] if traced else None
             if spec and spec["name"] != "transport-belt":
+                if spec["name"] == "splitter":
+                    bypassed += 1
                 previous = None
                 continue
             if spec:
@@ -1112,6 +1121,7 @@ class MiningOutposts:
                     tap = taps[p]
                     live = splitters.get(xy(tap))
                     if live and live.get("direction") == tap["direction"] == previous and live.get("unit_number"):
+                        bypassed += 1
                         dx, dy = VECTORS[previous]
                         p = (p[0] + dx, p[1] + dy)
                         continue
@@ -1120,7 +1130,13 @@ class MiningOutposts:
                 break
             direction = target["direction"]
             v = VECTORS[direction]
-            if step >= 3 and step % 3 == 0 and previous == direction and ("transport-belt", *p, direction) in owned:
+            # The first tap may be only two tiles from the mine outlet.
+            before_tap = (p[0] + v[0], p[1] + v[1]) in taps
+            if (
+                ((step >= 3 and step % 3 == 0) or before_tap)
+                and previous == direction
+                and ("transport-belt", *p, direction) in owned
+            ):
                 for side in (-1, 1):
                     delta = (-v[1] * side, v[0] * side)
                     q = (p[0] + delta[0], p[1] + delta[1])
@@ -1137,6 +1153,7 @@ class MiningOutposts:
                     targets.append(
                         {
                             "destination": destination,
+                            "bypassed_taps": bypassed,
                             "target": {k: target[k] for k in ("name", "position", "direction", "unit_number")},
                         }
                     )

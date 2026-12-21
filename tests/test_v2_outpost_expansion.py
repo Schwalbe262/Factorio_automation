@@ -214,6 +214,29 @@ class OutpostExpansionTests(unittest.TestCase):
         )
         return primary
 
+    def test_early_steam_tap_keeps_upstream_inlets_ahead_of_nearer_downstream_merge(self):
+        from factorio_agent.transport import xy
+
+        primary = self.connection_fixture()
+        x, y = xy(self.obs["entities"].pop(2))
+        splitter = entity("splitter", x, y + 0.5, 4)
+        self.obs["entities"].append(dict(splitter, unit_number=501))
+        self.c.game.query.return_value = {"ok": True, "indices": [1, 2, 3, 4]}
+        with patch("factorio_agent.mine_trunk.tap_passthrough", return_value={(x, y): splitter}):
+            found = self.c._trunk_targets(self.obs, primary)
+        targets = found["targets"]
+        self.assertEqual([q["bypassed_taps"] for q in targets], [0, 0, 1, 1])
+        self.assertEqual(targets[0]["target"]["unit_number"], 201)
+        self.new["plan"]["ports"][0]["position"] = targets[-1]["destination"]["position"]
+        with patch("factorio_agent.outposts.belt_connection", return_value={"ok": False, "reason": "sealed"}) as route:
+            self.c._route_to_trunk(self.obs, self.new, targets, None)
+        units = [
+            next(q["target"]["unit_number"] for q in targets if q["destination"] == call.args[4])
+            for call in route.call_args_list
+        ]
+        self.assertEqual(units[:2], [201, 201])
+        self.assertIn(203, units[2:])
+
     def test_new_bank_probes_inside_the_far_end_when_extremes_and_middle_are_sealed(self):
         targets = [
             {"destination": entity("transport-belt", 100.5 + i, 0.5, 4), "target": {"unit_number": i}}
