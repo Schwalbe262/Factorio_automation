@@ -91,8 +91,11 @@ def compile_crossings(route, foreign, *, maximum_span=5, verified_pipes=()):
     """
     if not route.get("ok"):
         return route
-    segments = route["segments"]
-    positions = [xy(e) for e in segments]
+    return _compile_crossings(route, _crossing_index(foreign, verified_pipes), maximum_span)
+
+
+def _crossing_index(foreign, verified_pipes):
+    """Index only this connection's fixed survey, shared across route candidates."""
     surface = {xy(e): e for e in foreign if e["name"] == "transport-belt"}
     pipes = {}
     for pipe in verified_pipes:
@@ -101,16 +104,44 @@ def compile_crossings(route, foreign, *, maximum_span=5, verified_pipes=()):
         if xy(pipe) in pipes and pipes[xy(pipe)] != pipe:
             return {"ok": False, "reason": "surface_pipe_crossing_identity_conflict"}
         pipes[xy(pipe)] = pipe
-    for pipe in foreign:
-        if (
-            pipe["name"] == "pipe"
-            and xy(pipe) in positions
-            and (xy(pipe) not in pipes or pipes[xy(pipe)]["unit_number"] != pipe.get("unit_number"))
-        ):
-            return {"ok": False, "reason": "surface_pipe_crossing_requires_verified_identity"}
-    poles = {xy(e): e for e in foreign if e["name"] in ("small-electric-pole", "medium-electric-pole")}
-    crossable = {**surface, **pipes, **poles}
-    underground = [e for e in foreign if e["name"] == "underground-belt"]
+    unsafe = {
+        xy(e)
+        for e in foreign
+        if e["name"] == "pipe" and (xy(e) not in pipes or pipes[xy(e)]["unit_number"] != e.get("unit_number"))
+    }
+    poles = {xy(e) for e in foreign if e["name"] in ("small-electric-pole", "medium-electric-pole")}
+    underground = {}
+    for e in foreign:
+        if e["name"] == "underground-belt":
+            direction = e["direction"]
+            p = xy(e)
+            underground.setdefault((direction, p[0 if direction % 8 == 0 else 1]), []).append(p)
+    incoming = {}
+    for (x, y), e in surface.items():
+        dx, dy = VECTORS[e["direction"]]
+        incoming.setdefault((x + dx, y + dy), set()).add(e["direction"])
+    return dict(
+        ok=True,
+        surface=surface,
+        pipes=pipes,
+        unsafe=unsafe,
+        underground=underground,
+        crossable=set(surface) | set(pipes) | poles,
+        incoming=incoming,
+    )
+
+
+def _compile_crossings(route, index_data, maximum_span):
+    if not route.get("ok"):
+        return route
+    if not index_data["ok"]:
+        return index_data
+    segments = route["segments"]
+    positions = [xy(e) for e in segments]
+    if not index_data["unsafe"].isdisjoint(positions):
+        return {"ok": False, "reason": "surface_pipe_crossing_requires_verified_identity"}
+    surface, pipes = index_data["surface"], index_data["pipes"]
+    crossable, underground = index_data["crossable"], index_data["underground"]
     hits = [i for i, p in enumerate(positions) if p in crossable]
     spans = []
     for index in hits:
@@ -145,10 +176,9 @@ def compile_crossings(route, foreign, *, maximum_span=5, verified_pipes=()):
             return {"ok": False, "reason": "foreign_parallel_belt_requires_explicit_junction"}
         for index, role in ((first, "input"), (last, "output")):
             p = positions[index]
-            for other in underground:
-                q = xy(other)
-                aligned = (p[0] == q[0]) if direction % 8 == 0 else (p[1] == q[1])
-                if other["direction"] == direction and aligned and abs(p[0] - q[0]) + abs(p[1] - q[1]) <= maximum_span:
+            axis = p[0 if direction % 8 == 0 else 1]
+            for q in underground.get((direction, axis), ()):
+                if abs(p[0] - q[0]) + abs(p[1] - q[1]) <= maximum_span:
                     return {"ok": False, "reason": "nearby_underground_endpoint_could_steal_pair"}
             mouths[index] = dict(entity("underground-belt", *p, direction), belt_to_ground_type=role)
         buried.update(range(first + 1, last))
@@ -174,12 +204,9 @@ def compile_crossings(route, foreign, *, maximum_span=5, verified_pipes=()):
         vx, vy = VECTORS[e["direction"]]
         if (p[0] + vx, p[1] + vy) in surface:
             return {"ok": False, "reason": "route_would_feed_foreign_surface_belt"}
-    for p, e in surface.items():
-        vx, vy = VECTORS[e["direction"]]
-        recipient = (p[0] + vx, p[1] + vy)
-        if recipient == positions[0] and e["direction"] == segments[0]["direction"]:
-            continue
-        if recipient in own:
+    for recipient in own:
+        directions = index_data["incoming"].get(recipient)
+        if directions and (recipient != positions[0] or directions != {segments[0]["direction"]}):
             return {"ok": False, "reason": "foreign_surface_belt_would_feed_route"}
     return _plan(
         result, [], underground_pairs=pairs, route_metrics=route["metrics"], layout_policy="pcb-layered-trunks-v1"
@@ -255,6 +282,10 @@ def unbuilt_external_keepouts(builder, obs, blocks, *, released_block=None, cros
         if not all(areas) or mining or name == released_block:
             continue
         missing = [e for e in block.get("entities", []) if (e["name"], *xy(e)) not in actual]
+        tunnels = block.get("underground_pairs", []) + block.get("fluid_underground_pairs", [])
+        if tunnels:
+            planned = {xy(e) for e in block.get("entities", [])}
+            absent = {xy(e) for e in missing}
         if crossable_belts is not None:
             outside = [
                 e
@@ -275,13 +306,13 @@ def unbuilt_external_keepouts(builder, obs, blocks, *, released_block=None, cros
             if e["name"] in ("transport-belt", "underground-belt", "pipe", "pipe-to-ground"):
                 x, y = xy(e)
                 cells.update((x + dx, y + dy) for dx, dy in VECTORS.values())
-        for pair in block.get("underground_pairs", []) + block.get("fluid_underground_pairs", []):
+        for pair in tunnels:
             first = pair.get("input", pair.get("first"))
             last = pair.get("output", pair.get("last"))
             if first is None or last is None:
                 continue
-            mouths = [e for e in block.get("entities", []) if xy(e) in (tuple(first), tuple(last))]
-            if mouths and all((e["name"], *xy(e)) in actual for e in mouths):
+            ends = (tuple(first), tuple(last))
+            if not planned.isdisjoint(ends) and absent.isdisjoint(ends):
                 continue
             dx, dy = last[0] - first[0], last[1] - first[1]
             if bool(dx) == bool(dy):
@@ -1168,6 +1199,7 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
     hard.update(tuple(p) for p in keep_clear)
     hard -= ends
     surface = {xy(e) for e in foreign if e["name"] in ("transport-belt", "pipe")}
+    crossing_index = _crossing_index(foreign, pipes)
     rejected = 0
 
     def accepts_layers(candidate):
@@ -1188,7 +1220,7 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
                 for e, p in zip(segments[-len(suffix) :], suffix)
             ):
                 return False
-        layered = compile_crossings(candidate, foreign, maximum_span=survey["max_span"], verified_pipes=pipes)
+        layered = _compile_crossings(candidate, crossing_index, survey["max_span"])
         accepted = layered.get("ok", False)
         if accepted and prefix:
             by_position = {xy(e): e for e in layered["entities"]}
@@ -1230,7 +1262,7 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
             **reach,
             **({"max_detour_ratio": max_detour_ratio} if max_detour_ratio is not None else {}),
         )
-        compiled = compile_crossings(route, foreign, maximum_span=survey["max_span"], verified_pipes=pipes)
+        compiled = _compile_crossings(route, crossing_index, survey["max_span"])
         if compiled.get("ok"):
             break
         if not route.get("ok"):

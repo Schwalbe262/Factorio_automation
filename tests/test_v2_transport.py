@@ -8,6 +8,20 @@ from factorio_agent.power_layout import V2FactoryBuilder
 
 
 class LayeredCorridorTests(unittest.TestCase):
+    def test_index_keeps_side_feed_even_when_an_aligned_belt_also_feeds_the_start(self):
+        from factorio_agent.transport import _compile_crossings, _crossing_index
+
+        aligned = entity("transport-belt", -0.5, 0.5, 4)
+        side = entity("transport-belt", 0.5, -0.5, 8)
+        self.assertTrue(compile_crossings(self.route(), [aligned])["ok"])
+        for belts in ([aligned, side], [side, aligned]):
+            index = _crossing_index(belts, [])
+            self.assertEqual(
+                _compile_crossings(self.route(), index, 5)["reason"], "foreign_surface_belt_would_feed_route"
+            )
+            clear = route_trunks((0.5, 3.5), (10.5, 3.5), start_direction=4, end_direction=4)
+            self.assertTrue(_compile_crossings(clear, index, 5)["ok"])
+
     def route(self):
         return route_trunks((0.5, 0.5), (10.5, 0.5), start_direction=4, end_direction=4)
 
@@ -142,6 +156,23 @@ if __name__ == "__main__":
 
 
 class SealedEscapeTests(unittest.TestCase):
+    def test_keepout_only_releases_tunnel_when_all_declared_mouths_stand(self):
+        from factorio_agent.transport import unbuilt_external_keepouts
+
+        ends = [entity("underground-belt", x, 0.5, 4) for x in (0.5, 5.5)]
+        block = dict(entities=ends, reserved_areas=[], underground_pairs=[dict(input=[0.5, 0.5], output=[5.5, 0.5])])
+        builder = V2FactoryBuilder.__new__(V2FactoryBuilder)
+        live = [dict(e, unit_number=i + 1) for i, e in enumerate(ends)]
+
+        def reserved():
+            return unbuilt_external_keepouts(builder, {"entities": live}, {"line": block})
+
+        self.assertNotIn((2.5, 0.5), reserved())
+        live.pop()
+        self.assertIn((2.5, 0.5), reserved())
+        block["entities"] = []
+        self.assertIn((2.5, 0.5), reserved())
+
     def test_sibling_outlet_sealed_by_an_unbuilt_route_is_named_not_searched(self):
         # eval-4177156614: the splitter tap has outlets (-97.5, 31.5) "coal" and (-98.5, 31.5)
         # "brick-coal", both facing south. The steel block's unbuilt coal route leaves the first
