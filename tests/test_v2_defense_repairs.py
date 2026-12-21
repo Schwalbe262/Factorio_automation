@@ -120,6 +120,34 @@ x={world="w",actor=11,posts={{position={x=10,y=20},unit_number=42}}}
         self.assertIsNotNone(self.run_site(pause + "e.health=127")["target"])
         self.assertIsNotNone(self.run_site(pause.replace("[42]", "[43]"))["target"])
 
+    def test_selected_but_ineffective_repair_yields_after_returning_the_tool(self):
+        from factorio_agent.core.deterministic_repair_control import PULSE_REPAIR_LUA, FINISH_REPAIR_LUA
+
+        fixture = runpy.run_path(str(Path(__file__).with_name("test_v2_repair_control_live.py")))["FIXTURE_LUA"]
+        for gain in (0, 5):
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.globals().helpers = lua.table_from(
+                {"json_to_table": lambda _: lua.table_from({"pending": True, "durability": 300})}
+            )
+            script = (
+                'e.name="gun-turret";d.native_repair.name=e.name;local function pulse() '
+                + PULSE_REPAIR_LUA
+                + " end; assert(pulse().status=='running');game.tick=71;"
+                + f"e.health=e.health+{gain};cursor.durability=cursor.durability-{gain};"
+                + "local function finish() "
+                + FINISH_REPAIR_LUA
+                + " end;local r=finish();assert(not d.native_repair and not cursor.valid_for_read and inv[1].count==1);"
+                + "return {defer=d.repair_deferred and d.repair_deferred[44],receipt=r}"
+            )
+            result = lua.execute(fixture.replace("OPTIONS", "'{}'").replace("BODY", script))["result"]
+            self.assertEqual(result["receipt"]["repaired"], gain)
+            if gain:
+                self.assertIsNone(result["defer"])
+            else:
+                self.assertEqual(result["receipt"]["reason"], "native_repair_no_health_gain")
+                self.assertEqual(result["defer"]["retry_tick"], 3671)
+                self.assertEqual(result["defer"]["health"], 200)
+
     def test_obstructed_center_aims_at_exact_turret_or_defers_after_cleanup(self):
         from factorio_agent.core.deterministic_repair_control import PULSE_REPAIR_LUA, FINISH_REPAIR_LUA
 

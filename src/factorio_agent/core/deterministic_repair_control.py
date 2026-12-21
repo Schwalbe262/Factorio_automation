@@ -79,10 +79,15 @@ local function finish_repair(request)
  if spent<0 or result.packs_consumed<0 or game.tick<job.started_tick then
   return failure("native_repair_receipt_invalidated") end
  if repaired>0 and spent<=0 then return failure("native_repair_receipt_uncorrelated") end
- if repaired==0 and e and job.reason=="native_repair_target_obstructed" then
+ -- A selected turret can accept every pulse without gaining any health.
+ -- Yield to factory work after cleanup just as for an obstructed aim.
+ local stalled=job.input_sent and game.tick>job.started_tick and e and e.health<e.max_health
+ if repaired==0 and e and (job.reason=="native_repair_target_obstructed" or stalled) then
   d.repair_deferred=d.repair_deferred or {}
   for unit,q in pairs(d.repair_deferred)do if game.tick>=q.retry_tick then d.repair_deferred[unit]=nil end end
   d.repair_deferred[e.unit_number]={health=e.health,retry_tick=game.tick+3600}
+  result.retry_tick=game.tick+3600
+  if not job.reason then result.reason="native_repair_no_health_gain" end
  elseif repaired>0 and d.repair_deferred then d.repair_deferred[job.entity_unit]=nil end
  return success(result)
 end
@@ -160,6 +165,7 @@ else
  if a.selected~=e then job.reason="native_repair_target_obstructed"
  else
   a.repair_state={repairing=true,position=aim}
+  job.input_sent=true
   return success{status="running",reason="native_repair_input",tick=game.tick}
  end
 end
