@@ -1,5 +1,6 @@
 """Supply a long basic crude line through a separate, pumped well branch."""
 
+from collections import deque
 from pathlib import Path
 
 from . import petroleum as pet
@@ -78,6 +79,53 @@ def _branch(start, end, facing):
     return [entity("pipe", *p) for p in path[:-3]], pumps[0], poles[0]
 
 
+def _routes(start, taps, blocked, areas, facing):
+    """Search once from the well outlet. Reserve the last straight for the pump."""
+
+    def free(p):
+        x, y = p
+        return p not in blocked and not any(a <= x < c and b <= y < d for (a, b), (c, d) in areas)
+
+    if not free(start):
+        return
+    ends = {}
+    for tap in taps:
+        x, y = xy(tap)
+        if abs(x - start[0]) + abs(y - start[1]) > 36:
+            continue
+        direct = _branch(start, (x, y), facing)
+        if direct:
+            dx, dy = VECTORS[facing]
+            if all(free(xy(e)) for e in direct[0]) and free((x - dx, y - dy)) and free((x - 2 * dx, y - 2 * dy)):
+                yield tap, *direct
+                continue
+        for direction, (dx, dy) in VECTORS.items():
+            last = (x - 3 * dx, y - 3 * dy)
+            if free((x - dx, y - dy)) and free((x - 2 * dx, y - 2 * dy)):
+                ends.setdefault(last, []).append((tap, direction))
+    if not ends:
+        return
+    seen = {start}
+    queue = deque([[start]])
+    while queue:
+        path = queue.popleft()
+        x, y = path[-1]
+        for tap, direction in ends.get((x, y), []):
+            dx, dy = VECTORS[direction]
+            if (x + dx, y + dy) in path or (x + 2 * dx, y + 2 * dy) in path:
+                continue
+            full = path + [(x + dx, y + dy), (x + 2 * dx, y + 2 * dy), xy(tap)]
+            pumps, _, poles = pet.pump_entities(full, [len(path)])
+            yield tap, [entity("pipe", *p) for p in path], pumps[0], poles[0]
+        if len(path) >= 34:
+            continue
+        for dx, dy in VECTORS.values():
+            p = (x + dx, y + dy)
+            if p not in seen and free(p):
+                seen.add(p)
+                queue.append(path + [p])
+
+
 def _owner(root, obs, catalog):
     board = _read(root / "pcb-board.json")
     basic = _read(root / "basic-petroleum.json")
@@ -96,7 +144,7 @@ def prepare(game, builder, obs, catalog, root):
     if NAME in board["blocks"]:
         return None
     source = basic["source"]["position"]
-    survey = game.query(SURVEY.replace("radius=14", "radius=24").replace("PAYLOAD", pet._payload([source])))
+    survey = game.query(SURVEY.replace("radius=14", "radius=32").replace("PAYLOAD", pet._payload([source])))
     blocked = set()
     areas = []
     for block in board["blocks"].values():
@@ -105,20 +153,27 @@ def prepare(game, builder, obs, catalog, root):
             areas.append(block["reserved_area"])
     areas.extend(q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area"))
     taps = [e for e in basic["route"]["entities"] if e["name"] == "pipe"]
+    blocked.update(builder._occupied_by_plan([e for e in obs["entities"] if e.get("unit_number")]))
+    attempts = checks = 0
     for well in sorted(survey.get("wells", []), key=lambda w: -w["amount"]):
         for direction in VECTORS:
             core = oil_core(catalog, well["position"], direction, pipe_count=1)
             start = xy(core["pipes"][0])
-            for tap in taps:
-                branch = _branch(start, xy(tap), direction)
-                if not branch:
-                    continue
-                pipes, pump, choices = branch
+            if not _clear(builder, [core["pumpjack"]], blocked, areas):
+                continue
+            avoid = blocked | builder._occupied_by_plan([core["pumpjack"]])
+            for tap, pipes, pump, choices in _routes(start, taps, avoid, areas, direction):
                 specs = [core["pumpjack"], *pipes, pump]
-                if not _clear(builder, specs, blocked, areas):
+                checks += 1
+                if checks > 24:
+                    return None
+                if not preflight(game, builder, obs, specs).get("ok"):
                     continue
                 x, y = xy(well)
                 for pole in choices:
+                    attempts += 1
+                    if attempts > 8:
+                        return None
                     power = power_connection(game, builder, obs, pole, specs)
                     if not power.get("ok"):
                         continue
@@ -194,7 +249,6 @@ def include_peer(game, root, obs, catalog, args):
 def grow(ex, obs):
     if (
         not getattr(getattr(ex, "site", None), "pumped_well", None)
-        or not obs.get("technologies", {}).get("rocket-silo")
         or not obs.get("enabled_recipes", {}).get("pump")
         or obs.get("tick", 0) < getattr(ex, "next_pumped_well", 0)
     ):

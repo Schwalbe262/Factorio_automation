@@ -288,6 +288,7 @@ def research_step(ex, obs, parameters):
     from ..science_belt_repair import repair as repair_science
     from ..crude_link import build as link_crude
     from ..parallel_oil import grow as grow_oil
+    from ..pumped_well import grow as grow_well
     from ..parallel_refinery import grow as grow_refinery
     from ..lab_lane_recovery import recover_wait, retrofit, supply
     from ..oil_speed import upgrade
@@ -302,6 +303,7 @@ def research_step(ex, obs, parameters):
         or connect_science_copper(ex, obs)
         or link_crude(ex, obs)
         or grow_oil(ex, obs)
+        or grow_well(ex, obs)
         or grow_refinery(ex, obs)
         or supplement(ex, obs)
         or upgrade(ex, obs)

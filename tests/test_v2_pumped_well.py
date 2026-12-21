@@ -10,6 +10,36 @@ from factorio_agent.board import entity
 
 
 class WellTests(TestCase):
+    def test_bend_around_reserved_blocks_with_straight_pump_outlet(self):
+        for d, (dx, dy) in pw.VECTORS.items():
+            tap = entity("pipe", 12 * dx, 12 * dy)
+            blocked = {(4 * dx, 4 * dy), pw.xy(tap)}
+            area = [[7 * dx - 1, 7 * dy - 1], [7 * dx + 1, 7 * dy + 1]]
+            _, pipes, pump, _ = next(pw._routes((0, 0), [tap], blocked, [area], d))
+            path = [pw.xy(q) for q in pipes]
+            self.assertFalse(set(path) & blocked)
+            self.assertFalse(any(area[0][0] <= x < area[1][0] and area[0][1] <= y < area[1][1] for x, y in path))
+            self.assertEqual(path[0], (0, 0))
+            self.assertTrue(all(abs(x - a) + abs(y - b) == 1 for (x, y), (a, b) in zip(path, path[1:])))
+            u, v = pw.VECTORS[pump["direction"]]
+            self.assertEqual(path[-1], (12 * dx - 3 * u, 12 * dy - 3 * v))
+            self.assertEqual(pw.xy(pump), (12 * dx - 1.5 * u, 12 * dy - 1.5 * v))
+        self.assertFalse(list(pw._routes((0, 0), [entity("pipe", 37, 0)], set(), [], 4)))
+
+    def test_crude_shortage_can_expand_before_silo_research(self):
+        self.obs["technologies"] = {}
+        self.obs["entities"].extend(
+            [
+                dict(recipe="basic-oil-processing", fluids={}),
+                dict(recipe="plastic-bar", status_name="fluid_ingredient_shortage"),
+            ]
+        )
+        pw.pet._atomic_json(self.root / "parallel-oil.json", dict(world_id="w", catalog_fingerprint="c", complete=True))
+        (self.root / pw.FILE).unlink()
+        self.ex.site.pumped_well.return_value = self.state
+        self.assertEqual(self.step(), {"type": "place"})
+        self.ex.site.pumped_well.assert_called_once()
+
     def test_direction_and_extent(self):
         for d, (dx, dy) in pw.VECTORS.items():
             pipes, pump, _ = pw._branch((0, 0), (11 * dx, 11 * dy), d)
