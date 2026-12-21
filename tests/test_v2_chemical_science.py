@@ -710,6 +710,47 @@ class BlueControllerTests(unittest.TestCase):
         publish()
         self.assertEqual(self.c.step(self.obs)["reason"], "blue_bound_producer_plan_changed")
 
+    def test_two_red_extensions_require_exact_parent_and_original_plan(self):
+        from factorio_agent.advanced_circuits import OWNER, _hash
+        from factorio_agent.block_sites import extended
+
+        item = "advanced-circuit"
+        red = self.components[item].state
+        red["plan"]["underground_pairs"] = []
+        self.install()
+        self.c.state["construction_authorized"] = True
+        original = self.c.state["source_plan_revisions"][item]
+        base = red["plan"]["entities"]
+
+        def core(catalog, x, y, count):
+            added = [entity("transport-belt", x + i, y, 4) for i in range(2, count)]
+            return dict(anchor=dict(x=x, y=y), red_machines=[{}] * count, entities=base + added, underground_pairs=[])
+
+        red["core"] = core(self.cat, 20.5, 10.5, 2)
+        for n in (3, 4):
+            new = core(self.cat, 20.5, 10.5, n)
+            parent = _hash(red["plan"])
+            red.update(plan=extended(red, new)["plan"], core=new)
+
+        def check():
+            current = _hash(red["plan"])
+            red["growth_revision"] = dict(parent=parent, current=current)
+            self.board["blocks"][OWNER] = red["plan"]
+            (self.root / "pcb-board.json").write_text(json.dumps(self.board))
+            revisions = {**self.c.state["source_plan_revisions"], item: current}
+            return self.c._red_extension(self.obs, revisions)
+
+        with patch("factorio_agent.advanced_circuits.advanced_circuit_core", core):
+            for phase in ("build", "verified"):
+                red["phase"] = phase
+                self.assertTrue(check())
+            self.assertEqual(self.c.state["source_plan_revisions"][item], original)
+            saved, parent = parent, "wrong"
+            self.assertFalse(check())
+            parent = saved
+            red["plan"]["entities"][-1]["direction"] = 8
+            self.assertFalse(check())
+
     def test_rebind_only_published_red_growth_with_same_proven_output(self):
         from factorio_agent.advanced_circuits import OWNER, _hash
 

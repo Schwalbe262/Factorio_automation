@@ -652,9 +652,7 @@ class ChemicalScience:
 
     def _red_extension(self, obs, revisions):
         """Recognize a published extension without adopting its revision during construction."""
-        from .advanced_circuits import OWNER, advanced_circuit_core
-        from .block_sites import extended
-        from .core.deterministic_builder import _plan
+        from .advanced_circuits import OWNER
 
         item = "advanced-circuit"
         previous = self.state["source_plan_revisions"]
@@ -678,7 +676,8 @@ class ChemicalScience:
             return (
                 self.state.get("phase") == "build"
                 and self.state.get("construction_authorized") is True
-                and red.get("growth_revision") == dict(parent=previous[item], current=revisions[item])
+                and "growth_revision" in red
+                and self._red_ancestor(red, previous[item], revisions[item])
                 and len(ports) == 1
                 and all(ports[0].get(k) == source[k] for k in ("position", "facing", "kind"))
                 and any(
@@ -688,11 +687,26 @@ class ChemicalScience:
                     for e in plan["entities"]
                 )
             )
+        return self._red_ancestor(red, previous[item], revisions[item])
+
+    def _red_ancestor(self, red, previous, current):
+        from .advanced_circuits import advanced_circuit_core
+        from .block_sites import extended
+        from .core.deterministic_builder import _plan
+
+        parent = None
         if "growth_revision" in red:
-            return red["growth_revision"] == dict(parent=previous[item], current=revisions[item])
-        # Older commissioned checkpoints lack the parent hash. Reverse only
-        # the exact appended core suffix and check the full prior plan hash.
-        core = red["core"]
+            marker = red["growth_revision"]
+            if not isinstance(marker, dict) or set(marker) != {"parent", "current"} or marker["current"] != current:
+                return False
+            parent = marker["parent"]
+            if not parent:
+                return False
+            if parent == previous:
+                return True
+        # A second growth can finish before blue revisits the first. Undo
+        # only exact appended cores, validating the published parent first.
+        plan, core = red["plan"], red.get("core") or {}
         if not core.get("anchor") or not core.get("red_machines"):
             return False
         for n in range(2, len(core["red_machines"])):
@@ -709,7 +723,12 @@ class ChemicalScience:
             prior = dict(
                 plan, entities=entities, underground_pairs=pairs, required_items=_plan(entities, [])["required_items"]
             )
-            if _hash(prior) == previous[item]:
+            fingerprint = _hash(prior)
+            if parent and fingerprint != parent:
+                continue
+            if extended(dict(plan=prior, core=old), core)["plan"] != plan:
+                continue
+            if fingerprint == previous or self._red_ancestor(dict(plan=prior, core=old), previous, fingerprint):
                 return True
         return False
 
