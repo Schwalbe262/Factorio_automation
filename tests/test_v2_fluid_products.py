@@ -447,6 +447,18 @@ class FluidProductControllerTests(unittest.TestCase):
             self.assertEqual(allocation.side, "right")
             self.assertLess(allocation.along1, frame.length)
             self.assertFalse(allocation.shore_detour)
+            # The midpoint to the bus is outside the intake's native extent.
+            # Check both sides and keep the full iron tap window at the head.
+            for sign in (-1, 1):
+                frame.local_tile = lambda x, y: (8, sign * 602) if x == 85 else (-80, sign * 476)
+                with (
+                    patch.object(block_sites, "footprint", return_value=(23, 12, 6.5, 7.5)),
+                    patch.object(block_sites, "survey_fluid_window") as survey,
+                ):
+                    _, [(anchor, allocation)] = plan()
+                    self.assertEqual(anchor, (16.5, sign * 328 + 0.5))
+                    self.assertEqual((allocation.along0, allocation.along1), (1, 85))
+                    survey.assert_called_once_with(self.controller.site, self.obs, None, anchor)
             frame.local_tile = lambda x, y: (-174, -189) if x != 85 else (-144, -306)
             _, [(anchor, allocation)] = plan()
             self.assertTrue(allocation.upstream)

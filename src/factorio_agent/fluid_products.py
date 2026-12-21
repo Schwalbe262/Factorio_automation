@@ -524,7 +524,7 @@ class FluidProducts:
                 return None
             # Aim along the bus toward the new shore. Keep the tap on the
             # gas side so neither pipe needs to cross the whole trunk.
-            shore, _ = frame.local_tile(*map(math.floor, xy(sources["sources"]["water"])))
+            shore, shore_side = frame.local_tile(*map(math.floor, xy(sources["sources"]["water"])))
             step = max(1, limit // 10)
             centre = along + max(-step, min(step, shore - along))
             # When both headers precede the bus, stay beside the gas outlet
@@ -533,13 +533,28 @@ class FluidProducts:
             if before_bus:
                 centre = along - 1
             edge = frame.half if side == "right" else -frame.half - 1
-            preferred = frame.local_point(centre + 0.5, (lateral + edge) // 2 + 0.5)
+            middle = (lateral + edge) // 2
+            water_limit = sources["snapshots"]["water"]["limit"]
+            distant = not before_bus and abs(middle - shore_side) > water_limit
+            if distant:
+                # Leave two cell widths for the intake turn and plant plumbing.
+                # Approach beyond the shore so the two headers need not cross.
+                width, height, _, dy = block_sites.footprint(build)
+                reach = max(0, math.floor(water_limit) - 2 * max(width, height))
+                middle = shore_side + (reach if middle > shore_side else -reach)
+                centre = shore + (1 if shore >= along else -1) * math.ceil(dy)
+            preferred = frame.local_point(centre + 0.5, middle + 0.5)
+            if distant:
+                block_sites.survey_fluid_window(self.site, obs, build, preferred)
             anchors = block_sites.fluid_sites(self.site, obs, build, preferred)
             end = min(frame.length - 1, 50 if before_bus else max(1, centre + 35))
+            if distant:
+                # Search a full station window even beside the crowded head.
+                end = min(frame.length - 1, max(1, centre) + 69)
             allocation = SimpleNamespace(
                 name=None,
                 side=side,
-                along0=max(1, end - 69),
+                along0=1 if distant else max(1, end - 69),
                 along1=end,
                 upstream=before_bus,
                 local_intake=True,
