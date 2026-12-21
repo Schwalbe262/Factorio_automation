@@ -140,12 +140,16 @@ KINDS = {
 GEOMETRY = FactoryBuilder.__new__(FactoryBuilder)
 
 
-def furnace_block(kind: Kind, x0: int, y0: int, per_row: int = START_PER_ROW, head: str = "shared") -> dict:
+def furnace_block(
+    kind: Kind, x0: int, y0: int, per_row: int = START_PER_ROW, head: str = "shared", *, furnace_name="stone-furnace"
+) -> dict:
     """Canonical block: the paired bank with ``kind``'s recipe and its reserved area (module doc).
 
     ``head`` "split" replaces the bank's shared feed head by ``split_feed_head``; which head
     a new block gets is decided by the flow model (``head_choice``)."""
-    bank = paired_furnace_bank(x0, y0, per_row, kind.raw, slots=SLOTS, length=LENGTH, product=kind.product)
+    bank = paired_furnace_bank(
+        x0, y0, per_row, kind.raw, slots=SLOTS, length=LENGTH, product=kind.product, furnace_name=furnace_name
+    )
     with_head(bank, x0, y0, head)
     bank["reserved_area"] = [[x0, y0], [x0 + LENGTH, y0 + BANK_DEPTH]]
     bank["kind"] = kind.name
@@ -154,7 +158,7 @@ def furnace_block(kind: Kind, x0: int, y0: int, per_row: int = START_PER_ROW, he
 
 def head_bandwidth(kind: Kind, rates: dict, head: str) -> dict:
     """Flow-model audit of one feed head at full reserved growth (every slot built)."""
-    bank = furnace_block(kind, 0, 0, SLOTS, head)
+    bank = furnace_block(kind, 0, 0, SLOTS, head, furnace_name=rates.get("furnace_name", "stone-furnace"))
     count = max(1, int(rates.get("furnace_count") or 1))
     return furnace_bank(
         bank["entities"],

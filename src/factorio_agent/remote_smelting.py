@@ -327,6 +327,36 @@ def feed_capacity(rates, ore_rate):
     return round(min(output, ore_rate * output / rates["raw_per_minute"]), 3)
 
 
+def remote_furnace_rates(catalog, kind, ore_rate, obs):
+    """Size paired rows to installed mining. Spend steel only for additional output or stocked furnaces."""
+
+    def sized(name):
+        pair = smelting_rates(catalog, kind.raw, kind.product, 2, name)
+        rows = max(1, min(SLOTS, math.ceil(ore_rate / pair["raw_per_minute"] - 1e-9)))
+        return dict(smelting_rates(catalog, kind.raw, kind.product, 2 * rows, name), furnace_name=name)
+
+    stone = sized("stone-furnace")
+    name = "steel-furnace"
+    if not (obs.get("enabled_recipes") or {}).get(name):
+        return stone
+    try:
+        steel = sized(name)
+        inventory = obs.get("inventory") or {}
+        missing = max(0, steel["furnace_count"] - inventory.get(name, 0))
+        if missing:
+            if feed_capacity(steel, ore_rate) <= feed_capacity(stone, ore_rate):
+                return stone
+            ingredients = catalog.recipes[name]["ingredients"]
+            if not ingredients or any(
+                i.get("type", "item") != "item" or inventory.get(i["name"], 0) < missing * i["amount"]
+                for i in ingredients
+            ):
+                return stone
+        return steel
+    except (KeyError, TypeError, ValueError):
+        return stone
+
+
 def remote_connection(game, builder, obs, source, destination, reserved, **options):
     """Route around deep bus districts or split oversized fuel surveys across the diagonal."""
     from .routing import LONG_ROUTE_DISTANCE, LONG_ROUTE_TURNS
@@ -671,12 +701,10 @@ class RemoteSmelting(PlannedFurnaces):
         drills = sum(e["name"] == "electric-mining-drill" for e in bank["plan"]["entities"])
         ore_rate = drills * per_drill
         try:
-            probe = smelting_rates(self.catalog, kind.raw, kind.product, 2)
+            rates = remote_furnace_rates(self.catalog, kind, ore_rate, obs)
         except (KeyError, TypeError, ValueError) as exc:
             return self._fail_row(failures, "remote_smelting_recipe_unsupported", detail=str(exc)[:200])
-        per_furnace = float(probe["raw_per_minute"]) / 2
-        per_row = max(1, min(SLOTS, math.ceil(ore_rate / (2 * per_furnace) - 1e-9)))
-        rates = smelting_rates(self.catalog, kind.raw, kind.product, 2 * per_row)
+        per_row = rates["furnace_count"] // 2
         choice = head_choice(kind, rates)
         source = bank["plan"]["ports"][0]
         # No belt crosses the bus band: the block, its feed and the bank share one side of it.
@@ -699,7 +727,7 @@ class RemoteSmelting(PlannedFurnaces):
         bank_point = _point(source)
 
         def build(x0, y0):
-            return furnace_block(kind, x0, y0, per_row, head=choice["head"])
+            return furnace_block(kind, x0, y0, per_row, head=choice["head"], furnace_name=rates["furnace_name"])
 
         from .site.fit import orientations
 

@@ -683,6 +683,41 @@ end
 
 
 class SupplyTests(unittest.TestCase):
+    def test_steel_rows_require_technology_and_affordable_parts_and_only_credit_mined_ore(self):
+        from factorio_agent.plan_sweep import load_catalog
+
+        catalog = load_catalog()
+        for resource, product in rs.PLATES.items():
+            kind = rs.Kind("remote-" + product, rs.owner(resource), resource, product, None, "coal", "x")
+            stock = {"steel-plate": 48, "stone-brick": 80}
+            obs = dict(inventory=stock, enabled_recipes={})
+
+            def size(rate=240):
+                return rs.remote_furnace_rates(catalog, kind, rate, obs)
+
+            stone = size()
+            self.assertEqual((stone["furnace_count"], rs.feed_capacity(stone, 240)), (12, 225))
+            obs["enabled_recipes"]["steel-furnace"] = True
+            stock["stone-brick"] -= 1
+            self.assertEqual(size(), stone)
+            stock["steel-furnace"] = 1
+            steel = size()
+            self.assertEqual(steel["furnace_name"], "steel-furnace")
+            self.assertEqual((steel["furnace_count"], steel["product_per_minute"]), (8, 300))
+            self.assertEqual(rs.feed_capacity(steel, 240), 240)
+            self.assertLess(
+                steel["coal_per_minute_at_max_catalog_usage"], stone["coal_per_minute_at_max_catalog_usage"]
+            )
+            head = rs.head_choice(kind, steel)["head"]
+            self.assertEqual(rs.head_bandwidth(kind, steel, head)["findings"], [])
+            block = rs.furnace_block(kind, 0, 0, 4, head, furnace_name=steel["furnace_name"])
+            self.assertEqual(block["required_items"]["steel-furnace"], 8)
+            self.assertNotIn("stone-furnace", block["required_items"])
+            self.assertEqual(sum(e["name"] == "steel-furnace" for e in block["growth_entities"]), 4)
+            self.assertEqual(size(120)["furnace_name"], "stone-furnace")
+            stock["steel-furnace"] = 4
+            self.assertEqual(size(120)["furnace_name"], "steel-furnace")
+
     def test_a_built_feed_counts_as_plate_supply_and_the_auditor_offers_the_remote_block(self):
         from factorio_agent import growth_providers
         from factorio_agent.throughput_growth import feed_supply
