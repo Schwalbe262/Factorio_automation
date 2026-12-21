@@ -998,9 +998,10 @@ class StarterExecutors:
 
         # A drill batch needs several trips. Spending each haul on steel between
         # trips can exhaust the last iron on the map before a new mine starts.
+        banks = (getattr(getattr(self, "outposts", None), "state", {}) or {}).get("banks", [])
         remote = [
             bank
-            for bank in (getattr(getattr(self, "outposts", None), "state", {}) or {}).get("banks", [])
+            for bank in banks
             if bank.get("consumer_connection")
             and bank["plan"].get("resource") == "iron-ore"
             and bank["plan"].get("other_patch")
@@ -1025,6 +1026,27 @@ class StarterExecutors:
             ):
                 self.reserve_mine_iron = False
         owners = [k for k in order if _owns_research(jobs[k]["capability"])]
+        # A busy silo can consume every pass before the first survey of its
+        # replacement mine. Alternate by observation tick across slice restarts.
+        if mines and not owners and jobs[order[0]]["capability"] in ("produce", "rocket_silo", "rocket_parts"):
+            from .outposts import depleted_drill_majority
+
+            silo = [k for k in order if jobs[k]["capability"] in ("rocket_silo", "rocket_parts")]
+            mine = mines[0]
+            if (
+                silo
+                and (jobs[mine].get("last_tick") or 0) < max(jobs[k].get("last_tick") or 0 for k in [order[0], *silo])
+                and not any(jobs[k]["capability"] in ("nest_sweep", "defense_perimeter") for k in order)
+                and not _unresolved_world_effect(jobs.values())
+                and (
+                    expanding
+                    or depleted_drill_majority(
+                        obs,
+                        [b for b in banks if b.get("ready") and b["plan"].get("resource") == "iron-ore"],
+                    )
+                )
+            ):
+                return mine
         # Pack deliveries can consume every turn through all three upgrades.
         # Interleave the shipyard while leaving sweep and material guards intact.
         if len(owners) == 1 and jobs[owners[0]]["capability"] == "freighter_weapons":

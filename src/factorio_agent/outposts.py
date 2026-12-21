@@ -47,6 +47,20 @@ MAX_CONNECTED_PATCH_DISTANCE = 480
 NO_COMPLIANT_BANK = "no_policy_compliant_paired_bank_with_growth_and_power"
 
 
+def depleted_drill_majority(obs, banks):
+    """At least half of the planned drill positions report exhausted resources."""
+    drills = {xy(q) for bank in banks for q in bank["plan"].get("entities", []) if q["name"] == "electric-mining-drill"}
+    if not drills:
+        return False
+    spent = {
+        xy(e)
+        for e in obs.get("entities", [])
+        if e["name"] == "electric-mining-drill"
+        and e.get("status_name") in ("no_minable_resources", "no_mineable_resources")
+    }
+    return len(drills & spent) * 2 >= len(drills)
+
+
 def _elbows(source, destination):
     """Put the bend near a rectangle corner so each native survey stays narrow."""
     x, y = xy(source)
@@ -772,13 +786,7 @@ class MiningOutposts:
 
     def _depleted_connection(self, obs, active, count, resource):
         """Keep scarce trunk inlets for a fresh patch when most local drills have run dry."""
-        drills = {xy(q) for bank in active for q in bank["plan"]["entities"] if q["name"] == "electric-mining-drill"}
-        spent = {
-            xy(e)
-            for e in obs.get("entities", [])
-            if e["name"] == "electric-mining-drill" and e.get("status_name") == "no_minable_resources"
-        }
-        if not drills or len(drills & spent) * 2 < len(drills):
+        if not depleted_drill_majority(obs, active):
             return None
         patches = other_patches(getattr(self, "site", None), obs["world_id"], resource)
         remote = [p for p in patches if MAX_OTHER_PATCH_DISTANCE < p["distance"] <= MAX_CONNECTED_PATCH_DISTANCE]

@@ -315,6 +315,39 @@ class IdleActionTests(unittest.TestCase):
         ex.research_turn(obs, jobs, ["mine"])
         self.assertTrue(ex.reserve_mine_iron)
 
+    def test_silo_interleaves_depleted_iron_survey_and_paid_build_across_slices(self):
+        from types import SimpleNamespace
+
+        ex = self.executors
+        drill = dict(name="electric-mining-drill", position={"x": 5.5, "y": 4.5})
+        bank = dict(ready=True, plan=dict(resource="iron-ore", entities=[drill]))
+        ex.outposts = SimpleNamespace(state=dict(banks=[bank]))
+        obs = self.obs(research="rocket-silo")
+        obs["entities"] = [dict(drill, status_name="working")]
+        jobs = dict(
+            processor=dict(capability="produce", last_tick=100),
+            silo=dict(capability="rocket_silo", last_tick=90),
+            mine=dict(capability="mining_outpost", parameters={"resource": "iron-ore"}, last_tick=10),
+        )
+        order = list(jobs)
+        self.assertIsNone(ex.research_turn(obs, jobs, order))
+        obs["entities"][0]["status_name"] = "no_minable_resources"
+        self.assertEqual(ex.research_turn(obs, jobs, order), "mine")
+        jobs["mine"]["last_tick"] = 101
+        self.assertIsNone(ex.research_turn(obs, jobs, order))
+        jobs["silo"]["last_tick"] = 102
+        obs["entities"][0]["status_name"] = "working"
+        ex.outposts.state["banks"].append(
+            dict(consumer_connection=True, plan=dict(resource="iron-ore", other_patch=True))
+        )
+        self.assertEqual(ex.research_turn(obs, jobs, order), "mine")
+        self.assertTrue(ex.reserve_mine_iron)
+        jobs["silo"]["pending_action"] = {}
+        self.assertIsNone(ex.research_turn(obs, jobs, order))
+        del jobs["silo"]["pending_action"]
+        jobs["defense"] = dict(capability="nest_sweep")
+        self.assertIsNone(ex.research_turn(obs, jobs, list(jobs)))
+
     @patch("factorio_agent.utility_science.ammo_wait_delivery", return_value={"type": "science_round"})
     def test_late_science_uses_only_passive_magazine_wait(self, delivery):
         ex = self.executors
