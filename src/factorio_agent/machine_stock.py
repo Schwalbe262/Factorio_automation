@@ -27,7 +27,8 @@ STALL_TICKS = 3600  # one game minute without a finished product
 
 
 def restore_belt_supply(rows, obs, result):
-    """Repair the empty belt source a construction job is waiting on, including pre-robot losses."""
+    """Repair a damaged belt source when its stock cannot fill a collection batch."""
+    from .construction_supply import COLLECT_BATCH
     from .core.deterministic_builder import _plan
     from .planned_tap import released_tiles
     from .planning import preflight
@@ -54,7 +55,7 @@ def restore_belt_supply(rows, obs, result):
     output = live.get((chest["name"], xy(chest)))
     if (
         not output
-        or output.get("inventory", {}).get(item)
+        or output.get("inventory", {}).get(item, 0) >= min(COLLECT_BATCH, evidence.get("missing", 1))
         or any(source.get(k) != chest[k] for k in ("name", "position"))
     ):
         return None

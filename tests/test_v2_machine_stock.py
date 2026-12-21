@@ -80,6 +80,17 @@ class MachineStockTests(Fixture):
         return obs, dict(evidence=dict(machine=self.stock(obs, ITEM)))
 
     @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
+    def test_remaining_belt_below_collection_batch_does_not_mask_damage(self, check):
+        obs, result = self.damaged_row()
+        result["evidence"].update(missing=32)
+        self.rows.builder.ensure_plan.return_value = dict(BELT, type="build")
+        obs["entities"][-1]["inventory"][ITEM] = 1
+        self.assertEqual(restore_belt_supply(self.rows, obs, result)["type"], "build")
+        obs["entities"][-1]["inventory"][ITEM] = 10
+        self.assertIsNone(restore_belt_supply(self.rows, obs, result))
+        check.assert_called_once()
+
+    @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
     def test_repair_only_verified_empty_source(self, check):
         obs, result = self.damaged_row()
         self.rows.builder.ensure_plan.return_value = dict(BELT, type="build")
