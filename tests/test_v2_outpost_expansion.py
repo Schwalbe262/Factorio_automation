@@ -152,6 +152,14 @@ class OutpostExpansionTests(unittest.TestCase):
         self.c.builder.ensure_plan.assert_not_called()
         self.assertIn("defense_scope_id", extension)
 
+    def test_extension_can_craft_one_affordable_drill_without_changing_other_jobs(self):
+        self.c.state["banks"] = [self.old]
+        self.old.update(consumer_connection=True, pending_extension=deepcopy(self.new))
+        self.c.perimeter.ensure_coverage.return_value = None
+        self.assertEqual(self.c.step(self.obs, self.request)["type"], "build")
+        self.assertTrue(self.c.builder.ensure_plan.call_args.args[0]["connecting_remote_iron"])
+        self.assertNotIn("connecting_remote_iron", self.obs)
+
     def test_changed_retained_unit_blocks_before_even_new_defense_construction(self):
         self.c.state["banks"] = [self.old]
         extension = deepcopy(self.new)

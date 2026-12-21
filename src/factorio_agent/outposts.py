@@ -47,6 +47,24 @@ MAX_CONNECTED_PATCH_DISTANCE = 480
 NO_COMPLIANT_BANK = "no_policy_compliant_paired_bank_with_growth_and_power"
 
 
+def missing_iron_extension_drills(obs, bank):
+    """Only fund new drill positions on an already connected iron bank."""
+    extension = bank.get("pending_extension") or {}
+    plan = extension.get("plan") or {}
+    if (
+        not bank.get("ready")
+        or not bank.get("consumer_connection")
+        or bank["plan"].get("resource") != "iron-ore"
+        or plan.get("resource") != "iron-ore"
+    ):
+        return False
+    drills = {xy(e) for e in plan.get("entities", ()) if e["name"] == "electric-mining-drill"}
+    drills.difference_update(xy(e) for e in bank["plan"].get("entities", ()) if e["name"] == "electric-mining-drill")
+    return bool(drills) and not drills.issubset(
+        xy(e) for e in obs.get("entities", ()) if e["name"] == "electric-mining-drill"
+    )
+
+
 def depleted_drill_majority(obs, banks):
     """At least half of the planned drill positions report exhausted resources."""
     drills = {xy(q) for bank in banks for q in bank["plan"].get("entities", []) if q["name"] == "electric-mining-drill"}
@@ -1598,6 +1616,8 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
         coverage = self._construction_coverage(obs, extension)
         if coverage is not None:
             return coverage
+        if resource == "iron-ore" and missing_iron_extension_drills(obs, bank):
+            obs = dict(obs, connecting_remote_iron=True)
         result = self.builder.ensure_plan(obs, extension["plan"])
         if result.get("status") != "succeeded":
             return result

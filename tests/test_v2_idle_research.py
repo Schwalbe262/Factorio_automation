@@ -315,6 +315,24 @@ class IdleActionTests(unittest.TestCase):
         ex.research_turn(obs, jobs, ["mine"])
         self.assertTrue(ex.reserve_mine_iron)
 
+    def test_connected_iron_extension_reserves_one_minute_only_until_drills_stand(self):
+        from types import SimpleNamespace
+
+        ex = self.executors
+        obs = self.obs(research="rocket-silo")
+        drill = dict(name="electric-mining-drill", position={"x": 1.5, "y": 3.5})
+        bank = dict(ready=True, consumer_connection=True, plan=dict(resource="iron-ore", entities=[]))
+        extension = dict(resource="iron-ore", entities=[drill])
+        bank["pending_extension"] = dict(plan=extension)
+        ex.outposts = SimpleNamespace(state=dict(banks=[bank]))
+        jobs = {"mine": dict(capability="mining_outpost", parameters={"resource": "iron-ore"})}
+        for tick, live, expected in [(3500, [], True), (3600, [], False), (10800, [], True), (10900, [drill], False)]:
+            ex.research_turn(dict(obs, tick=tick, entities=live), jobs, ["mine"])
+            self.assertEqual(ex.reserve_mine_iron, expected)
+        bank["plan"]["entities"] = [drill]
+        ex.research_turn(dict(obs, tick=1, entities=[]), jobs, ["mine"])
+        self.assertFalse(ex.reserve_mine_iron)
+
     def test_silo_interleaves_depleted_iron_survey_and_paid_build_across_slices(self):
         from types import SimpleNamespace
 

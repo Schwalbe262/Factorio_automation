@@ -1008,6 +1008,12 @@ class StarterExecutors:
         ]
         mines = [k for k in order if self._iron_outpost(jobs[k]["capability"], jobs[k].get("parameters"))]
         expanding = bool(mines) and any(not bank.get("ready") for bank in remote)
+        if mines and not expanding and obs["tick"] % 10800 < 3600:
+            # A local extension keeps its original bank marked ready. Protect
+            # its drill purchases for one minute in three while labs keep running.
+            from .outposts import missing_iron_extension_drills
+
+            expanding = any(missing_iron_extension_drills(obs, bank) for bank in banks)
         self.reserve_mine_iron = expanding
         if self.reserve_mine_iron and uses_pack(self, obs) and obs["tick"] % 10800 >= 3600:
             # Once a proven remote mine is producing, reserve one minute in
