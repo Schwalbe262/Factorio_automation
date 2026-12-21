@@ -591,10 +591,12 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     options, choice = _choose(obs, catalog, site, design, owner, returns_to_bus, board=board, game=game)
     if not options:
         return {"ok": False, "reason": "no_layout_candidate_fits_a_site", "infeasible": choice["infeasible"][-6:]}
-    if design.get("fluid_source") and not owner.endswith(row_growth.SIBLING_SUFFIX) and choice["pool"] <= 1:
-        product = design.get("spec", {}).get("product")
-        if product in ("electric-engine-unit", "processing-unit"):
-            options = _fluid_growth_at_rate(options, product)
+    product = design.get("spec", {}).get("product")
+    if product == "engine-unit" or (
+        design.get("fluid_source") and product in ("electric-engine-unit", "processing-unit")
+    ):
+        if not owner.endswith(row_growth.SIBLING_SUFFIX) and choice["pool"] <= 1:
+            options = _growth_at_rate(options, product)
     if (
         design.get("fluid_source") == "concrete-water"
         and getattr(game, "backend", None) == "assisted"
@@ -721,9 +723,9 @@ def _processing_origin(blue, header, band, limit):
     return near_blue
 
 
-def _fluid_growth_at_rate(options, product):
-    """Keep the next silo expansion on the original lubricant or sulfuric acid connection."""
-    positions = {"electric-engine-unit": 4, "processing-unit": 2}[product]
+def _growth_at_rate(options, product):
+    """Keep the next expansion on the original feeds when space permits."""
+    positions = {"engine-unit": 8, "electric-engine-unit": 4, "processing-unit": 2}[product]
 
     def priority(option):
         main = option["candidate"]["line"]["main"]

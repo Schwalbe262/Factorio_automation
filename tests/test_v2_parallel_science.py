@@ -34,6 +34,8 @@ class ParallelScienceTests(unittest.TestCase):
         ex = SimpleNamespace(
             production_rows=rows, blue=SimpleNamespace(state=self.blue), catalog=SimpleNamespace(fingerprint="f")
         )
+        ex.catalog.recipes = {row.PACK: dict(energy=24, ingredients=[dict(name="engine-unit", amount=2)])}
+        ex.catalog.entities = {row.MACHINE: dict(crafting_speed=0.75), "assembling-machine-1": dict(crafting_speed=0.5)}
         self.assertIsNone(row.grow_engines(ex, self.obs))
         path = self.root / "parallel-science.json"
         path.write_text(json.dumps(dict(meta, bindings={row._key(machine): 7})))
@@ -43,10 +45,27 @@ class ParallelScienceTests(unittest.TestCase):
         self.assertIsNone(row.grow_engines(ex, self.obs))
         machine["unit_number"] = 7
         state["line"]["main"]["growth"]["remaining_slots"] = 1
-        self.assertIsNone(row.grow_engines(ex, self.obs))
+        self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+        self.assertEqual(rows.step.call_args.args[1]["rate_per_minute"], 9)
+        state["line"]["main"]["growth"]["remaining_slots"] = 6
+        self.blue["commissioning_proof"] = dict(science_units=[10, 11, 12, 13])
+        originals = [dict(machine, name="assembling-machine-1", unit_number=i) for i in range(10, 14)]
+        self.obs["entities"].extend(originals)
+        machine["status_name"] = "full_output"
+        self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+        self.assertEqual(rows.step.call_args.args[1]["rate_per_minute"], 12.5)
+        for e in originals:
+            e["name"] = row.MACHINE
+        machine["status_name"] = "working"
+        self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
+        self.assertEqual(rows.step.call_args.args[1]["rate_per_minute"], 23.4375)
+        self.obs["research"] = None
         state.update(phase="build", extended=2, requested_rate=12)
         self.assertEqual(row.grow_engines(ex, self.obs)["type"], "build")
         state["phase"] = "verified"
+        self.assertIsNone(row.grow_engines(ex, self.obs))
+        self.obs["research"] = "blue"
+        state["requested_rate"] = 24
         self.assertIsNone(row.grow_engines(ex, self.obs))
         state.update(phase="build", world_id="other")
         self.assertIsNone(row.grow_engines(ex, self.obs))

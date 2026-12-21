@@ -403,7 +403,7 @@ class FluidRowTests(unittest.TestCase):
             self.assertEqual(survey.call_args.args[-1], (2.5, 22.5))
 
     def test_motor_reserves_four_positions_without_sacrificing_rate_or_fallbacks(self):
-        from factorio_agent.production_site import _fluid_growth_at_rate
+        from factorio_agent.production_site import _growth_at_rate
 
         def option(spare, rate=4.5):
             main = dict(count=1, growth=dict(remaining_slots=spare))
@@ -411,11 +411,12 @@ class FluidRowTests(unittest.TestCase):
 
         usual, slow, compact, wide, wider = option(1), option(3, 3), option(0), option(3), option(7)
         options = [usual, slow, compact, wide, wider]
-        self.assertEqual(_fluid_growth_at_rate(options, "electric-engine-unit"), [wide, slow, wider, usual, compact])
+        self.assertEqual(_growth_at_rate(options, "electric-engine-unit"), [wide, slow, wider, usual, compact])
+        self.assertEqual(_growth_at_rate(options, "engine-unit"), [wider, slow, wide, usual, compact])
         self.assertIs(options[0], usual)
 
     def test_first_processor_reserves_a_second_slot_before_routing_another_acid_line(self):
-        from factorio_agent.production_site import _fluid_growth_at_rate
+        from factorio_agent.production_site import _growth_at_rate
 
         def option(spare, rate=4.5):
             main = dict(count=1, growth=dict(remaining_slots=spare))
@@ -423,8 +424,8 @@ class FluidRowTests(unittest.TestCase):
 
         compact, slow, pair, wide = option(0), option(1, 3), option(1), option(5)
         options = [compact, slow, pair, wide]
-        self.assertEqual(_fluid_growth_at_rate(options, "processing-unit"), [pair, slow, wide, compact])
-        self.assertEqual(_fluid_growth_at_rate([compact], "processing-unit"), [compact])
+        self.assertEqual(_growth_at_rate(options, "processing-unit"), [pair, slow, wide, compact])
+        self.assertEqual(_growth_at_rate([compact], "processing-unit"), [compact])
 
     def test_compact_concrete_prioritizes_space_only_at_equal_rate(self):
         from factorio_agent.production_site import _compact_at_rate

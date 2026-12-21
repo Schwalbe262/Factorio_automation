@@ -250,7 +250,7 @@ def grow_engines(ex, obs):
 
     rows = getattr(ex, "production_rows", None)
     blue = getattr(getattr(ex, "blue", None), "state", None) or {}
-    if not rows or blue.get("phase") != "verified" or not obs.get("research"):
+    if not rows or blue.get("phase") != "verified":
         return None
     item = ENGINE_ROW["item"]
     state = rows.state(item)
@@ -261,25 +261,46 @@ def grow_engines(ex, obs):
         for s in (state, blue)
     ):
         return None
-    target = 2 * ENGINE_ROW["rate_per_minute"]
+    base = ENGINE_ROW["rate_per_minute"]
     if state["phase"] == "verified":
+        if not obs.get("research"):
+            return None
         main = state["line"]["main"]
         slots = main["growth"]["remaining_slots"]
-        if state["requested_rate"] >= target or main["rated_per_minute"] * (1 + slots / main["count"]) < target:
+        ceiling = min(4 * base, main["rated_per_minute"] * (main["count"] + slots) / main["count"])
+        if state["requested_rate"] >= ceiling:
             return None
-        units = blue.get("commissioning_proof", {}).get("science_units", [])
-        if not producing_units(ex, obs) and not any(
-            e.get("recipe") == PACK
+        parallel = producing_units(ex, obs)
+        units = set(blue.get("commissioning_proof", {}).get("science_units", [])) | parallel
+        active = {
+            e["unit_number"]: e["name"]
+            for e in obs["entities"]
+            if e.get("recipe") == PACK
             and e.get("unit_number") in units
             and e.get("electric_network_connected")
+            and e.get("status_name") != "full_output"
+        }
+        if not active:
+            return None
+        recipe = ex.catalog.recipes[PACK]
+        engines = next(i["amount"] for i in recipe["ingredients"] if i["name"] == item)
+        speed = sum(ex.catalog.entities[name]["crafting_speed"] for name in active.values())
+        # Allow a quarter of the science draw for other consumers and delivery gaps.
+        demand = 1.25 * speed * 60 * engines / recipe["energy"]
+        short = any(
+            e.get("unit_number") in active
             and e.get("status_name") == "item_ingredient_shortage"
-            and e["inventory"].get(item, 0) < 2
+            and e["inventory"].get(item, 0) < engines
             and e["inventory"].get("advanced-circuit", 0) >= 3
             and e["inventory"].get("sulfur")
             for e in obs["entities"]
-        ):
+        )
+        target = min(ceiling, max(2 * base if short or parallel.intersection(active) else base, demand))
+        if target <= state["requested_rate"]:
             return None
-    elif state["phase"] != "build" or not state.get("extended") or state["requested_rate"] != target:
+    elif state["phase"] == "build" and state.get("extended") and base < state["requested_rate"] <= 4 * base:
+        target = state["requested_rate"]
+    else:
         return None
     result = rows.step(obs, dict(ENGINE_ROW, rate_per_minute=target))
     return result if result.get("type") else None
