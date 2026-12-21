@@ -8,6 +8,52 @@ from factorio_agent import parallel_oil as oil
 
 
 class OilTests(unittest.TestCase):
+    def test_lost_well_needs_mining_annotation_and_paid_trunk_before_pump(self):
+        ex = SimpleNamespace(
+            game=Mock(), builder=Mock(), production_rows=Mock(), catalog=SimpleNamespace(fingerprint="c")
+        )
+        tap = dict(name="pipe", position=dict(x=0.5, y=0.5))
+        pipe = dict(name="pipe", position=dict(x=1.5, y=0.5))
+        pole = dict(name="small-electric-pole", position=dict(x=1.5, y=2.5))
+        well = dict(name="pumpjack", position=dict(x=3.5, y=1.5), direction=12)
+        plan = dict(entities=[pipe, pole, well])
+        meta = dict(world_id="w", catalog_fingerprint="c")
+        obs = dict(world_id="w", tick=33, entities=[dict(tap, unit_number=11)])
+        state = dict(
+            **meta,
+            complete=True,
+            plan=plan,
+            taps=[dict(owner="oil_gathering", pipe=tap["position"], unit=11)],
+            bindings={oil.pet._key(q): i for i, q in enumerate(plan["entities"], 20)},
+        )
+        owner = dict(**meta, phase="verified", bindings={oil.pet._key(tap): 11})
+        ex.production_rows._board.return_value = dict(blocks={oil.NAME: plan, "oil_gathering": dict(entities=[tap])})
+        ex.builder.ensure_plan.return_value = dict(type="build")
+
+        def repair():
+            return oil._restore_branch(ex, obs, Path("parallel-oil.json"), state)
+
+        with (
+            patch.object(oil, "_read", return_value=owner),
+            patch.object(oil.pet, "_atomic_json") as save,
+            patch.object(oil, "preflight", return_value=dict(ok=True)),
+            patch("factorio_agent.plant_recovery.paid_builds", return_value={}) as paid,
+        ):
+            self.assertIsNone(repair())
+            well.update(mining_resource=oil.OIL, mining_footprint=[[2, 0], [5, 3]])
+            self.assertEqual(repair(), dict(type="build"))
+            ex.builder.ensure_plan.assert_called_once_with(obs, dict(ok=True, entities=[pipe, pole]))
+            obs["entities"].extend([dict(pipe, unit_number=30), dict(pole, unit_number=31)])
+            self.assertIsNone(repair())
+            save.assert_not_called()
+            paid.return_value = {i: dict(intent="a", result="b", tick=32) for i in (30, 31)}
+            self.assertEqual(repair(), dict(type="build"))
+            ex.builder.ensure_plan.assert_called_with(obs, dict(ok=True, entities=[well]))
+            obs["entities"].append(dict(well, unit_number=32))
+            paid.return_value = {32: dict(intent="c", result="d", tick=33)}
+            self.assertIsNone(repair())
+            self.assertEqual(state["bindings"][oil.pet._key(well)], 32)
+
     def test_reconnect_only_published_pipe_after_paid_tap_repair(self):
         ex = SimpleNamespace(
             game=Mock(), builder=Mock(), production_rows=Mock(), catalog=SimpleNamespace(fingerprint="c")

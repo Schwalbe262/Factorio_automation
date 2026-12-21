@@ -51,7 +51,7 @@ for _,q in ipairs(a.nodes)do
  if q.unit then
   local e=s.find_entity(q.name,q.position)
   if not e or e.unit_number~=q.unit or e.force~=f then return {ok=false}end
-  if q.name=="pumpjack" and (e.direction~=q.direction or not e.is_connected_to_electric_network())then return {ok=false}end
+  if q.name=="pumpjack" and (e.direction~=q.direction or (not a.repower and not e.is_connected_to_electric_network()))then return {ok=false}end
   if q.name=="pipe-to-ground" and e.direction~=q.direction then return {ok=false}end
   if a.complete and q.name~="pumpjack" and (not e.has_fluid_segment(1) or e.get_fluid_segment_id(1)~=id)then return {ok=false}end
   if a.complete and q.name=="pumpjack" then
@@ -85,10 +85,12 @@ return {ok=true}
 """
 
 
-def valid(game, state, bound):
+def valid(game, state, bound, *, repower=False):
     specs = state["plan"]["entities"]
     nodes = [dict(e, unit=bound.get(pet._key(e))) for e in specs if e["name"] in ("pipe", "pipe-to-ground", "pumpjack")]
     args = dict(nodes=nodes, tap=state["taps"][0], complete=len(specs) == len(bound))
+    if repower and not args["complete"]:
+        args["repower"] = True
     return game.query(VERIFY.replace("PAYLOAD", pet._payload(args))).get("ok")
 
 
@@ -284,7 +286,7 @@ def working_extension(ex, obs, *, fuel=False):
 
 
 def _restore_branch(ex, obs, path, state):
-    """Reconnect a commissioned well through paid replacements of its plain pipes."""
+    """Restore the published surface branch, with power and pipes before the well."""
     from .plant_recovery import paid_builds
 
     if not pet._identity(obs, state, ex.catalog) or len(state.get("taps", ())) != 1:
@@ -296,8 +298,15 @@ def _restore_branch(ex, obs, path, state):
     live = {pet._key(e): e for e in obs["entities"] if e.get("unit_number")}
     changes = {k for k, u in original.items() if live.get(k, {}).get("unit_number") != u}
     tap = dict(state["taps"][0])
-    if not changes or any(specs[k]["name"] != "pipe" for k in changes) or tap.get("owner") != "oil_gathering":
+    if not changes or tap.get("owner") != "oil_gathering":
         return None
+    for k in changes:
+        q = specs[k]
+        if q["name"] == "pumpjack":
+            if q.get("mining_resource") != OIL or not q.get("mining_footprint"):
+                return None
+        elif q["name"] not in ("pipe", "small-electric-pole"):
+            return None
     board = ex.production_rows._board(obs) or {}
     if board.get("blocks", {}).get(NAME) != state["plan"]:
         return None
@@ -323,9 +332,14 @@ def _restore_branch(ex, obs, path, state):
     check_tap = dict(tap)
     if tap.get("pump") and pet._key(dict(name="pumpjack", position=tap["pump"]["position"])) not in live:
         check_tap.pop("pump")
+    repower = any(specs[k]["name"] == "small-electric-pole" and k not in live for k in changes)
     check_state = dict(state, bindings={}, taps=[check_tap])
     bound = _bind(obs, check_state, OIL)
-    if bound is None or not valid(ex.game, check_state, bound):
+    if (
+        bound is None
+        or (state["plan"].get("underground_pairs") and not _isolated(obs, state))
+        or not valid(ex.game, check_state, bound, repower=repower)
+    ):
         return None
     replaced = {bound[k]: specs[k] for k in changes if k in bound}
     if replaced:
@@ -346,7 +360,8 @@ def _restore_branch(ex, obs, path, state):
     check = preflight(ex.game, ex.builder, obs, missing)
     if not check.get("ok") or check.get("clear_obstacles"):
         return None
-    action = ex.builder.ensure_plan(obs, dict(ok=True, entities=missing))
+    trunk = [q for q in missing if q["name"] != "pumpjack"]
+    action = ex.builder.ensure_plan(obs, dict(ok=True, entities=trunk or missing))
     return action if action.get("type") else None
 
 
