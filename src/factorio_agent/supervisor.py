@@ -214,6 +214,28 @@ def permanent_block(reason: str) -> bool:
     return bool(PERMANENT_BLOCK.search(str(reason or "")))
 
 
+def _upgrade_supply_recovered(job, obs):
+    """A live, loaded bank can now support the requested retrofit. The executor still proves each mine."""
+    if (
+        job.get("capability") != "furnace_upgrade"
+        or job.get("reason") != "expand_connected_mining_before_furnace_upgrade"
+        or job.get("pending_action")
+        or job.get("world_id") != obs.get("world_id")
+    ):
+        return False
+    params = job.get("parameters") or {}
+    target = params.get("rate_per_minute")
+    if type(target) not in (int, float) or not math.isfinite(target) or target <= 0:
+        return False
+    for bank in (obs.get("smelting_throughput_bounds") or {}).get("banks", []):
+        if bank.get("resource") != params.get("resource"):
+            continue
+        rates = (bank.get("observed_remaining_nominal_ore_supply"), bank.get("steel_upgrade_rate"))
+        if all(type(v) in (int, float) and math.isfinite(v) and v >= target for v in rates):
+            return True
+    return False
+
+
 def backoff_seconds(attempts: int, identical: int, facts_changed: bool) -> float:
     """Game seconds before the next backoff retry (``BACKOFF_MINUTES``; identical failures double it)."""
     minutes = BACKOFF_MINUTES[min(max(attempts, 0), len(BACKOFF_MINUTES) - 1)]
@@ -2602,6 +2624,15 @@ class Supervisor:
                 continue
             if len(used) + slots_added(used, capability) > MAX_ACTIVE_JOBS:
                 continue
+            # A replacement mine can commission before the entire outpost job succeeds.
+            # Wake once per recovery, even if the ordinary success retries are spent.
+            if _upgrade_supply_recovered(job, context[0]):
+                if not seen.get("ore_recovered") and self._control_command("retry", key):
+                    seen.update(ore_recovered=True, successes=succeeded, first_seen=self.clock())
+                    self._event("auto_retry", key=key, capability=capability, blocked_reason=reason, ore_recovered=True)
+                    return True
+            else:
+                seen.pop("ore_recovered", None)
             quiet = self.clock() - float(seen.get("first_seen", self.clock())) >= AUTO_RETRY_STALL_SECONDS
             if seen["count"] >= AUTO_RETRY_LIMIT:
                 # Nothing else can run (every job terminal): a re-planning blocker is tried again

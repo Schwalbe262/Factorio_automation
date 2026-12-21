@@ -965,6 +965,25 @@ class MultiJobTests(Fixture):
                 self.assertTrue(self.s._run_slice(["steam"]))
             self.assertEqual(run.call_count, 1)
 
+    def test_upgrade_wakes_on_matching_live_mine_recovery_without_another_job_success(self):
+        upgrade = job("upgrade", "furnace_upgrade", "blocked", reason="expand_connected_mining_before_furnace_upgrade")
+        upgrade["parameters"] = {"resource": "iron-ore", "rate_per_minute": 468.75}
+        self.cli.jobs["upgrade"] = upgrade
+        context = self.s._snapshot()
+        bank = dict(resource="iron-ore", installed_nominal_ore_supply=750, steel_upgrade_rate=468.75)
+        context[0]["smelting_throughput_bounds"] = {"banks": [bank]}
+        self.assertFalse(self.s._auto_retry(context))
+        bank.update(observed_remaining_nominal_ore_supply=150)
+        self.assertFalse(self.s._auto_retry(context))
+        bank.update(resource="copper-ore", observed_remaining_nominal_ore_supply=516)
+        self.assertFalse(self.s._auto_retry(context))
+        bank.update(resource="iron-ore", steel_upgrade_rate=None)
+        self.assertFalse(self.s._auto_retry(context))
+        bank.update(steel_upgrade_rate=468.75)
+        self.assertTrue(self.s._auto_retry(context))
+        self.assertFalse(self.s._auto_retry(context))
+        self.assertEqual(sum(c[0] == "retry" for c in self.cli.calls), 1)
+
     def test_retry_skips_full_survey_when_lane_or_slots_are_occupied(self):
         self.cli.jobs["stuck"] = job("stuck", "c0", status="blocked", reason="coal_bank_required")
         self.cli.jobs["busy"] = job("busy", "c0", status="running")
