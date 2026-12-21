@@ -97,6 +97,10 @@ def _next_deck(ex, obs, stage, result):
         # Preserve pad materials while its own supply job is still loading.
         if STAGES[stage - 1] == "freighter_payload" and not result.get("cargo_in_transit"):
             return None
+        if STAGES[stage - 1] in ("freighter_solar", "freighter_workshop"):
+            from .freighter_guard import stage_repair_deck
+
+            return stage_repair_deck(ex, obs)
         from .freighter_route import SPARES
 
         kit = SPARES
@@ -105,14 +109,6 @@ def _next_deck(ex, obs, stage, result):
     target = dict(kit)
     steel = "steel-plate"
     target[steel] = current.get(steel, 0) + kit.get(steel, 0)
-    if STAGES[stage - 1] in ("freighter_solar", "freighter_workshop"):
-        from .orbital_return import PAD
-
-        if not obs["inventory"].get(PAD):
-            recipe = ex.catalog.recipe_for_product(PAD)
-            if not recipe:
-                return None
-            target[steel] += sum(i["amount"] for i in recipe["ingredients"] if i["name"] == steel)
     return _foundation_steel(ex, obs, orbital=target)
 
 

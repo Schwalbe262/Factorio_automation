@@ -84,6 +84,26 @@ def step(ex, obs, parameters):
     return load_kit(ex, obs, state, KIT, "freighter_guard_kit", "supply freighter defenses")
 
 
+def stage_repair_deck(ex, obs, *, outstanding=0):
+    """Prebuild repair tiles while retaining the first pad and any unshipped infill."""
+    from .freighter_route import SPARES
+    from .handlers.rocket import _foundation_steel
+    from .orbital_return import PAD
+
+    if obs.get("crafting_queue"):
+        return None
+    target = dict(SPARES)
+    target["space-platform-foundation"] += outstanding
+    steel = "steel-plate"
+    target[steel] = 0
+    if not obs["inventory"].get(PAD):
+        recipe = ex.catalog.recipe_for_product(PAD)
+        if not recipe:
+            return None
+        target[steel] = sum(i["amount"] for i in recipe["ingredients"] if i["name"] == steel)
+    return _foundation_steel(ex, obs, orbital=target)
+
+
 def load_kit(ex, obs, state, kit, action, reason):
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != obs["launch"]["silo_unit_number"]:
@@ -96,10 +116,14 @@ def load_kit(ex, obs, state, kit, action, reason):
 
             if upgrade := fuel_upgrade(ex, obs, result):
                 return upgrade
-        if result.get("status") == "waiting" and not loaded and "space-platform-foundation" in kit:
+        if result.get("status") == "waiting" and not loaded and not result.get("type"):
             from .handlers.rocket import _foundation_steel
 
-            return _foundation_steel(ex, obs, orbital=kit) or result
+            item = "space-platform-foundation"
+            if item in kit and (feed := _foundation_steel(ex, obs, orbital=kit)):
+                return feed
+            if action in ("solar_fill", "freighter_payload"):
+                return stage_repair_deck(ex, obs, outstanding=kit.get(item, 0)) or result
         return result
     for item, n in kit.items():
         if loaded.get(item):

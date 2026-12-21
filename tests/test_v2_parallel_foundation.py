@@ -64,6 +64,35 @@ class FoundationGrowth(TestCase):
         self.assertEqual(_next_deck(ex, {}, stage + 1, dict(status="waiting")), feed.return_value)
         self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 20)
 
+    @patch("factorio_agent.oil_speed.fuel_upgrade", return_value=None)
+    @patch("factorio_agent.handlers.rocket._foundation_steel")
+    def test_prebuild_during_rocket_assembly_reserves_unsent_infill_and_pad(self, feed, upgrade):
+        from factorio_agent.freighter_guard import load_kit
+        from factorio_agent.freighter_solar import FILL
+        from factorio_agent.freighter_payload import KIT
+
+        ex = Mock()
+        ex.catalog.recipe_for_product.return_value = {"ingredients": [{"name": "steel-plate", "amount": 25}]}
+        ex._rocket_silo.return_value.silo.return_value = (
+            dict(unit_number=7, rocket_silo_status="building_rocket"),
+            None,
+        )
+        wait = dict(status="waiting")
+        ex._rocket_parts.return_value.step.return_value = wait
+        obs = dict(launch=dict(silo_unit_number=7), inventory={})
+        transfer = dict(type="take_many")
+        feed.side_effect = [None, transfer, transfer]
+        self.assertIs(load_kit(ex, obs, {}, FILL, "solar_fill", ""), transfer)
+        self.assertEqual(feed.call_args_list[0].kwargs["orbital"], FILL)
+        self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 55)
+        self.assertEqual(feed.call_args.kwargs["orbital"]["steel-plate"], 25)
+        self.assertIs(load_kit(ex, obs, {}, KIT, "freighter_payload", ""), transfer)
+        self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 45)
+        self.assertIs(load_kit(ex, obs, dict(loaded={ITEM: True}), FILL, "solar_fill", ""), wait)
+        obs["crafting_queue"] = [1]
+        self.assertIs(load_kit(ex, obs, {}, KIT, "freighter_payload", ""), wait)
+        self.assertEqual(feed.call_count, 3)
+
     @patch("factorio_agent.handlers.rocket._foundation_steel")
     def test_repair_deck_prebuild_keeps_landing_pad_steel(self, feed):
         from factorio_agent.freighter_rebuild import _next_deck, STAGES
