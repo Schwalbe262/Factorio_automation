@@ -30,7 +30,9 @@ Supply::
 
 Rule (``decide``)::
 
-    covered    capacity >= demand * COVER_MARGIN               -> no growth
+    covered    when current demand is covered and no critical claim is pending,
+               price one horizon of named upcoming consumers as a finite bill
+               if their combined demand would exceed capacity
     bottleneck evidence first: furnace output full -> demand; furnaces idle for ore and
                drills backed -> transport; furnaces idle for ore -> ore; drills backed ->
                furnaces; else the smaller nominal stage; equal -> balanced (ore first)
@@ -608,7 +610,16 @@ def decide(facts: PlateFacts) -> dict[str, Any]:
     if facts.settling:
         return dict(row, reason=f"settling: {facts.settling}")
     if capacity >= demand * COVER_MARGIN:
-        return dict(row, reason=f"covered: capacity {capacity:g}/min >= demand {demand:.1f}/min x {COVER_MARGIN:g}")
+        # Anticipate the next production rows without treating the percentage
+        # allowance as a real customer or making future taps permanent today.
+        named = sum(rate for name, rate in facts.growth_sources if name and rate > 0)
+        forecast = min(named, max(0.0, facts.expected_growth))
+        if facts.claimed > 0 or demand + forecast <= capacity + EPSILON:
+            return dict(row, reason=f"covered: capacity {capacity:g}/min >= demand {demand:.1f}/min x {COVER_MARGIN:g}")
+        bill += forecast * horizon
+        demand += forecast
+        growth -= forecast
+        row["expected"]["advance_bill_plates"] = round(forecast * horizon, 1)
     if stage in ("demand", "transport"):
         return dict(row, reason=f"no stage to grow: {why}")
     if stage == "belt":
@@ -704,7 +715,9 @@ def decide(facts: PlateFacts) -> dict[str, Any]:
         parameters=first["parameters"],
         stages=[{k: s[k] for k in ("capability", "parameters", "unit")} for s in chosen["stages"]],
         reason=(
-            f"{why}; demand {demand:.1f}/min > capacity {capacity:g}/min: package {summary} "
+            f"{why}; "
+            + ("forecast " if "advance_bill_plates" in row["expected"] else "")
+            + f"demand {demand:.1f}/min > capacity {capacity:g}/min: package {summary} "
             f"saves {wait - expand:.0f}s (wait {wait:.0f}s, expand {expand:.0f}s"
             + ("" if clearly else f", wait > payback {quickest['payback']:.0f}s")
             + ")"

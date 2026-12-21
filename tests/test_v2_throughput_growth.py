@@ -328,11 +328,36 @@ class BuildAheadTests(unittest.TestCase):
         self.assertEqual((row["package"]["pairs"], row["package"]["furnace_slots"]), (1, 1))
         self.assertIn("critical claim", row["build_ahead"]["why"])
 
-    def test_covered_demand_never_grows_for_expected_growth_alone(self):
+    def test_covered_demand_never_grows_for_an_unattributed_estimate(self):
         row = tg.decide(replace(LIVE, bill=200.0, expected_growth=300.0))
-        # 44/min known demand is covered by 112.5 / 1.1: build ahead only sizes a justified growth.
         self.assertFalse(row["grow"])
         self.assertIn("covered", row["reason"])
+
+    def test_named_future_draw_buys_drills_and_furnaces_before_taps_run_dry(self):
+        facts = replace(
+            LIVE,
+            bill=200.0,
+            expected_growth=120.0,
+            growth_sources=(("roadmap steel_production", 37.5), ("unbuilt tap electronics", 82.5)),
+        )
+        row = tg.decide(facts)
+        self.assertTrue(row["grow"], row["reason"])
+        self.assertEqual(row["demand"]["per_minute"], 44)
+        self.assertEqual(row["expected"]["advance_bill_plates"], 1200)
+        self.assertEqual(row["expected"]["expected_per_minute"], 164)
+        self.assertEqual(row["package"]["capacity_after"], 180)
+        self.assertEqual([s["capability"] for s in row["stages"]], ["mining_outpost", "smelting_capacity"])
+        for change in (
+            dict(claimed=1),
+            dict(settling="transit"),
+            dict(furnaces_output_full=1),
+            dict(furnaces=6, furnaces_idle_for_ore=6, drills=4, drills_backed=4),
+            dict(expected_growth=60),
+            dict(growth_sources=(("roadmap steel_production", 37.5),)),
+            dict(ore_step_entities=5000, furnace_step_entities=5000),
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(tg.decide(replace(facts, **change))["grow"])
 
     def test_revisit_cost(self):
         self.assertEqual(tg.revisit_seconds(180.0, 180.0, 155.0, 1, 14), 0.0)
