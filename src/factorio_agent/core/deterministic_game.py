@@ -694,7 +694,13 @@ end
 local current=f.current_research
 local research_queue={}
 for _,t in pairs(f.research_queue or {}) do research_queue[#research_queue+1]=t.name end
+local deferred_repairs={}
+for unit,receipt in pairs(d.repair_deferred or {}) do
+ if receipt.retry_tick>game.tick then deferred_repairs[#deferred_repairs+1]=unit end
+end
+table.sort(deferred_repairs)
 return success{world_id=d.world_id,tick=game.tick,surface=s.name,position=pos(a.position),inventory=contents(a.get_main_inventory()),
+ deferred_repair_units=deferred_repairs,
  inventory_empty_slots=a.get_main_inventory().count_empty_stacks(),
  actor_unit_number=a.unit_number,equipped_ammo=contents(equipped),recoverable_equipped_ammo=recoverable,
  repair_pending=d.native_repair and {request=d.native_repair.request} or nil,

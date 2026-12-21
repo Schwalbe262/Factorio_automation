@@ -26,8 +26,16 @@ class BastionMaintenance:
             return None
         if not h._identity(obs, state):
             return {"status": "blocked", "reason": "bastion_maintenance_world_or_catalog_changed"}
-        if len(state.get("posts", [])) != 3:
-            return {"status": "blocked", "reason": "bastion_maintenance_exact_three_post_cluster_required"}
+        posts = state.get("posts", [])
+        guns = [e for e in state.get("plan", {}).get("entities", []) if e["name"] == "gun-turret"]
+        if (
+            len(posts) not in (2, 3)
+            or len(guns) != len(posts)
+            or len({_key(e) for e in guns}) != len(posts)
+            or len({p["name"] for p in posts}) != len(posts)
+            or {_key(e) for e in guns} != {_key(dict(p, name="gun-turret")) for p in posts}
+        ):
+            return {"status": "blocked", "reason": "bastion_maintenance_cluster_geometry_changed"}
         board = json.loads((h.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
         disk = json.loads(self.perimeter.path.read_text(encoding="utf-8"))
         if (

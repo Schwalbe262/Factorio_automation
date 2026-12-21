@@ -33,6 +33,17 @@ class DefenseRepairTests(unittest.TestCase):
         self.assertEqual(result["expected_world_id"], "w")
         self.bootstrap.ensure_item.assert_called_once_with(self.obs, "repair-pack", 1)
 
+    def test_crafting_skips_turret_and_wall_trips_but_allows_cleanup(self):
+        self.obs["crafting_queue"] = [dict(recipe="iron-gear-wheel", count=1)]
+        self.assertIsNone(self.repairs.next_action(self.obs))
+        self.assertIsNone(
+            self.repairs.wall_action(self.obs, dict(name="stone-wall", position=self.post["position"]), 45)
+        )
+        self.game.query.assert_not_called()
+        self.bootstrap.ensure_item.assert_not_called()
+        self.obs["repair_pending"] = dict(request="interrupted")
+        self.assertEqual(self.repairs.next_action(self.obs)["type"], "finish_repair")
+
     def test_interrupt_cleanup_precedes_acquisition_or_new_target(self):
         self.obs["repair_pending"] = dict(request="interrupted")
         result = self.repairs.next_action(self.obs)
@@ -132,7 +143,7 @@ x={world="w",actor=11,posts={{position={x=10,y=20},unit_number=42}}}
             script = (
                 'e.name="gun-turret";d.native_repair.name=e.name;local function pulse() '
                 + PULSE_REPAIR_LUA
-                + " end; assert(pulse().status=='running');game.tick=71;"
+                + " end; assert(pulse().status=='running');game.tick=71;assert(pulse().status=='running');"
                 + f"e.health=e.health+{gain};cursor.durability=cursor.durability-{gain};"
                 + "local function finish() "
                 + FINISH_REPAIR_LUA
@@ -141,6 +152,10 @@ x={world="w",actor=11,posts={{position={x=10,y=20},unit_number=42}}}
             )
             result = lua.execute(fixture.replace("OPTIONS", "'{}'").replace("BODY", script))["result"]
             self.assertEqual(result["receipt"]["repaired"], gain)
+            self.assertEqual(result["receipt"]["inputs"], 2)
+            self.assertEqual(result["receipt"]["accepted_inputs"], 2)
+            self.assertEqual(result["receipt"]["retained_inputs"], 1)
+            self.assertFalse(result["receipt"]["detached"])
             if gain:
                 self.assertIsNone(result["defer"])
             else:

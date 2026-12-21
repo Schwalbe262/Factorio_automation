@@ -6,9 +6,22 @@ from factorio_agent.defense_hardening import _key
 import test_v2_defense_hardening as fixtures
 
 
-class MaintenanceTests(unittest.TestCase):
+class MaintenanceFixture(unittest.TestCase):
+    quiet_front = False
+
     def setUp(self):
         fixtures.HardeningControllerTests.setUp(self)
+        if self.quiet_front:
+            self.perimeter.state["posts"][0]["lost_unit_numbers"] = [11]
+            self.perimeter._save()
+            inspect = self.perimeter.inspect.side_effect
+
+            def quiet(obs):
+                report = inspect(obs)
+                report["posts"][0]["nearby_enemies"] = 0
+                return report
+
+            self.perimeter.inspect.side_effect = quiet
         fixtures.HardeningControllerTests.existing_guns(self, stocks=(20, 20, 20), walls=True)
         self.c.state["phase"] = "verified"
         self.c._save()
@@ -26,6 +39,18 @@ class MaintenanceTests(unittest.TestCase):
             self.obs["entities"].remove(e)
         return guns
 
+
+class TwoPostTests(MaintenanceFixture):
+    quiet_front = True
+
+    def test_two_post_bastion_yields_and_replaces_a_paid_loss(self):
+        self.assertEqual(len(self.c.state["posts"]), 2)
+        self.assertIsNone(self.m.step(self.obs))
+        self.lose(1)
+        self.assertEqual(self.m.step(self.obs)["type"], "build_and_arm_bastion_post")
+
+
+class MaintenanceTests(MaintenanceFixture):
     def test_all_three_missing_uses_one_group_with_all_materials_prepaid(self):
         self.lose(3)
         action = self.m.step(self.obs)
@@ -39,6 +64,11 @@ class MaintenanceTests(unittest.TestCase):
                 if p.get("coverage_scope") == self.c.state["scope_id"]
             )
         )
+
+    def test_truncated_three_post_registry_is_not_a_two_post_bastion(self):
+        self.c.state["posts"].pop()
+        self.c._save()
+        self.assertEqual(self.m.step(self.obs)["reason"], "bastion_maintenance_cluster_geometry_changed")
 
     def test_two_missing_prepays_both_before_single_and_never_retargets_another_scope(self):
         self.lose(2)

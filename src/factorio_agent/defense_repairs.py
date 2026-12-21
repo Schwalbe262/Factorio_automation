@@ -113,6 +113,9 @@ class DefenseRepairs:
         return self._issue(obs, [dict(name="stone-wall", position=spec["position"], unit_number=unit)])
 
     def _issue(self, obs, targets):
+        # Native repair cannot claim the cursor until hand crafting ends.
+        if obs.get("crafting_queue"):
+            return None
         payload = dict(
             world=obs["world_id"],
             actor=obs["actor_unit_number"],

@@ -25,6 +25,42 @@ except ImportError:
 
 
 class BastionGeometryTests(unittest.TestCase):
+    def test_failed_repair_can_harden_a_known_critical_gun_before_any_loss(self):
+        from factorio_agent.defense_perimeter import growth_receipt
+        from factorio_agent.progression import autopilot_nodes
+
+        obs = dict(
+            world_id="w",
+            adaptive_defense_risk=dict(minimum_posts=2),
+            enabled_recipes=["gun-turret", "stone-wall", "firearm-magazine"],
+        )
+        jobs = [dict(capability="defense_perimeter", status="succeeded", parameters={})]
+        with tempfile.TemporaryDirectory() as tmp:
+            state = dict(
+                world_id="w", posts=[dict(unit_number=42), dict(unit_number=43, coverage_scope="pollution:rear")]
+            )
+            (Path(tmp) / "defense-perimeter.json").write_text(json.dumps(state))
+            for unit, health, deferred, expected in (
+                (42, 120, [], False),
+                (42, 201, [42], False),
+                (42, 0, [42], False),
+                (43, 120, [43], False),
+                (44, 120, [42], False),
+                (44, 120, [44], False),
+                (42, 200, [42], True),
+                (42, 120, [42], True),
+            ):
+                obs.update(
+                    entities=[dict(name="gun-turret", unit_number=unit, health=health, max_health=400)],
+                    deferred_repair_units=deferred,
+                )
+                obs["defense_growth"] = growth_receipt(tmp, obs)
+                self.assertEqual(obs["defense_growth"]["repeated_losses"], 0)
+                nodes = autopilot_nodes(jobs, [], obs, {"defense_hardening"})
+                self.assertEqual(bool(nodes), expected)
+            self.assertEqual(nodes[0]["capability"], "defense_hardening")
+            self.assertFalse(autopilot_nodes(jobs, nodes, obs, {"defense_hardening"}))
+
     def test_repeated_losses_trigger_paid_bastions_once(self):
         from factorio_agent.defense_perimeter import growth_receipt
         from factorio_agent.progression import autopilot_nodes

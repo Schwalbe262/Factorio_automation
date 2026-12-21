@@ -33,6 +33,18 @@ and [exiting remote view](https://lua-api.factorio.com/latest/classes/LuaPlayer.
 Live acceptance still requires a positive health delta with actual durability
 spending; an `ok` or waiting receipt alone is insufficient.
 
+After tool cleanup, an ineffective burst defers that unit for 3,600 ticks.
+New damage allows an earlier retry. The receipt records whether the actor
+was detached, how many inputs were sent and how often the next pulse still
+saw the repair flag. These counters diagnose input handling. Only the health
+and durability changes establish a repair.
+
+When a registered perimeter gun is at or below half health during this
+deferral, the planner can request paid wall and turret reinforcement before
+the first loss. It checks the live unit number, excludes pollution outposts
+and existing bastions, and keeps the one-job limit for defense hardening.
+The original trigger of two distinct losses remains available.
+
 V2 assisted repairs opt into returning the operator to its quiet native force
 spawn after tool cleanup, using the existing ordinary movement action. This
 avoids leaving the operator idle on the front after a repair. The same

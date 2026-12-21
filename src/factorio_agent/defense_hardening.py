@@ -14,7 +14,7 @@ from factorio_agent.core.deterministic_state import _atomic_json
 from factorio_agent.core.world_catalog import _yield
 from .board import entity
 from .defense_coverage import coverage_cells, native_candidate_survey
-from .defense_perimeter import AMMO_TARGET, protected_factory_areas
+from .defense_perimeter import AMMO_TARGET, critical_repair_units, protected_factory_areas
 from .planning import overlap, preflight
 from .transport import VECTORS, xy
 
@@ -821,9 +821,10 @@ return {ok=e and e.force==f and e.surface==s and e.unit_number==q.unit_number an
             if not report.get("ok") or report.get("changed"):
                 return {"ok": False, "reason": "known_defense_native_identity_required"}
             actual = {p["name"]: p for p in report["posts"]}
+            critical = critical_repair_units(obs)
             rank = []
             for p in self.perimeter.state["posts"]:
-                if p.get("coverage_scope", "").startswith("hardening:"):
+                if p.get("coverage_scope", "").startswith(("hardening:", "pollution:")):
                     continue
                 live = actual[p["name"]]
                 lost = set(p.get("lost_unit_numbers", []))
@@ -832,7 +833,8 @@ return {ok=e and e.force==f and e.surface==s and e.unit_number==q.unit_number an
                 damage = max(0, live.get("max_health", 0) - live.get("health", 0))
                 pressure = live.get("nearby_enemies", 0)
                 if lost or damage:
-                    rank.append((-len(lost), -pressure, -damage, p["name"], p, live))
+                    urgent = live.get("unit_number") in critical and damage > 0
+                    rank.append(((not urgent, -len(lost)), -pressure, -damage, p["name"], p, live))
             if not rank:
                 return {"ok": False, "reason": "no_observed_defense_loss_or_damage_hotspot"}
             _, _, _, _, post, live = min(rank, key=lambda r: r[:4])

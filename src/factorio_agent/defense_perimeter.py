@@ -85,6 +85,20 @@ def site_plan_areas(root, world_id):
     return rows
 
 
+def critical_repair_units(obs):
+    """Only live guns still below half health after an ineffective repair, by native identity."""
+    deferred = set(obs.get("deferred_repair_units") or ())
+    if not deferred:
+        return set()
+    return {
+        e["unit_number"]
+        for e in obs.get("entities", [])
+        if e.get("name") == "gun-turret"
+        and e.get("unit_number") in deferred
+        and 0 < (e.get("health") or 0) * 2 <= (e.get("max_health") or 0)
+    }
+
+
 def growth_receipt(root, obs):
     """Observe receipt ``defense_growth``: does the current risk want more posts than the policy holds?
 
@@ -100,16 +114,14 @@ def growth_receipt(root, obs):
         return None
     active = len(state.get("adaptive_policy", {}).get("active_posts", []))
     target = risk["minimum_posts"]
-    repeated = max(
-        (
-            len(set(p.get("lost_unit_numbers", [])))
-            for p in state.get("posts", [])
-            if not p.get("coverage_scope", "").startswith(("hardening:", "pollution:"))
-        ),
-        default=0,
-    )
+    posts = [
+        p for p in state.get("posts", []) if not p.get("coverage_scope", "").startswith(("hardening:", "pollution:"))
+    ]
+    repeated = max((len(set(p.get("lost_unit_numbers", []))) for p in posts), default=0)
+    critical = critical_repair_units(obs).intersection(p.get("unit_number") for p in posts)
     return {
         "repeated_losses": repeated,
+        "critical_repair_units": sorted(critical),
         "grow": target > active,
         "target_posts": target,
         "active_posts": active,

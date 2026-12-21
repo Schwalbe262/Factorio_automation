@@ -74,7 +74,9 @@ local function finish_repair(request)
  local result={status=repaired>0 and "succeeded" or "waiting",reason=job.reason or "native_repair_burst_finished",
   repaired=repaired,health_before=job.health,health_after=e and e.health or nil,full=e and e.health>=e.max_health or false,
   packs_consumed=job.count-count,durability_used=spent,ticks=game.tick-job.started_tick,
-  unit_number=job.entity_unit,world_id=job.world_id,request=job.request}
+  unit_number=job.entity_unit,world_id=job.world_id,request=job.request,
+  detached=detached_actor(),inputs=job.inputs or 0,accepted_inputs=job.accepted_inputs or 0,
+  retained_inputs=job.retained_inputs or 0}
  d.native_repair=nil
  if spent<0 or result.packs_consumed<0 or game.tick<job.started_tick then
   return failure("native_repair_receipt_invalidated") end
@@ -151,6 +153,9 @@ elseif not cursor or not cursor.valid_for_read then job.reason="native_repair_pa
 elseif cursor.name~="repair-pack" or cursor.quality.name~=job.quality or not cursor.is_repair_tool then job.reason="native_repair_cursor_changed"
 elseif a.selected~=job.last_selected and a.selected~=job.previous_selected then job.reason="native_repair_selection_changed"
 else
+ if job.input_sent and a.repair_state and a.repair_state.repairing then
+  job.retained_inputs=(job.retained_inputs or 0)+1
+ end
  a.walking_state={walking=false};a.mining_state={mining=false}
  local aim=e.position
  a.update_selected_entity(aim)
@@ -165,6 +170,8 @@ else
  if a.selected~=e then job.reason="native_repair_target_obstructed"
  else
   a.repair_state={repairing=true,position=aim}
+  if a.repair_state and a.repair_state.repairing then job.accepted_inputs=(job.accepted_inputs or 0)+1 end
+  job.inputs=(job.inputs or 0)+1
   job.input_sent=true
   return success{status="running",reason="native_repair_input",tick=game.tick}
  end

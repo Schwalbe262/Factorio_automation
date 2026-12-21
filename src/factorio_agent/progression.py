@@ -896,7 +896,10 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
         len(proposed) < limit
         and "defense_hardening" in capabilities
         and "defense_perimeter" in succeeded
-        and (observation.get("defense_growth") or {}).get("repeated_losses", 0) >= 2
+        and (
+            (observation.get("defense_growth") or {}).get("repeated_losses", 0) >= 2
+            or (observation.get("defense_growth") or {}).get("critical_repair_units")
+        )
         and {"gun-turret", "stone-wall", "firearm-magazine"} <= _names(observation.get("enabled_recipes"))
         and not any(j.get("capability") == "defense_hardening" for j in (*jobs, *queue_nodes))
     ):
@@ -907,7 +910,7 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
                 parameters={},
                 priority=86,
                 depends_on=[],
-                reason="protect repeated post losses with mutually covering guns and open-rear walls",
+                reason="protect critically damaged or repeatedly lost posts with mutually covering guns and open-rear walls",
             )
         )
     sweep = observation.get("pollution_sweep")
