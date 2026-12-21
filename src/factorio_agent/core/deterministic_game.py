@@ -1218,6 +1218,10 @@ return success{status="running"}
             from ..freighter_route import SEND
 
             body += SEND
+        elif kind == "freighter_reserve":
+            from ..freighter_route import REFIT
+
+            body += REFIT
         elif kind == "freighter_route":
             from ..freighter_route import BUILD
 

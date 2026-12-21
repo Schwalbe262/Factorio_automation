@@ -909,6 +909,36 @@ p.speed=0
         self.assertEqual((result.arrival.kills, result.ship.kills), (0, 12))
         self.assertIsNone(result.delivery_tick)
         self.assertFalse(result.unloading_verified)
+        from factorio_agent.freighter_route import RESERVE_SURVEY, REFIT
+
+        self.lua.execute("""
+p.schedule.current=1
+local original=h.get_inventory
+room=0
+function h.get_inventory(k)
+ local i=original(k)
+ i.get_insertable_count=function()return room end
+ return i
+end
+""")
+        self.assertEqual(self.lua.execute(RESERVE_SURVEY).reason, "reserve_hub_space_required")
+        self.lua.execute("room=1200")
+        q = self.lua.execute(RESERVE_SURVEY)
+        self.assertEqual(q.status, "ready", q.reason)
+        q.world_id = "w"
+        self.lua.globals().x = q
+        self.lua.execute("p.speed=1")
+        self.assertFalse(self.lua.execute(REFIT).ok)
+        self.lua.execute("p.speed=0")
+        self.assertTrue(self.lua.execute(REFIT).ok)
+        self.assertFalse(self.lua.execute(REFIT).ok)
+        proof = self.lua.execute(RESERVE_SURVEY)
+        self.assertEqual(
+            (proof.status, proof.outbound, proof.inbound, proof.production_limit), ("succeeded", 1000, 475, 1050)
+        )
+        self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
+        self.lua.execute("ore_arm.get_control_behavior().circuit_condition.constant=650")
+        self.assertEqual(self.lua.execute(RESERVE_SURVEY).reason, "reserve_circuit_changed")
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

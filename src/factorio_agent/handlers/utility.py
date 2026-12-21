@@ -167,6 +167,9 @@ register("freighter_wings", step=freighter_wings.step, proof=freighter_wings.pro
 register("freighter_solar", step=freighter_solar.step, proof=freighter_solar.proof, validate=_no_parameters)
 register("freighter_workshop", step=freighter_workshop.step, proof=freighter_workshop.proof, validate=_no_parameters)
 register("freighter_payload", step=freighter_payload.step, proof=freighter_payload.proof, validate=_no_parameters)
+register(
+    "freighter_reserve", step=freighter_route.reserve_step, proof=freighter_route.reserve_proof, validate=_no_parameters
+)
 register("freighter_route", step=freighter_route.step, proof=freighter_route.proof, validate=_no_parameters)
 register(
     "freighter_propellant", step=freighter_propellant.step, proof=freighter_propellant.proof, validate=_no_parameters

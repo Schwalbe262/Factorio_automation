@@ -35,9 +35,10 @@ local function departure()
  return delivery
 end
 local existing=d.freighter_route
-local minimum=existing and not existing.reserve and 120 or 600
+local refitted=existing and existing.reserve==1000
+local minimum=refitted and 1000 or (existing and not existing.reserve and 120 or 600)
 local reserves={{"firearm-magazine",minimum},{"iron-ore",60},{"carbon",20},{"ice",10}}
-local inbound=360
+local inbound=refitted and 475 or 360
 local function stop(name,return_stock)
  local waits={{type="time",ticks=7200,compare_type="and"}}
  for _,r in ipairs(reserves)do
@@ -224,3 +225,85 @@ def step(ex, obs, parameters):
             ex, obs, SPARES_SURVEY, SPARES, "freighter_spares", "freighter replacement tiles and repair packs"
         )
     return result
+
+
+# The first return used 359 yellow magazines after the launch supply of
+# piercing rounds ran out. Subsequent legs rely on hub production alone.
+_RESERVE = (
+    _ROUTE
+    + r"""
+local function reserve()
+ local row=d.freighter_route
+ local w=d.freighter_workshop
+ local p=d.vulcanus_freighter and d.vulcanus_freighter.platform
+ if not row or not row.visit or not row.arrival or not row.departure or not p or not p.valid
+  or not p.hub or not p.hub.valid or p.hub.force~=f or p.index~=row.platform or p.hub.unit_number~=row.hub
+  or p.completed_trips<=row.visit or not w or not w.complete or w.hub~=row.hub or w.platform~=row.platform
+  or not w.orders[2] or not w.orders[2][1] then return failure("reserve_return_changed")end
+ if p.paused or not matches(p.schedule) or row.reserve~=minimum or row.return_stock~=inbound then
+  return failure("reserve_itinerary_changed")end
+ local t=w.orders[2][1]
+ local arm=p.surface.find_entity("fast-inserter",{x=t.x,y=t.y})
+ if not arm or arm.force~=f or arm.unit_number~=t.unit or arm.pickup_target~=p.hub then
+  return failure("reserve_input_changed")end
+ local cb=arm.get_control_behavior()
+ local c=cb and cb.circuit_condition
+ c=c and (c.condition or c)
+ local id=defines.wire_connector_id.circuit_red
+ local wire=arm.get_wire_connector(id,false)
+ local filter=arm.get_filter(1)
+ if not wire or not wire.is_connected_to(p.hub.get_wire_connector(id,false)) or not arm.use_filters
+  or not filter or filter.name~="iron-ore" or not cb or not cb.circuit_enable_disable or not c
+  or not c.first_signal or c.first_signal.name~="firearm-magazine" or c.second_signal
+  or c.comparator~="<" or c.constant~=(refitted and 1050 or 650) then return failure("reserve_circuit_changed")end
+ if refitted then return success{status="succeeded",reason="native yellow ammunition reserves installed",
+  platform=p.index,hub=row.hub,production_limit=c.constant,outbound=minimum,inbound=inbound}end
+ if not p.space_location or p.space_location.name~="nauvis" or p.speed~=0 or p.schedule.current~=1 then
+  return success{status="waiting",reason="reserve_park_at_nauvis"}end
+ local ship=ship_state(p)
+ local reason=readiness(ship,row.departure)
+ if reason then return success{status="waiting",reason=reason}end
+ local inv=p.hub.get_inventory(defines.inventory.hub_main)
+ if inv.get_insertable_count("firearm-magazine")+ship.ammo<1050 then
+  return success{status="waiting",reason="reserve_hub_space_required"}end
+ return success{status="ready",stage=1,index=p.completed_trips,platform=p.index,hub=row.hub},cb
+end
+"""
+)
+RESERVE_SURVEY = _RESERVE + "local q=reserve() return q"
+REFIT = (
+    _RESERVE
+    + r"""
+local q,cb=reserve()
+if not q.ok or q.status~="ready" or x.world_id~=d.world_id or x.platform~=q.platform or x.hub~=q.hub
+ or x.index~=q.index or x.stage~=1 then return failure("reserve_order_changed")end
+local p=d.vulcanus_freighter.platform
+local schedule=p.schedule
+schedule.records[1].wait_conditions[2].condition.constant=999
+schedule.records[2].wait_conditions[2].condition.constant=474
+cb.circuit_condition={first_signal={type="item",name="firearm-magazine",quality="normal"},comparator="<",constant=1050}
+p.schedule=schedule
+local c=cb.circuit_condition
+c=c and (c.condition or c)
+if not c or c.constant~=1050 or p.schedule.current~=1
+ or p.schedule.records[1].wait_conditions[2].condition.constant~=999
+ or p.schedule.records[2].wait_conditions[2].condition.constant~=474 then
+ p.paused=true
+ return failure("reserve_setting_rejected")
+end
+d.freighter_route.reserve=1000
+d.freighter_route.return_stock=475
+return success{status="running",reason="reserve_circuit_and_schedule_updated"}
+"""
+)
+
+
+def reserve_step(ex, obs, parameters):
+    return proposal(
+        ex, obs, RESERVE_SURVEY, "freighter_reserve", "set native ammunition limits for repeat freight trips"
+    )
+
+
+def reserve_proof(ex, obs, result, parameters):
+    q = ex.game.query(RESERVE_SURVEY)
+    return q if q.get("ok") and q.get("status") == "succeeded" else None
