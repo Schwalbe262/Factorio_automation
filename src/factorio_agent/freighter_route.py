@@ -37,20 +37,23 @@ end
 local existing=d.freighter_route
 local minimum=existing and not existing.reserve and 120 or 600
 local reserves={{"firearm-magazine",minimum},{"iron-ore",60},{"carbon",20},{"ice",10}}
-local function stop(name)
+local inbound=360
+local function stop(name,return_stock)
  local waits={{type="time",ticks=7200,compare_type="and"}}
  for _,r in ipairs(reserves)do
+  local required=(name=="vulcanus" and r[1]=="firearm-magazine") and return_stock or r[2]
   waits[#waits+1]={type="item_count",compare_type="and",
-   condition={first_signal={type="item",name=r[1],quality="normal"},comparator=">",constant=r[2]-1}}
+   condition={first_signal={type="item",name=r[1],quality="normal"},comparator=">",constant=required-1}}
  end
  return {station=name,allows_unloading=true,wait_conditions=waits}
 end
-local function itinerary()
- return {current=1,records={stop("nauvis"),stop("vulcanus")}}
+local function itinerary(return_stock)
+ local threshold=return_stock or (existing and (existing.return_stock or minimum)) or inbound
+ return {current=1,records={stop("nauvis"),stop("vulcanus",threshold)}}
 end
-local function matches(schedule)
+local function matches(schedule,return_stock)
  if not schedule or #schedule.records~=2 then return false end
- for i,expected in ipairs(itinerary().records)do
+ for i,expected in ipairs(itinerary(return_stock).records)do
   local actual=schedule.records[i]
   if actual.station~=expected.station or actual.temporary or actual.created_by_interrupt
    or not actual.allows_unloading or #actual.wait_conditions~=#expected.wait_conditions then return false end
@@ -139,7 +142,7 @@ local function route()
   if reason then return success{status="waiting",reason=reason}end
   return ready(1)
  end
- if p.paused or not matches(p.schedule) then return failure("freighter_schedule_changed")end
+ if p.paused or (row.return_stock and row.return_stock~=inbound) or not matches(p.schedule) then return failure("freighter_schedule_changed")end
  local trips=p.completed_trips-row.baseline
  if not b and not row.reserve and location=="vulcanus" and row.visit==p.completed_trips and trips==1
   and count("cargo-landing-pad")>0 and count("space-platform-foundation")==0 and count("firearm-magazine")<120
@@ -149,6 +152,11 @@ local function route()
  if not row.visit and location=="vulcanus" and trips>=1 then
   if count("cargo-landing-pad")<1 then return failure("outbound_pad_missing")end
   return ready(2)
+ end
+ if row.reserve==600 and not row.return_stock and row.departure and row.arrival and trips==1
+  and row.visit==p.completed_trips and location=="vulcanus" and p.speed==0 and p.schedule.current==2
+  and count("firearm-magazine")>=inbound and not readiness(ship_state(p),row.departure) then
+  return ready(4)
  end
  if row.visit and location=="nauvis" and p.completed_trips>row.visit then
   local ship=ship_state(p)
@@ -177,8 +185,17 @@ if q.stage==1 then
   p.paused=true
   return failure("freighter_schedule_rejected")
  end
- d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick,reserve=minimum,departure=ship_state(p)}
+ d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick,reserve=minimum,return_stock=inbound,departure=ship_state(p)}
  p.paused=false
+elseif q.stage==4 then
+ local schedule=p.schedule
+ schedule.records[2].wait_conditions[2].condition.constant=inbound-1
+ p.schedule=schedule
+ if not matches(p.schedule,inbound) or p.schedule.current~=2 then
+  p.paused=true
+  return failure("freighter_return_schedule_rejected")
+ end
+ d.freighter_route.return_stock=inbound
 elseif q.stage==3 then
 """
     + freighter_rebuild.ARCHIVE

@@ -871,7 +871,7 @@ p.damaged_tiles={{}}
         self.lua.execute("p.schedule.records[2].wait_conditions[2].condition.constant=1")
         self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_schedule_changed")
         self.lua.execute("""
-p.schedule.records[2].wait_conditions[2].condition.constant=599
+p.schedule.records[2].wait_conditions[2].condition.constant=359
 p.space_location=nil
 """)
         self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
@@ -879,6 +879,23 @@ p.space_location=nil
         self.assertEqual(self.lua.execute(SURVEY).reason, "outbound_pad_missing")
         self.lua.execute('stock["cargo-landing-pad"]=1')
         issue(2)
+        self.assertEqual(self.lua.eval("p.schedule.records[1].wait_conditions[2].condition.constant"), 599)
+        self.assertEqual(self.lua.eval("d.freighter_route.return_stock"), 360)
+        self.lua.execute("""
+d.freighter_route.return_stock=nil
+p.schedule.current=2
+p.schedule.records[2].wait_conditions[2].condition.constant=599
+stock["firearm-magazine"]=359
+p.speed=0
+""")
+        self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
+        self.lua.execute('stock["firearm-magazine"]=450;p.speed=1')
+        self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
+        self.lua.execute("p.speed=0")
+        issue(4)
+        self.assertEqual(self.lua.eval("p.schedule.current"), 2)
+        self.assertEqual(self.lua.eval("p.schedule.records[2].wait_conditions[2].condition.constant"), 359)
+        self.assertEqual(self.lua.eval("p.schedule.records[1].wait_conditions[2].condition.constant"), 599)
         self.lua.execute('p.space_location={name="nauvis"}')
         self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
         self.lua.execute("p.completed_trips=6;game.tick=300")
@@ -903,7 +920,7 @@ p.space_location=nil
 game={tick=1000}
 f.technologies={["planet-discovery-vulcanus"]={researched=true}}
 d.freighter_route={platform=2,hub=101,baseline=4,visit=5,reserve=600}
-p.schedule=itinerary()
+p.schedule=itinerary(600)
 stock["cargo-landing-pad"]=1
 p.space_location={name="vulcanus"}
 p.completed_trips=5
