@@ -63,16 +63,18 @@ def _smelter_join(bank, board, port, live):
     return False
 
 
-def _coal_join(bank, board, port, live):
+def _district_join(bank, board, port, live):
     """Trace the original branch through its typed tunnels to the exact district belt."""
     join = bank.get("consumer_connection") or {}
     target = join.get("target") or {}
     entry = join.get("entry_port") or {}
     facing = entry.get("facing")
+    resource = port.get("item")
     if (
-        join.get("kind") != "same-item perpendicular side-load"
-        or join.get("item") != "coal"
-        or entry.get("item") != "coal"
+        resource not in ("coal", "copper-ore")
+        or join.get("kind") != "same-item perpendicular side-load"
+        or join.get("item") != resource
+        or entry.get("item") != resource
         or entry.get("direction") != "input"
         or facing not in VECTORS
         or target.get("name") != BELT
@@ -87,7 +89,7 @@ def _coal_join(bank, board, port, live):
     if (
         receiver.get("unit_number") != target["unit_number"]
         or receiver.get("direction") != target["direction"]
-        or set(receiver.get("belt_inventory") or {}) - {"coal"}
+        or set(receiver.get("belt_inventory") or {}) - {resource}
         or not any(
             q["name"] == BELT and xy(q) == at and q.get("direction") == target["direction"]
             for q in board["blocks"].get("smelting_district", {}).get("entities", [])
@@ -156,9 +158,13 @@ def candidates(bank, board, obs, catalog):
         return
     if outlet and set(outlet.get("belt_inventory") or {}) - {ore}:
         return
-    if ore == "coal" and (not outlet or bank.get("consumer_connection")):
-        if not _coal_join(bank, board, port, live) or not any(
-            k.startswith("coal_mining")
+    if (ore == "coal" and (not outlet or bank.get("consumer_connection"))) or (ore == "copper-ore" and not outlet):
+        from .transport import underground_proof
+
+        if ore == "copper-ore" and not underground_proof(obs, plan):
+            return
+        if not _district_join(bank, board, port, live) or not any(
+            k.startswith(ore + "_mining")
             and all(q.get(field) == plan.get(field) for field in ("entities", "ports", "underground_pairs"))
             for k, q in board["blocks"].items()
         ):

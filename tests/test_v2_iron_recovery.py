@@ -520,11 +520,18 @@ class MineRecovery(unittest.TestCase):
 
         def joined(**changes):
             live = {(recovery.BELT, recovery.xy(target)): dict(target, **changes)}
-            return recovery._coal_join(self.bank, self.board, port, live)
+            return recovery._district_join(self.bank, self.board, port, live)
 
         self.assertTrue(joined())
         self.assertFalse(joined(unit_number=77))
         self.assertFalse(joined(belt_inventory={"stone": 2}))
+        port["item"] = "copper-ore"
+        self.assertFalse(joined())
+        join = self.bank["consumer_connection"]
+        join["item"] = join["entry_port"]["item"] = "copper-ore"
+        self.assertTrue(joined(belt_inventory={"copper-ore": 1}))
+        self.assertFalse(joined(belt_inventory={"coal": 1}))
+        self.assertFalse(joined(unit_number=77))
         last["belt_to_ground_type"] = "input"
         self.assertFalse(joined())
         last["belt_to_ground_type"] = "output"
