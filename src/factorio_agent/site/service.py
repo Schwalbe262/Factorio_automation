@@ -191,6 +191,11 @@ class SiteService:
 
         return prepare(self.game, builder, obs, board, state, mirror=True)
 
+    def vulcanus_mining(self):
+        from ..vulcanus_mining import SURVEY
+
+        return self.game.query(SURVEY)
+
     def vulcanus_receiver(self):
         """Survey the cargo pod's own surface without reusing Nauvis site coordinates."""
         from ..vulcanus_receiver import SURVEY

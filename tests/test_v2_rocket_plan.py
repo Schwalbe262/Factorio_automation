@@ -428,6 +428,9 @@ class RocketTailTests(unittest.TestCase):
         supply = next(r for r in tail if r["id"] == "vulcanus_supply")
         self.assertEqual(supply["after"], ["vulcanus_receiver"])
         self.assertEqual(CAPABILITIES[supply["capability"]]["requires"], supply["after"])
+        mining = next(r for r in tail if r["id"] == "vulcanus_mining")
+        self.assertEqual(mining["after"], ["vulcanus_supply"])
+        self.assertEqual(CAPABILITIES[mining["capability"]]["requires"], mining["after"])
         prior = "orbital_collection"
         for row, expected in zip(
             next_trip["tail"][-12:],

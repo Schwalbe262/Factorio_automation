@@ -1267,9 +1267,115 @@ function sections.get_section(i)return sections[i] end
         self.assertEqual(step()["reason"], "supply_vulcanus_trip_pending")
         self.lua.execute('p.completed_trips=15;p.space_location={name="vulcanus"};p.schedule.current=2')
         self.assertEqual(supply.proof(ex, obs, {}, {})["section"], 1)
+        self._mining(ex, obs)
         self.lua.execute("sections[1][1].min=1")
         self.assertEqual(step()["reason"], "supply_request_changed")
         self.lua.execute('p.completed_trips=16;p.space_location={name="nauvis"};p.schedule.current=1')
+
+    def _mining(self, ex, obs):
+        from factorio_agent import vulcanus_mining as mining
+
+        self.lua.execute("""
+local s=installed.surface
+local inv=installed.get_inventory(73)
+function installed.get_inventory(k)assert(k==73);return inv end
+function inv.remove(q)
+ assert(q.quality=="normal" and q.count==1 and ground[q.name]>0)
+ ground[q.name]=ground[q.name]-1;return 1
+end
+function inv.insert(q)ground[q.name]=ground[q.name]+1;return 1 end
+for name in pairs(ground)do prototypes.entity[name]={items_to_place_this={{name=name,count=1}}}end
+defines.inventory.chest=74
+miners={}
+local ores={}
+for i=0,3 do ores[i+1]={name="calcite",position={x=40.5+i*20,y=40.5}} end
+function s.find_entities_filtered(q)
+ if q.name=="calcite" then return {ores[4],ores[3],ores[2],ores[1]} end
+ assert(q.type=="resource")
+ for _,ore in ipairs(ores)do
+  local p=ore.position
+  if p.x>=q.area[1][1] and p.x<=q.area[2][1] and p.y>=q.area[1][2] and p.y<=q.area[2][2] then
+   return mixed and {ore,{name="coal"}} or {ore}
+  end
+ end
+ return {}
+end
+function s.count_entities_filtered(q)assert(q.type=="resource");return covered and 1 or 0 end
+local function radius(q)return (q.name=="solar-panel" or q.name=="electric-mining-drill") and 1.5 or 0.5 end
+function s.can_place_entity(q)
+ if q.name=="electric-mining-drill" then
+  local patch=math.floor((q.position.x-30.5)/20)
+  if cramped or q.direction~=4*patch then return false end
+ end
+ for _,e in ipairs(miners)do
+  local gap=radius(e)+radius(q)
+  if math.abs(e.position.x-q.position.x)<gap and math.abs(e.position.y-q.position.y)<gap then return false end
+ end
+ return true
+end
+function s.create_entity(q)
+ assert(q.raise_built and q.force==f and s.can_place_entity(q))
+ if q.name==refused then return nil end
+ q.surface=s;q.valid=true;q.unit_number=600+#miners
+ miners[#miners+1]=q
+ if q.name=="steel-chest" then
+  q.count=0
+  function q.get_inventory(k)
+   assert(k==74)
+   return {get_item_count=function(v)assert(v.name=="calcite");return q.count end}
+  end
+ elseif q.name=="electric-mining-drill" then
+  local p=q.position
+  local v=({{0,-1},{1,0},{0,1},{-1,0}})[1+q.direction/4]
+  q.drop_position={x=p.x+v[1]*1.85,y=p.y+v[2]*1.85}
+  function q.is_connected_to_electric_network()return not disconnected end
+ end
+ return q
+end
+""")
+
+        def step():
+            return mining.step(ex, obs, {})
+
+        for flag in ("mixed", "covered"):
+            self.lua.execute(flag + "=true")
+            self.assertEqual(step()["reason"], "mining_no_clean_calcite_edge")
+            self.lua.execute(flag + "=false")
+        action = step()
+        self.assertEqual(action["type"], "vulcanus_mining")
+        for changed in (dict(world_id="other"), dict(unit=42), dict(px=2), dict(surface=99)):
+            self.assertFalse(ex.game.act(dict(action, **changed))["ok"])
+        self.lua.execute('refused="solar-panel"')
+        self.assertEqual(ex.game.act(action)["reason"], "mining_build_failed")
+        self.assertEqual(step()["offset"], 2)
+        self.assertFalse(ex.game.act(action)["ok"])
+        self.assertEqual(self.lua.eval('ground["solar-panel"]'), 8)
+        self.lua.execute("refused=nil")
+        for i in range(4):
+            action = step()
+            self.assertEqual(action["direction"], 4 * i)
+            self.assertEqual(ex.game.act(action)["cells"], i + 1)
+            self.assertFalse(ex.game.act(action)["ok"])
+            if i == 1:
+                self.lua.execute("cramped=true")
+                self.assertEqual(step()["evidence"]["cells"], 2)
+                self.assertEqual(step()["status"], "waiting")
+                self.lua.execute("cramped=false")
+        self.assertEqual(
+            dict(self.lua.globals().ground),
+            {"solar-panel": 4, "steel-chest": 0, "small-electric-pole": 2, "electric-mining-drill": 0},
+        )
+        self.assertEqual(step()["reason"], "mining_first_output")
+        self.lua.execute("for i=1,9,4 do miners[i].count=2 end")
+        self.assertIsNone(mining.proof(ex, obs, {}, {}))
+        self.lua.execute("miners[13].count=1;disconnected=true")
+        self.assertIsNone(mining.proof(ex, obs, {}, {}))
+        self.lua.execute("disconnected=false")
+        self.assertEqual(mining.proof(ex, obs, {}, {})["calcite"], 7)
+        self.lua.execute("miners[4].direction=8")
+        self.assertEqual(step()["reason"], "mining_drop_changed")
+        self.lua.execute("miners[4].direction=0;miners[5].valid=false")
+        self.assertEqual(step()["reason"], "mining_binding_changed")
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

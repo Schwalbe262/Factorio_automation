@@ -14,6 +14,7 @@ from .. import (
     freighter_resources,
     freighter_route,
     vulcanus_drop,
+    vulcanus_mining,
     vulcanus_receiver,
     vulcanus_supply,
     freighter_solar,
@@ -177,6 +178,7 @@ register("freighter_route", step=freighter_route.step, proof=freighter_route.pro
 register("vulcanus_drop", step=vulcanus_drop.step, proof=vulcanus_drop.proof, validate=_no_parameters)
 register("vulcanus_receiver", step=vulcanus_receiver.step, proof=vulcanus_receiver.proof, validate=_no_parameters)
 register("vulcanus_supply", step=vulcanus_supply.step, proof=vulcanus_supply.proof, validate=_no_parameters)
+register("vulcanus_mining", step=vulcanus_mining.step, proof=vulcanus_mining.proof, validate=_no_parameters)
 register(
     "freighter_repeat", step=freighter_route.repeat_step, proof=freighter_route.repeat_proof, validate=_no_parameters
 )

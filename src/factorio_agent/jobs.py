@@ -582,6 +582,11 @@ CAPABILITIES = {
         "requires": ["freighter_route"],
         "effect": "raise native hub production and schedule reserves for repeated yellow ammunition trips after the armed return",
     },
+    "vulcanus_mining": {
+        "parameters": {},
+        "requires": ["vulcanus_supply"],
+        "effect": "use landed cargo for assisted daylight mining and verify calcite in each chest",
+    },
     "vulcanus_supply": {
         "parameters": {},
         "requires": ["vulcanus_receiver"],

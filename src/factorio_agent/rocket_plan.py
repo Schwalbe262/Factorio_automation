@@ -1413,6 +1413,7 @@ def receipt(
                                 "vulcanus_drop",
                                 "vulcanus_receiver",
                                 "vulcanus_supply",
+                                "vulcanus_mining",
                             ):
                                 if stage not in capabilities:
                                     break
