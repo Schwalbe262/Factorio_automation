@@ -270,6 +270,28 @@ class ParallelCircuits(unittest.TestCase):
         self.assertIsNone(pc.feed_green(self.ex, self.obs))
         self.assertIsNone(pc.feed_green(self.ex, self.obs, replenish=refill))
 
+    def test_processor_reserves_follow_only_installed_modules_on_this_row(self):
+        from factorio_agent.circuit_split import UNIT, _target, processor_crafts_to_reserve, processor_rate
+
+        specs = [pc.entity("assembling-machine-2", x, 1.5, recipe=UNIT) for x in (1.5, 5.5)]
+        main = dict(count=2, entities=specs, rated_per_minute=9)
+        belt = pc.entity("transport-belt", 0.5, 4.5)
+        state = dict(world_id="w", line=dict(main=main), plan=dict(entities=[belt]))
+        first, second = [dict(e, unit_number=i, inventory={"speed-module": 2}) for i, e in enumerate(specs, 1)]
+        stock = dict(belt, belt_inventory={"electronic-circuit": 520, "advanced-circuit": 52})
+        obs = dict(world_id="w", entities=[first, second, stock], research="rocket-silo")
+        self.assertEqual(processor_rate(state, obs), 12.6)
+        self.assertEqual(processor_crafts_to_reserve(state, obs), 13)
+        self.assertEqual(_target(state, obs, dict(serve="after")), "balanced")
+        self.assertEqual(processor_rate(state, dict(obs, world_id="other")), 9)
+        for change in (dict(recipe="engine-unit"), dict(unit_number=None), dict(position=dict(x=15.5, y=1.5))):
+            with patch.dict(second, change):
+                self.assertEqual(processor_rate(state, obs), 10.8)
+        first["inventory"].clear()
+        second["inventory"].clear()
+        self.assertEqual(processor_rate(state, obs), 9)
+        self.assertEqual(_target(state, obs, dict(serve="after")), "after")
+
     @patch("factorio_agent.circuit_split._commissioned_feed")
     def test_first_launch_surplus_protects_two_minutes_and_missing_motors(self, feed):
         from factorio_agent.construction_supply import validate_take_many
@@ -317,6 +339,14 @@ class ParallelCircuits(unittest.TestCase):
         action = step()
         validate_take_many(action)
         self.assertEqual(action["count"], 16)
+        specs = [pc.entity("assembling-machine-2", x, 1.5, recipe=pu) for x in (3.5, 7.5)]
+        processor.update(world_id=self.obs["world_id"])
+        processor["line"]["main"].update(count=2, entities=specs)
+        self.obs["entities"].extend(
+            dict(e, unit_number=i, inventory={"speed-module": 2}) for i, e in enumerate(specs, 301)
+        )
+        self.assertIsNone(step())
+        del self.obs["entities"][-2:]
         chest["inventory"][motor] = 184
         self.assertIsNone(step())
         self.obs["inventory"][green] = 16

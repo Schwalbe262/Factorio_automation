@@ -1,6 +1,7 @@
 """Share the red circuit feed during processor commissioning and production."""
 
 from copy import deepcopy
+from math import ceil
 
 from .industrial_targets import PURPLE_RESEARCH
 from . import mine_trunk
@@ -39,10 +40,38 @@ def _commissioned_feed(rows, obs, *, first_craft=False):
     return None
 
 
+def processor_rate(state, obs):
+    """Estimate row throughput from its base rate and installed normal speed modules."""
+    main = state.get("line", {}).get("main") or {}
+    base = main.get("rated_per_minute", state.get("rate", 4.5))
+    sites = {
+        xy(e) for e in main.get("entities", ()) if e.get("recipe") == UNIT and e.get("name") == "assembling-machine-2"
+    }
+    if (
+        not sites
+        or len(sites) != main.get("count")
+        or not state.get("world_id")
+        or state["world_id"] != obs.get("world_id")
+    ):
+        return base
+    # Observation aggregates all machine inventories. Speed modules are neither
+    # ingredients nor outputs of this recipe, so only the module slots hold them.
+    modules = {
+        xy(e): min(2, (e.get("inventory") or {}).get("speed-module", 0))
+        for e in obs["entities"]
+        if e.get("recipe") == UNIT
+        and e.get("name") == "assembling-machine-2"
+        and e.get("unit_number")
+        and xy(e) in sites
+    }
+    return round(base * (1 + 0.2 * sum(modules.values()) / len(sites)), 6)
+
+
 def processor_crafts_to_reserve(state, obs):
-    """Credit stocked processors toward the ten-craft science buffer, keeping one craft ready."""
+    """Protect at least ten crafts or one minute, crediting stock during purple science."""
+    buffer = max(10, ceil(processor_rate(state, obs)))
     if obs.get("research") not in PURPLE_RESEARCH:
-        return 10
+        return buffer
     output = state.get("line", {}).get("output") or {}
     if (
         output.get("item") != UNIT
@@ -50,11 +79,11 @@ def processor_crafts_to_reserve(state, obs):
         or output.get("name") not in ("wooden-chest", "iron-chest", "steel-chest")
         or output not in state["plan"].get("ports", [])
     ):
-        return 10
+        return buffer
     for e in obs["entities"]:
         if e["name"] == output["name"] and e.get("unit_number") and e["position"] == output["position"]:
-            return max(1, 10 - e.get("inventory", {}).get(UNIT, 0))
-    return 10
+            return max(1, buffer - e.get("inventory", {}).get(UNIT, 0))
+    return buffer
 
 
 def share(rows, obs, *, first_craft=False):
@@ -199,11 +228,11 @@ def _target(state, obs, tap, catalog=None):
             red += stock.get(RED, 0)
             green += stock.get("electronic-circuit", 0)
     # During the thousand-pack silo research, a long belt of greens should
-    # not reserve the entire red stream. Keep up to twelve processor crafts
-    # against greens, in addition to the refill threshold below.
+    # not reserve the entire red stream. The refill threshold contributes
+    # six crafts toward two minutes at the upgraded row rate.
     committed = green // 10
     if obs.get("research") == "rocket-silo":
-        committed = min(committed, 24)
+        committed = min(committed, max(24, 2 * ceil(2 * processor_rate(state, obs)) - 12))
     spare = red - committed
     if spare >= 40:
         return "after"

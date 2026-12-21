@@ -261,6 +261,7 @@ def _backed_up_feed(rows, obs, blocks, processor):
 def _silo_reserve(rows, obs, blocks, processor):
     """Fund the remaining silo motors and two minutes of processor production."""
     from math import ceil
+    from .circuit_split import processor_rate
     from .production_rows import BLOCK_PREFIX
 
     motor = "electric-engine-unit"
@@ -289,7 +290,7 @@ def _silo_reserve(rows, obs, blocks, processor):
     def cost(recipe, item):
         return sum(i["amount"] for i in rows.catalog.recipes[recipe]["ingredients"] if i["name"] == item)
 
-    rate = processor["line"]["main"]["rated_per_minute"]
+    rate = processor_rate(processor, obs)
     motors = cost("rocket-silo", motor)
     per_motor = cost(motor, "electronic-circuit")
     per_unit = cost("processing-unit", "electronic-circuit")

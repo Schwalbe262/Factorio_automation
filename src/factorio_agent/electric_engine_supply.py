@@ -584,6 +584,8 @@ def feed_circuit_machine(src, find, feed_iron):
 
 def processing_iron(ex, obs, *, stock_target=270):
     """Supply the verified green circuit port if processing units run short for launch."""
+    from math import ceil
+    from .circuit_split import processor_rate
     from .handlers.research import _batch_iron, _circuit_iron
 
     rows = getattr(ex, "production_rows", None)
@@ -658,7 +660,7 @@ def processing_iron(ex, obs, *, stock_target=270):
             if copper:
                 return copper
     main = pu["line"].get("main", {})
-    reserve = 40 * main.get("rated_per_minute", pu.get("rate", 4.5))
+    reserve = 20 * ceil(2 * processor_rate(pu, obs))
     for machine in machines:
         if (
             obs.get("technologies", {}).get("rocket-silo")
