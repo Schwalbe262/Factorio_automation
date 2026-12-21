@@ -474,18 +474,19 @@ return {ok=true,world_id=d.world_id,ground=ground}
         )
         if not survey.get("ok") or survey.get("world_id") != observation["world_id"] or not survey.get("ground"):
             return None
-        row = sorted(survey["ground"], key=lambda e: (e["position"]["x"], e["position"]["y"]))[0]
+        ground = sorted(survey["ground"], key=lambda e: (e["position"]["x"], e["position"]["y"]))
+        row = ground[0]
         # A live inserter can refill the footprint between pickup and build.
-        # Collect the last stack in the paid build action itself.
+        # Multiple input arms can each replace a stack before the next tick.
         if (
-            len(survey["ground"]) == 1
+            len(ground) <= 8
             and self.game.backend == "assisted"
             and (
                 entity["name"] in ("assembling-machine-1", "assembling-machine-2", "assembling-machine-3")
-                or (entity["name"] == "boiler" and row["item"] in ("wood", "coal"))
+                or (entity["name"] == "boiler" and len(ground) == 1 and row["item"] in ("wood", "coal"))
             )
             and observation.get("inventory", {}).get(entity["name"], 0) > 0
-            and row["quality"] == "normal"
+            and all(stack["quality"] == "normal" for stack in ground)
         ):
             return dict(
                 type="build",
@@ -494,7 +495,8 @@ return {ok=true,world_id=d.world_id,ground=ground}
                 position=entity["position"],
                 direction=entity.get("direction", 0),
                 pickup_spill=row,
-                reason="collect the last spill and replace the machine before the inserter drops again",
+                additional_spills=ground[1:],
+                reason="collect surveyed spills and replace the machine before the inserters drop again",
             )
         return dict(
             row,

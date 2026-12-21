@@ -102,6 +102,9 @@ inv={get_insertable_count=function()return 10 end,insert=function(st)moved=moved
         self.assertEqual(choose()["type"], "take")
         obs["inventory"][m["name"]] = 1
         self.assertEqual(choose()["pickup_spill"], row)
+        pipe = dict(row, item="pipe", position=dict(x=4, y=4))
+        builder.game.query = lambda body: dict(ok=True, world_id="w", ground=[pipe, row])
+        self.assertEqual(choose()["additional_spills"], [pipe])
         row["quality"] = "rare"
         self.assertEqual(choose()["type"], "take")
 
@@ -222,9 +225,20 @@ inv={get_insertable_count=function()return 10 end,insert=function(stack)return c
         self.assertEqual(lua.eval("row.stack.count"), 1)
         self.assertFalse(act().ok)
         lua.execute("x.pickup_spill.count=1")
+        lua.execute("""
+second={type="item-entity",position={x=0,y=1},stack={quality={name="normal"},prototype={type="item"},
+ name="pipe",valid_for_read=true,count=1},destroy=function()removed_pipe=true end}
+rows={row,second}
+x.additional_spills={{name="item-on-ground",position=second.position,item="pipe",count=2,quality="normal"}}
+""")
+        self.assertFalse(act().ok)
+        self.assertFalse(lua.eval("removed"))
+        lua.execute("x.additional_spills[1].count=1;rows={second,row}")
         self.assertEqual(act().status, "build")
+        self.assertTrue(lua.eval("removed_pipe"))
         self.assertTrue(lua.eval("removed"))
         lua.execute("""
+rows={row};x.additional_spills=nil
 removed=false
 proto.type="boiler"
 proto.collision_box={left_top={x=-1.4,y=-.9},right_bottom={x=1.4,y=.9}}
