@@ -162,6 +162,18 @@ class AutopilotTests(unittest.TestCase):
         self.assertEqual(blue["parameters"], {"rate_per_minute": 10})
         self.assertNotIn(growth["id"], ids(self.propose(jobs + [job("chemical_science")], limit=40)))
 
+    def test_engine_refit_can_use_the_sulfur_build_window(self):
+        jobs = done_through("chemical_production_sulfur")
+        jobs[-1]["status"] = "running"
+        self.assertNotIn("auto_chemical_science", ids(self.propose(jobs, limit=40)))
+        obs = {"engine_upgrade": 9}
+        blocked = job("chemical_science", "blocked")
+        nodes = self.propose(jobs + [blocked], observation=obs, limit=40)
+        refit = next(n for n in nodes if n["id"] == "auto_refit_blue_engines")
+        self.assertEqual(refit["parameters"], dict(item="engine-unit", output="belt", rate_per_minute=9))
+        blocked["status"] = "running"
+        self.assertNotIn(refit["id"], ids(self.propose(jobs + [blocked], observation=obs, limit=40)))
+
     def test_fresh_map_starts_with_starter_only(self):
         nodes = self.propose()
         self.assertEqual(ids(nodes), ["auto_starter"])

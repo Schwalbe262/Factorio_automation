@@ -335,7 +335,7 @@ ROADMAP: tuple[Step, ...] = (
         "chemical_science",
         "chemical_science",
         {"rate_per_minute": BLUE_PACKS_PER_MINUTE},
-        after=("research_chemical_science_pack",),
+        after=("research_chemical_science_pack", "chemical_production_sulfur"),
     ),
 )
 
@@ -1002,7 +1002,11 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
         and len(proposed) < limit
         and PRODUCE_CAPABILITY in capabilities
         and engine_id not in queued_ids
-        and not any(q.get("capability") == "chemical_science" for q in (*jobs, *queue_nodes))
+        # A failed source check has no bound layout. The offer independently
+        # requires an absent chemical-science plan and a stocked engine outlet.
+        and not any(
+            q.get("capability") == "chemical_science" and q.get("status") != "blocked" for q in (*jobs, *queue_nodes)
+        )
     ):
         proposed.append(
             dict(
