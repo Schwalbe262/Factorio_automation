@@ -279,6 +279,36 @@ class AdditivePlanningTests(unittest.TestCase):
         report["posts"][1] = dict(full_magazines=5)
         self.assertEqual(perimeter._intercept({}, report), [])
 
+    def test_failed_layout_during_raid_only_permits_verified_intercept(self):
+        p = DefensePerimeter.__new__(DefensePerimeter)
+        p.adaptive_enabled = True
+        p.game = Mock()
+        p.game.query.return_value = dict(ok=True, resources=0)
+        p.policy_engine = Mock()
+        p.policy_engine.survey.return_value = dict(gun_range=18, targets=[threat(x=0)])
+        p.state = dict(
+            adaptive_policy=dict(risk=dict(level=2, ammo_target=20), active_posts=["adaptive_12"]),
+            posts=[dict(name=f"adaptive_{x}", position=dict(x=x, y=0)) for x in (40, 12)],
+        )
+        reason = "adaptive_defense_no_clear_current_producer_site"
+        p.prepare = Mock(return_value=dict(ok=False, reason=reason, risk=dict(level=2)))
+        p.inspect = Mock(
+            return_value=dict(ok=True, changed=[], actor_full_magazines=10, posts=[dict(missing=True)] * 2)
+        )
+        obs = dict(world_id="w", actor_unit_number=123, inventory={"gun-turret": 1})
+        action = p.step(obs, background=True)
+        self.assertTrue(action["load_replacement"])
+        self.assertEqual(action["expected_actor_unit"], 123)
+        self.assertEqual(action["position"]["x"], 12)
+        p.game.query.return_value["resources"] = 1
+        self.assertEqual(p.step(obs)["reason"], reason)
+        p.game.query.return_value["resources"] = 0
+        self.assertEqual(p.step(obs, required_posts=["adaptive_40"])["reason"], reason)
+        p.policy_engine.survey.return_value["targets"] = []
+        self.assertEqual(p.step(obs)["reason"], reason)
+        p.prepare.return_value["reason"] = "defense_perimeter_world_or_catalog_changed"
+        self.assertEqual(p.step(obs)["reason"], p.prepare.return_value["reason"])
+
     def test_intercept_builds_and_loads_before_remote_top_up(self):
         p = DefensePerimeter.__new__(DefensePerimeter)
         p.adaptive_enabled = True

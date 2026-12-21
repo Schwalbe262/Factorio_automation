@@ -792,11 +792,22 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
         built here; known posts get upkeep and a ``defense_growth`` node adds
         the new ones off the critical path.
         """
+        site_failure = None
         if not self.state or getattr(self, "adaptive_enabled", False):
             prepared = self.prepare(obs)
             if not prepared.get("ok"):
-                return _result("blocked", prepared.get("reason", "defense_preflight_failed"), native=prepared)
-            deferred = self._deferred_growth(prepared) if background else None
+                site_failure = _result("blocked", prepared.get("reason", "defense_preflight_failed"), native=prepared)
+                # A raid can destroy a focus between buying the turret and deploying it.
+                # Only an already registered intercept may proceed without a new layout.
+                if (
+                    prepared.get("reason") != "adaptive_defense_no_clear_current_producer_site"
+                    or required_posts is not None
+                    or not self.state.get("adaptive_policy")
+                    or prepared.get("risk", {}).get("level", 0) < URGENT_RISK_LEVEL
+                ):
+                    return site_failure
+                prepared = self.state
+            deferred = self._deferred_growth(prepared) if background and not site_failure else None
             if deferred:
                 self.growth_diagnostic = deferred
                 upkeep = self.upkeep(obs) if self.state else None
@@ -805,7 +816,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 self.state = prepared
                 self._save()
         # ensure_coverage delegates its exact deployment back to step.
-        if required_posts is None:
+        if required_posts is None and not site_failure:
             support = self._support_lost_post(obs)
             if support:
                 return support
@@ -816,6 +827,8 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             return _result("blocked", "defense_post_identity_changed", posts=report["changed"])
         self._bind(report)
         intercept = self._intercept(obs, report)
+        if site_failure and not intercept:
+            return site_failure
         rows = list(zip(self.state["posts"], report["posts"]))
         empty = [s["name"] for s, p in rows if s["name"] in intercept and not p.get("missing")]
         # Reserve the carried batch for an immediately buildable intercept.
@@ -826,7 +839,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
             and obs.get("inventory", {}).get("gun-turret", 0)
             and report["actor_full_magazines"] >= AMMO_TARGET
         )
-        if not deploy:
+        if not deploy and (not site_failure or empty):
             action = self._refill(obs, report, initial=True, priority=empty)
             if action:
                 return action
@@ -835,6 +848,8 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 key=lambda row: intercept.index(row[0]["name"]) if row[0]["name"] in intercept else len(intercept)
             )
         for spec, live in rows:
+            if site_failure and spec["name"] not in intercept:
+                continue
             if deploy and spec["name"] not in intercept:
                 action = self._refill(obs, report, initial=True)
                 if action:
@@ -860,7 +875,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                     continue
                 if not background or not self._replacement_site(obs, spec):
                     continue
-            goal = policy["risk"]["ammo_target"] if selected else AMMO_TARGET
+            goal = policy["risk"]["ammo_target"] if selected and not urgent else AMMO_TARGET
             if report["actor_full_magazines"] < goal:
                 return self._ensure_magazines(obs, report, goal)
             if int(obs.get("inventory", {}).get("gun-turret", 0)) < 1:
@@ -872,7 +887,7 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 + """);return {ok=s.can_place_entity{name="gun-turret",position=p,direction=0,force=f},resources=s.count_entities_filtered{area={{p.x-1,p.y-1},{p.x+1,p.y+1}},type="resource"}}"""
             )
             if not clear.get("ok") or clear.get("resources", 1) > 0:
-                if urgent and not selected and spec["name"] not in (required_posts or ()):
+                if urgent and (site_failure or not selected) and spec["name"] not in (required_posts or ()):
                     continue
                 return _result("blocked", "prepared_defense_site_changed", post=spec["name"], position=spec["position"])
             walls = {}
@@ -896,13 +911,19 @@ return {ok=true,tick=game.tick,posts=posts,actor_full_magazines=held,actor_parti
                 **walls,
                 **(
                     dict(load_replacement=True, world_id=obs["world_id"], expected_actor_unit=obs["actor_unit_number"])
-                    if (spec.get("lost_unit_number") or str(spec.get("coverage_scope", "")).startswith("support-"))
+                    if (
+                        urgent
+                        or spec.get("lost_unit_number")
+                        or str(spec.get("coverage_scope", "")).startswith("support-")
+                    )
                     and obs.get("actor_unit_number")
                     and goal >= AMMO_TARGET
                     else {}
                 ),
                 "reason": "normally build proactive strategic perimeter post " + spec["name"],
             }
+        if site_failure:
+            return site_failure
         proof = self._proof(report)
         if not proof:
             return _result("waiting", "waiting_for_initial_perimeter_magazines", native=report)

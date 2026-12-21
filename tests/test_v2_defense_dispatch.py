@@ -24,7 +24,9 @@ class EmergencyDispatchTests(unittest.TestCase):
         )
         ex.nest_sweep = SimpleNamespace(step=Mock(return_value={"type": "craft", "recipe": "piercing-rounds-magazine"}))
         ex.radars = SimpleNamespace(step=Mock(return_value={"type": "build", "name": "radar"}))
-        ex.piercing_ammo = SimpleNamespace(step=Mock(return_value={"type": "build", "name": "assembling-machine-1"}))
+        ex.piercing_ammo = SimpleNamespace(
+            state={"phase": "build"}, step=Mock(return_value={"type": "build", "name": "assembling-machine-1"})
+        )
         ex.construction_mall = SimpleNamespace(
             step=Mock(return_value={"type": "build", "name": "assembling-machine-1"})
         )
