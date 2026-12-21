@@ -328,11 +328,33 @@ def feed_capacity(rates, ore_rate):
 
 
 def remote_connection(game, builder, obs, source, destination, reserved, **options):
-    """Split oversized fuel surveys across the diagonal without raising the per-query cap."""
-    from .routing import LONG_ROUTE_TURNS
+    """Route around deep bus districts or split oversized fuel surveys across the diagonal."""
+    from .routing import LONG_ROUTE_DISTANCE, LONG_ROUTE_TURNS
     from .transport import plan_connection, waypoint_connection
 
     direct = plan_connection(game, builder, obs, source, destination, reserved, **options)
+    if (
+        direct.get("reason") == "no_clean_trunk_corridor"
+        and source.get("item") in PLATES.values()
+        and options.get("guide") is None
+        and options.get("max_detour_ratio") is None
+    ):
+        # A production district can extend well beyond the usual 16-tile
+        # margin. Spend at most half the direct distance on the round trip
+        # out from the inlet, on its approach side only.
+        x, y = xy(destination)
+        sx, sy = xy(source)
+        vx, vy = VECTORS[destination["facing"]]
+        distance = abs(x - sx) + abs(y - sy)
+        reach = math.floor(distance / 4)
+        approach = max(0, (x - sx) * vx + (y - sy) * vy)
+        if distance >= LONG_ROUTE_DISTANCE and reach > 16 + approach:
+            gx, gy = math.floor(x - reach * vx), math.floor(y - reach * vy)
+            widened = dict(options, guide=(gx, gy, gx + 1, gy + 1), max_detour_ratio=1.5)
+            bypass = plan_connection(game, builder, obs, source, destination, reserved, **widened)
+            if bypass.get("ok") and bypass["route_metrics"]["detour_ratio"] <= 1.5:
+                return bypass
+            return direct
     if direct.get("reason") != "belt_corridor_survey_budget_exceeded" or source.get("item") != "coal":
         return direct
     x, y = xy(source)

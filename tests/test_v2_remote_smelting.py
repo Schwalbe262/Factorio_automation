@@ -45,6 +45,45 @@ def controller(root, data):
 
 
 class JointRouteTests(unittest.TestCase):
+    def test_long_plate_return_can_pass_behind_a_deep_district(self):
+        from factorio_agent.plan_sweep import _payload
+
+        builder = SimpleNamespace(_occupied_by_plan=GEOMETRY._occupied_by_plan, can_place=lambda _: dict(ok=True))
+        for item, facing in (("iron-plate", 0), ("copper-plate", 4)):
+
+            def position(x, y):
+                return dict(x=x + 0.5, y=y + 0.5) if facing == 0 else dict(x=-y + 0.5, y=x + 0.5)
+
+            surveys = []
+
+            def query(body):
+                args = _payload(body)
+                self.assertEqual(args["ignored"], [55])
+                bounds = args["bounds"]
+                surveys.append(bounds)
+                blocked = [position(60, y) for y in range(-20, 24)]
+                return dict(
+                    ok=True,
+                    blocked=[p for p in blocked if all(bounds["min_" + k] <= p[k] <= bounds["max_" + k] for k in p)],
+                    max_span=5,
+                )
+
+            source = dict(item=item, position=position(120, 0), facing=facing, direction="output")
+            destination = dict(item=item, position=position(0, 0), facing=facing, direction="input")
+            result = rs.remote_connection(
+                SimpleNamespace(query=query),
+                builder,
+                dict(world_id="w", entities=[]),
+                source,
+                destination,
+                [],
+                ignored_units=(55,),
+            )
+            self.assertTrue(result["ok"], result.get("reason"))
+            self.assertEqual(len(surveys), 2)
+            self.assertLessEqual(result["route_metrics"]["detour_ratio"], 1.5)
+            self.assertTrue(any(e["position"] == position(60, 24) for e in result["entities"]))
+
     def test_remote_coal_uses_two_bounded_surveys_and_preserves_both_legs(self):
         from factorio_agent.plan_sweep import _payload
         from factorio_agent.transport import CORRIDOR_SURVEY_TILES
