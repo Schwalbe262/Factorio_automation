@@ -90,15 +90,30 @@ def _next_deck(ex, obs, stage, result):
         return None
     for following in range(stage + 1, len(STAGES) + 1):
         kit = shipment(following)
-        if not kit.get(item):
-            continue
-        from .handlers.rocket import _foundation_steel
+        if kit.get(item):
+            break
+    else:
+        # The repair shipment belongs to the route, outside the rebuild stages.
+        # Preserve pad materials while its own supply job is still loading.
+        if STAGES[stage - 1] == "freighter_payload" and not result.get("cargo_in_transit"):
+            return None
+        from .freighter_route import SPARES
 
-        target = dict(kit)
-        steel = "steel-plate"
-        target[steel] = current.get(steel, 0) + kit.get(steel, 0)
-        return _foundation_steel(ex, obs, orbital=target)
-    return None
+        kit = SPARES
+    from .handlers.rocket import _foundation_steel
+
+    target = dict(kit)
+    steel = "steel-plate"
+    target[steel] = current.get(steel, 0) + kit.get(steel, 0)
+    if STAGES[stage - 1] in ("freighter_solar", "freighter_workshop"):
+        from .orbital_return import PAD
+
+        if not obs["inventory"].get(PAD):
+            recipe = ex.catalog.recipe_for_product(PAD)
+            if not recipe:
+                return None
+            target[steel] += sum(i["amount"] for i in recipe["ingredients"] if i["name"] == steel)
+    return _foundation_steel(ex, obs, orbital=target)
 
 
 def step(ex, obs, progress):

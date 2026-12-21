@@ -56,13 +56,35 @@ class FoundationGrowth(TestCase):
         for result in (dict(waiting, type="build"), dict(status="blocked"), dict(status="waiting", reason="stocking")):
             self.assertIsNone(_next_deck(ex, {}, stage, result))
         self.assertIsNone(_next_deck(ex, dict(crafting_queue=[1]), stage, waiting))
-        self.assertIsNone(_next_deck(ex, {}, len(STAGES), waiting))
+        self.assertIsNone(_next_deck(ex, {}, len(STAGES), dict(status="waiting")))
         feed.assert_not_called()
         feed.return_value = dict(type="insert")
         self.assertEqual(_next_deck(ex, {}, stage, waiting), feed.return_value)
         self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 20)
         self.assertEqual(_next_deck(ex, {}, stage + 1, dict(status="waiting")), feed.return_value)
         self.assertEqual(feed.call_args.kwargs["orbital"][ITEM], 20)
+
+    @patch("factorio_agent.handlers.rocket._foundation_steel")
+    def test_repair_deck_prebuild_keeps_landing_pad_steel(self, feed):
+        from factorio_agent.freighter_rebuild import _next_deck, STAGES
+        from factorio_agent.freighter_route import SPARES
+        from factorio_agent.orbital_return import PAD
+
+        ex = Mock()
+        ex.catalog.recipe_for_product.return_value = {"ingredients": [{"name": "steel-plate", "amount": 25}]}
+        solar = STAGES.index("freighter_solar") + 1
+        obs = dict(inventory={})
+        waiting = dict(status="waiting")
+        transit = dict(waiting, cargo_in_transit=True)
+        self.assertIsNone(_next_deck(ex, obs, solar, waiting))
+        self.assertIsNone(_next_deck(ex, obs, len(STAGES), waiting))
+        feed.assert_not_called()
+        for stage, result, reserve in ((solar, transit, 25), (solar + 1, waiting, 25), (len(STAGES), transit, 0)):
+            self.assertIs(_next_deck(ex, obs, stage, result), feed.return_value)
+            self.assertEqual(feed.call_args.kwargs["orbital"], {**SPARES, "steel-plate": reserve})
+        self.assertIs(_next_deck(ex, dict(inventory={PAD: 1}), solar + 1, waiting), feed.return_value)
+        self.assertEqual(feed.call_args.kwargs["orbital"]["steel-plate"], 0)
+        self.assertNotIn("steel-plate", SPARES)
 
     def test_original_wire_cell_restarts_without_a_parallel_extension(self):
         from factorio_agent.parallel_foundation import OWNER, cable_supply
