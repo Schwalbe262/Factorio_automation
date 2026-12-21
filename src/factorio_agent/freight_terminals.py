@@ -5,6 +5,7 @@ from .core.deterministic_builder import _plan
 from .core.deterministic_state import _atomic_json
 from .core.placement import rail_bounds
 from .power_grid import plan_connection, supplied_networks
+from .site.freight import terminal_clearance
 
 CAPABILITY = "freight_terminals"
 POLE = "small-electric-pole"
@@ -34,7 +35,7 @@ def _prepare(ex, obs, board, pair, end, route):
         for q in _equipment(pair, side)
         if q != goal
     ]
-    keep_out = []
+    keep_out = [[[x - 0.5, y - 0.5], [x + 0.5, y + 0.5]] for x, y in terminal_clearance(pair)]
     for q in board["blocks"][track.CAPABILITY]["entities"]:
         x0, y0, x1, y1 = rail_bounds(q)
         keep_out.append([[x0, y0], [x1, y1]])

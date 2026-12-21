@@ -77,6 +77,8 @@ def freight_nodes(jobs, queue, obs, capabilities):
         return []
     done = {j.get("capability") for j in jobs if j.get("status") == "succeeded"}
     name = "freight_terminals" if CAPABILITY in done else CAPABILITY
+    if "freight_terminals" in done:
+        name = "freight_feed"
     if (
         name not in capabilities
         or not set(capabilities[name]["requires"]) <= done
@@ -86,12 +88,12 @@ def freight_nodes(jobs, queue, obs, capabilities):
     if name != CAPABILITY:
         from .freight_terminals import ready
 
-        if not ready(obs) or not any(
-            j.get("capability") == CAPABILITY
-            and j.get("status") == "succeeded"
-            and j.get("parameters") == {"route": key}
+        matching = {
+            j.get("capability")
             for j in jobs
-        ):
+            if j.get("status") == "succeeded" and j.get("parameters") == {"route": key}
+        }
+        if not ready(obs) or not {CAPABILITY, *capabilities[name]["requires"]} <= matching:
             return []
     return [
         dict(
@@ -100,9 +102,11 @@ def freight_nodes(jobs, queue, obs, capabilities):
             parameters=dict(route=key),
             priority=SCIENCE_GROWTH_PRIORITY - 2,
             depends_on=[],
-            reason="Build surveyed shuttle track and stops"
-            if name == CAPABILITY
-            else "Power the loading, unloading and refuelling equipment",
+            reason={
+                CAPABILITY: "Build surveyed shuttle track and stops",
+                "freight_terminals": "Power the loading, unloading and refuelling equipment",
+                "freight_feed": "Side-load freight into the matching district feeder",
+            }[name],
         )
     ]
 

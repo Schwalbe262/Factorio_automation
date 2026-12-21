@@ -58,6 +58,10 @@ def _station(zone, side, approach, resource, *, loading):
     for along in (-1.5, -6.5, -11.5):
         add("small-electric-pole", along, 2.5)
     front = (right - stop if dx + dy > 0 else stop - left) - 0.5
+    # The district may start at the next tile. Leave the forced approach
+    # and a turning tile inside the base station for cargo and fuel belts.
+    if not loading:
+        front -= 2
     for i in range(int(front + 10.5) + 1):
         row = add("transport-belt", front - i, 4.5, belt)
         if i == 0:
@@ -207,6 +211,14 @@ def _track_areas(pair):
         yield Rect(*rail_bounds(row))
 
 
+def terminal_clearance(pair):
+    for port in pair["unload"]["ports"]:
+        dx, dy = FORWARD[port["facing"]]
+        for step in (1, 2):
+            n = step if port["direction"] == "output" else -step
+            yield port["position"]["x"] + n * dx, port["position"]["y"] + n * dy
+
+
 def feeder_obstacles(plan):
     """Only the line permits buried feeder crossings. Keep terminals clear."""
     if plan is None or not plan.corridor("corridor:rail:shuttle"):
@@ -220,6 +232,7 @@ def feeder_obstacles(plan):
         for row in pair[end]["entities"]
         for x, y in plan_rect(row).tiles()
     }
+    stations.update(terminal_clearance(pair))
     rail = {(x + 0.5, y + 0.5) for rect in _track_areas(pair) for x, y in rect.tiles()}
     return stations, rail - stations
 

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from factorio_agent import freight_track as ft
+from factorio_agent import freight_feed as feed
 from factorio_agent import freight_terminals as terminals
 from factorio_agent.capability_registry import handler_for
 from factorio_agent.core.placement import placement_count
@@ -109,10 +110,12 @@ class FreightTrackTests(unittest.TestCase):
         nodes = ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)
         self.assertEqual(nodes[0]["capability"], terminals.CAPABILITY)
         self.assertFalse(ft.freight_nodes(jobs, nodes, self.obs, CAPABILITIES))
+        jobs.append(dict(capability="freight_terminals", status="succeeded", parameters=self.params))
+        self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], feed.CAPABILITY)
         jobs[0]["parameters"] = {"route": "0" * 64}
         self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
 
-    def test_powered_terminals_replay(self):
+    def _powered(self):
         def query(lua):
             if ");local clear={}" not in lua or "args.points" not in lua:
                 return {"ok": True}
@@ -144,6 +147,11 @@ class FreightTrackTests(unittest.TestCase):
                 self.assertNotIn(ft._key(action), {ft._key(e) for e in entities})
                 entities.append(built(action, 1100 + len(entities)))
         self.assertEqual(result.get("status"), "succeeded")
+        return result
+
+    def test_powered_terminals_replay(self):
+        result = self._powered()
+        entities = self.obs["entities"]
 
         def proof():
             return terminals.proof(self.ex, self.obs, result, self.params)
@@ -170,3 +178,62 @@ class FreightTrackTests(unittest.TestCase):
         belt["direction"] = (belt["direction"] + 8) % 16
         self.assertIsNone(proof())
         self.assertEqual(terminals.step(self.ex, self.obs, self.params)["status"], "blocked")
+
+    def test_only_cross_verified_same_item_trunk_tap(self):
+        rows = [dict(name="transport-belt", position=dict(x=x + 0.5, y=1.5), direction=4) for x in (0, 2, 3)]
+        splitter = dict(name="splitter", position=dict(x=1.5, y=1), direction=4)
+        block = dict(layout_policy="pcb-mine-trunk-tap-v1", ports=[dict(item="coal")], entities=[splitter])
+        district = dict(entities=rows, reserved_area=[[3, 0], [6, 3]])
+        source = dict(position=rows[0]["position"], direction="output", facing=4, item="coal")
+        live = {feed.xy(e): dict(e, unit_number=i) for i, e in enumerate(rows + [splitter], 1)}
+
+        def targets():
+            taps = feed._straight_taps({"tap": block}, "coal", live)
+            return list(feed.receivers(district, source, "coal", live, taps=taps))
+
+        self.assertEqual(len(targets()), 2)
+        block["ports"][0]["item"] = "stone"
+        self.assertFalse(targets())
+        block["ports"][0]["item"] = "coal"
+        live[(1.5, 1)]["direction"] = 12
+        self.assertFalse(targets())
+        del live[(1.5, 1)]
+        self.assertFalse(targets())
+
+    def test_freight_district_merge(self):
+        self._powered()
+        self.ex.game.query.side_effect = lambda _: dict(ok=True, blocked=[], max_span=5)
+        board = json.loads(self.board.read_text())
+        item = self.route["resource"]
+        rows = [dict(name="transport-belt", position=dict(x=16.5, y=y + 0.5), direction=8) for y in range(-10, -2)]
+        board["blocks"]["smelting_district"] = dict(entities=rows, reserved_area=[[15, -4], [20, 0]])
+        self.board.write_text(json.dumps(board))
+        source = dict(position=rows[0]["position"], direction="output", facing=8, item=item)
+        state = dict(world_id="w", catalog_fingerprint="c", source_ports={item: source})
+        (self.root / "smelting-district.json").write_text(json.dumps(state))
+        live = self.obs["entities"]
+        original = [dict(e, unit_number=i + 3000) for i, e in enumerate(rows)]
+        live.extend(original)
+        for i in range(20):
+            result = feed.step(self.ex, self.obs, self.params)
+            if result.get("status") == "succeeded":
+                break
+            self.assertIsNone(feed.proof(self.ex, self.obs, result, self.params))
+            for action in result.get("actions", [result]):
+                self.assertEqual(action.get("type"), "build", action)
+                self.assertLess(action["position"]["x"], 16.5)
+                self.obs["inventory"][action["item"]] -= 1
+                live.append(dict(action, unit_number=len(live) + 4000))
+        self.assertEqual(result.get("status"), "succeeded")
+        self.assertEqual(feed.proof(self.ex, self.obs, result, self.params)["belts"], 14)
+        saved = self.board.read_text()
+        changed = json.loads(saved)
+        changed["blocks"][feed.CAPABILITY]["entities"].pop(3)
+        self.board.write_text(json.dumps(changed))
+        self.assertIsNone(feed.proof(self.ex, self.obs, result, self.params))
+        self.board.write_text(saved)
+        original[1]["belt_inventory"] = {"stone": 1}
+        self.assertIsNone(feed.proof(self.ex, self.obs, result, self.params))
+        original[1].pop("belt_inventory")
+        live[-1]["direction"] = 12
+        self.assertIsNone(feed.proof(self.ex, self.obs, result, self.params))

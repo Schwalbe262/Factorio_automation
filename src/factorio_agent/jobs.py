@@ -406,6 +406,12 @@ CAPABILITIES = {
         "native_recipes": ["fast-inserter", "iron-chest", "transport-belt", "small-electric-pole", "inserter"],
         "effect": "build loading, unloading and refuelling hardware and verify powered arms at both stops",
     },
+    "freight_feed": {
+        "parameters": {"route": "fingerprint of the powered freight route"},
+        "requires": ["freight_terminals"],
+        "native_recipes": ["transport-belt", "underground-belt"],
+        "effect": "connect the unloading belt to a matching single-item district feeder",
+    },
     "ammo_production": {
         "parameters": {},
         "requires": ["planned_main_bus"],
