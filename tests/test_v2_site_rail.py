@@ -86,6 +86,9 @@ class RailPlanTests(unittest.TestCase):
             with self.subTest(seed=seed):
                 rail = [z.rect for z in plan.zones if z.kind in ("rail", "outpost")]
                 rail += list(plan.corridor("rail:trunk").rects) if plan.corridor("rail:trunk") else []
+                shuttle = plan.corridor("corridor:rail:shuttle")
+                if shuttle:
+                    rail.extend(shuttle.rects)
                 for index in range(40):
                     try:
                         block = plan.allocate(world, "x", 24, plan.district_depth, name=f"b{index}")
@@ -229,6 +232,27 @@ class RailDirectionTests(unittest.TestCase):
         self.assertIn("station materials", plan.summary())
         for leg in shuttle.rects:
             self.assertTrue(all(world.reserved_by(x, y) and not world.resource_at(x, y) for x, y in leg.tiles()))
+
+    def test_shuttle_and_boundary_trunk_keep_independent_land_and_crossings(self):
+        world = west_outpost_world()
+        plan = plan_site(world)
+        trunk = plan.corridor("rail:trunk")
+        shuttle = plan.corridor("corridor:rail:shuttle")
+        self.assertIsNotNone(trunk)
+        self.assertIsNotNone(shuttle)
+        self.assertTrue(plan.freight_stations()["track"])
+        self.assertFalse(any(a.intersects(b) for a in trunk.rects for b in shuttle.rects))
+        self.assertEqual(plan.validate(world), [])
+        from dataclasses import replace
+
+        crossings = (
+            {"corridor": "iron", "rect": [0, 0, 1, 1]},
+            {"corridor": "coal", "rect": [1, 2, 3, 4], "rail": shuttle.name},
+        )
+        restored = MasterPlan.from_json(replace(plan, rail_crossings=crossings).to_json())
+        self.assertIn("rail:trunk crosses iron", restored.summary())
+        self.assertIn("corridor:rail:shuttle crosses coal", restored.summary())
+        self.assertEqual(restored.freight_stations(), plan.freight_stations())
 
     def test_trunk_leaves_towards_the_western_outposts(self):
         world = west_outpost_world()

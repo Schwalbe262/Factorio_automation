@@ -316,11 +316,11 @@ def plan_loading(draft) -> None:
 
 
 def _direct_shuttle(draft):
-    """Without a boundary trunk, protect a route to an actual remote loading station."""
+    """Connect a remote loading station while keeping any boundary trunk free."""
     from .freight import extra_clearance, station_pair
 
     station = draft.zones.get("rail:unload")
-    if not station or draft.rail_trunk:
+    if not station:
         return
     legs = _corridor_legs(draft)
     width = draft.config.rail_trunk_width
@@ -353,7 +353,7 @@ def _direct_shuttle(draft):
             side,
             route.segments,
         )
-        draft.rail_crossings = _crossings(route, legs)
+        draft.rail_crossings.extend(dict(c, rail=draft.rail_shuttle.name) for c in _crossings(route, legs))
         draft.occupancy.taken.extend(route.rects)
 
 

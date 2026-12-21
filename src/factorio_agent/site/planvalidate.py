@@ -275,6 +275,8 @@ def _check_rail(plan) -> list[str]:
                     problems.append("rail shuttle missing clearance inside a bend")
     trunk = plan.corridor("rail:trunk")
     if trunk is not None:
+        if shuttle and any(a.intersects(b) for a in shuttle.rects for b in trunk.rects):
+            problems.append("rail shuttle overlaps the reserved boundary trunk")
         b = plan.bounds
         last = trunk.segments[-1].rect if trunk.segments else None
         reach = {"E": last.x0 == b.x0, "W": last.x1 == b.x1, "S": last.y0 == b.y0, "N": last.y1 == b.y1}
