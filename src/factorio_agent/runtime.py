@@ -25,6 +25,8 @@ from factorio_agent.core.factorio import (
 from .automation_config import AutomationConfig, load_automation_config
 
 
+FACTORIO_VERSION = "2.1.28"
+
 NETWORK_SEGMENT_SETTINGS = {
     "minimum_segment_size": 16384,
     "minimum_segment_size_peer_count": 20,
@@ -443,8 +445,8 @@ def start(root: Path) -> dict:
             destroy_factor=m.enemy_evolution.destroy_factor,pollution_factor=m.enemy_evolution.pollution_factor},
             speed=game.speed,world_id=d.world_id}""")
         _atomic_json(root / "world-settings.json", actual)
-        if actual.get("version") != "2.1.20" or "space-age" not in actual.get("mods", {}):
-            raise RuntimeError("acceptance requires installed Factorio/Space Age 2.1.20")
+        if actual.get("version") != FACTORIO_VERSION or actual.get("mods", {}).get("space-age") != FACTORIO_VERSION:
+            raise RuntimeError(f"acceptance requires installed Factorio/Space Age {FACTORIO_VERSION}")
         game.save()
         return {
             "status": "running",
@@ -669,8 +671,12 @@ def catalog_for(root: Path, game: DeterministicGame):
     # Recipe geometry is stable in a pinned run; per-job recipe availability is
     # always checked against a fresh observation by the executor.
     if path.exists():
-        return WorldCatalog.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if cached.get("version") == FACTORIO_VERSION:
+            return WorldCatalog.from_dict(cached)
     value = WorldCatalog.from_game(game.query)
+    if value.version != FACTORIO_VERSION:
+        raise RuntimeError(f"unexpected catalog version {value.version}, expected {FACTORIO_VERSION}")
     _atomic_json(path, value.to_dict())
     return value
 

@@ -30,7 +30,7 @@ planning, execution and model waits separately. Later freeze code for independen
 60-minute fresh-seed acceptance; a single seed cannot certify all seeds.
 
 ## Rules
-- Pin installed Factorio/Space Age 2.1.20 and export its actual game data.
+- Pin installed Factorio/Space Age 2.1.28 and export its actual game data.
 - New isolated worlds keep default resources/enemies/pollution/evolution.
   Future Nauvis maps use automation_config.json: starting area200% and no cliffs
   by default, per user request. dev-101 and eval-1053994892 retain their original

@@ -14,6 +14,24 @@ from factorio_agent.automation_config import load_automation_config
 
 
 class AutomationConfigTests(unittest.TestCase):
+    def test_upgraded_world_replaces_previous_catalog_only_after_live_export(self):
+        from factorio_agent.core.world_catalog import WorldCatalog
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "catalog.json"
+            path.write_text('{"version":"2.1.20"}', encoding="utf-8")
+            game = SimpleNamespace(query=object())
+            with patch.object(WorldCatalog, "from_game") as export:
+                export.return_value = WorldCatalog(dict(version="2.1.20"))
+                with self.assertRaises(RuntimeError):
+                    runtime.catalog_for(root, game)
+                self.assertEqual(json.loads(path.read_text())["version"], "2.1.20")
+                export.return_value = WorldCatalog(dict(version="2.1.28"))
+                for _ in range(2):
+                    self.assertEqual(runtime.catalog_for(root, game).version, "2.1.28")
+                self.assertEqual(export.call_count, 2)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
