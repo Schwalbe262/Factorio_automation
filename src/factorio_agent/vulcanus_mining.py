@@ -1,4 +1,4 @@
-"""Build up to four independent daylight calcite miners from delivered Vulcanus cargo."""
+"""Build four daylight calcite miners, then expand on confirmed native replenishment."""
 
 from .vulcanus_supply import _SUPPLY
 
@@ -53,7 +53,7 @@ local function choose(s,origin)
   end
  end
 end
-local function mining()
+local function mining(expand)
  local q=supply()
  local m=d.vulcanus_mining
  if not q.ok then return q end
@@ -63,7 +63,19 @@ local function mining()
  local station=d.vulcanus_pad_drop.receiver.entity
  local s=station.surface
  local inv=station.get_inventory(defines.inventory.cargo_landing_pad_main)
- m=m or {unit=q.unit,surface=s.index,cells={},section=d.vulcanus_supply.section}
+ if not m then
+  if expand then return failure("mining_first_bank_missing")end
+  m={unit=q.unit,surface=s.index,cells={},section=d.vulcanus_supply.section,stock={}}
+  local hub=d.vulcanus_freighter.platform.hub.get_inventory(defines.inventory.hub_main)
+  for _,item in ipairs(kit)do
+   local id={name=item.name,quality="normal"}
+   local held=hub.get_item_count(id)
+   if held~=d.vulcanus_supply.before[item.name]+item.count or inv.get_item_count(id)~=item.count then
+    return failure("mining_initial_stock_changed")
+   end
+   m.stock[item.name]=held
+  end
+ end
  if m.unit~=q.unit or m.surface~=s.index or m.section~=d.vulcanus_supply.section then
   return failure("mining_receiver_changed")
  end
@@ -91,11 +103,36 @@ local function mining()
   total=total+n
  end
  local result={unit=m.unit,surface=m.surface,cells=#m.cells,calcite=total,producing=producing,assisted=true}
+ if expand then
+  if not m.stock then return failure("mining_missing_stock_baseline")end
+  if not m.refilled then
+   if m.pending or #m.cells==0 then return failure("mining_incomplete_first_bank")end
+   result.status="waiting"
+   result.reason="mining_first_output"
+   if producing~=#m.cells then return success(result)end
+   local hub=d.vulcanus_freighter.platform.hub.get_inventory(defines.inventory.hub_main)
+   for _,item in ipairs(kit)do
+    local id={name=item.name,quality="normal"}
+    local sent=m.stock[item.name]-hub.get_item_count(id)
+    local received=inv.get_item_count(id)-item.count+#m.cells
+    if sent<0 or sent>#m.cells or received<0 or received>#m.cells then
+     return failure("mining_refill_stock_changed")
+    end
+    if sent~=#m.cells or received~=#m.cells then
+     result.reason="mining_refill_in_transit";result.item=item.name
+     return success(result)
+    end
+   end
+  end
+  result.refilled=m.refilled or #m.cells
+ end
  local c=m.pending
  if c and (not check(c) or not clean(s,c)) then return failure("mining_partial_changed")end
- if not c and #m.cells<4 then c=choose(s,station.position)end
+ local limit=4+(result.refilled or 0)
+ if not c and #m.cells<limit then c=choose(s,station.position)end
  if not c then
   if #m.cells==0 then return failure("mining_no_clean_calcite_edge")end
+  result.site_limited=#m.cells<limit
   result.status=producing==#m.cells and "succeeded" or "waiting"
   result.reason=result.status=="succeeded" and "calcite in every Vulcanus mining chest" or "mining_first_output"
   return success(result)
@@ -117,16 +154,18 @@ end
 """
 )
 
-SURVEY = _MINING + "local q=mining() return q"
+SURVEY = _MINING + "local q=mining(false) return q"
+EXPANSION = _MINING + "local q=mining(true) return q"
 BUILD = (
     _MINING
     + r"""
-local q,m,c,inv,s=mining()
+local q,m,c,inv,s=mining(x.type=="vulcanus_expansion")
 if not q.ok or q.status~="ready" or x.world_id~=d.world_id or q.surface~=x.surface or q.unit~=x.unit
  or q.cells~=x.cells or q.px~=x.px or q.py~=x.py or q.direction~=x.direction or q.offset~=x.offset then
  return failure("mining_order_changed")
 end
 d.vulcanus_mining=m;m.pending=c
+if q.refilled then m.refilled=q.refilled end
 for i,spec in ipairs(parts(c))do
  if i>#c.built then
   local cost={name=spec.name,count=1,quality="normal"}
@@ -146,20 +185,23 @@ return success{reason="mining_cell_built",cells=#m.cells}
 )
 
 
-def step(ex, obs, parameters):
+def step(ex, obs, parameters, *, expand=False):
     if ex.game.backend != "assisted":
         return dict(status="blocked", reason="mining_requires_local_builder")
-    q = ex.site.vulcanus_mining()
+    q = ex.site.vulcanus_mining(expand=expand)
     if not q.get("ok"):
         return dict(status="blocked", reason=q["reason"])
     if q["status"] != "ready":
         return dict(status=q["status"], reason=q["reason"], evidence=q)
     keys = ("unit", "surface", "cells", "px", "py", "direction", "offset")
     return dict(
-        type="vulcanus_mining", world_id=obs["world_id"], reason="build a paid calcite cell", **{k: q[k] for k in keys}
+        type="vulcanus_expansion" if expand else "vulcanus_mining",
+        world_id=obs["world_id"],
+        reason="build a paid calcite cell",
+        **{k: q[k] for k in keys},
     )
 
 
-def proof(ex, obs, result, parameters):
-    q = ex.site.vulcanus_mining()
+def proof(ex, obs, result, parameters, *, expand=False):
+    q = ex.site.vulcanus_mining(expand=expand)
     return q if q.get("ok") and q.get("status") == "succeeded" else None

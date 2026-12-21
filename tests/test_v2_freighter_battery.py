@@ -1288,9 +1288,9 @@ for name in pairs(ground)do prototypes.entity[name]={items_to_place_this={{name=
 defines.inventory.chest=74
 miners={}
 local ores={}
-for i=0,3 do ores[i+1]={name="calcite",position={x=40.5+i*20,y=40.5}} end
+for i=0,7 do ores[i+1]={name="calcite",position={x=40.5+i*20,y=40.5}} end
 function s.find_entities_filtered(q)
- if q.name=="calcite" then return {ores[4],ores[3],ores[2],ores[1]} end
+ if q.name=="calcite" then return {ores[4],ores[3],ores[2],ores[1],ores[8],ores[7],ores[6],ores[5]} end
  assert(q.type=="resource")
  for _,ore in ipairs(ores)do
   local p=ore.position
@@ -1305,7 +1305,7 @@ local function radius(q)return (q.name=="solar-panel" or q.name=="electric-minin
 function s.can_place_entity(q)
  if q.name=="electric-mining-drill" then
   local patch=math.floor((q.position.x-30.5)/20)
-  if cramped or q.direction~=4*patch then return false end
+  if cramped or q.direction~=4*(patch%4) then return false end
  end
  for _,e in ipairs(miners)do
   local gap=radius(e)+radius(q)
@@ -1343,6 +1343,9 @@ end
             self.lua.execute(flag + "=false")
         action = step()
         self.assertEqual(action["type"], "vulcanus_mining")
+        self.lua.execute('stock["steel-chest"]=3')
+        self.assertEqual(step()["reason"], "mining_initial_stock_changed")
+        self.lua.execute('stock["steel-chest"]=4')
         for changed in (dict(world_id="other"), dict(unit=42), dict(px=2), dict(surface=99)):
             self.assertFalse(ex.game.act(dict(action, **changed))["ok"])
         self.lua.execute('refused="solar-panel"')
@@ -1372,10 +1375,51 @@ end
         self.assertIsNone(mining.proof(ex, obs, {}, {}))
         self.lua.execute("disconnected=false")
         self.assertEqual(mining.proof(ex, obs, {}, {})["calcite"], 7)
+        self._expand_mining(ex, obs)
         self.lua.execute("miners[4].direction=8")
         self.assertEqual(step()["reason"], "mining_drop_changed")
         self.lua.execute("miners[4].direction=0;miners[5].valid=false")
         self.assertEqual(step()["reason"], "mining_binding_changed")
+
+    def _expand_mining(self, ex, obs):
+        from factorio_agent import vulcanus_mining as mining
+        from factorio_agent.vulcanus_supply import KIT
+
+        def expand():
+            return mining.step(ex, obs, {}, expand=True)
+
+        g = self.lua.globals()
+        self.assertEqual(expand()["reason"], "mining_refill_in_transit")
+        for name in KIT:
+            g.ground[name] += 4
+        self.assertEqual(expand()["reason"], "mining_refill_in_transit")
+        for name in KIT:
+            g.stock[name] -= 4
+        g.ground["steel-chest"] -= 1
+        self.assertEqual(expand()["reason"], "mining_refill_in_transit")
+        g.ground["steel-chest"] += 2
+        self.assertEqual(expand()["reason"], "mining_refill_stock_changed")
+        g.ground["steel-chest"] -= 1
+        self.lua.execute("cramped=true")
+        self.assertEqual(expand()["evidence"]["refilled"], 4)
+        self.assertTrue(expand()["evidence"]["site_limited"])
+        self.lua.execute("cramped=false")
+        first = expand()
+        self.assertEqual(first["type"], "vulcanus_expansion")
+        g.stock["steel-chest"] += 1
+        self.assertFalse(ex.game.act(first)["ok"])
+        g.stock["steel-chest"] -= 1
+        for n in range(5, 9):
+            action = expand()
+            self.assertEqual(ex.game.act(action)["cells"], n)
+            self.assertFalse(ex.game.act(action)["ok"])
+        self.assertEqual(expand()["reason"], "mining_first_output")
+        self.assertIsNone(mining.proof(ex, obs, {}, {}, expand=True))
+        self.lua.execute("for i=17,29,4 do miners[i].count=1 end")
+        q = mining.proof(ex, obs, {}, {}, expand=True)
+        self.assertFalse(q["site_limited"])
+        self.assertEqual((q["cells"], q["producing"], q["calcite"], q["refilled"]), (8, 8, 11, 4))
+        self.assertEqual(dict(g.ground), {name: count - 4 for name, count in KIT.items()})
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

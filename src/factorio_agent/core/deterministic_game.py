@@ -1270,11 +1270,11 @@ return success{status="running"}
             from ..freighter_route import SEND
 
             body += SEND
-        elif kind == "vulcanus_mining":
+        elif kind in ("vulcanus_mining", "vulcanus_expansion"):
             from ..vulcanus_mining import BUILD
 
             if self.backend != "assisted":
-                raise ValueError("vulcanus_mining requires the assisted backend")
+                raise ValueError(f"{kind} requires the assisted backend")
             body += BUILD
         elif kind == "vulcanus_supply":
             from ..vulcanus_supply import ACT

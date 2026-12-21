@@ -1,5 +1,7 @@
 """Utility science and subsequent orbital research."""
 
+from functools import partial
+
 from .. import (
     freighter,
     freighter_battery,
@@ -179,6 +181,12 @@ register("vulcanus_drop", step=vulcanus_drop.step, proof=vulcanus_drop.proof, va
 register("vulcanus_receiver", step=vulcanus_receiver.step, proof=vulcanus_receiver.proof, validate=_no_parameters)
 register("vulcanus_supply", step=vulcanus_supply.step, proof=vulcanus_supply.proof, validate=_no_parameters)
 register("vulcanus_mining", step=vulcanus_mining.step, proof=vulcanus_mining.proof, validate=_no_parameters)
+register(
+    "vulcanus_expansion",
+    step=partial(vulcanus_mining.step, expand=True),
+    proof=partial(vulcanus_mining.proof, expand=True),
+    validate=_no_parameters,
+)
 register(
     "freighter_repeat", step=freighter_route.repeat_step, proof=freighter_route.repeat_proof, validate=_no_parameters
 )
