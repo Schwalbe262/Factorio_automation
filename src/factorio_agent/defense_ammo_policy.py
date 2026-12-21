@@ -134,7 +134,11 @@ class DefenseAmmoPolicy:
     @staticmethod
     def _supports(post, rows, posts, radius):
         result = []
-        for other in posts:
+        # Adaptive and coverage registrations can refer to the same gun.
+        seen = {post.get("unit_number"), None}
+        for other in sorted(posts, key=lambda p: p["name"]):
+            if other.get("unit_number") in seen:
+                continue
             row = rows[other["name"]]
             if other["name"] == post["name"] or row.get("missing") or row.get("changed"):
                 continue
@@ -147,8 +151,11 @@ class DefenseAmmoPolicy:
                 continue
             if sum((row["position"][axis] - post["position"][axis]) ** 2 for axis in ("x", "y")) > radius**2:
                 continue
+            seen.add(other["unit_number"])
             result.append(signature(other))
-        return sorted(result, key=lambda p: p["name"])[:2]
+            if len(result) == 2:
+                break
+        return result
 
     def prepare(self, obs):
         """Read-only current eligibility and priorities; no coverage claims invented."""
@@ -236,13 +243,19 @@ class DefenseAmmoPolicy:
             row = rows.get(txn["payload"]["action"]["post_name"], {})
             a = txn["payload"]["action"]
             current_posts = {p["name"]: p for p in preview["perimeter"]["posts"]}
-            supports_stale = any(
-                p["name"] not in current_posts
-                or signature(current_posts[p["name"]]) != p
-                or rows[p["name"]].get("missing")
-                or rows[p["name"]].get("health", 0) < rows[p["name"]].get("max_health", 1) * 0.5
-                or sum(rows[p["name"]].get("ammo", {}).get(item, {}).get("full", 0) for item in (YELLOW, RED)) < 1
-                for p in txn["payload"]["supports"]
+            supports = txn["payload"]["supports"]
+            units = {p.get("unit_number") for p in supports}
+            supports_stale = (
+                len(units) != 2
+                or a["expected_entity_unit"] in units
+                or any(
+                    p["name"] not in current_posts
+                    or signature(current_posts[p["name"]]) != p
+                    or rows[p["name"]].get("missing")
+                    or rows[p["name"]].get("health", 0) < rows[p["name"]].get("max_health", 1) * 0.5
+                    or sum(rows[p["name"]].get("ammo", {}).get(item, {}).get("full", 0) for item in (YELLOW, RED)) < 1
+                    for p in supports
+                )
             )
             stale = (
                 row.get("missing")

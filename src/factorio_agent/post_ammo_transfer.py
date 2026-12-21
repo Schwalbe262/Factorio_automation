@@ -145,7 +145,12 @@ def _context(game, action):
         raise ValueError("two distinct registered supporting posts required")
     for support in supports:
         matches = [p for p in perimeter.get("posts", []) if p.get("name") == support.get("name")]
-        if len(matches) != 1 or signature(matches[0]) != support or support["name"] == action["post_name"]:
+        if (
+            len(matches) != 1
+            or signature(matches[0]) != support
+            or support["name"] == action["post_name"]
+            or support["unit_number"] == action["expected_entity_unit"]
+        ):
             raise ValueError("registered supporting post changed")
     reservation = active_reservations(root, world, catalog)
     if reservation != payload.get("reservation"):

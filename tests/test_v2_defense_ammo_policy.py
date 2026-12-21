@@ -105,6 +105,32 @@ class DefenseAmmoPolicyTests(fixtures.PostAmmoFixture):
         self.assertEqual(self.policy.step(self.obs)["reason"], "post_ammunition_uncertain_or_changed_native_receipt")
         self.assertFalse(json.loads((self.root / POLICY_FILE).read_text())["conversions"])
 
+    def test_alias_cannot_cover_itself_or_count_twice_and_old_intent_is_retired(self):
+        from unittest.mock import patch
+        from factorio_agent.post_ammo_transfer import signature
+
+        preview = self.policy.prepare(self.obs)
+        candidate = preview["candidates"][0]
+        post = candidate["post"]
+        aliases = [dict(post, name="a_self"), dict(candidate["supports"][0], name="a_rear")]
+        self.perimeter["posts"].extend(aliases)
+        (self.root / "defense-perimeter.json").write_text(json.dumps(self.perimeter))
+        with (
+            patch.object(self.policy, "_supports", return_value=[signature(q) for q in aliases]),
+            patch.object(self.policy, "_front_posts", return_value={post["name"]}),
+        ):
+            old = self.policy.step(self.obs)
+        self.assertEqual(old["expected_entity_unit"], post["unit_number"])
+        with self.assertRaises(ValueError):
+            execute_upgrade_post_ammunition(self.game, old)
+        self.assertIsNone(self.policy.step(self.obs))
+        state = json.loads((self.root / POLICY_FILE).read_text())
+        self.assertEqual(state["transactions"][old["transaction_id"]]["phase"], "cancelled_unexecuted")
+        for row in self.policy.prepare(self.obs)["candidates"]:
+            self.assertEqual(len({q["unit_number"] for q in [row["post"], *row["supports"]]}), 3)
+        new = self.policy.step(self.obs)
+        self.assertTrue(execute_upgrade_post_ammunition(self.game, new)["ok"])
+
     def test_unexecuted_changed_actor_intent_is_append_only_cancelled_not_retargeted(self):
         first = self.policy.step(self.obs)
         self.lua.execute("a.unit_number=12")
