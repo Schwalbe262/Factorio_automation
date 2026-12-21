@@ -1005,8 +1005,45 @@ end
             (proof.status, proof.outbound, proof.inbound, proof.production_limit), ("succeeded", 1000, 475, 1050)
         )
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
+        self._repeat_trip()
         self.lua.execute("ore_arm.get_control_behavior().circuit_condition.constant=650")
         self.assertEqual(self.lua.execute(RESERVE_SURVEY).reason, "reserve_circuit_changed")
+
+    def _repeat_trip(self):
+        import tempfile
+        from types import SimpleNamespace
+        from factorio_agent.freighter_route import repeat_step, repeat_proof
+
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        game = SimpleNamespace(
+            cfg=SimpleNamespace(runtime_dir=root.name), query=lambda code: dict(self.lua.execute(code))
+        )
+        ex = SimpleNamespace(game=game, catalog=SimpleNamespace(fingerprint="c"))
+        obs = dict(world_id="w")
+
+        def step():
+            return repeat_step(ex, obs, {})
+
+        self.assertEqual(step()["status"], "waiting")
+        self.lua.execute("p.completed_trips=8;game.tick=400")
+        self.assertEqual(step()["reason"], "repeat_vulcanus_visit_required")
+        self.lua.execute('p.space_location={name="vulcanus"};p.completed_trips=9;p.schedule.current=2;game.tick=500')
+        self.assertIsNone(repeat_proof(ex, obs, {}, {}))
+        self.assertEqual(step()["reason"], "repeat_freighter_return")
+        self.lua.execute('p.space_location={name="nauvis"};p.completed_trips=10;p.schedule.current=1;game.tick=600')
+        self.assertEqual(step()["status"], "succeeded")
+        proof = repeat_proof(ex, obs, {}, {})
+        self.assertEqual((proof["visit"]["index"], proof["home"]["index"]), (9, 10))
+        self.assertFalse(proof["unloading_verified"])
+        self.assertIsNone(repeat_proof(ex, dict(world_id="other"), {}, {}))
+        self.lua.execute("game.tick=490")
+        self.assertEqual(step()["status"], "blocked")
+        self.lua.execute("game.tick=700;p.completed_trips=12")
+        self.assertIsNone(repeat_proof(ex, obs, {}, {}))
+        self.lua.execute("p.paused=true")
+        self.assertEqual(step()["reason"], "reserve_itinerary_changed")
+        self.lua.execute("p.paused=false")
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

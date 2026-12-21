@@ -410,6 +410,15 @@ class RocketTailTests(unittest.TestCase):
         next_trip = rp.receipt(
             catalog, dict(observation, launch=dict(launch, delivery=dict(ordered=True))), capabilities=CAPABILITIES
         )
+        discovered = dict(
+            powered,
+            technologies=[*powered["technologies"], "planet-discovery-vulcanus"],
+            launch=dict(launch, delivery=dict(ordered=True)),
+        )
+        tail = rp.receipt(catalog, discovered, capabilities=CAPABILITIES)["tail"]
+        repeat = next(r for r in tail if r["id"] == "freighter_repeat")
+        self.assertEqual(repeat["after"], ["freighter_reserve"])
+        self.assertEqual(CAPABILITIES[repeat["capability"]]["requires"], repeat["after"])
         prior = "orbital_collection"
         for row, expected in zip(
             next_trip["tail"][-12:],

@@ -172,5 +172,8 @@ register(
 )
 register("freighter_route", step=freighter_route.step, proof=freighter_route.proof, validate=_no_parameters)
 register(
+    "freighter_repeat", step=freighter_route.repeat_step, proof=freighter_route.repeat_proof, validate=_no_parameters
+)
+register(
     "freighter_propellant", step=freighter_propellant.step, proof=freighter_propellant.proof, validate=_no_parameters
 )

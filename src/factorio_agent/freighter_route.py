@@ -310,3 +310,75 @@ def reserve_step(ex, obs, parameters):
 def reserve_proof(ex, obs, result, parameters):
     q = ex.game.query(RESERVE_SURVEY)
     return q if q.get("ok") and q.get("status") == "succeeded" else None
+
+
+# Witness two consecutive stops without changing the native schedule or the ship.
+REPEAT_SURVEY = (
+    _RESERVE
+    + r"""
+local q=reserve()
+if not q.ok then return q end
+if q.status~="succeeded" then return failure("repeat_reserve_not_installed")end
+local p=d.vulcanus_freighter.platform
+local row=d.freighter_route
+local stop=p.space_location and p.space_location.name
+if p.speed~=0 or not stop then
+ return success{status="waiting",reason="repeat_freighter_in_transit"}
+end
+if p.completed_trips<row.visit+2 then return success{status="waiting",reason="repeat_vulcanus_visit_required"}end
+local away=stop=="vulcanus"
+if (not away and stop~="nauvis") or p.schedule.current~=(away and 2 or 1)
+ or (p.completed_trips-row.visit)%2~=(away and 0 or 1) then
+ return failure("repeat_stop_changed")
+end
+local ship=ship_state(p)
+local reason=readiness(ship,row.departure)
+if reason then return success{status="waiting",reason=reason}end
+local inv=p.hub.get_inventory(defines.inventory.hub_main)
+return success{status="observed",platform=p.index,hub=q.hub,stop=stop,tick=game.tick,
+ index=p.completed_trips,first_visit=row.visit,ammo=ship.ammo,loaded=ship.loaded,
+ kills=ship.kills,pads=inv.get_item_count{name="cargo-landing-pad",quality="normal"}}
+"""
+)
+
+
+def _repeat(ex, obs, *, record):
+    from pathlib import Path
+    from .core.deterministic_state import _atomic_json
+    from .gas_link_build import _read
+
+    q = ex.game.query(REPEAT_SURVEY)
+    if not q.get("ok"):
+        return dict(status="blocked", reason=q["reason"])
+    if q["status"] != "observed":
+        return dict(status="waiting", reason=q["reason"])
+    path = Path(ex.game.cfg.runtime_dir) / "freighter-repeat.json"
+    visit = _read(path)
+    q = dict(q, world_id=obs["world_id"], catalog_fingerprint=ex.catalog.fingerprint)
+    if visit and (
+        any(visit.get(k) != q[k] for k in ("world_id", "catalog_fingerprint", "platform", "hub", "first_visit"))
+        or visit.get("stop") != "vulcanus"
+        or visit["index"] > q["index"]
+        or visit["tick"] > q["tick"]
+    ):
+        return dict(status="blocked", reason="repeat_freighter_identity_changed")
+    if q["stop"] == "vulcanus":
+        if record and (not visit or visit["index"] != q["index"]):
+            _atomic_json(path, q)
+        return dict(status="waiting", reason="repeat_freighter_return", evidence=q)
+    if not visit or q["index"] != visit["index"] + 1 or q["tick"] <= visit["tick"]:
+        return dict(status="waiting", reason="repeat_vulcanus_visit_required")
+    return dict(
+        status="succeeded",
+        reason="armed repeat stop at Vulcanus and consecutive return to Nauvis",
+        evidence=dict(visit=visit, home=q, unloading_verified=False),
+    )
+
+
+def repeat_step(ex, obs, parameters):
+    return _repeat(ex, obs, record=True)
+
+
+def repeat_proof(ex, obs, result, parameters):
+    current = _repeat(ex, obs, record=False)
+    return current.get("evidence") if current["status"] == "succeeded" else None

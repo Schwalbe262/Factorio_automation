@@ -582,6 +582,11 @@ CAPABILITIES = {
         "requires": ["freighter_route"],
         "effect": "raise native hub production and schedule reserves for repeated yellow ammunition trips after the armed return",
     },
+    "freighter_repeat": {
+        "parameters": {},
+        "requires": ["freighter_reserve"],
+        "effect": "witness the armed freighter at Vulcanus again and on its next native return to Nauvis",
+    },
     "freighter_route": {
         "parameters": {},
         "requires": ["freighter_payload"],
