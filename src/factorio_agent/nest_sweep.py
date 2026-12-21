@@ -282,7 +282,7 @@ def wave_candidates(targets, rears, *, maximum=256):
     center = {k: sum(t["position"][k] for t in targets) / len(targets) for k in ("x", "y")}
     rear = {k: sum(t["position"][k] for t in rears[:2]) / 2 for k in ("x", "y")}
     distance = _distance(center, rear)
-    ux, uy = ((center[k] - rear[k]) / distance for k in ("x", "y"))
+    ux, uy = ((center[k] - rear[k]) / distance for k in ("x", "y")) if distance else (1, 0)
     result = {}
 
     def add(x, y):
@@ -334,6 +334,9 @@ def wave_candidates(targets, rears, *, maximum=256):
     )
     # Preserve approach diversity instead of spending the entire cap on enemy-centre cells.
     approach = min(maximum, 144 if separated else 96)
+    # If the target is close, the firing band can be entirely inside
+    # the approach. Spend unused front slots on those surveyed positions.
+    approach = min(len(corridor), max(approach, maximum - len(front)))
     chosen = corridor[:approach] + front[: maximum - approach]
     return chosen, center
 
@@ -404,10 +407,62 @@ def _split_wave(candidates, rears, targets):
     return None
 
 
+def _compact_wave(candidates, rears, targets):
+    """Grow from a rear pair without assuming a minimum distance to the nest."""
+    if len(candidates) < POST_COUNT or len(rears) < 2 or not targets:
+        return None
+    positions = [q["position"] for q in candidates]
+
+    def in_range(position, radius):
+        return {i for i, p in enumerate(positions) if _distance(p, position) <= radius}
+
+    anchors = [in_range(r["position"], 16) for r in rears[:2]]
+    hits = [in_range(t["position"], 18) for t in targets]
+    if any(len(group) < 2 for group in anchors + hits):
+        return None
+    # Keep search bounded when many adjacent grid points are legal. Every
+    # added turret has two independent links to the already selected group.
+    order = sorted(range(len(positions)), key=lambda i: (candidates[i]["center_distance"], _point(positions[i])))
+    links = {}
+    clashes = {}
+    for anchor in anchors:
+        starts = [i for i in order if i in anchor][:12]
+        for a, b in combinations(starts, 2):
+            if not _separate(positions[a], positions[b]) or _distance(positions[a], positions[b]) > 16:
+                continue
+            chosen = [a, b]
+            available = set(order)
+            neighbors = [0] * len(order)
+            for step in range(POST_COUNT - 1):
+                last = chosen[step]
+                if last not in links:
+                    links[last] = in_range(positions[last], 16)
+                    clashes[last] = {i for i in links[last] if not _separate(positions[i], positions[last])}
+                available.difference_update(clashes[last])
+                for i in links[last]:
+                    neighbors[i] += 1
+                if step == 0:
+                    continue
+                needs = [group for group in anchors + hits if len(group.intersection(chosen)) < 2]
+                if any(len(group.intersection(available.union(chosen))) < 2 for group in needs):
+                    break
+                options = [i for i in order if i in available and neighbors[i] >= 2]
+                if not options:
+                    break
+                chosen.append(
+                    max(options, key=lambda i: (sum(i in group for group in needs), candidates[i]["coverage"]))
+                )
+            if len(chosen) == POST_COUNT and wave_graph([positions[i] for i in chosen], rears, targets):
+                return [candidates[i] for i in chosen]
+    return None
+
+
 def choose_wave(candidates, rears, targets, *, count=POST_COUNT):
     """Two short approach pairs plus one concentrated target-covering firing group."""
     if count == 10 and len(rears) >= 2 and _distance(rears[0]["position"], rears[1]["position"]) > 32:
-        return _split_wave(candidates, rears, targets)
+        return _split_wave(candidates, rears, targets) or _compact_wave(candidates, rears, targets)
+    if count == POST_COUNT and sum(q["depth"] >= 29 for q in candidates) < 6:
+        return _compact_wave(candidates, rears, targets)
     bridges = [
         q
         for q in candidates
@@ -449,7 +504,7 @@ def choose_wave(candidates, rears, targets, *, count=POST_COUNT):
             chosen.append(max(pool, key=lambda row: (row[0], row[1]))[2])
         if len(chosen) == count and wave_graph([q["position"] for q in chosen], rears, targets):
             return chosen
-    return None
+    return _compact_wave(candidates, rears, targets) if count == POST_COUNT else None
 
 
 def pollution_targets(report):

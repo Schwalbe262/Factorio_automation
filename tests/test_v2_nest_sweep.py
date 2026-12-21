@@ -238,6 +238,31 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
         self.assertEqual(self.op.pollution_step(self.obs, 14)["reason"], "pollution_rear_repeated_losses_need_new_site")
         self.perimeter.ensure_coverage.assert_not_called()
 
+    def test_close_nest_needs_no_artificial_front_beyond_legal_land(self):
+        rears = [dict(position=dict(x=0, y=y)) for y in (-3, 3)]
+        targets = [dict(position=dict(x=23, y=y)) for y in (-5, 5)]
+        candidates, _ = wave_candidates(targets, rears)
+        self.assertLessEqual(len(candidates), 256)
+        legal = [q for q in candidates if 8 <= q["depth"] <= 20]
+        selected = choose_wave(legal, rears, targets)
+        self.assertEqual(len(selected), 10)
+        positions = [q["position"] for q in selected]
+        self.assertTrue(wave_graph(positions, rears, targets))
+        for i, p in enumerate(positions):
+            self.assertIn(selected[i], legal)
+            for q in positions[:i]:
+                self.assertGreaterEqual(max(abs(p[k] - q[k]) for k in ("x", "y")), 2)
+        self.assertIsNone(choose_wave(legal[:9], rears, targets))
+        self.assertIsNone(choose_wave(legal, rears, targets + [dict(position=dict(x=80, y=0))]))
+        self.assertIsNone(choose_wave(legal, [rears[0], dict(position=dict(x=0, y=32))], targets))
+
+    def test_coincident_anchor_and_target_centers_do_not_divide_by_zero(self):
+        rears = [dict(position=dict(x=0, y=y)) for y in (-10, 10)]
+        targets = [dict(position=dict(x=0, y=0))]
+        candidates, _ = wave_candidates(targets, rears)
+        self.assertTrue(candidates)
+        self.assertLessEqual(len(candidates), 256)
+
     def test_distant_rears_get_independent_support_paths_in_one_wave(self):
         rears = [dict(position=dict(x=0, y=y)) for y in (-21, 21)]
         targets = [dict(position=dict(x=46, y=y)) for y in (-4, 4)]
