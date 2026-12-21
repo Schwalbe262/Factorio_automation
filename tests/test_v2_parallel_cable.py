@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from factorio_agent import parallel_cable as pc
 from factorio_agent.board import entity
@@ -66,6 +66,51 @@ class CableTests(unittest.TestCase):
         self.assertNotEqual(_pins(plan, live), plan["interface_units"])
         self.obs["entities"][len(self.sub) - 1]["direction"] = 8
         self.assertIsNone(prepare())
+
+    def test_build_ahead_for_the_connected_processor_without_waiting_for_starvation(self):
+        unit = "processing-unit"
+        self.line["sub"]["rated_per_minute"] = 360
+        plan = dict(entities=[entity(pc.MACHINE, 40.5, 0.5, recipe=unit)])
+        board = dict(blocks={"production_row_" + unit: plan})
+        processor = dict(
+            world_id="w",
+            catalog_fingerprint="c",
+            plan=plan,
+            phase="build",
+            requested_rate=6,
+            sources=[dict(item=pc.GREEN, kind="board_port", block=pc.OWNER)],
+        )
+        rows = Mock()
+        rows.state.return_value = processor
+        rows.catalog.fingerprint = "c"
+        rows.catalog.recipes = {
+            unit: dict(ingredients=[dict(name=pc.GREEN, amount=20)]),
+            pc.GREEN: dict(ingredients=[dict(name=pc.WIRE, amount=3)]),
+        }
+        live = {pc._key(e): dict(e, status_name="working", products_finished=1) for e in self.obs["entities"]}
+
+        def needed():
+            return pc._needs_wire(rows, self.obs, board, self.line, live)
+
+        self.assertTrue(needed())
+        for target, changes in (
+            (processor, dict(requested_rate=4.5)),
+            (processor, dict(world_id="old")),
+            (processor, dict(catalog_fingerprint="other")),
+            (processor, dict(refit=True)),
+            (processor, dict(sources=[])),
+            (board, dict(blocks={})),
+            (self.obs, dict(power_growth=dict(grow=True))),
+            (live[pc._key(self.sub[1])], dict(status_name="item_ingredient_shortage")),
+        ):
+            with self.subTest(changes=changes), patch.dict(target, changes):
+                self.assertFalse(needed())
+        processor.clear()
+        machine = live[pc._key(self.main[0])]
+        machine.update(status_name="item_ingredient_shortage", inventory={"iron-plate": 1})
+        self.assertTrue(needed())
+        machine["recipe"] = "engine-unit"
+        self.assertFalse(needed())
 
     def test_rejects_non_copper_input(self):
         first = self.sub.pop(4)

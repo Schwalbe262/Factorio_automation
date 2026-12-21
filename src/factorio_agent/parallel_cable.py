@@ -86,6 +86,46 @@ def prepare(game, builder, obs, board, row):
     return fit_extension(game, builder, obs, board, OWNER, (layout(row["line"], n) for n in (2, 1)))
 
 
+def _needs_wire(rows, obs, board, line, live):
+    """Act on an observed shortage or the published processor row's upcoming draw."""
+    from .throughput_growth import COVER_MARGIN
+
+    demand = [live.get(_key(q), {}) for q in line["main"]["entities"] if q.get("recipe") == GREEN]
+    if any(
+        e.get("recipe") == GREEN
+        and e.get("status_name") == "item_ingredient_shortage"
+        and e.get("inventory", {}).get("iron-plate")
+        and e["inventory"].get(WIRE, 0) < 3
+        for e in demand
+    ):
+        return True
+    sub = line.get("sub") or {}
+    capacity = sub.get("rated_per_minute", 0)
+    if capacity <= 0 or not any(e.get("recipe") == GREEN and e.get("status_name") == "working" for e in demand):
+        return False
+    unit = "processing-unit"
+    processor = rows.state(unit) or {}
+    if (
+        processor.get("phase") not in ("build", "verified")
+        or processor.get("refit")
+        or processor.get("world_id") != obs["world_id"]
+        or processor.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or not processor.get("plan")
+        or board["blocks"].get("production_row_" + unit) != processor["plan"]
+        or dict(item=GREEN, block=OWNER, kind="board_port") not in processor.get("sources", [])
+    ):
+        return False
+    rate = processor.get("requested_rate") or processor.get("rate") or 0
+    for recipe, item in ((unit, GREEN), (GREEN, WIRE)):
+        rate *= sum(i["amount"] for i in rows.catalog.recipes[recipe]["ingredients"] if i["name"] == item)
+    if rate * COVER_MARGIN <= capacity or (obs.get("power_growth") or {}).get("grow"):
+        return False
+    wire = [live.get(_key(q), {}) for q in sub["entities"] if q.get("recipe") == WIRE]
+    return bool(wire) and all(
+        e.get("recipe") == WIRE and e.get("status_name") == "working" and e.get("products_finished") for e in wire
+    )
+
+
 def grow(ex, obs):
     if not obs.get("enabled_recipes", {}).get(MACHINE) or obs["tick"] < getattr(ex, "next_parallel_cable", 0):
         return None
@@ -105,13 +145,7 @@ def grow(ex, obs):
     live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
     plan = board["blocks"].get(BLOCK)
     if not plan:
-        demand = [live.get(_key(q), {}) for q in row["line"]["main"]["entities"] if q.get("recipe") == GREEN]
-        if not any(
-            e.get("status_name") == "item_ingredient_shortage"
-            and e.get("inventory", {}).get("iron-plate")
-            and e["inventory"].get(WIRE, 0) < 3
-            for e in demand
-        ):
+        if not _needs_wire(rows, obs, board, row["line"], live):
             return None
         plan = ex.site.parallel_cable(ex.builder, obs, board, row)
         if not plan:
