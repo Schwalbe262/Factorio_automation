@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools"
 spec = importlib.util.spec_from_file_location("fleet_tool", TOOLS / "fleet.py")
@@ -187,6 +188,16 @@ class ReportTests(unittest.TestCase):
             self.assertIn("mining_outpost_iron@20.0", lines[2])
             self.assertTrue(any(line.startswith("median") for line in lines))
             self.assertTrue(any("e.g. 11" in line for line in lines))
+
+    def test_background_git_probes_do_not_open_a_console(self):
+        with (
+            patch.object(fleet.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True),
+            patch.object(fleet.subprocess, "run") as run,
+        ):
+            run.return_value.returncode = 0
+            run.return_value.stdout = "abcd123"
+            self.assertEqual(fleet.git_commit(fleet.REPO), "abcd123+dirty")
+            self.assertEqual([call.kwargs["creationflags"] for call in run.call_args_list], [0x08000000] * 2)
 
     def test_the_report_header_names_the_commit_the_fleet_ran(self):
         rows = [dict(seed=1, alive=True, game_minutes=30.0, milestones={"power": 10.0}, furthest=None)]

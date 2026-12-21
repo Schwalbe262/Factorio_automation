@@ -483,7 +483,10 @@ class JobBoundaryTests(unittest.TestCase):
         )
         with RunLock(self.root / "writer.lock"):
             result = subprocess.run(
-                [sys.executable, "-B", "-c", script, str(self.root / "writer.lock")], capture_output=True, text=True
+                [sys.executable, "-B", "-c", script, str(self.root / "writer.lock")],
+                capture_output=True,
+                text=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("another process owns", result.stderr)

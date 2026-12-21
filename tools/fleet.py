@@ -560,7 +560,14 @@ def aggregate(runs):
 def git_commit(code) -> str | None:
     """Short hash of the code a fleet runs (``+dirty`` with uncommitted tracked changes), or None."""
     try:
-        run = dict(cwd=str(code), capture_output=True, text=True, timeout=10)
+        # A detached watcher has no console for Git to inherit on Windows.
+        run = dict(
+            cwd=str(code),
+            capture_output=True,
+            text=True,
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], **run)
         if head.returncode != 0 or not head.stdout.strip():
             return None
