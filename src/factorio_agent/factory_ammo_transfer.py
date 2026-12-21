@@ -98,11 +98,20 @@ def _context(game, action):
         or catalog.fingerprint != fingerprint
         or any(q.get("world_id") != world or q.get("catalog_fingerprint") != fingerprint for q in (producer, board))
         or producer.get("phase") != "verified"
-        or not isinstance(producer.get("plan"), dict)
-        or board.get("blocks", {}).get("piercing_ammo") != producer.get("plan")
+        or (
+            producer.get("provider") != "main_bus"
+            and (
+                not isinstance(producer.get("plan"), dict)
+                or board.get("blocks", {}).get("piercing_ammo") != producer.get("plan")
+            )
+        )
     ):
         raise ValueError("commissioned piercing factory world, catalog or PCB authority changed")
     output = bus_output(root, world, fingerprint)
+    if producer.get("provider") == "main_bus" and (
+        not output or output[1] != producer.get("ammo_output_unit") or action["expected_entity_unit"] != output[1]
+    ):
+        raise ValueError("commissioned bus ammunition chest changed")
     if output and action["expected_entity_unit"] == output[1]:
         if action["name"] != output[0]["name"] or action["position"] != output[0]["position"]:
             raise ValueError("bus ammunition chest changed")
@@ -123,10 +132,14 @@ def factory_magazine_action(game, obs, count, source_slots, *, bus=False):
     if not obs.get("ok", True):
         raise ValueError("fresh successful factory stock observation required")
     state = json.loads((Path(game.cfg.runtime_dir) / "piercing-ammo.json").read_text(encoding="utf-8"))
-    chest = state["core"]["chest"]
-    unit = state["bindings"].get(_key(chest))
     if bus:
-        chest, unit = bus_output(Path(game.cfg.runtime_dir), obs["world_id"], state["catalog_fingerprint"])
+        output = bus_output(Path(game.cfg.runtime_dir), obs["world_id"], state["catalog_fingerprint"])
+        if not output:
+            raise ValueError("bus ammunition chest changed")
+        chest, unit = output
+    else:
+        chest = state["core"]["chest"]
+        unit = state["bindings"].get(_key(chest))
     action = dict(
         type=ACTION,
         name=chest["name"],

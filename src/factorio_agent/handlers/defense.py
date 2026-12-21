@@ -47,7 +47,13 @@ def radar_network_proof(ex, obs, result, parameters):
 
 def piercing_ammo_step(ex, obs, parameters):
     ex.builder._sync(obs)
-    result = ex._piercing_factory().step(obs)
+    factory = ex._piercing_factory()
+    if not factory.state or factory.state.get("provider") == "main_bus":
+        from ..magazine_logistics import commission_bus
+
+        result = commission_bus(ex, obs, factory)
+    else:
+        result = factory.step(obs)
     return defense_upkeep_while_waiting(ex, obs, result)
 
 

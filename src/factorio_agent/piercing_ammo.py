@@ -590,6 +590,8 @@ class PiercingAmmo:
 
     def proof(self, obs, *, perimeter_refill=False):
         self.last_failure = None
+        if self.state.get("provider") == "main_bus":
+            return self.bus_proof(obs)
         if not self.state or not self._identity(obs) or not self.state.get("baseline"):
             return None
         board = json.loads((self.path.parent / "pcb-board.json").read_text(encoding="utf-8"))
@@ -653,11 +655,13 @@ class PiercingAmmo:
         from .magazine_logistics import RED, YELLOW
         from .production_rows import ProductionRows, row_key
 
-        if not self.commissioned or not self._identity(obs) or not bus_stock(self, obs):
+        if (self.state and (not self.commissioned or not self._identity(obs))) or not bus_stock(self, obs):
             return None
         rows = ProductionRows(self.game, self.builder, self.catalog)
         board = rows._board(obs)
-        if not board or board["blocks"].get(BLOCK) != self.state["plan"]:
+        if not board:
+            return None
+        if self.state and self.state.get("provider") != "main_bus" and board["blocks"].get(BLOCK) != self.state["plan"]:
             return None
         yellow = rows.state(row_key(YELLOW))
         if (
@@ -670,6 +674,8 @@ class PiercingAmmo:
             return None
         red = rows.proof(obs, RED)
         if not red or red["bar_slots"] != 2 or red["chest_unit"] != rows.state(row_key(RED))["ammo_output_unit"]:
+            return None
+        if self.state.get("provider") == "main_bus" and red["chest_unit"] != self.state.get("ammo_output_unit"):
             return None
         if not rows.proof(obs, YELLOW):
             return None
@@ -685,6 +691,8 @@ class PiercingAmmo:
         # A commissioned belt supplies itself, even between output batches.
         if bus_chest(self, obs):
             return None
+        if self.state.get("provider") == "main_bus":
+            return {"status": "blocked", "reason": "piercing_bus_output_changed"}
         native = self._native(obs, PIERCING_INSPECT_LUA)
         if not native.get("ok"):
             return {"status": "blocked", "reason": "piercing_factory_needs_owned_asset_recovery", "evidence": native}
@@ -719,6 +727,15 @@ if d.world_id~=x.world or not a or not a.valid or a.unit_number~=x.unit or a.for
             if needed <= 0:
                 return None
             return factory_magazine_action(self.game, obs, min(50, needed, bus["chest_stock"]), [1, 2], bus=True)
+        if self.state.get("provider") == "main_bus":
+            chest = bus_chest(self, obs) if self._identity(obs) else None
+            if (
+                chest
+                and chest["unit_number"] == self.state.get("ammo_output_unit")
+                and not (chest.get("inventory") or {}).get(PRODUCT, 0)
+            ):
+                return {"status": "waiting", "reason": "piercing_bus_stock_replenishing"}
+            return {"status": "blocked", "reason": "piercing_bus_proof_missing"}
         proof = self.proof(obs, perimeter_refill=True) if perimeter_refill else self.proof(obs)
         if not proof:
             chest = bus_chest(self, obs) if self._identity(obs) else None

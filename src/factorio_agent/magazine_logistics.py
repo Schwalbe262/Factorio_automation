@@ -116,7 +116,32 @@ def _probe_key(obs, board, params):
     return obs.get("world_id"), params["item"], bool(obs["enabled_recipes"].get("electric-furnace")), feeds
 
 
-def bus_step(ex, obs):
+def commission_bus(ex, obs, factory):
+    """New factories use the two production rows as their only provider."""
+    board = ex.production_rows._board(obs)
+    if not board or not board.get("shared_main_bus"):
+        return dict(status="waiting", reason="piercing_requires_main_bus")
+    if factory.state and not factory._identity(obs):
+        return dict(status="blocked", reason="piercing_factory_world_or_catalog_changed")
+    action = bus_step(ex, obs, commissioning=True)
+    if action:
+        return action
+    proof = factory.bus_proof(obs)
+    if not proof:
+        return dict(status="waiting", reason="piercing_bus_rows_need_live_output")
+    if not factory.state:
+        factory.state = dict(
+            world_id=obs["world_id"],
+            catalog_fingerprint=factory.catalog.fingerprint,
+            phase="verified",
+            provider="main_bus",
+            ammo_output_unit=proof["chest_unit"],
+        )
+        factory._save()
+    return dict(status="succeeded", reason="piercing_main_bus_commissioned", evidence=proof)
+
+
+def bus_step(ex, obs, *, commissioning=False):
     import time
     from . import remedy
     from .production_rows import row_key
@@ -124,7 +149,9 @@ def bus_step(ex, obs):
     if obs.get("tick", 0) < getattr(ex, "next_ammo_bus", 0):
         return None
     ex.next_ammo_bus = obs["tick"] + 90
-    if not obs.get("enabled_recipes", {}).get(RED["item"]) or not ex._piercing_factory().commissioned:
+    if not obs.get("enabled_recipes", {}).get(RED["item"]) or (
+        not commissioning and not ex._piercing_factory().commissioned
+    ):
         return None
     rows = ex.production_rows
     for params in (YELLOW, RED):

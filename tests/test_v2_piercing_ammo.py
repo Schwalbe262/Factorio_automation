@@ -204,7 +204,7 @@ class PiercingTests(unittest.TestCase):
         self.assertEqual(result["reason"], "piercing_factory_requires_normal_circuit_network_research")
         self.game.query.assert_not_called()
 
-    def test_bus_delivery_survives_old_block_loss_but_requires_both_live_rows(self):
+    def _bus_rows(self):
         from factorio_agent.magazine_logistics import RED, YELLOW
         from factorio_agent.production_rows import ProductionRows, row_key
 
@@ -232,7 +232,55 @@ class PiercingTests(unittest.TestCase):
                 ),
             )
         pcb.write_text(json.dumps(board))
-        red = dict(chest_unit=45, bar_slots=2, chest_stock=120)
+        return dict(chest_unit=45, bar_slots=2, chest_stock=120)
+
+    def test_bus_first_without_legacy_block_and_with_bound_chest(self):
+        from factorio_agent.handlers.defense import piercing_ammo_step, piercing_ammo_proof
+        from factorio_agent.production_rows import ProductionRows
+        from factorio_agent.magazine_logistics import RED
+
+        red = self._bus_rows()
+        self.p.state = {}
+        self.p.path.unlink()
+        pcb = self.root / "pcb-board.json"
+        board = json.loads(pcb.read_text())
+        del board["blocks"]["piercing_ammo"]
+        board["shared_main_bus"] = dict(frame=True)
+        pcb.write_text(json.dumps(board))
+        rows = ProductionRows(self.game, self.builder, self.cat)
+        ex = SimpleNamespace(
+            builder=Mock(), production_rows=rows, piercing_ammo=self.p, _piercing_factory=lambda: self.p
+        )
+        self.obs.update(tick=100, enabled_recipes={RED["item"]: True})
+        self.game.query = Mock(return_value=dict(ok=True, full=0))
+        with (
+            patch.object(
+                ProductionRows,
+                "proof",
+                side_effect=[red, None, red, {}, red, dict(ok=True), red, dict(ok=True), red, dict(ok=True)],
+            ),
+            patch.object(self.p, "step") as legacy,
+            patch(
+                "factorio_agent.handlers.defense.defense_upkeep_while_waiting",
+                side_effect=lambda ex, obs, result: result,
+            ),
+        ):
+            for _ in range(2):
+                self.assertEqual(piercing_ammo_step(ex, self.obs, {})["status"], "waiting")
+                self.assertFalse(self.p.path.exists())
+            self.assertEqual(piercing_ammo_step(ex, self.obs, {})["status"], "succeeded")
+            self.assertEqual(piercing_ammo_proof(ex, self.obs, {}, {}), red)
+            self.assertEqual(self.p.ensure_full_magazines(self.obs, 50)["expected_entity_unit"], 45)
+            legacy.assert_not_called()
+        self.obs["entities"][0]["inventory"] = {}
+        self.assertEqual(self.p.ensure_full_magazines(self.obs, 50)["status"], "waiting")
+        self.obs["entities"][0]["unit_number"] = 46
+        self.assertEqual(self.p.upkeep(self.obs)["status"], "blocked")
+
+    def test_bus_delivery_survives_old_block_loss_but_requires_both_live_rows(self):
+        from factorio_agent.production_rows import ProductionRows
+
+        red = self._bus_rows()
         self.p.proof = Mock(return_value=None)
         self.game.query = Mock(return_value=dict(ok=True, full=173))
         with patch.object(ProductionRows, "proof", side_effect=[red, dict(ok=True), red, None, None]):
