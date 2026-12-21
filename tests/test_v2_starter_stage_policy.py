@@ -2,10 +2,39 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from factorio_agent.mining import StarterCapacity
+from factorio_agent.mining import StarterCapacity, funded_batch
 
 
 class StarterStageTests(unittest.TestCase):
+    def test_funded_kits_account_for_both_furnaces_and_limit_to_remaining_target(self):
+        def kits(stone, iron, remaining=8, **stock):
+            obs = {"inventory": {"stone": stone, "iron-plate": iron, **stock}}
+            return funded_batch(obs, remaining, receiver_built=False, drill_built=False)
+
+        self.assertEqual(kits(100, 100), 6)
+        self.assertEqual(kits(60, 54), 6)
+        self.assertEqual(kits(59, 54), 5)
+        self.assertEqual(kits(60, 53), 5)
+        self.assertEqual(kits(60, 54, remaining=2), 2)
+        self.assertEqual(kits(30, 0, **{"burner-mining-drill": 6}), 6)
+        self.assertEqual(kits(60, 18, **{"iron-gear-wheel": 18}), 6)
+
+    def test_paid_drill_batch_after_receiver_and_single_fallback(self):
+        receiver = {"name": "stone-furnace", "position": {"x": 1, "y": 1}}
+        drill = {"name": "burner-mining-drill", "position": {"x": 1, "y": 3}}
+        self.c.state["pending"]["iron-ore"] = dict(receiver=receiver, drill=drill)
+        self.c.bootstrap.maintain_fuel.return_value = None
+        craft = lambda obs, item, count: dict(type="craft", recipe=item, count=count)
+        self.c.bootstrap.ensure_item = Mock(side_effect=craft)
+        self.obs.update(entities=[receiver], inventory={"stone": 55, "iron-plate": 54})
+        params = {"resource": "iron-ore", "cells": 6}
+        self.assertEqual(self.c.step(self.obs, params), craft(None, drill["name"], 6))
+        self.obs["crafting_queue"] = [{"recipe": "burner-mining-drill", "count": 3}]
+        self.assertEqual(self.c.step(self.obs, params)["count"], 1)
+        self.obs["crafting_queue"] = []
+        self.c.bootstrap.ensure_item.side_effect = [{"type": "take"}, craft(None, drill["name"], 1)]
+        self.assertEqual(self.c.step(self.obs, params)["count"], 1)
+
     def setUp(self):
         self.c = StarterCapacity.__new__(StarterCapacity)
         self.c.state = {"world_id": "w", "pending": {}}

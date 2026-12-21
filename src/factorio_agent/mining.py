@@ -18,6 +18,21 @@ UNLOCK_TECHNOLOGY = "electric-mining-drill"
 BULK_RESOURCES = frozenset({"iron-ore", "copper-ore"})
 CELLS_AFTER_UNLOCK = 2  # a plate resource keeps (or recovers) at most this many burner cells after the unlock
 WORKING_DRILL = frozenset({"working", "waiting_for_space_in_destination"})
+STARTER_KIT_BATCH = 6
+
+
+def funded_batch(obs, remaining, *, receiver_built, drill_built):
+    """Count affordable plate cells, including the furnace consumed inside each drill."""
+    if remaining < 2 or obs.get("crafting_queue"):
+        return 1
+    stock = obs.get("inventory") or {}
+    for cells in range(min(remaining, STARTER_KIT_BATCH), 1, -1):
+        drills = max(0, cells - int(drill_built) - stock.get("burner-mining-drill", 0))
+        furnaces = max(0, cells - int(receiver_built) + drills - stock.get("stone-furnace", 0))
+        gears = max(0, 3 * drills - stock.get("iron-gear-wheel", 0))
+        if stock.get("stone", 0) >= 5 * furnaces and stock.get("iron-plate", 0) >= 3 * drills + 2 * gears:
+            return cells
+    return 1
 
 
 def _researched(technologies, name: str) -> bool:
@@ -183,7 +198,8 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
         resource, wanted = parameters["resource"], parameters["cells"]
         # Completion has priority over unrelated starter fuel chores. Otherwise
         # a paid, productive target can loop forever replenishing other cells.
-        if len(self.cells(resource)) >= wanted:
+        existing = len(self.cells(resource))
+        if existing >= wanted:
             proof = self.proof(obs, parameters)
             if proof:
                 return {"status": "succeeded", "reason": "starter capacity has live machine output", "evidence": proof}
@@ -219,6 +235,19 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
             if self.matching(obs, part):
                 continue
             if obs.get("inventory", {}).get(part["name"], 0) < 1:
+                if resource in BULK_RESOURCES:
+                    count = funded_batch(
+                        obs,
+                        wanted - existing,
+                        receiver_built=bool(self.matching(obs, pending["receiver"])),
+                        drill_built=bool(self.matching(obs, pending["drill"])),
+                    )
+                    if count > 1:
+                        # Only accelerate a direct craft. Never delay one productive cell
+                        # to collect ingredients or wait for a whole batch.
+                        action = self.bootstrap.ensure_item(obs, part["name"], count)
+                        if action.get("type") == "craft" and action.get("recipe") == part["name"]:
+                            return action
                 return self.bootstrap.ensure_item(obs, part["name"], 1)
             return {"type": "build", **part, "reason": "expand " + resource + " starter capacity"}
         return {"status": "waiting", "reason": "waiting for new cell verification"}
