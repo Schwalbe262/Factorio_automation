@@ -792,7 +792,11 @@ class RemoteSmelting(PlannedFurnaces):
             if isinstance(b, dict) and b.get("reserved_area") and name not in (kind.owner, bank_block(self.resource))
         ):
             return {"ok": False, "reason": "board_reservation_overlap"}
-        keepouts = growth_keepouts(GEOMETRY, [block])
+        # The mine is published only after routing. Its empty drill columns
+        # are still invisible to the board's belt and pole keepouts here.
+        contract = bank.get("layout_contract") or bank["plan"].get("layout_contract") or {}
+        mine = dict(entities=bank_entities, growth_area=contract.get("growth_area"))
+        keepouts = growth_keepouts(GEOMETRY, [block, mine])
         reserved_growth = {xy(e) for e in keepouts}
         raw_port, coal_port, out_port = block["ports"]
         entities = list(block["entities"])
