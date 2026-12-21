@@ -28,6 +28,10 @@ def prepare(game, builder, obs, board, sources, targets):
     for block in board["blocks"].values():
         for field in ("entities", "growth_entities"):
             blocked.update(builder._occupied_by_plan(block.get(field, [])))
+    if obs.get("enabled_recipes", {}).get("long-handed-inserter"):
+        direct = _long_arm(game, builder, obs, sources, targets, blocked, zones)
+        if direct:
+            return direct
     for source in sources:
         x, y = xy(source)
         forward = source.get("direction", 0)
@@ -47,6 +51,56 @@ def prepare(game, builder, obs, board, sources, targets):
                     continue
                 if any(l <= i < r and t <= j < b for (l, t), (r, b) in zones for i, j in map(xy, specs)):
                     continue
+                check = preflight(game, builder, obs, specs)
+                if check.get("ok") and not check.get("clear_obstacles"):
+                    return _plan(
+                        specs,
+                        [],
+                        clearance_world_id=obs["world_id"],
+                        clear_obstacles=[],
+                        source_unit=source["unit_number"],
+                        target_unit=target["unit_number"],
+                        layout_policy="steam_coal_bridge",
+                    )
+    return None
+
+
+def _long_arm(game, builder, obs, sources, targets, blocked, zones):
+    """Bridge parallel coal belts directly, reserving power before building the arm."""
+    from .power_grid import plan_connection
+
+    attempts = 0
+    for source in sources:
+        x, y = xy(source)
+        forward = source.get("direction", 0)
+        for side in ((forward + 4) % 16, (forward - 4) % 16):
+            sx, sy = VECTORS[side]
+            target = targets.get((x + 4 * sx, y + 4 * sy))
+            if not target or target.get("direction", 0) % 8 != forward % 8:
+                continue
+            a, b = x + 2 * sx, y + 2 * sy
+            arm = entity("long-handed-inserter", a, b, (side + 8) % 16)
+            if (a, b) in blocked or any(l <= a < r and t <= b < u for (l, t), (r, u) in zones):
+                continue
+            fx, fy = VECTORS[forward]
+            for dx, dy in ((sx - fx, sy - fy), (sx + fx, sy + fy), (sx, sy), (-sx, -sy)):
+                point = dict(x=a + dx, y=b + dy)
+                if (point["x"], point["y"]) in blocked:
+                    continue
+                if attempts >= 6:
+                    return None
+                attempts += 1
+                power = plan_connection(game, builder, obs, point, [arm], keep_out=zones)
+                if not power.get("ok") or len(power["entities"]) > 3:
+                    continue
+                poles = power["entities"]
+                if any(
+                    xy(q) in blocked or any(l <= i < r and t <= j < u for (l, t), (r, u) in zones)
+                    for q in poles
+                    for i, j in [xy(q)]
+                ):
+                    continue
+                specs = [*poles, arm]
                 check = preflight(game, builder, obs, specs)
                 if check.get("ok") and not check.get("clear_obstacles"):
                     return _plan(
@@ -128,7 +182,9 @@ def _drills(bank, live):
     for q in bound:
         e = live.get(xy(q))
         if not e or e["unit_number"] != q["unit_number"] or e.get("direction", 0) != q.get("direction", 0):
-            return []
+            # An unbound replacement cannot prove either depletion or output.
+            result.append(None)
+            continue
         result.append(e.get("status_name"))
     return result
 
@@ -173,6 +229,7 @@ def recover(ex, obs):
         return None
     drills = {xy(e): e for e in obs["entities"] if e["name"] == "electric-mining-drill" and e.get("unit_number")}
     dead = set()
+    dead_belts = []
     reduced = {}
     active = []
     strong = {}
@@ -183,10 +240,11 @@ def recover(ex, obs):
         statuses = _drills(bank, drills)
         if set(statuses) == {"no_minable_resources"}:
             dead.add(trunk_key(bank))
+            dead_belts.extend(plan["entities"])
         else:
             exhausted = statuses.count("no_minable_resources")
             rate = bank.get("nominal_rate_per_minute", 0)
-            if exhausted and rate > 0:
+            if exhausted and rate > 0 and None not in statuses:
                 reduced[trunk_key(bank)] = (
                     rate * (len(statuses) - exhausted) / len(statuses),
                     {xy(e) for e in plan["entities"] if e["name"] == BELT},
@@ -245,6 +303,10 @@ def recover(ex, obs):
         sources = donors
         key = name + "_coal_bridge"
         plan = blocks.get(key)
+        if plan and plan.get("source_unit") in {e["unit_number"] for e in _belts(dead_belts, live)}:
+            # Keep the original link intact. Its mine ran out after commissioning.
+            key += "_reserve"
+            plan = blocks.get(key)
         if partial:
             # Later banks can join downstream of the steam splitter. Count only
             # proven shared consumers against the original bank's remaining rate.
@@ -262,8 +324,9 @@ def recover(ex, obs):
             if (demand <= remaining and not starting and not plan) or not targets:
                 continue
             sources = [e for e in donors if xy(e) not in own]
-        if partial or plan:
-            targets.update({xy(e): e for e in _belts(specs, live)})
+        if not targets:
+            continue
+        targets.update({xy(e): e for e in _belts(specs, live)})
         if not plan:
             feed = [q for q in specs if q["name"] == BELT]
             if (

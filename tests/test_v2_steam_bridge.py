@@ -66,6 +66,41 @@ class SteamBridge(TestCase):
         self.obs["tick"] += 1800
         return sb.recover(self.ex, self.obs)
 
+    def test_exhausted_bridge_kept_and_parallel_feed_uses_bound_survivors(self):
+        old, new = self.ex.outposts.state["banks"]
+        spare = dict(entity("electric-mining-drill", 20.5, 20.5, 4), unit_number=99)
+        new["plan"]["entities"].append(spare)
+        new["native_drill_bindings"].append(spare)
+        old_feed = dict(entity(sb.BELT, -5.5, -5.5, 4), unit_number=40)
+        old["plan"]["entities"].append(old_feed)
+        self.obs["entities"].append(old_feed)
+        self.obs["enabled_recipes"] = {"long-handed-inserter": True}
+        legacy = dict(source_unit=40, entities=[])
+        blocks = self.board["blocks"]
+        blocks["steam_expansion_coal_bridge"] = legacy
+        dest = dict(entity(sb.BELT, 0.5, 4.5, 12), unit_number=44)
+        blocks["steam_expansion"]["entities"] = [dest]
+        self.obs["entities"].append(dest)
+        pole = entity("small-electric-pole", -0.5, 3.5, 0)
+        self.builder.ensure_plan.return_value = dict(type="build")
+        with patch("factorio_agent.power_grid.plan_connection", return_value=dict(ok=True, entities=[pole])):
+            self.assertEqual(self.step()["type"], "build")
+        self.assertIs(blocks["steam_expansion_coal_bridge"], legacy)
+        plan = blocks["steam_expansion_coal_bridge_reserve"]
+        self.assertEqual(plan["entities"], [pole, entity("long-handed-inserter", 0.5, 2.5, 0)])
+        self.assertEqual((plan["source_unit"], plan["target_unit"]), (1, 44))
+        self.obs["entities"][3]["unit_number"] += 100
+        self.assertIsNone(self.step())
+        self.builder.ensure_plan.assert_called_once()
+
+    def test_unbound_drill_cannot_prove_exhausted_bank(self):
+        bank = self.ex.outposts.state["banks"][0]
+        missing = dict(entity("electric-mining-drill", 15.5, 15.5, 4), unit_number=98)
+        bank["plan"]["entities"].append(missing)
+        bank["native_drill_bindings"].append(missing)
+        self.assertIsNone(self.step())
+        self.builder.ensure_plan.assert_not_called()
+
     def test_publish_before_paid_action_then_revalidate_source(self):
         def build(obs, plan):
             saved = json.loads((self.root / "pcb-board.json").read_text())
