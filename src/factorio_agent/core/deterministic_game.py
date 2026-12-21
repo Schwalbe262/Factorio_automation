@@ -944,6 +944,13 @@ end
             body += """
 local e=target(x.position,x.name)
 if not e then return failure("target_missing") end
+if x.acid_start then
+ if not d or d.world_id~=x.world_id or e.force~=f or not x.unit_number or e.unit_number~=x.unit_number
+  or x.type~="insert" or x.inventory~="crafter_input" or x.item~="iron-plate" or x.count<20 or x.count>50
+  or e.name~="chemical-plant" or (e.get_recipe() or {}).name~="sulfuric-acid" or e.products_finished~=0
+  or e.get_item_count("iron-plate")~=0 or e.get_item_count("sulfur")<5 or (e.get_fluid_contents().water or 0)<100
+  then return failure("acid_start_target_changed")end
+end
 if x.steam_restart then
  if not d or d.world_id~=x.world_id or e.force~=f or e.unit_number~=x.unit_number or x.item~="solid-fuel"
   then return failure("steam_restart_identity_changed")end

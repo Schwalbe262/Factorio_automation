@@ -71,7 +71,56 @@ def fluid_product_step(ex, obs, parameters):
     early, _ = shared_upkeep(ex, obs, "fluid_product")
     if early is not None:
         return early
-    return supply_pipe_wait(ex, obs, ex._fluid_products().step(obs, parameters or {}))
+    products = ex._fluid_products()
+    result = products.step(obs, parameters or {})
+    if (parameters or {}).get("product") == "sulfuric-acid":
+        action = _commission_acid(ex, obs, products, result)
+        if action:
+            return action
+    return supply_pipe_wait(ex, obs, result)
+
+
+def _commission_acid(ex, obs, products, result):
+    """Bridge an empty iron spur once, after the built plant passes all physical checks."""
+    from ..fluid_products import _key
+    from ..science_engine_supply import batch_iron
+
+    evidence = result.get("evidence") or {}
+    if (
+        result.get("reason") != "waiting_for_native_fluid_product_and_reciprocal_flow"
+        or evidence.get("reason") != "fluid_product_positive_typed_flow_required"
+        or evidence.get("fluid") != "sulfuric-acid"
+    ):
+        return None
+    entry = products.state["products"]["sulfuric-acid"]
+    if entry.get("phase") != "build" or entry.get("iron_supply") != "planned_bus_tap":
+        return None
+    actual = {_key(e): e for e in obs["entities"]}
+    for spec in entry["plan"]["entities"]:
+        if spec["name"] in ("transport-belt", "underground-belt"):
+            belt = actual.get(_key(spec))
+            if not belt or belt.get("belt_inventory", {}).get("iron-plate"):
+                return None
+    for spec in entry["core"]["machines"]:
+        if spec.get("recipe") != "sulfuric-acid":
+            continue
+        plant = actual.get(_key(spec), {})
+        stock = plant.get("inventory", {})
+        if (
+            not plant.get("unit_number")
+            or plant["unit_number"] != entry["bindings"].get(_key(spec))
+            or plant.get("recipe") != "sulfuric-acid"
+            or plant.get("products_finished") != 0
+            or plant.get("status_name") != "item_ingredient_shortage"
+            or stock.get("iron-plate")
+            or stock.get("sulfur", 0) < 5
+            or plant.get("fluids", {}).get("water", 0) < 100
+        ):
+            return None
+        action = batch_iron(ex, obs, plant, "commission the bound acid plant while its iron spur is empty")
+        if action and action["type"] == "insert":
+            return dict(action, acid_start=True, unit_number=plant["unit_number"], world_id=obs["world_id"])
+        return action
 
 
 def supply_pipe_wait(ex, obs, result):

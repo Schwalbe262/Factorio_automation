@@ -109,6 +109,48 @@ class FluidProductGeometryTests(unittest.TestCase):
 
 
 class FluidProductControllerTests(unittest.TestCase):
+    def test_first_acid_batch_requires_empty_spur_and_bound_unstarted_plant(self):
+        from factorio_agent.handlers.late_fluids import _commission_acid
+
+        plant = dict(
+            name="chemical-plant",
+            position=dict(x=2.5, y=2.5),
+            unit_number=8,
+            recipe="sulfuric-acid",
+            products_finished=0,
+            status_name="item_ingredient_shortage",
+            inventory={"sulfur": 15},
+            fluids={"water": 100},
+        )
+        belt = dict(name="transport-belt", position=dict(x=0.5, y=2.5), belt_inventory={})
+        entry = dict(
+            phase="build",
+            iron_supply="planned_bus_tap",
+            core=dict(machines=[plant]),
+            plan=dict(entities=[plant, belt]),
+            bindings={_key(plant): 8},
+        )
+        products = SimpleNamespace(state={"products": {"sulfuric-acid": entry}})
+        obs = dict(entities=[plant, belt], world_id="w", inventory={"iron-plate": 75})
+        result = dict(
+            reason="waiting_for_native_fluid_product_and_reciprocal_flow",
+            evidence=dict(reason="fluid_product_positive_typed_flow_required", fluid="sulfuric-acid"),
+        )
+
+        def offer():
+            return _commission_acid(SimpleNamespace(), obs, products, result)
+
+        action = offer()
+        self.assertEqual((action["type"], action["count"], action["unit_number"]), ("insert", 50, 8))
+        self.assertTrue(action["acid_start"])
+        belt["belt_inventory"]["iron-plate"] = 1
+        self.assertIsNone(offer())
+        belt["belt_inventory"].clear()
+        plant["products_finished"] = 1
+        self.assertIsNone(offer())
+        plant.update(products_finished=0, unit_number=9)
+        self.assertIsNone(offer())
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
