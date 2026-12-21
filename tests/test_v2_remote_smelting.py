@@ -44,6 +44,51 @@ def controller(root, data):
     return ctl
 
 
+class JointRouteTests(unittest.TestCase):
+    def test_plate_inlet_must_leave_a_coal_approach_and_its_source_free(self):
+        from factorio_agent.transport import plan_connection
+
+        def port(item, x, y, facing):
+            return dict(item=item, position=dict(x=x + 0.5, y=y + 0.5), facing=facing)
+
+        with tempfile.TemporaryDirectory() as root:
+            ctl = controller(root, fixture())
+            ctl.resource = "iron-ore"
+            ctl.game = SimpleNamespace(query=lambda _: dict(ok=True, blocked=[], max_span=5))
+            ctl.builder = SimpleNamespace(
+                _occupied_by_plan=GEOMETRY._occupied_by_plan, can_place=lambda _: dict(ok=True)
+            )
+            ctl.route = plan_connection
+            ctl.power = Mock(return_value=dict(ok=True, entities=[]))
+            ctl.check = Mock(return_value=dict(ok=True))
+            block = dict(rs.furnace_block(ctl.kind, 0, 0), site_transform="identity")
+            bank = dict(
+                plan=dict(entities=[], ports=[port("iron-ore", -12, 0, 4)]), reserved_area=[[-16, -2], [-11, 2]]
+            )
+            feeds = [
+                dict(name=str(y), port=port("iron-plate", 45, y, 4), entities=[], remove_units=[i])
+                for i, y in enumerate([6, -8], 10)
+            ]
+            obs = dict(world_id="w", entities=[])
+
+            def attempt(options, source):
+                return ctl._connect_remote(obs, bank, block, options, [("board_port", source, None)], {}, {}, 120)
+
+            for y, d, reason in [(7, 0, "no_clean_trunk_corridor"), (6, 8, "remote_coal_source_overlaps_route")]:
+                source = port("coal", 35, y, d)
+                failed = attempt(feeds[:1], source)
+                self.assertEqual((failed["item"], failed["reason"]), ("coal", reason))
+                result = attempt(feeds, source)
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["taps"][0]["name"], "-8")
+                self.assertEqual(ctl.check.call_args.kwargs["ignored_units"], (11,))
+                self.assertEqual(result["connections"][1]["destination"], feeds[1]["port"]["position"])
+                self.assertEqual(result["connections"][2]["source"], source["position"])
+                self.assertEqual(len(result["route_metrics"]), 3)
+            self.assertEqual(attempt(feeds, port("coal", 40, 8, 8))["taps"][0]["name"], "6")
+            self.assertEqual(ctl.power.call_count, 3)
+
+
 class BranchPowerTests(unittest.TestCase):
     def test_short_paid_branch_only_from_continuous_mine_bridge(self):
         from factorio_agent.power_grid import plan_connection

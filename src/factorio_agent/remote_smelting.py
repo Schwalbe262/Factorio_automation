@@ -756,47 +756,60 @@ class RemoteSmelting(PlannedFurnaces):
         entities = merge_entities(entities, raw_route["entities"])
         routes.append(raw_route)
         connections.append(_connection(kind.raw, source, raw_port, kind.owner))
-        feed, out_route, last = None, None, None
-        for row in feeds:
-            reserved = entities + keepouts + bank_entities + _feed_hardware(row)
-            found = self.route(
-                self.game, self.builder, obs, out_port, row["port"], reserved, ignored_units=_feed_units(row)
+        # A reachable plate inlet may seal the only coal approach. Keep the ore
+        # route fixed and commit neither leg until both have a corridor.
+        ore_tiles = GEOMETRY._occupied_by_plan(raw_route["entities"])
+        last_output = last_coal = None
+        for feed in feeds:
+            reserved = entities + keepouts + bank_entities + _feed_hardware(feed)
+            ignored = _feed_units(feed)
+            out_route = self.route(
+                self.game, self.builder, obs, out_port, feed["port"], reserved, ignored_units=ignored
             )
-            if found.get("ok"):
-                feed, out_route = row, found
+            if not out_route.get("ok"):
+                last_output = out_route
+                continue
+            plate_tiles = GEOMETRY._occupied_by_plan(out_route["entities"] + _feed_hardware(feed))
+            if plate_tiles & ore_tiles:
+                last_output = {"reason": "remote_plate_overlaps_ore"}
+                continue
+            occupied = ore_tiles | plate_tiles
+            for source_kind, coal_from, coal_tap in coal:
+                tap = coal_tap or {}
+                # The router allows shared port endpoints. A fuel source may
+                # never share a belt tile with either of the other two items.
+                if xy(coal_from) in occupied or occupied & GEOMETRY._occupied_by_plan(tap.get("entities", [])):
+                    last_coal = {"reason": "remote_coal_source_overlaps_route"}
+                    continue
+                coal_route = self.route(
+                    self.game,
+                    self.builder,
+                    obs,
+                    coal_from,
+                    coal_port,
+                    reserved + out_route["entities"] + list(tap.get("entities", [])),
+                    ignored_units=ignored + tuple(tap.get("remove_units", [])),
+                )
+                if not coal_route.get("ok"):
+                    last_coal = coal_route
+                    continue
+                if occupied & GEOMETRY._occupied_by_plan(coal_route["entities"]):
+                    last_coal = {"reason": "remote_coal_overlaps_route"}
+                    continue
                 break
-            last = found
-        if feed is None:
-            return _route_failure(last or {}, kind.product)
-        entities = merge_entities(entities, out_route["entities"])
-        routes.append(out_route)
+            else:
+                continue
+            break
+        else:
+            if last_coal is not None:
+                return _route_failure(last_coal, "coal")
+            return _route_failure(last_output or {}, kind.product)
+        entities = merge_entities(entities, out_route["entities"], coal_route["entities"])
+        routes.extend([out_route, coal_route])
         connections.append(_connection(kind.product, out_port, feed["port"], kind.owner))
-        ignored = list(_feed_units(feed))
-        coal_row, coal_route, last = None, None, None
-        for row in coal:
-            source_kind, coal_from, tap = row
-            extra = list(tap["entities"]) if tap else []
-            found = self.route(
-                self.game,
-                self.builder,
-                obs,
-                coal_from,
-                coal_port,
-                entities + keepouts + bank_entities + _feed_hardware(feed) + extra,
-                ignored_units=tuple(ignored + list((tap or {}).get("remove_units", []))),
-            )
-            if found.get("ok"):
-                coal_row, coal_route = row, found
-                break
-            last = found
-        if coal_row is None:
-            return _route_failure(last or {}, "coal")
-        source_kind, coal_from, coal_tap = coal_row
-        entities = merge_entities(entities, coal_route["entities"])
-        routes.append(coal_route)
         connections.append(_connection("coal", coal_from, coal_port, kind.owner))
         if coal_tap:
-            ignored += list(coal_tap["remove_units"])
+            ignored += tuple(coal_tap["remove_units"])
         pole = next(e for e in block["entities"] if e["name"] == "small-electric-pole")
         cut = _feed_hardware(feed) + (list(coal_tap["entities"]) if coal_tap else [])
         power = branch_connection(
