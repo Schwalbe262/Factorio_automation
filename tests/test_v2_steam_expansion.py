@@ -159,6 +159,30 @@ class SteamExpansionTests(unittest.TestCase):
         }
         return obj, bank, obs
 
+    def test_prefer_shared_bank_clear_of_unload_and_track_without_blocking_power(self):
+        from factorio_agent.site.geometry import Rect
+
+        obj, _, obs = self.fixture()
+        obj.site = Mock()
+        obj.site.plan.return_value = SimpleNamespace(
+            zones=[SimpleNamespace(kind="rail", rect=Rect(36, 2, 39, 6))],
+            corridors=[SimpleNamespace(kind="rail", rects=[Rect(60, 2, 68, 6)])],
+        )
+
+        def option(x):
+            core = dict(entities=[entity("steam-engine", x, 4.5, 8)])
+            return dict(kind="adjacent_bank"), dict(ok=True, core=core, shared_coal_from="steam_expansion")
+
+        station, track, clear = option(37.5), option(59.5), option(80.5)
+        obj._options = Mock(return_value=[station, track, clear])
+        self.assertEqual(obj.prepare(obs)["core"], clear[1]["core"])
+        obj.site.plan.assert_called_once_with("w")
+        obj._options.return_value = [station, track]
+        self.assertEqual(obj.prepare(obs)["core"], station[1]["core"])
+        clear[1].pop("shared_coal_from")
+        obj._options.return_value = [track, clear]
+        self.assertEqual(obj.prepare(obs)["core"], track[1]["core"])
+
     def test_prepare_passes_the_ordinary_fixed_source_without_mining_annotation(self):
         obj, bank, obs = self.fixture()
         obj.state = {}

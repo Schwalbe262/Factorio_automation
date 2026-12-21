@@ -26,11 +26,12 @@ from .power_grid import generating
 from .power_grid import plan_connection as power_connection
 from .smelting import merge_entities
 from .paired_mining import prepare_new_bank, lane_evidence
-from .steam_layout import rank_variants, reserved_area, water_connected
+from .steam_layout import rank_variants, reserved_area, tiles, water_connected
 from .steam_siting import board_areas, candidate_layouts, known_rows
 from .transport import plan_connection, xy, underground_proof
 
 TAP_ROUTE_ATTEMPTS = 4  # native routes from trunk tap rows to one stub variant
+RAIL_ALTERNATIVES = 4
 LEGACY_TEMPLATE = "additional_shared_water_steam_pair"  # fixed development-map layout (old states only)
 TEMPLATE = "steam_bank_next_pair"
 BANK_PLAN_KEYS = (
@@ -144,13 +145,19 @@ return success{wet=false}
         if replacing is not None and board["blocks"].pop(self.block, None) != replacing:
             return {"ok": False, "reason": "steam_reservation_changed"}
         failures, rejected = [], {}
+        fallback = None
+        rail = []
+        if self.site is not None:
+            district = self.site.plan(obs["world_id"])
+            rail = [z.rect for z in district.zones if z.kind == "rail"]
+            rail.extend(rect for c in district.corridors if c.kind == "rail" for rect in c.rects)
         for layout, result in self._options(obs, board, rejected):
             if replacing is not None and not result.get("shared_coal_from"):
                 break
             if result.get("ok"):
                 if replacing is not None and result["tap"]["trunk"] != self.state["tap"]["trunk"]:
                     continue
-                return dict(
+                candidate = dict(
                     result,
                     world_id=obs["world_id"],
                     catalog_fingerprint=self.catalog.fingerprint,
@@ -158,7 +165,26 @@ return success{wet=false}
                     added_nominal_kw=2 * self.catalog.entities["steam-engine"]["energy_production"] * 60 / 1000,
                     preserved_engine_units=[e["unit_number"] for e in engines],
                 )
-            failures.append({"kind": layout["kind"], "side": layout.get("side"), **result})
+                # Keep the first paid, routable bank if all alternatives would
+                # obstruct future rail or sacrifice the existing coal feed.
+                if fallback and fallback.get("shared_coal_from") and not result.get("shared_coal_from"):
+                    return fallback
+                if not rail or not any(
+                    rect.contains(x, y) for x, y in tiles(result["core"]["entities"]) for rect in rail
+                ):
+                    return candidate
+                if fallback is None:
+                    fallback = candidate
+                    remaining = RAIL_ALTERNATIVES
+                    continue
+            else:
+                failures.append({"kind": layout["kind"], "side": layout.get("side"), **result})
+            if fallback:
+                remaining -= 1
+                if not remaining:
+                    break
+        if fallback:
+            return fallback
         if failures:
             return {"ok": False, "reason": "steam_expansion_layout_unroutable", "failures": failures[:6]}
         from . import plan_needs
