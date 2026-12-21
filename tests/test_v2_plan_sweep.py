@@ -25,6 +25,36 @@ def rows():
     return _ROWS
 
 
+class PoleSurveyTests(unittest.TestCase):
+    def test_power_hops_avoid_water_ore_reservations_and_unseen_land(self):
+        from factorio_agent.board import entity
+        from factorio_agent.power_grid import plan_connection
+        from factorio_agent.site.worldmap import WorldMap, Rect, WATER
+
+        world = WorldMap()
+        world.mark_surveyed(Rect(0, 0, 32, 32))
+        world.set_terrain(4, 0, WATER)
+        world.set_ore(8, 0, "iron-ore", 1000)
+        builder = ps._builder()
+        game = ps.OfflineGame(".", world, builder)
+        source = dict(entity("small-electric-pole", 0.5, 0.5), electric_network_id=1, unit_number=1)
+        belt = entity("transport-belt", 12.5, 0.5, 4)
+        game.set_entities([source, belt])
+        points = [dict(x=x + 0.5, y=0.5) for x in (0, 4, 8, 12, 16, 20, 32)]
+        zone = dict(area=[[16, 0], [17, 1]], resource="iron-ore")
+        args = dict(points=points, zones=[zone], goal=points[2], mining_goal=None)
+        self.assertEqual(game._pole_survey(args)["clear"], [1, 6])
+        args.update(mining_goal=dict(mining_resource="iron-ore"))
+        self.assertEqual(game._pole_survey(args)["clear"], [1, 3, 6])
+        engine = dict(name="steam-engine", electric_network_id=1, energy=1)
+        obs = dict(world_id="w", entities=[source, engine, belt])
+        plan = plan_connection(game, builder, obs, points[5])
+        self.assertTrue(plan["ok"], plan.get("reason"))
+        self.assertEqual(game.unsupported, {})
+        self.assertFalse(any(e["position"] in points[1:4] for e in plan["entities"]))
+        self.assertFalse(plan_connection(game, builder, obs, points[-1])["ok"])
+
+
 class PlanSweepGateTests(unittest.TestCase):
     def test_failure_counts_do_not_grow(self):
         counts = ps.failure_counts(rows())

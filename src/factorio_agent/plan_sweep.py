@@ -23,9 +23,10 @@ reason, plus tidiness numbers. The stages follow the roadmap order:
 The game is replaced by :class:`OfflineGame`, which answers only read-only native checks from
 the ``WorldMap`` (the planners' own query bodies, their JSON payload read back): the route
 corridor survey, ``planning.survey_slots``, ``planning.preflight``, ``builder.can_place``, the
-underground span and the site identity. Any other query is answered ``offline_query_unsupported``
+underground span, pole placement survey and site identity. Any other query is answered ``offline_query_unsupported``
 and counted, so a stage that needs more of the game shows up as such (``NOT_OFFLINE``). Native
-power-pole planning (``power_grid``) is stubbed ``ok`` with no poles: power is not swept.
+power-pole planning remains stubbed in the default sweep. Targeted connection tests can
+use the pole survey with an explicit source network.
 
 Tidiness per block (``tidiness``): belts (transport, underground, splitter) of its plan and how
 many lie outside its reserved area / allocation, total route length and turns
@@ -145,6 +146,12 @@ class OfflineGame:
         args = _payload(body)
         if isinstance(args, dict) and "pipe_candidates" in args and "bounds" in args:
             return self._route_survey(args)
+        if (
+            isinstance(args, dict)
+            and {"points", "zones", "goal", "mining_goal"} <= args.keys()
+            and 'target(p,"small-electric-pole")' in body
+        ):
+            return self._pole_survey(args)
         if isinstance(args, dict) and "specs" in args and "zones" in args:
             return self._preflight(args)
         if "local slots=helpers.json_to_table" in body and isinstance(args, list):
@@ -163,6 +170,31 @@ class OfflineGame:
             if x + 0.9 > x0 and x + 0.1 < x1 and y + 0.9 > y0 and y + 0.1 < y1:
                 return True
         return False
+
+    def _pole_survey(self, args):
+        """Mirror the pole hop survey. New poles cannot clear trees or claim mining land."""
+        occupied = self.occupied()
+        clear = []
+        for index, point in enumerate(args["points"], 1):
+            pos = point["x"], point["y"]
+            tx, ty = _tile(*pos)
+            if not self.world.is_surveyed(tx, ty):
+                continue
+            old = occupied.get(pos)
+            if old is not None:
+                if old["name"] == "small-electric-pole" and old["position"] == point:
+                    clear.append(index)
+                continue
+            if not self.world.is_buildable(tx, ty, allow_clearable=False):
+                continue
+            mining = (args["mining_goal"] or {}).get("mining_resource") if point == args["goal"] else None
+            ore = self.ore(tx, ty)
+            if ore and ore != mining:
+                continue
+            zones = (z for z in args["zones"] if not mining or z.get("resource") != mining)
+            if not self._in_zones(tx, ty, zones):
+                clear.append(index)
+        return {"ok": True, "clear": clear}
 
     def _route_survey(self, args):
         b = args["bounds"]
