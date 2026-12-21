@@ -2796,7 +2796,7 @@ class Supervisor:
             # freed site beyond it. Keep the wider survey for later dry runs and retries.
             if capability == "steam_expansion" and needs.get("kind") == "site":
                 tried = remedy.tried_for(state["tried"], plan_needs.signature(needs))
-                if "site:wider_steam_search" in tried:
+                if "site:wider_steam_search" in tried or state["checks"] >= REMEDY_MAX_CHECKS:
                     from .steam_siting import FALLBACK_SITES_LIMIT, MAX_WATER_RUN_LIMIT
 
                     options.update(steam_fallback_sites=FALLBACK_SITES_LIMIT, steam_water_run_max=MAX_WATER_RUN_LIMIT)

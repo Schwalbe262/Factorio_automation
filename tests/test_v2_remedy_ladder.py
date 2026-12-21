@@ -744,6 +744,22 @@ class SupervisorLadderTests(LadderFixture):
             self.assertEqual(options["steam_water_run_max"], 64)
             self.assertEqual(options["steam_fallback_sites"], 12)
 
+    def test_steam_replan_at_check_cap_after_history_eviction(self):
+        self.s.max_seconds = None
+        attempts = []
+        ladder = LadderCLI(self.cli, lambda rung, options: attempts.append(options) or dict(fits=False, reason="no"))
+        reason = "steam_expansion_no_buildable_bank_slot"
+        self.blocked("steam", "steam_expansion", reason)
+        with patch("factorio_agent.supervisor.REMEDY_MAX_CHECKS", 1):
+            self.cli.jobs["steam"]["needs"] = plan_needs.make("site", reason)
+            for _ in range(2):
+                self.clock.advance(REMEDY_RECHECK_SECONDS + 1)
+                self.s._auto_retry(self.s._snapshot())
+                self.s._remedy["steam"]["tried"].clear()
+        self.assertEqual(ladder.what_ifs, ["site:wider_steam_search", "replan"])
+        self.assertEqual(attempts[-1].get("steam_water_run_max"), 64)
+        self.assertEqual(attempts[-1].get("steam_fallback_sites"), 12)
+
     def test_a_spent_ladder_waits_for_new_facts_or_the_recheck_period(self):
         self.s.max_seconds = None
         ladder = LadderCLI(self.cli, lambda rung, options: {"fits": False, "reason": "no"})
