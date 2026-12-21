@@ -300,6 +300,23 @@ class BackgroundConstructionTests(unittest.TestCase):
         self.assertIsNone(ex._continue_background_construction({"tick": 100}, "power"))
         ex.radar_coverage.upkeep.assert_not_called()
 
+    def test_completed_batch_releases_mall_even_when_radar_proof_is_pending(self):
+        for status, reason in (
+            ("blocked", "radar_coverage_awaiting_native_visibility"),
+            ("waiting", "radar_coverage_next_batch_required"),
+        ):
+            ex = self.executor()
+            radar = ex.radar_coverage
+            radar.state["phase"] = "build"
+
+            def finish(obs):
+                radar.state["phase"] = "verified"
+                return dict(status=status, reason=reason)
+
+            radar.upkeep.side_effect = finish
+            self.assertIsNone(ex._radar_upkeep({"tick": 100}, active_only=True))
+            self.assertEqual(ex.radar_diagnostic["reason"], reason)
+
     def test_verified_radar_rechecks_growth_without_holding_work_for_power(self):
         ex = self.executor()
         radar = ex.radar_coverage

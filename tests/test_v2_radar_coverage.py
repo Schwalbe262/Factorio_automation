@@ -322,6 +322,38 @@ class ControllerTests(unittest.TestCase):
         self.game.query.assert_not_called()
         self.builder.ensure_plan.assert_not_called()
 
+    def test_working_footprint_without_visibility_does_not_rebuild_or_claim_proof(self):
+        self.p.state = dict(world_id="w", catalog_fingerprint="c", phase="verified", radars=[])
+        report = native_report([(0, 0)])
+        report["chunks"][0].update(radar_units=[15071], charted=False)
+        self.game.query.return_value = report
+        self.p.prepare = Mock(side_effect=AssertionError("already covered"))
+        result = self.p.step(self.obs)
+        self.assertEqual(result["reason"], "radar_coverage_awaiting_native_visibility")
+        self.assertIsNone(self.p.proof(self.obs))
+        self.builder.ensure_plan.assert_not_called()
+        report["radars"][0]["powered_working"] = False
+        self.assertEqual(self.p.step(self.obs)["reason"], "radar_coverage_native_receipt_incomplete")
+        self.game.query.return_value = native_report([(0, 0)], complete=True)
+        self.assertEqual(self.p.step(self.obs)["status"], "succeeded")
+        self.assertTrue(self.p.proof(self.obs)["complete"])
+        self.board["blocks"]["new_factory"] = {"entities": [entity("transport-belt", 160.5, 0.5)]}
+        (self.root / "pcb-board.json").write_text(json.dumps(self.board))
+        self.game.query.return_value = native_report([(0, 0), (5, 0)])
+        self.p.prepare = Mock(return_value=dict(ok=False, reason="new_site_requested"))
+        self.assertEqual(self.p.step(self.obs)["reason"], "new_site_requested")
+        self.p.prepare.assert_called_once_with(self.obs)
+
+    def test_partial_batch_continues_only_for_a_newly_covered_target(self):
+        self.p.state = dict(baseline_report=dict(uncovered_chunks=[dict(x=0, y=0)]), diagnostics={})
+        report = native_report([(0, 0), (5, 0)])
+        report["uncovered_chunks"] = report["chunks"][1:]
+        report["chunks"][0]["radar_units"] = [15071]
+        result = self.p._incomplete(report)
+        self.assertEqual((result["status"], result["newly_covered_chunks"]), ("waiting", 1))
+        self.p.state["baseline_report"]["uncovered_chunks"] = [dict(x=6, y=0)]
+        self.assertEqual(self.p._incomplete(report)["status"], "blocked")
+
     def test_incomplete_or_duplicate_native_chunk_receipt_is_not_coverage(self):
         self.game.query.return_value = native_report([])
         self.assertEqual(self.p.coverage_report(self.obs)["reason"], "radar_coverage_native_receipt_incomplete")

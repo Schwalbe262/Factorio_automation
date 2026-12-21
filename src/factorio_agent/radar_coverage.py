@@ -467,6 +467,7 @@ class RadarCoverage:
                 return native
             units = {q["unit_number"] for q in radars}
             returned = native.get("radars", [])
+            working = {q["unit_number"] for q in returned if q.get("powered_working") is True}
             if (
                 len(native.get("chunks", [])) != len(chunks)
                 or len(returned) != len(radars)
@@ -475,7 +476,7 @@ class RadarCoverage:
                 or any(
                     type(q.get("native_visible")) is not bool
                     or type(q.get("charted")) is not bool
-                    or not set(q["radar_units"]) <= units
+                    or not set(q["radar_units"]) <= working
                     for q in native["chunks"]
                 )
                 or any(type(q.get("powered_working")) is not bool for q in returned)
@@ -1271,6 +1272,28 @@ class RadarCoverage:
             )
         return False
 
+    def _incomplete(self, report):
+        """Continue a paid batch only after it covers a previously uncovered target."""
+        if report["chunks"] and not report["uncovered_chunks"]:
+            # With no player on the force, Factorio may leave the entire
+            # chart invisible even while every paid radar is scanning.
+            return dict(status="blocked", reason="radar_coverage_awaiting_native_visibility", evidence=report)
+        before = {(q["x"], q["y"]) for q in self.state.get("baseline_report", {}).get("uncovered_chunks", [])}
+        gained = sum((q["x"], q["y"]) in before and bool(q["radar_units"]) for q in report["chunks"])
+        if gained:
+            return dict(
+                status="waiting",
+                reason="radar_coverage_next_batch_required",
+                evidence=report,
+                newly_covered_chunks=gained,
+            )
+        return dict(
+            status="blocked",
+            reason="radar_coverage_remaining_factory_chunks_need_more_safe_service_sites",
+            evidence=report,
+            planning=self.state["diagnostics"],
+        )
+
     def step(self, obs, parameters=None):
         if parameters not in (None, {}):
             raise ValueError("radar_coverage accepts no coordinates or parameters")
@@ -1289,6 +1312,8 @@ class RadarCoverage:
                     "reason": "all accepted factory chunks have current radar visibility",
                     "evidence": report,
                 }
+            if report["chunks"] and not report["uncovered_chunks"]:
+                return self._incomplete(report)
         if not self.state or self.state.get("phase") == "verified":
             ready = self.prepare(obs)
             if not ready.get("ok"):
@@ -1406,12 +1431,7 @@ class RadarCoverage:
             self.state["last_report"] = report
             self._save()
             if not report["complete"]:
-                return {
-                    "status": "blocked",
-                    "reason": "radar_coverage_remaining_factory_chunks_need_more_safe_service_sites",
-                    "evidence": report,
-                    "planning": self.state["diagnostics"],
-                }
+                return self._incomplete(report)
             return {
                 "status": "succeeded",
                 "reason": "all accepted factory chunks have current radar visibility",

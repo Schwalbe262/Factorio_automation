@@ -595,6 +595,10 @@ class StarterExecutors:
             self.radar_retry_tick = obs.get("tick", 0) + (
                 1800 if result.get("status") in ("succeeded", "blocked") else 180
             )
+            # A commissioned batch releases its board snapshot even when
+            # visibility or another radar site is still outstanding.
+            if active_only and factory.state.get("phase") == "verified":
+                return None
         return None if result.get("status") == "succeeded" else result
 
     def _continue_background_construction(self, obs, capability):
@@ -613,16 +617,7 @@ class StarterExecutors:
                 if factory.state.get("phase") == "verified":
                     return None
                 return result
-        result = self._radar_upkeep(obs, active_only=True)
-        # A paid extension can finish while new factory chunks still need a
-        # separate site. Keep that diagnostic on the radar, not the caller.
-        if (
-            result
-            and result.get("reason") == "radar_coverage_remaining_factory_chunks_need_more_safe_service_sites"
-            and self.radar_coverage.state.get("phase") == "verified"
-        ):
-            return None
-        return result
+        return self._radar_upkeep(obs, active_only=True)
 
     def _coal_recovery(self):
         if self.base_coal_recovery is None:
