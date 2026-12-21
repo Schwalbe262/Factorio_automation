@@ -508,6 +508,8 @@ class ElectricSupply(unittest.TestCase):
             line=dict(tail=dict(chest=chest), entities=[machine]),
         )
         self.assertEqual(processing_iron(ex, self.obs)["position"], green["position"])
+        self.assertIsNone(processing_iron(ex, self.obs, stock_target=39))
+        self.assertEqual(processing_iron(ex, self.obs, stock_target=40)["position"], green["position"])
         src = self.states[CIRCUIT + "__belt"]
         second = dict(green, unit_number=74, position=dict(x=25.5, y=9.5))
         self.obs["entities"].append(second)

@@ -582,7 +582,7 @@ def feed_circuit_machine(src, find, feed_iron):
     return feed_iron(machine) if machine else None
 
 
-def processing_iron(ex, obs):
+def processing_iron(ex, obs, *, stock_target=270):
     """Supply the verified green circuit port if processing units run short for launch."""
     from .handlers.research import _batch_iron, _circuit_iron
 
@@ -610,7 +610,10 @@ def processing_iron(ex, obs):
     ):
         return None
     chest = find(pu["line"]["tail"]["chest"])
-    if not chest or chest["inventory"].get("processing-unit", 0) + obs["inventory"].get("processing-unit", 0) >= 270:
+    if (
+        not chest
+        or chest["inventory"].get("processing-unit", 0) + obs["inventory"].get("processing-unit", 0) >= stock_target
+    ):
         return None
     machines = [
         machine

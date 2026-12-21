@@ -65,6 +65,45 @@ class LaunchUpkeep(unittest.TestCase):
             belt["unit_number"] = 4
             self.assertEqual(proposal(), wait)
 
+    @patch("factorio_agent.rocket_stages.silo_spec")
+    @patch("factorio_agent.electric_engine_supply.processing_iron")
+    def test_freight_wait_restocks_one_more_rocket_except_last_trip(self, iron, spec):
+        from factorio_agent.freighter_guard import load_kit
+
+        ex = Mock(next_freight_processor=0)
+        item = "processing-unit"
+        spec.return_value = dict(parts_required=50, part_ingredients={item: 1})
+        silo = dict(unit_number=7, rocket_silo_status="building_rocket", rocket_parts=35, inventory={item: 5})
+        ex._rocket_silo.return_value.silo.return_value = (silo, None)
+        wait = dict(status="waiting")
+        ex._rocket_parts.return_value.step.return_value = wait
+        obs = dict(
+            tick=100,
+            launch=dict(
+                status="succeeded",
+                ordered=True,
+                baseline=0,
+                rockets_launched=37,
+                platform_hub_valid=True,
+                silo_unit_number=7,
+            ),
+        )
+        iron.return_value = dict(type="science_round")
+
+        def run(action):
+            return load_kit(ex, obs, {}, {}, action, "ship")
+
+        self.assertEqual(run("freighter_payload"), iron.return_value)
+        iron.assert_called_once_with(ex, obs, stock_target=60)
+        self.assertIs(run("freighter_spares"), wait)
+        obs["tick"] += 180
+        self.assertEqual(run("freighter_spares"), iron.return_value)
+        iron.assert_called_with(ex, obs, stock_target=10)
+        obs["tick"] += 180
+        silo["inventory"][item] = 15
+        self.assertIs(run("freighter_spares"), wait)
+        self.assertEqual(iron.call_count, 2)
+
     def test_collect_completed_deck_during_crafting_and_avoid_duplicate_handcraft(self):
         from factorio_agent.freighter_guard import load_kit
 

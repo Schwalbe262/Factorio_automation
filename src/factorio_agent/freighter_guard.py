@@ -104,6 +104,34 @@ def stage_repair_deck(ex, obs, *, outstanding=0):
     return _foundation_steel(ex, obs, orbital=target)
 
 
+def _processor_supply(ex, obs, silo, action):
+    """Cover the remaining rocket bill and at most one following freight launch."""
+    from .electric_engine_supply import processing_iron
+    from .rocket_feed import launch_verified
+    from .rocket_stages import silo_spec
+
+    if (
+        not launch_verified(obs)
+        or obs.get("crafting_queue")
+        or silo.get("rocket_silo_status") != "building_rocket"
+        or obs["tick"] < getattr(ex, "next_freight_processor", 0)
+    ):
+        return None
+    spec = silo_spec(ex.catalog)
+    parts = spec["parts_required"]
+    item = "processing-unit"
+    cost = spec["part_ingredients"].get(item, 0)
+    remaining = max(0, (parts - silo["rocket_parts"]) * cost - silo["inventory"].get(item, 0))
+    target = remaining + (0 if action == "freighter_spares" else parts * cost)
+    if not target:
+        return None
+    ex.next_freight_processor = obs["tick"] + 180
+    turn = processing_iron(ex, obs, stock_target=target)
+    if turn and turn.get("type"):
+        return turn
+    return None
+
+
 def load_kit(ex, obs, state, kit, action, reason):
     silo, _ = ex._rocket_silo().silo(obs)
     if not silo or silo.get("unit_number") != obs["launch"]["silo_unit_number"]:
@@ -119,6 +147,8 @@ def load_kit(ex, obs, state, kit, action, reason):
         if result.get("status") == "waiting" and not loaded and not result.get("type"):
             from .handlers.rocket import _foundation_steel
 
+            if turn := _processor_supply(ex, obs, silo, action):
+                return turn
             item = "space-platform-foundation"
             if item in kit and (feed := _foundation_steel(ex, obs, orbital=kit)):
                 return feed
