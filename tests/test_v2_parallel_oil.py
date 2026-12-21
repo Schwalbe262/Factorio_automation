@@ -8,6 +8,16 @@ from factorio_agent import parallel_oil as oil
 
 
 class OilTests(unittest.TestCase):
+    def test_repair_before_research_can_start_without_opening_a_new_site(self):
+        ex = SimpleNamespace(game=SimpleNamespace(cfg=SimpleNamespace(runtime_dir=".")), site=Mock())
+        with patch.object(oil, "_read", return_value={}) as read, patch.object(oil, "_restore_branch") as restore:
+            self.assertIsNone(oil.grow(ex, dict(tick=1, research=None)))
+            ex.site.parallel_oil.assert_not_called()
+            read.return_value = dict(complete=True)
+            obs = dict(tick=301, research=None)
+            self.assertIs(oil.grow(ex, obs), restore.return_value)
+            restore.assert_called_once_with(ex, obs, Path("parallel-oil.json"), read.return_value)
+
     def test_lost_well_needs_mining_annotation_and_paid_trunk_before_pump(self):
         ex = SimpleNamespace(
             game=Mock(), builder=Mock(), production_rows=Mock(), catalog=SimpleNamespace(fingerprint="c")

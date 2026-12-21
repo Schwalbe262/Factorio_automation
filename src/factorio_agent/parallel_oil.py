@@ -366,10 +366,8 @@ def _restore_branch(ex, obs, path, state):
 
 
 def grow(ex, obs):
-    if (
-        not obs.get("research")
-        or not getattr(getattr(ex, "site", None), "parallel_oil", None)
-        or obs.get("tick", 0) < getattr(ex, "next_parallel_oil", 0)
+    if not getattr(getattr(ex, "site", None), "parallel_oil", None) or obs.get("tick", 0) < getattr(
+        ex, "next_parallel_oil", 0
     ):
         return None
     ex.next_parallel_oil = obs["tick"] + 300
@@ -378,6 +376,9 @@ def grow(ex, obs):
     state = _read(path)
     if state.get("complete"):
         return _restore_branch(ex, obs, path, state)
+    # The next technology may itself be waiting for this well's blue packs.
+    if not obs.get("research"):
+        return None
     if not state:
         gas_short = any(
             e.get("recipe") == "plastic-bar" and e.get("status_name") == "fluid_ingredient_shortage"
