@@ -348,6 +348,70 @@ def _backed_up_iron(entities, inputs, outputs, *, remote_iron=False):
     return set()
 
 
+def _pending_tail(bus, owners):
+    """A future tap can move the published surplus window past the built trunk."""
+    from .planned_tap import BusView, WINDOW_ROWS
+    from .starter_retirement import SURPLUS_GAP
+
+    if not bus or bus.get("template") != "planned_main_bus":
+        return {}
+    tails = {}
+    try:
+        view = BusView(bus)
+        for item, lane in view.items.items():
+            stations = sorted((s for s in view.stations if s["lane"] == lane), key=lambda s: s["along"])
+            if item not in ("iron-plate", "copper-plate") or not stations or stations[-1].get("built") is not False:
+                continue
+            last = stations[-1]
+            if not last.get("splitter") or last["along"] >= view.lengths[lane]:
+                continue
+            start = stations[-2]["along"] + WINDOW_ROWS + SURPLUS_GAP if len(stations) > 1 else 0
+            keys = []
+            for row in range(start, last["along"]):
+                p = view.world(row, view.lanes[lane].offset)
+                key = ("transport-belt", p["x"], p["y"])
+                if owners.get(key) == {"shared_main_bus", last.get("owner")}:
+                    if len(keys) >= 16:
+                        tails[item] = (keys[-16:], key, view.facing, last["splitter"])
+                    break
+                if owners.get(key) != {"shared_main_bus"} or view.tiles[key[1:]].get("direction") != view.facing:
+                    keys.clear()
+                else:
+                    keys.append(key)
+    except (KeyError, TypeError, ValueError):
+        return {}
+    return tails
+
+
+def _packed_tail(entities, item, tail):
+    if not tail:
+        return set()
+    keys, boundary, facing, splitter = tail
+    live = {}
+    for e in entities:
+        p = e.get("position")
+        if not _position(p):
+            continue
+        if e.get("name") == "splitter" and p == splitter:
+            return set()
+        if e.get("name") == "transport-belt":
+            live[("transport-belt", p["x"], p["y"])] = e
+    # Only a stopped, fully loaded end followed by an unbuilt gap qualifies.
+    # Keep the last eight tiles and offer one haul upstream of that reserve.
+    if boundary in live:
+        return set()
+    for k in keys:
+        e = live.get(k, {})
+        if (
+            not e.get("unit_number")
+            or e.get("direction") != facing
+            or e.get("belt_inventory") != {item: 8}
+            or e.get("takeable_belt_inventory", e["belt_inventory"]) != {item: 8}
+        ):
+            return set()
+    return set(keys[:8])
+
+
 class V2Bootstrap(DeterministicBootstrap):
     def _unreserved_stock_observation(self, observation, item):
         self._collection_points = {}
@@ -458,7 +522,8 @@ class V2Bootstrap(DeterministicBootstrap):
                     key = (e["name"], e["position"]["x"], e["position"]["y"])
                     if e["name"] == "transport-belt" and owners.get(key) == {name}:
                         row_inputs[key] = name
-            self._stock_ownership_cache = (version, ownership, points, surplus, feeds, row_inputs, row_outputs)
+            pending = _pending_tail(board.get("shared_main_bus"), owners) if phase == "verified" else {}
+            self._stock_ownership_cache = (version, ownership, points, surplus, feeds, row_inputs, row_outputs, pending)
         ownership = self._stock_ownership_cache[1]
         self._collection_points = self._stock_ownership_cache[2]
         surplus = self._stock_ownership_cache[3]
@@ -546,9 +611,12 @@ class V2Bootstrap(DeterministicBootstrap):
         if item == "iron-plate" and not borrow:
             borrow = _backed_up_iron(
                 observation.get("entities", []),
-                *self._stock_ownership_cache[5:],
+                *self._stock_ownership_cache[5:7],
                 remote_iron=bool(observation.get("connecting_remote_iron")),
             )
+
+        if not borrow:
+            borrow = _packed_tail(observation.get("entities", []), item, self._stock_ownership_cache[7].get(item))
 
         def available(entity):
             p = entity.get("position")

@@ -398,6 +398,37 @@ class CollectionPointTests(unittest.TestCase):
             boot, obs = self.construction(tmp, [10.5, 19.5], furnace_stock=0)
             self.assertIsNone(boot._take_output(obs, "iron-plate", 10))
 
+    def test_pending_extension_can_use_packed_old_tail_until_build_starts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            boot, obs = self.construction(tmp, [i + 0.5 for i in range(32, 48)], furnace_stock=0)
+            for e in obs["entities"]:
+                e["direction"] = 8
+            data = board()
+            trunk = data["shared_main_bus"]
+            tap = dict(lane=0, along=56, owner="ammo", built=False, splitter=dict(x=-90, y=56.5))
+            trunk["stations"].append(tap)
+            extension = [e for e in trunk["entities"] if e["position"]["x"] == -90.5 and e["position"]["y"] >= 48]
+            data["blocks"]["ammo"] = dict(entities=extension)
+            path = Path(tmp) / "pcb-board.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+
+            def take():
+                return boot._take_output(obs, "iron-plate", 10)
+
+            action = take()
+            self.assertEqual(action["type"], "take_many")
+            self.assertEqual({e["position"]["y"] for e in action["sources"]}, {i + 0.5 for i in range(32, 40)})
+            for extra in (extension[0], dict(name="splitter", position=tap["splitter"])):
+                obs["entities"].append(dict(extra, unit_number=999))
+                self.assertIsNone(take())
+                obs["entities"].pop()
+            obs["entities"][0]["belt_inventory"]["iron-plate"] = 7
+            self.assertIsNone(take())
+            obs["entities"][0]["belt_inventory"]["iron-plate"] = 8
+            tap["built"] = True
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.assertIsNone(take())
+
     def test_tail_tiles_are_never_taken(self):
         with tempfile.TemporaryDirectory() as tmp:
             boot, obs = self.construction(tmp, [62.5, 63.5], furnace_stock=0)
