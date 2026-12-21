@@ -5,6 +5,45 @@ from factorio_agent.magazine_logistics import RETIRE, YELLOW, RED, bus_step
 
 
 class NetworkTests(unittest.TestCase):
+    def test_interrupted_search_advances_without_repeating_first_site(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from factorio_agent import remedy
+
+        with TemporaryDirectory() as tmp, patch("factorio_agent.production_sources.resolve", return_value={}):
+            rows = Mock(root=Path(tmp))
+            rows._board.return_value = {"shared_main_bus": {"frame": True}}
+            rows.state.side_effect = lambda key: {} if key == RED["item"] else {"phase": "verified"}
+            obs = dict(world_id="w", tick=100, enabled_recipes={RED["item"]: True})
+            rows.step.side_effect = TimeoutError
+            with self.assertRaises(TimeoutError):
+                bus_step(NS(production_rows=rows, builder=Mock()), obs, commissioning=True)
+            obs["tick"] += 100
+            rows.step.side_effect = lambda *_: dict(type="build", index=remedy.option("ammo_layout_index"))
+            action = bus_step(NS(production_rows=rows, builder=Mock()), obs, commissioning=True)
+            self.assertEqual(action["index"], 1)
+
+    def test_magazine_sites_follow_rotated_feeder_and_keep_district_slots(self):
+        from factorio_agent import production_site as ps
+
+        view = Mock()
+        view.bus.half = 10
+        view.bus.local_tile.side_effect = [(41, -11), (23, 10), (35, -10)]
+        feed = dict(kind="board_port", source=dict(position=dict(x=-0.5, y=3.5)))
+        with (
+            patch.object(ps.planned_tap, "published", return_value={"world_id": "w"}),
+            patch.object(ps.planned_tap, "BusView", return_value=view),
+            patch.object(ps, "resolve", return_value=feed),
+            patch.object(ps, "_nearby_blocks", return_value=["a", "b"]) as nearby,
+        ):
+            for side, sign, anchor in [("left", -1, 41), ("right", 1, 23)]:
+                sites = ps._magazine_blocks(Mock(), {"world_id": "w"}, {}, "red", (12, 12))
+                self.assertEqual(nearby.call_args.args[5:], (side, sign, anchor, False))
+                self.assertEqual(ps._ammo_stride(RED["item"]), len(sites) + ps.CANDIDATES)
+                view.bus.local_tile.assert_called_with(-1, 3)
+            self.assertEqual(ps._magazine_blocks(Mock(), {"world_id": "w"}, {}, "red", (12, 12)), [])
+            self.assertEqual(ps._ammo_stride(YELLOW["item"]), ps.CANDIDATES)
+
     def test_new_executor_continues_failed_ammo_site_after_cooldown(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

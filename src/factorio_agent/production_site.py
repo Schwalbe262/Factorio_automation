@@ -39,7 +39,13 @@ from .smelting import merge_entities
 from .transport import plan_connection, xy
 
 CANDIDATES = 4
+PIERCING = "piercing-rounds-magazine"
 LAYOUT_POLICY = "production-row-v1"
+
+
+def _ammo_stride(product):
+    # Two surveyed feeder sites plus every normal district slot.
+    return CANDIDATES + 2 if product == PIERCING else CANDIDATES
 
 
 def footprint_size(line: dict) -> tuple[int, int]:
@@ -532,6 +538,8 @@ def _choose(
         # A full production strip does not rule out a surveyed site beside a
         # dedicated feeder. Probe the same alternatives used by _place_one.
         product = design["spec"]["product"]
+        if board and product == PIERCING:
+            blocks = _magazine_blocks(site, obs, board, owner, size) or blocks
         if not blocks and board and game is not None and design.get("fluid_source"):
             blocks = _fluid_blocks(
                 game,
@@ -618,7 +626,8 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
     probe = remedy.option("ammo_layout_index")
     if probe is not None:
         # A background ammunition probe must yield to its foreground job.
-        index = (probe // CANDIDATES) % len(order)
+        stride = _ammo_stride(product)
+        index = (probe // stride) % len(order)
         order = [order[index]]
     tried = []
     result = None
@@ -657,8 +666,8 @@ def place_line(game, builder, obs, catalog, site, board, design: dict, *, owner:
         elif variant + 1 < len(options):
             result["next_processor_probe"] = (variant + 1, 0)
     if probe is not None:
-        following = probe + 1 if result.pop("more_ammo_sites", False) else (index + 1) * CANDIDATES
-        result = dict(result, next_ammo_layout=following % (len(options) * CANDIDATES))
+        following = probe + 1 if result.pop("more_ammo_sites", False) else (index + 1) * stride
+        result = dict(result, next_ammo_layout=following % (len(options) * stride))
     return dict(result, layout_failures=tried[-6:])
 
 
@@ -1024,6 +1033,28 @@ def _structure_blocks(
     return nearby + list(blocks) if foundation else nearby or blocks
 
 
+def _magazine_blocks(site, obs, board, owner, size):
+    """Keep the dedicated magazine belt on its own side of the copper bus."""
+    import math
+
+    bus = planned_tap.published(board, obs["world_id"])
+    if not bus or not hasattr(site, "world"):
+        return []
+    feed = resolve(board, PIERCING, "firearm-magazine", owner=owner)
+    if feed.get("kind") not in ("board_port", ROUTE_TAP):
+        return []
+    view = planned_tap.BusView(bus)
+    x, y = xy(feed["source"])
+    anchor, offset = view.bus.local_tile(math.floor(x), math.floor(y))
+    if offset < -view.bus.half:
+        side, sign = "left", -1
+    elif offset >= view.bus.half:
+        side, sign = "right", 1
+    else:
+        return []
+    return _nearby_blocks(site, obs, board, size, view, side, sign, anchor, False)
+
+
 def _circuit_blocks(site, obs, board, owner, size):
     """When the district is full, look outside it for a two-tap circuit line."""
     if not hasattr(site, "world"):
@@ -1116,6 +1147,8 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         )
     except Exception as exc:  # noqa: BLE001 - the allocator reports, never crashes the job
         return {"ok": False, "reason": "production_row_site_allocation_failed", "detail": str(exc)[:200]}
+    if product == PIERCING:
+        blocks = _magazine_blocks(site, obs, board, owner, size) + list(blocks)
     if not blocks and product == "electric-engine-unit":
         blocks = _fluid_blocks(game, obs, catalog, site, design, board=board, owner=owner, strip_full=True)
     if not blocks and product == "electronic-circuit" and returns_to_bus:
@@ -1143,7 +1176,7 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
         more_processors = offset + 1 < len(blocks)
         blocks = blocks[offset : offset + 1]
     if probe is not None:
-        offset = probe % CANDIDATES
+        offset = probe % _ammo_stride(product)
         more_sites = offset + 1 < len(blocks)
         blocks = blocks[offset : offset + 1]
     for block in blocks:

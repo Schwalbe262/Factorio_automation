@@ -169,7 +169,7 @@ def bus_step(ex, obs, *, commissioning=False):
             root = getattr(rows, "root", None)
             path = root / "ammo-search.json" if isinstance(root, Path) else None
             key = _probe_key(obs, board, params)
-            identity = json.dumps([board.get("catalog_fingerprint"), key], sort_keys=True)
+            identity = json.dumps(["feeder-sites-v1", board.get("catalog_fingerprint"), key], sort_keys=True)
             prior, index, until = getattr(ex, "ammo_probe", (None, 0, 0))
             if prior is None and path:
                 saved = _read(path)
@@ -181,6 +181,14 @@ def bus_step(ex, obs, *, commissioning=False):
                 index = 0
             elif time.monotonic() < until:
                 return None
+            if path:
+                from .core.deterministic_state import _atomic_json
+
+                # Only a planning cursor. A published row always takes precedence.
+                _atomic_json(
+                    path,
+                    dict(identity=identity, index=index + 1, tick=obs["tick"], resume_tick=obs["tick"] + 90),
+                )
         ex.builder._sync(obs)
         # Do not inherit the interrupted job's route or layout remedies.
         with remedy.applied({"ammo_layout_index": index} if not state else {}):
@@ -191,8 +199,6 @@ def bus_step(ex, obs, *, commissioning=False):
             delay = 30 if following else 300
             ex.ammo_probe = (key, following, time.monotonic() + delay)
             if path:
-                from .core.deterministic_state import _atomic_json
-
                 _atomic_json(
                     path,
                     dict(identity=identity, index=following, tick=obs["tick"], resume_tick=obs["tick"] + 60 * delay),
