@@ -524,7 +524,7 @@ class MiningOutposts:
             options["grid_origin"] = {"origin": policy["grid_origin"], "flow": policy["flow"]}
         return reservations, options
 
-    def prepare_on_patch(self, obs, resource, count, patch):
+    def prepare_on_patch(self, obs, resource, count, patch, *, destination=None, accept=None):
         """A new bank on one named patch of the site plan (``{"centroid", "bbox"}``), no state write.
 
         ``remote_smelting`` plans its bank on the patch its patch rule chose
@@ -535,12 +535,28 @@ class MiningOutposts:
         if board and board.get("world_id") != obs["world_id"]:
             return {"ok": False, "reason": "mining_planning_board_world_changed"}
         exit_record = site_exit(getattr(self, "site", None), obs.get("world_id"), resource)
+        if destination is not None:
+            point = [destination["x"], destination["y"]]
+            exit_record = dict(resource=resource, side=None, entry_port={"point": point}, corridor_start=point)
         reservations, options = self._planning_inputs(obs, board, resource)
         failure = {"ok": False, "reason": NO_COMPLIANT_BANK, "candidate_count": 0, "candidate_failures": []}
-        return self._other_patch(obs, resource, count, reservations, options, failure, exit_record, [], patches=[patch])
+        return self._other_patch(
+            obs, resource, count, reservations, options, failure, exit_record, [], patches=[patch], accept=accept
+        )
 
     def _other_patch(
-        self, obs, resource, count, reservations, options, failure, exit_record=None, trail=None, *, patches=None
+        self,
+        obs,
+        resource,
+        count,
+        reservations,
+        options,
+        failure,
+        exit_record=None,
+        trail=None,
+        *,
+        patches=None,
+        accept=None,
     ):
         """Plan the bank on the site plan's next patches of ``resource`` when its own patch has no site.
 
@@ -599,6 +615,8 @@ class MiningOutposts:
                 trail.append(_attempt([round(x, 1), round(y, 1)], (exit_option or {}).get("side"), other))
                 if other.get("ok"):
                     other["plan"]["other_patch"] = {"centroid": [x, y], "bbox": patch.get("bbox")}
+                    if accept is not None and not accept(other):
+                        continue
                     return other
                 if _survey_reason(other):
                     break  # this patch's survey failed: its other sides would read the same area

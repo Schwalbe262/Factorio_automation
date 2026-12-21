@@ -18,17 +18,22 @@ TAP = "freight:coal"
 BLOCK = "freight_fuel_tap"
 
 
-def _prepare(ex, obs, root, board, bank, dest, route):
-    key = mine_trunk.trunk_key(bank)
+def station_layers(ex, obs, dest, end):
     master = ex.site.plan(obs["world_id"])
     stations, rail = feeder_obstacles(master)
     # The inlet can lie beyond both the cargo belt and the platform track.
     # Surface belts get normal crossing checks. Only straight track can be
     # added to the forced tunnel layer, never a stop, chest or inserter.
-    rows = master.freight_stations()["unload"]["entities"]
+    rows = master.freight_stations()[end]["entities"]
     rail.update((x + 0.5, y + 0.5) for q in rows if q["name"] == "straight-rail" for x, y in plan_rect(q).tiles())
     cargo = {xy(e) for e in obs["entities"] if e["name"] == "transport-belt"}
     keep_clear = stations - rail - cargo - {_advance(xy(dest), dest["facing"], -i) for i in range(3)}
+    return keep_clear, rail
+
+
+def _prepare(ex, obs, root, board, bank, dest, route):
+    key = mine_trunk.trunk_key(bank)
+    keep_clear, rail = station_layers(ex, obs, dest, "unload")
     chosen = {}
     attempts = 0
     protected = {xy(q) for k, v in board["blocks"].items() if k.startswith("freight_") for q in v["entities"]}

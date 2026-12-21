@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from factorio_agent import freight_track as ft
 from factorio_agent import freight_feed as feed
 from factorio_agent import freight_fuel as fuel
+from factorio_agent import freight_loading as loading
 from factorio_agent import freight_terminals as terminals
 from factorio_agent.capability_registry import handler_for
 from factorio_agent.core.placement import placement_count
@@ -23,7 +24,8 @@ from test_v2_site_rail import west_outpost_world
 class FreightTrackTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.plan = plan_site(west_outpost_world())
+        cls.world = west_outpost_world()
+        cls.plan = plan_site(cls.world)
 
     def setUp(self):
         folder = TemporaryDirectory()
@@ -115,6 +117,8 @@ class FreightTrackTests(unittest.TestCase):
         self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], feed.CAPABILITY)
         jobs.append(dict(capability="freight_feed", status="succeeded", parameters=self.params))
         self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], fuel.CAPABILITY)
+        jobs.append(dict(capability="freight_fuel", status="waiting", parameters=self.params))
+        self.assertEqual(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES)[0]["capability"], loading.CAPABILITY)
         jobs[0]["parameters"] = {"route": "0" * 64}
         self.assertFalse(ft.freight_nodes(jobs, [], self.obs, CAPABILITIES))
 
@@ -254,6 +258,110 @@ class FreightTrackTests(unittest.TestCase):
         del last["belt_inventory"]["stone"]
         next(e for e in live if e["name"] == "splitter")["splitter_output_priority"] = "none"
         self.assertIsNone(fuel.proof(self.ex, self.obs, result, self.params))
+
+    def test_loading_patch_and_buffers(self):
+        from factorio_agent.outposts import MiningOutposts
+        from test_v2_mining_layout_policy import catalog, snapshot
+
+        self._powered()
+        pair = self.plan.freight_stations()
+        item = pair["resource"]
+        target = loading.station_patch(self.plan, pair)
+        self.assertIsNone(
+            loading.station_patch(self.plan, dict(pair, load=dict(zone="rail:load:" + item + ":primary")))
+        )
+        x0, y0, x1, y1 = target["bbox"]
+        snap = snapshot()
+        snap.update(
+            resource=item,
+            area=[[x0, y0], [x1, y1]],
+            tiles=[
+                dict(name=item, position=dict(x=x + 0.5, y=y + 0.5), amount=ore[1], world_id="w", surface_index=1)
+                for x in range(x0, x1)
+                for y in range(y0, y1)
+                if (ore := self.world.resource_at(x, y)) and ore[0] == item
+            ],
+        )
+
+        def query(lua):
+            if "return select_mining_exit(x.source" in lua:
+                args = json.loads(json.loads(lua.split("helpers.json_to_table(", 1)[1].split(");", 1)[0]))
+                source = args["source"]
+                path = [dict(zip(("x", "y"), feed._advance(feed.xy(source), source["facing"], i))) for i in range(5)]
+                return dict(ok=True, exit_length=3, exit_prefix=path)
+            return dict(ok=True, blocked=[], max_span=5)
+
+        ex = self.ex
+        ex.game.query.side_effect = query
+        ex.builder.catalog = catalog()
+        ex.perimeter = Mock()
+        ex.perimeter.ensure_coverage.return_value = None
+        ex.outposts = MiningOutposts(ex.game, Mock(), ex.builder, site=ex.site, perimeter=ex.perimeter)
+        self.obs["inventory"].update({"electric-mining-drill": 8, "transport-belt": 300, "underground-belt": 100})
+        live = self.obs["entities"]
+        with (
+            patch("factorio_agent.mining_layout_policy.survey_patch", return_value=snap),
+            patch(
+                "factorio_agent.mining_layout_policy.resource_survey",
+                return_value=dict(ok=True, rate_per_drill=30, unique_remaining_resource=50000),
+            ),
+            patch(
+                "factorio_agent.mining_layout_policy.power_connection",
+                return_value=dict(ok=True, entities=[], wire_hops=1),
+            ),
+            patch("factorio_agent.paired_mining.lane_evidence", return_value=dict(ok=True)),
+        ):
+            for _ in range(100):
+                result = loading.step(ex, self.obs, self.params)
+                if result.get("status") == "waiting":
+                    break
+                for action in result.get("actions", [result]):
+                    self.assertEqual(action.get("type"), "build", action)
+                    self.obs["inventory"][action["item"]] -= 1
+                    live.append(
+                        dict(
+                            action,
+                            unit_number=8000 + len(live),
+                            electric_network_connected=True,
+                            energy=100,
+                            belt_inventory={item: 1} if action["name"] == "transport-belt" else {},
+                        )
+                    )
+                mouths = {feed.xy(e): e for e in live if e["name"] == "underground-belt"}
+                connector = json.loads(self.board.read_text())["blocks"][loading.CAPABILITY]
+                for span in connector["underground_pairs"]:
+                    first, last = (mouths.get(tuple(span[k])) for k in ("input", "output"))
+                    if first and last:
+                        for here, other in ((first, last), (last, first)):
+                            here.update(
+                                underground_pair_verified=True,
+                                underground_neighbour={"unit_number": other["unit_number"]},
+                            )
+            self.assertEqual(result.get("reason"), "freight_loading_chests_empty")
+            chest = next(
+                e
+                for e in live
+                if ft._key(e) == ft._key(next(q for q in pair["load"]["entities"] if q["name"] == "iron-chest"))
+            )
+            chest["inventory"] = {item: 30}
+            proof = loading.proof(ex, self.obs, result, self.params)
+            self.assertEqual(proof["buffered"], 30)
+            self.assertEqual(proof["drills"], 8)
+            saved = self.board.read_text()
+            stale = json.loads(saved)
+            stale["blocks"][loading.CAPABILITY]["bank"]["world_id"] = "another"
+            self.board.write_text(json.dumps(stale))
+            self.assertIsNone(loading.proof(ex, self.obs, result, self.params))
+            self.board.write_text(saved)
+            ex.perimeter.coverage_proof.return_value = None
+            self.assertIsNone(loading.proof(ex, self.obs, result, self.params))
+            ex.perimeter.coverage_proof.return_value = {"ok": True}
+            chest["inventory"]["wood"] = 1
+            self.assertIsNone(loading.proof(ex, self.obs, result, self.params))
+            del chest["inventory"]["wood"]
+            drill = next(q for q in connector["bank"]["plan"]["entities"] if q["name"] == "electric-mining-drill")
+            next(e for e in live if ft._key(e) == ft._key(drill))["energy"] = 0
+            self.assertIsNone(loading.proof(ex, self.obs, result, self.params))
 
     def test_unload_route_protects_future_fuel_inlet(self):
         self._powered()

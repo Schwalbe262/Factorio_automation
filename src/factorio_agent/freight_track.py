@@ -80,7 +80,10 @@ def freight_nodes(jobs, queue, obs, capabilities):
     if "freight_terminals" in done:
         name = "freight_feed"
     if "freight_feed" in done:
-        name = "freight_fuel"
+        # An empty coal branch need not stall construction at the mine.
+        name = (
+            "freight_loading" if any(j.get("capability") == "freight_fuel" for j in (*jobs, *queue)) else "freight_fuel"
+        )
     if (
         name not in capabilities
         or not set(capabilities[name]["requires"]) <= done
@@ -109,6 +112,7 @@ def freight_nodes(jobs, queue, obs, capabilities):
                 "freight_terminals": "Power the loading, unloading and refuelling equipment",
                 "freight_feed": "Side-load freight into the matching district feeder",
                 "freight_fuel": "Connect both locomotive pickups to surplus coal",
+                "freight_loading": "Build a dedicated mining bank and fill the station buffers",
             }[name],
         )
     ]

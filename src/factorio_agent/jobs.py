@@ -418,6 +418,12 @@ CAPABILITIES = {
         "native_recipes": ["transport-belt", "underground-belt", "splitter"],
         "effect": "feed both locomotive pickups from a trunk-priority coal tap",
     },
+    "freight_loading": {
+        "parameters": {"route": "fingerprint of the district-connected freight route"},
+        "requires": ["freight_feed"],
+        "native_recipes": ["electric-mining-drill", "transport-belt", "underground-belt", "small-electric-pole"],
+        "effect": "mine the station patch and verify powered production and matching cargo in loading buffers",
+    },
     "ammo_production": {
         "parameters": {},
         "requires": ["planned_main_bus"],

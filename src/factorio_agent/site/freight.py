@@ -58,10 +58,8 @@ def _station(zone, side, approach, resource, *, loading):
     for along in (-1.5, -6.5, -11.5):
         add("small-electric-pole", along, 2.5)
     front = (right - stop if dx + dy > 0 else stop - left) - 0.5
-    # The district may start at the next tile. Leave the forced approach
-    # and a turning tile inside the base station for cargo and fuel belts.
-    if not loading:
-        front -= 2
+    # Keep the approach and turning tile inside both station boundaries.
+    front -= 2
     for i in range(int(front + 10.5) + 1):
         row = add("transport-belt", front - i, 4.5, belt)
         if i == 0:
@@ -212,7 +210,7 @@ def _track_areas(pair):
 
 
 def terminal_clearance(pair):
-    for port in pair["unload"]["ports"]:
+    for port in pair["unload"]["ports"] + pair["load"]["ports"]:
         dx, dy = FORWARD[port["facing"]]
         for step in (1, 2):
             n = step if port["direction"] == "output" else -step
