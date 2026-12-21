@@ -315,7 +315,13 @@ ROADMAP: tuple[Step, ...] = (
     _research("sulfur-processing"),
     _research("advanced-circuit"),
     _research("chemical-science-pack"),
-    Step("advanced_circuit_production", "advanced_circuit_production", {}, after=("research_advanced_circuit",)),
+    # Four blue assemblers consume three advanced circuits per two packs.
+    Step(
+        "advanced_circuit_production",
+        "advanced_circuit_production",
+        {"rate_per_minute": 15},
+        after=("research_advanced_circuit",),
+    ),
     Step("water_distribution", "water_distribution", {}, after=("research_sulfur_processing",)),
     Step(
         "chemical_production_sulfur",
@@ -323,11 +329,11 @@ ROADMAP: tuple[Step, ...] = (
         {"product": "sulfur"},
         after=("research_sulfur_processing", "gas_distribution", "water_distribution"),
     ),
-    # Two machines by default (5/min); research_capacity's recommendation may size it (2-4 machines).
+    # Use the whole reserved row unless the research receipt recommends less.
     Step(
         "chemical_science",
         "chemical_science",
-        {"rate_per_minute": 5},
+        {"rate_per_minute": 10},
         after=("research_chemical_science_pack",),
     ),
 )
@@ -356,7 +362,9 @@ def _same(row: Mapping, step: Step) -> bool:
     if row.get("capability") != step.capability:
         return False
     parameters = row.get("parameters", {})
-    if step.capability in RATE_SIZED_CAPABILITIES and isinstance(parameters, Mapping):
+    if (step.capability in RATE_SIZED_CAPABILITIES or step.capability == "advanced_circuit_production") and isinstance(
+        parameters, Mapping
+    ):
         return _without_rate(parameters) == _without_rate(step.parameters)
     if step.capability == PRODUCE_CAPABILITY and isinstance(parameters, Mapping):
         # One row per item: any produce job or node for the item is this step's row
@@ -951,10 +959,40 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
     ]
     proposed += urgent  # an expected attack pulls gun-turret research and the perimeter forward
     queued_ids |= {node["id"] for node in urgent}
+    # Earlier saves commissioned two red assemblers. Extend only before
+    # the blue block binds its inputs to the producer's published revision.
+    red = "advanced_circuit_production"
+    if (
+        len(proposed) < limit
+        and red in succeeded
+        and red in capabilities
+        and red in steps
+        and not any(q.get("capability") == "chemical_science" for q in (*jobs, *queue_nodes))
+        and all(
+            q.get("status") in ("completed", "succeeded") and not q.get("parameters")
+            for q in (*jobs, *queue_nodes)
+            if q.get("capability") == red
+        )
+    ):
+        proposed.append(
+            dict(
+                id="auto_grow_advanced_for_blue",
+                capability=red,
+                parameters=dict(steps[red].parameters),
+                priority=20,
+                depends_on=[],
+                reason="extend the existing circuit row for four chemical science assemblers",
+            )
+        )
     for index, step in enumerate(roadmap):
         if len(proposed) >= limit:
             break
         node_id = NODE_PREFIX + step.id
+        if step.capability == "chemical_science" and any(
+            q.get("id") == "auto_grow_advanced_for_blue" and q.get("status") not in ("completed", "blocked", "failed")
+            for q in (*queue_nodes, *proposed)
+        ):
+            continue
         if step.capability not in capabilities or progress.satisfied(step):
             continue
         if node_id in queued_ids or any(_same(node, step) for node in queue_nodes):

@@ -131,6 +131,24 @@ class AutopilotTests(unittest.TestCase):
     def propose(self, jobs=(), queue=(), observation=None, limit=3):
         return pg.autopilot_nodes(list(jobs), list(queue), observation or {}, CAPABILITIES, limit=limit)
 
+    def test_blue_row_and_advanced_circuit_supply_grow_together(self):
+        red = "advanced_circuit_production"
+        jobs = done_through("chemical_production_sulfur")
+        source = next(j for j in jobs if j["capability"] == red)
+        self.assertEqual(source["parameters"], {"rate_per_minute": 15})
+        source["parameters"] = {}
+        nodes = self.propose(jobs, limit=40)
+        growth = next(n for n in nodes if n["id"] == "auto_grow_advanced_for_blue")
+        self.assertEqual(growth["parameters"], {"rate_per_minute": 15})
+        self.assertNotIn("auto_chemical_science", ids(nodes))
+        waiting = self.propose(jobs, [dict(growth, status="running")], limit=40)
+        self.assertNotIn("auto_chemical_science", ids(waiting))
+        self.assertNotIn(growth["id"], ids(waiting))
+        ready = self.propose(jobs + [job(red)], limit=40)
+        blue = next(n for n in ready if n["id"] == "auto_chemical_science")
+        self.assertEqual(blue["parameters"], {"rate_per_minute": 10})
+        self.assertNotIn(growth["id"], ids(self.propose(jobs + [job("chemical_science")], limit=40)))
+
     def test_fresh_map_starts_with_starter_only(self):
         nodes = self.propose()
         self.assertEqual(ids(nodes), ["auto_starter"])
