@@ -356,6 +356,30 @@ class MineRecovery(unittest.TestCase):
         self.obs["tick"] += 180
         return recovery.restore(self.ex, self.obs)
 
+    @patch.object(recovery, "effective_mining_plan")
+    @patch.object(recovery, "preflight", return_value={"ok": True})
+    def test_prelaunch_repair_finishes_after_belt_and_respects_defense(self, check, active):
+        active.return_value = self.plan
+        repair = recovery.restore_collector
+        self.assertIsNone(repair(self.ex, self.obs, "nest_sweep"))
+        self.assertIsNone(repair(self.ex, dict(self.obs, launch={"rockets_launched": 1}), "research"))
+        self.assertEqual(repair(self.ex, self.obs, "research")["type"], "build")
+        self.assertIsNone(repair(self.ex, self.obs, "research"))
+        self.obs["tick"] += 300
+        self.obs["entities"].append(dict(self.drill, unit_number=20))
+        self.assertIsNone(repair(self.ex, self.obs, "research"))
+        check.assert_called_once()
+
+    @patch.object(recovery, "restore")
+    def test_prelaunch_targets_only_damaged_commissioned_mine(self, restore):
+        self.bank["plan"]["resource"] = "coal"
+        for field in ("pending_extension", "material_supply_id"):
+            with patch.dict(self.bank, {field: "busy"}):
+                self.assertIsNone(recovery.restore_collector(self.ex, self.obs, "research"))
+                self.obs["tick"] += 300
+        recovery.restore_collector(self.ex, self.obs, "research")
+        restore.assert_called_once_with(self.ex, self.obs, coal_only=True, target=self.bank)
+
     def test_exhausted_missing_drill_does_not_veto_an_intact_feed(self):
         dry = dict(entity(recovery.DRILL, 5.5, 2.5, 0), mining_resource="iron-ore")
         pole = dict(entity(recovery.POLE, 7.5, 2.5, 0), mining_resource="iron-ore")

@@ -589,10 +589,42 @@ def post_launch_coal(ex, obs, capability):
     return None
 
 
-def restore(ex, obs, *, coal_only=False):
+def restore_collector(ex, obs, capability):
+    """Repair broken collectors before the next expansion or boiler starvation."""
+    if (
+        capability in ("nest_sweep", "defense_perimeter")
+        or (obs.get("launch") or {}).get("rockets_launched")
+        or obs.get("tick", 0) < getattr(ex, "next_collector_check", 0)
+    ):
+        return None
+    state = getattr(getattr(ex, "outposts", None), "state", None)
+    if not isinstance(state, dict) or not obs.get("world_id") or state.get("world_id") != obs["world_id"]:
+        return None
+    ex.next_collector_check = obs["tick"] + 300
+    parts = (BELT, POLE, DRILL)
+    live = {(e["name"], xy(e)) for e in obs.get("entities", ()) if e.get("name") in parts and e.get("unit_number")}
+    for bank in state.get("banks", ()):
+        if not bank.get("ready") or bank.get("material_supply_id") or bank.get("pending_extension"):
+            continue
+        plan = bank.get("plan") or {}
+        resource = plan.get("resource")
+        if resource not in ("coal", "iron-ore", "copper-ore"):
+            continue
+        if not any(q["name"] in parts and (q["name"], xy(q)) not in live for q in plan.get("entities", ())):
+            continue
+        action = restore(ex, obs, coal_only=resource == "coal", target=bank)
+        if action:
+            ex.next_collector_check = obs["tick"] + 60
+            return action
+    return None
+
+
+def restore(ex, obs, *, coal_only=False, target=None):
     outposts = getattr(ex, "outposts", None)
     state = getattr(outposts, "state", None)
     timer = "next_coal_repair" if coal_only else "next_iron_repair"
+    if target is not None:
+        timer = "next_collector_" + str(target.get("defense_scope_id"))
     if not isinstance(state, dict) or not obs.get("world_id") or obs.get("tick", 0) < getattr(ex, timer, 0):
         return None
     setattr(ex, timer, obs["tick"] + 180)
@@ -602,6 +634,8 @@ def restore(ex, obs, *, coal_only=False):
     if not board:
         return None
     for bank in state.get("banks", []):
+        if target is not None and bank is not target:
+            continue
         if (bank.get("plan", {}).get("resource") == "coal") != coal_only:
             continue
         for side, strip in candidates(bank, board, obs, ex.catalog):
