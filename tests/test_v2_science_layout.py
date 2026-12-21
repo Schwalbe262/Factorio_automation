@@ -244,6 +244,61 @@ class GrowthTests(unittest.TestCase):
 
 
 class PrepareTests(unittest.TestCase):
+    def test_future_green_demand_does_not_erase_red_reservations(self):
+        from factorio_agent.research_capacity import ResearchTarget
+        from test_v2_research_capacity import catalog as research_catalog
+
+        cat = research_catalog()
+        green = {"logistic-science-pack": 1}
+        mixed = ResearchTarget("mixed", 300, 7.2, {sg.RED_PACK: 1, **green})
+        other = ResearchTarget("other", 300, 7.2, green)
+        self.assertEqual(sg.frame_size(cat, [mixed, other], requested=2, limit=8), 8)
+        self.assertEqual(sg.frame_size(cat, [other], requested=2, limit=8), 2)
+        self.assertEqual(mixed.packs_per_unit, {sg.RED_PACK: 1, **green})
+
+    def test_high_demand_reserves_eight_direct_slots_and_keeps_the_start_small(self):
+        from unittest.mock import patch
+        from test_v2_green_site import KINDS, World
+        from test_v2_science_growth import FAST_QUEUE
+        from test_v2_research_capacity import catalog as research_catalog
+
+        cat = catalog()
+        slots = sg.frame_size(research_catalog(), FAST_QUEUE, requested=2, limit=sg.GENERATED_SLOTS)
+        self.assertEqual(slots, 8)
+        for genome in sl.genomes():
+            block = sl.compose(genome, slots)
+            self.assertEqual(sl.audit(cat, block), [])
+            self.assertEqual(sl.ceiling(cat, block)[0], 48 if genome.machines == "direct" else 30)
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("factorio_agent.science_growth.frame_size", return_value=slots) as size,
+        ):
+            world = World(Path(directory), KINDS[0])
+            self.assertEqual(size.call_args.kwargs["limit"], 8)
+            self.assertTrue(world.red["layout"]["variant"].startswith("sci-direct-"))
+            self.assertEqual(sg.frame_capacity(world.red), 8)
+            self.assertLess(len(sg.built_machines(world.red)), 8)
+
+    def test_narrow_site_falls_back_to_the_standard_frame(self):
+        from unittest.mock import patch
+        from test_v2_green_site import KINDS, World
+
+        place = sl.placements
+        tried = set()
+
+        def narrow(site, world, candidate, frame, **kwargs):
+            tried.add(frame)
+            return [] if frame > 6 else place(site, world, candidate, frame, **kwargs)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("factorio_agent.science_growth.frame_size", return_value=8),
+            patch.object(sl, "placements", narrow),
+        ):
+            world = World(Path(directory), KINDS[0])
+            self.assertEqual(tried, {6, 8})
+            self.assertEqual(sg.frame_capacity(world.red), 6)
+
     def test_prepare_chooses_a_variant_records_it_and_brings_its_pack_link(self):
         from test_v2_green_site import KINDS, World
 

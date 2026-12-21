@@ -62,6 +62,8 @@ START_SCIENCE_MACHINES = 2
 # Machine slots one science row holds: its input/output belts and reserved
 # square (``science.science_row``) are drawn for six slots whatever ``count`` is.
 SITE_MACHINE_SLOTS = 6
+# Generated rows reserve their own belts and can pair eight assemblers with eight labs.
+GENERATED_SLOTS = 8
 # Technologies ahead that size the reserved frame at plan time (``frame_size``).
 FRAME_HORIZON = 12
 # Seconds to place one non-machine entity of another block (belt, pole), as throughput_growth.
@@ -248,18 +250,27 @@ def extended_state(state, slots):
     return out
 
 
-def frame_size(catalog, targets, *, requested, start=START_SCIENCE_MACHINES, lab_slots=8):
+def frame_size(catalog, targets, *, requested, start=START_SCIENCE_MACHINES, lab_slots=8, limit=SITE_MACHINE_SLOTS):
     """Machine slots to reserve at plan time: ``research_capacity`` on the research bill ahead, bounded by the site.
 
     The planner runs on ``targets`` (the technologies ahead) from the staged
     start with funding assumed free (a reservation costs no items, only a
     built unit does), ``max_step`` and ``max_assemblers`` at the site's
-    ``SITE_MACHINE_SLOTS`` and ``max_labs`` at ``lab_slots``: its target is
+    ``limit`` and ``max_labs`` at ``lab_slots``: its target is
     the largest row whose last machine still pays off in research time.
     Never below ``requested`` slots; ``requested`` when nothing is queued.
     """
+    from dataclasses import replace
+
+    # Reserve space for future red demand even when the other pack rows
+    # do not yet exist. Construction still uses the full research bill.
+    targets = [
+        replace(t, packs_per_unit={RED_PACK: t.packs_per_unit[RED_PACK]})
+        for t in targets or ()
+        if t and t.packs_per_unit.get(RED_PACK)
+    ]
     if not targets:
-        return min(SITE_MACHINE_SLOTS, requested)
+        return min(limit, requested)
     costs = expansion_costs(catalog, RED_PACK, current_assemblers=start)
     ample = {"available": 1e9, "produced_per_minute": 1e9, "net_per_minute": 1e9}
     items = set(costs["assembler"]) | set(costs["lab"]) | set(costs["pack"])
@@ -273,12 +284,10 @@ def frame_size(catalog, targets, *, requested, start=START_SCIENCE_MACHINES, lab
             pack_cost={RED_PACK: costs["pack"]},
             machines_per_assembler={RED_PACK: costs["machines_per_assembler"]},
         ),
-        config=ResearchCapacityConfig(
-            max_step=SITE_MACHINE_SLOTS, max_assemblers=SITE_MACHINE_SLOTS, max_labs=max(START_LABS, lab_slots)
-        ),
+        config=ResearchCapacityConfig(max_step=limit, max_assemblers=limit, max_labs=max(START_LABS, lab_slots)),
     )
     target = decision.target_assemblers if decision.pack == RED_PACK else start
-    return max(1, min(SITE_MACHINE_SLOTS, max(requested, target)))
+    return max(1, min(limit, max(requested, target)))
 
 
 def plate_draw(state, machines):

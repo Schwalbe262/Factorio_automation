@@ -203,10 +203,11 @@ class AutomaticScience:
         if count > science_growth.SITE_MACHINE_SLOTS:
             return {"ok": False, "reason": "red_science_row_exceeds_six_slots"}
         # The full growth frame is reserved (research_capacity on the research bill ahead,
-        # bounded by the row's six slots); plates and labs decide how many are built first.
+        # bounded by the layout); plates and labs decide how many are built first.
         try:
             frame_targets = self._queue_targets(obs, horizon=science_growth.FRAME_HORIZON)
-            slots = science_growth.frame_size(self.catalog, frame_targets, requested=count)
+            limit = science_growth.GENERATED_SLOTS if self.site is not None else science_growth.SITE_MACHINE_SLOTS
+            slots = science_growth.frame_size(self.catalog, frame_targets, requested=count, limit=limit)
         except (KeyError, TypeError, ValueError, AttributeError, ZeroDivisionError):
             slots = count
         mining = json.loads((root / "mining-outposts.json").read_text(encoding="utf-8"))
@@ -251,7 +252,13 @@ class AutomaticScience:
         # only for a controller built without a site service.
         if self.site is None:
             return self._try_blocks(obs, legacy_science_candidates(slots), context)
-        return self._choose_layout(obs, root, slots, context)
+        result = self._choose_layout(obs, root, slots, context)
+        if slots > science_growth.SITE_MACHINE_SLOTS and result.get("reason") in {
+            "no_science_layout_candidate_fits_a_site",
+            "no_reserved_science_and_lab_slots_with_clean_connections",
+        }:
+            return self._choose_layout(obs, root, science_growth.SITE_MACHINE_SLOTS, context)
+        return result
 
     def _choose_layout(self, obs, root, slots, context):
         """The block among audited layout candidates (``science_layout``): ranked on one probe
@@ -268,6 +275,13 @@ class AutomaticScience:
             start_labs=science_growth.START_LABS,
         )
         found = science_layout.candidates(self.catalog, request)
+        if slots > science_growth.SITE_MACHINE_SLOTS:
+            # A single shared gear output arm cannot feed a full extended row.
+            found["candidates"] = [
+                c
+                for c in found["candidates"]
+                if science_layout.ceiling(self.catalog, c["line"])[0] >= slots * nominal_each - 1e-9
+            ]
         demand = selection.demand_for(context["parameters"]["rate_per_minute"], tick=obs.get("tick"))
         config = selection.settings(root)
         seed = selection.seed_for(obs["world_id"], "automation_science")
