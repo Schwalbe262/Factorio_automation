@@ -346,10 +346,8 @@ def _steam_overflow(stages, obs):
     return None
 
 
-def tapped_surplus(ex, obs, *, plastic=False):
-    """Share a load from the adopted boiler feed while reserving more for power."""
-    from .construction_supply import MAX_ITEMS, MAX_SOURCES
-
+def _tapped_stock(ex, obs):
+    """Count backed-up coal only on the original, still aligned boiler feed."""
     tap = getattr(getattr(ex, "power_coal_tap", None), "state", None)
     builder = getattr(getattr(ex, "builder", None), "state", None)
     for state in (tap, builder):
@@ -383,14 +381,40 @@ def tapped_surplus(ex, obs, *, plastic=False):
             sources[e["unit_number"]] = dict(
                 kind="belt", name=e["name"], position=e["position"], unit_number=e["unit_number"]
             )
-    if sum(stock.values()) < (7 if plastic else 4) * MAX_ITEMS:
+    return sum(stock.values()), list(sources.values())
+
+
+def steam_split_ready(ex, obs, *, opening):
+    """A native split keeps feeding the first boiler while the second starts."""
+    from .construction_supply import MAX_ITEMS
+
+    stock = _tapped_stock(ex, obs)
+    if not stock or not stock[0]:
+        return False
+    # The retained feed can be shorter than seven loads even when full.
+    # Use its planned length so missing belts cannot lower the reserve.
+    length = sum(e["name"] == "transport-belt" for e in ex.power_coal_tap.state["kept"])
+    threshold = (
+        max(2 * MAX_ITEMS, min(5 * MAX_ITEMS, 4 * length))
+        if opening
+        else max(MAX_ITEMS, min(4 * MAX_ITEMS, 3 * length))
+    )
+    return stock[0] >= threshold
+
+
+def tapped_surplus(ex, obs, *, plastic=False):
+    """Share a load from the adopted boiler feed while reserving more for power."""
+    from .construction_supply import MAX_ITEMS, MAX_SOURCES
+
+    stock = _tapped_stock(ex, obs)
+    if not stock or stock[0] < (7 if plastic else 4) * MAX_ITEMS:
         return None
     return dict(
         type="take_many",
         world_id=obs["world_id"],
         item="coal",
         count=MAX_ITEMS,
-        sources=list(sources.values())[:MAX_SOURCES],
+        sources=stock[1][:MAX_SOURCES],
         reason="share surplus boiler feed with " + ("plastic production" if plastic else "dry boilers"),
     )
 

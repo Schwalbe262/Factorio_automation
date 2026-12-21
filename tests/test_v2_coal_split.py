@@ -177,6 +177,41 @@ class CoalSplit(TestCase):
         self.obs["entities"][-1]["belt_inventory"] = {"coal": 1}
         self.assertEqual(self.lane.proof(self.obs)["tail_items"], 1)
 
+    def priority_steam(self):
+        live = self.power_branch()
+        row = mine_trunk.ledger(self.root, "w")["trunks"]["coal"]["taps"]["steam:coal:1"]
+        branch = cs._variant(dict(row, owner="steam_expansion"), "first")
+        mine_trunk.record_tap(self.root, "w", branch)
+        self.splitter.update(branch["splitter"])
+        return live
+
+    def test_short_feed_starts_priority_steam_without_releasing_plastic_stock(self):
+        live = self.priority_steam()
+        for e in self.obs["entities"][3:47]:
+            e["belt_inventory"] = {"coal": 4}
+        self.assertIsNone(cs.tapped_surplus(self.ex, self.obs, plastic=True))
+        self.assertIsNone(cs.tapped_surplus(self.ex, self.obs))
+        self.assertEqual(self.step()["output_priority"], "none")
+        live["splitter_output_priority"] = "none"
+        del self.obs["entities"][3:14]
+        self.assertIsNone(self.step())
+        del self.obs["entities"][3]
+        self.assertEqual(self.step()["output_priority"], "left")
+
+    def test_long_feed_opens_at_five_loads_only_for_first_priority_steam(self):
+        self.priority_steam()
+        kept = self.ex.power_coal_tap.state["kept"]
+        kept.extend(entity("transport-belt", i + 0.5, 8.5, 4) for i in range(44, 108))
+        del self.obs["entities"][3:16]
+        self.assertIsNone(self.step())  # 248 coal
+        self.obs["entities"].append(dict(kept[-1], unit_number=400, belt_inventory={"coal": 4}))
+        row = mine_trunk.ledger(self.root, "w")["trunks"]["coal"]["taps"]["steam:coal:1"]
+        other = dict(row, name="dedicated_materials:coal", owner="dedicated_materials", along=4)
+        mine_trunk.record_tap(self.root, "w", other)
+        self.assertIsNone(self.step())
+        mine_trunk.record_tap(self.root, "w", dict(other, along=10))
+        self.assertEqual(self.step()["output_priority"], "none")
+
     def test_share_with_downstream_steam_and_restore_when_reserve_falls(self):
         live = self.power_branch()
         action = self.step()

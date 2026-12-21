@@ -5,7 +5,7 @@ from copy import deepcopy
 from . import mine_trunk
 from .advanced_circuits import _key
 from .bus_lane import OWNER, _read, block_name
-from .steam_restore import tapped_surplus
+from .steam_restore import steam_split_ready, tapped_surplus
 from .transport import xy
 
 
@@ -60,16 +60,29 @@ def _share_power(ex, obs):
     ):
         return None
     taps = mine_trunk.ledger(power.root, obs["world_id"])["trunks"].get(tap["trunk"], {}).get("taps", {})
-    downstream = any(
-        (name.startswith("steam:coal:") or name in (block_name("coal"), "dedicated_materials:coal"))
-        and row.get("built")
-        and row.get("along", -1) > tap["along"]
-        and mine_trunk.tap_standing(obs, row)
-        for name, row in taps.items()
+    downstream = [(name, row) for name, row in taps.items() if row.get("built") and row.get("along", -1) > tap["along"]]
+    first = min(downstream, key=lambda pair: pair[1]["along"], default=None)
+    opening = tap["serve"] == "first"
+    # Only an immediately downstream priority steam tap can use the lower
+    # opening threshold. A materials branch must still wait for seven loads.
+    steam = (
+        first
+        and first[0].startswith("steam:coal:")
+        and first[1].get("owner") == "steam_expansion"
+        and first[1].get("trunk") == tap["trunk"]
+        and first[1].get("serve") == "first"
+        and mine_trunk.tap_standing(obs, first[1])
     )
-    # Open above seven loads and keep sharing down to four. Only the original
-    # boilers must be burning since a dry downstream boiler needs this split.
-    share = downstream and power._boiler_fuelled(obs) and tapped_surplus(ex, obs, plastic=tap["serve"] == "first")
+    share = power._boiler_fuelled(obs) and (
+        steam_split_ready(ex, obs, opening=opening)
+        if steam
+        else any(
+            (name.startswith("steam:coal:") or name in (block_name("coal"), "dedicated_materials:coal"))
+            and mine_trunk.tap_standing(obs, row)
+            for name, row in downstream
+        )
+        and tapped_surplus(ex, obs, plastic=opening)
+    )
     desired = _variant(tap, "balanced" if share else "first")
     other = _variant(tap, "first" if share else "balanced")
     if not any(mine_trunk.tap_standing(obs, v) for v in (desired, other)):
