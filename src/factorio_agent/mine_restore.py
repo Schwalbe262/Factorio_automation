@@ -50,7 +50,49 @@ return success{matched=false}
     )
 
 
+def _coal_collector(outposts, obs):
+    """A severed coal bank cannot wait for a new mining job to get a slot."""
+    state = outposts.state or {}
+    if not obs.get("world_id") or state.get("world_id") != obs["world_id"]:
+        return None
+    if obs.get("tick", 0) < getattr(outposts, "_collector_check", 0):
+        return None
+    outposts._collector_check = obs["tick"] + 600
+    live = {(e["name"], *xy(e)) for e in obs["entities"]}
+    for bank in state.get("banks", []):
+        plan = bank["plan"]
+        if (
+            plan.get("resource") != "coal"
+            or not bank.get("ready")
+            or not bank.get("defense_scope_id")
+            or bank.get("pending_extension")
+            or bank.get("material_supply_id")
+            or not any(q["name"] == BELT and (BELT, *xy(q)) not in live for q in plan["entities"])
+        ):
+            continue
+        try:
+            active = effective_mining_plan(
+                outposts.game, obs, plan, catalog_fingerprint=outposts.builder.catalog.fingerprint
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        missing = [q for q in active["entities"] if (q["name"], *xy(q)) not in live]
+        if not any(q["name"] == BELT for q in missing):
+            continue
+        action = outposts._restore_power(obs, bank, missing)
+        if action.get("type"):
+            outposts._collector_check = obs["tick"] + 60
+            return action
+    return None
+
+
 def restore(ex, obs):
+    from .outposts import MiningOutposts
+
+    if isinstance(getattr(ex, "outposts", None), MiningOutposts):
+        repair = _coal_collector(ex.outposts, obs)
+        if repair:
+            return repair
     if (
         not (obs.get("launch") or {}).get("rockets_launched")
         or ex.game.backend != "assisted"

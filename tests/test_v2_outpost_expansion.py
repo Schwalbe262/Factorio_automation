@@ -56,6 +56,99 @@ class OutpostExpansionTests(unittest.TestCase):
         self.obs["entities"] = [e for e in self.obs["entities"] if e["name"] != "small-electric-pole"]
         return next(e for e in self.old["plan"]["entities"] if e["name"] == "small-electric-pole")
 
+    def _lost_collector(self):
+        from factorio_agent.outposts import _published_bank
+
+        pole = self._lost_pole()
+        self.old.pop("pending_extension")
+        self.old.update(reserved_area=[[-2, -2], [4, 4]])
+        board = dict(world_id="w", catalog_fingerprint="cat", blocks={"iron-ore_mining_1": _published_bank(self.old)})
+        (self.root / "pcb-board.json").write_text(json.dumps(board))
+        belts = [e for e in self.old["plan"]["entities"] if e["name"] == "transport-belt"]
+        self.obs["entities"] = [e for e in self.obs["entities"] if e["name"] != "transport-belt"]
+        self.c.perimeter.ensure_coverage.return_value = None
+        return pole, belts
+
+    @patch("factorio_agent.outposts.preflight", return_value={"ok": True})
+    def test_coal_collector_upkeep_before_launch_without_mining_slot(self, check):
+        from factorio_agent.mine_restore import restore
+        from factorio_agent.outposts import _published_bank
+
+        self.c.builder.catalog = SimpleNamespace(fingerprint="cat")
+        self.old.update(
+            plan=mining_bank(0.5, 0.5, 1, "coal"),
+            world_id="w",
+            catalog_fingerprint="cat",
+            reserved_area=[[-2, -2], [4, 4]],
+            defense_scope_id="scope",
+        )
+        board = dict(world_id="w", catalog_fingerprint="cat", blocks={"coal_mining": _published_bank(self.old)})
+        (self.root / "pcb-board.json").write_text(json.dumps(board))
+        self.c._construction_coverage = Mock(return_value=None)
+        self.c.builder.ensure_plan.return_value = dict(type="build", name="transport-belt")
+        ex = SimpleNamespace(outposts=self.c)
+        self.assertIsNone(restore(ex, self.obs))
+        self.obs["entities"] = [e for e in self.obs["entities"] if e["name"] != "transport-belt"]
+        self.obs["tick"] += 600
+        self.old["pending_extension"] = deepcopy(self.old)
+        self.assertIsNone(restore(ex, self.obs))
+        self.old.pop("pending_extension")
+        self.obs["tick"] += 600
+        self.assertEqual(restore(ex, self.obs)["name"], "transport-belt")
+        self.assertIsNone(restore(ex, self.obs))
+        check.assert_called_once()
+        self.c.publish_reservations.assert_not_called()
+
+    @patch("factorio_agent.outposts.preflight", return_value={"ok": True})
+    def test_mixed_loss_restores_power_then_recovers_spilled_collector(self, check):
+        pole, belts = self._lost_collector()
+        self.c.builder.ensure_plan.return_value = dict(pole, type="build")
+        self.assertEqual(self.c.step(self.obs, self.request)["name"], pole["name"])
+        self.assertEqual(self.c.builder.ensure_plan.call_args.args[1]["entities"], [pole])
+        self.obs["entities"].append(dict(pole, unit_number=124))
+        check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground")
+        self.c.builder._recover_ground_items = Mock(return_value=dict(type="take", item="iron-ore"))
+        self.assertEqual(self.c.step(self.obs, self.request)["type"], "take")
+        self.c.builder._recover_ground_items.assert_called_once_with(self.obs, belts[-1])
+        check.return_value = dict(ok=True)
+        self.c.builder.ensure_plan.return_value = dict(belts[-1], type="build")
+        self.assertEqual(self.c.step(self.obs, self.request)["direction"], belts[-1]["direction"])
+        self.assertEqual(self.c.builder.ensure_plan.call_args.args[1]["entities"], [belts[-1]])
+        self.c.bank_proof.assert_not_called()
+
+    @patch("factorio_agent.outposts.preflight")
+    def test_collector_repair_respects_defense_ownership_and_live_obstructions(self, check):
+        pole, belts = self._lost_collector()
+        self.obs["entities"].append(dict(pole, unit_number=125))
+        self.c.perimeter.ensure_coverage.return_value = dict(type="craft", recipe="gun-turret")
+        self.assertEqual(self.c.step(self.obs, self.request)["recipe"], "gun-turret")
+        check.assert_not_called()
+        self.c.perimeter.ensure_coverage.return_value = None
+        check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="pipe")
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "blocked")
+        belts[-1]["direction"] = 8
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "blocked")
+        check.assert_called_once()
+        self.c.builder.ensure_plan.assert_not_called()
+
+    @patch("factorio_agent.mine_restore.preflight", return_value={"ok": True})
+    def test_collector_ghost_requires_exact_native_witness(self, check):
+        pole, belts = self._lost_collector()
+        self.obs["entities"].extend(
+            [
+                dict(pole, unit_number=125),
+                dict(belts[-1], name="entity-ghost", unit_number=276),
+            ]
+        )
+        self.obs["inventory"] = {"transport-belt": 1}
+        self.assertEqual(self.c.step(self.obs, self.request)["status"], "blocked")
+        check.assert_not_called()
+        self.c.game.query.return_value = dict(ok=True, matched=True)
+        action = self.c.step(self.obs, self.request)
+        self.assertEqual((action["mine_ghost"], action["mine_cargo"]), (276, "iron-ore"))
+        self.assertEqual(action["position"], belts[-1]["position"])
+        self.assertEqual(check.call_args.kwargs["ignored_units"], [276])
+
     @patch("factorio_agent.outposts.preflight", return_value={"ok": True})
     def test_lost_pole_restored_before_expansion_without_rebuilding_other_assets(self, check):
         pole = self._lost_pole()

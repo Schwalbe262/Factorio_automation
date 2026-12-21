@@ -1510,13 +1510,39 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
         )
         return None
 
+    def _restore_collector(self, obs, bank, belt, blocked):
+        """Recover one registered surface belt, including spills from its destruction."""
+        coverage = self._construction_coverage(obs, bank)
+        if coverage is not None:
+            return coverage
+        for e in obs["entities"]:
+            if e["name"] == "entity-ghost" and e["position"] == belt["position"]:
+                from .mine_restore import _repair
+
+                resource = bank["plan"]["resource"]
+                if not e.get("unit_number") or resource not in ("coal", "iron-ore", "copper-ore"):
+                    return blocked
+                return _repair(self, obs, belt, e["unit_number"], resource) or blocked
+        check = preflight(self.game, self.builder, obs, [belt])
+        if check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground":
+            return self.builder._recover_ground_items(obs, belt) or dict(blocked, evidence=check)
+        if not check.get("ok") or check.get("clear_obstacles"):
+            return dict(blocked, evidence=check)
+        result = self.builder.ensure_plan(obs, _plan([belt], []))
+        if result.get("status") == "succeeded":
+            return {"status": "waiting", "reason": "verify restored collector before extending"}
+        return result
+
     def _restore_power(self, obs, bank, missing):
-        """Rebuild lost poles at their published positions before resuming growth."""
+        """Rebuild lost poles and registered collector belts before resuming growth."""
         from .mining_layout_policy import validate_retained_units
 
         blocked = {"status": "blocked", "reason": "existing_outpost_damaged_requires_repair_before_expansion"}
         declared = bank.get("pending_extension") or bank
-        if any(e["name"] != "small-electric-pole" or e not in declared["plan"]["entities"] for e in missing) or any(
+        if any(
+            e["name"] not in ("small-electric-pole", "transport-belt") or e not in declared["plan"]["entities"]
+            for e in missing
+        ) or any(
             b.get("world_id") != obs["world_id"] or b.get("catalog_fingerprint") != self.builder.catalog.fingerprint
             for b in (bank, declared)
         ):
@@ -1525,6 +1551,27 @@ return {ok=true,remaining=amount,rate=proto.mining_speed*60/prototypes.entity[ar
             retained = validate_retained_units(obs, declared)
             if not retained["ok"]:
                 return dict(retained, status="blocked")
+        belts = [e for e in missing if e["name"] == "transport-belt"]
+        if belts:
+            path = self.path.parent / "pcb-board.json"
+            if not path.exists() or not declared.get("reserved_area") or not bank.get("ready"):
+                return blocked
+            board = json.loads(path.read_text(encoding="utf-8"))
+            owner = bank["plan"]["resource"] + "_mining"
+            published = _published_bank(declared)
+            if (
+                board.get("world_id") != obs["world_id"]
+                or board.get("catalog_fingerprint") != self.builder.catalog.fingerprint
+                or not any(
+                    plan == published
+                    and (name == owner or (name.startswith(owner + "_") and name[len(owner) + 1 :].isdigit()))
+                    for name, plan in board.get("blocks", {}).items()
+                )
+            ):
+                return blocked
+            missing = [e for e in missing if e["name"] == "small-electric-pole"]
+            if not missing:
+                return self._restore_collector(obs, bank, belts[-1], blocked)
         ghosts = [
             e
             for e in obs["entities"]
