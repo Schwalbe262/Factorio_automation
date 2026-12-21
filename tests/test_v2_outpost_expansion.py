@@ -329,8 +329,29 @@ class OutpostExpansionTests(unittest.TestCase):
         self.assertEqual(self.c._route_to_trunk.call_args.args[2], [clear])
         self.assertFalse(self.c.path.exists())
         self.obs["entities"] = []
-        self.assertIsNone(self.c._depleted_coal_connection(self.obs, banks, 4))
+        self.assertIsNone(self.c._depleted_connection(self.obs, banks, 4, "coal"))
         patches.assert_called_once()
+
+    @patch("factorio_agent.outposts.other_patches", return_value=[{"distance": 289}])
+    def test_depleted_iron_prefers_remote_bank_before_using_last_inlet(self, patches):
+        resource = "iron-ore"
+        bank = dict(plan=mining_bank(0.5, 0.5, 1, resource), ready=True, nominal_rate_per_minute=30)
+        self.obs["entities"] = [
+            dict(e, status_name="no_minable_resources")
+            for e in bank["plan"]["entities"]
+            if e["name"] == "electric-mining-drill"
+        ]
+        self.c.dead_end_banks = Mock(return_value=[])
+        self.c.prepare_extension = Mock(return_value=dict(ok=False, reason="paired_mining_reserved_columns_exhausted"))
+        inlet = dict(destination=dict(position=dict(x=45.5, y=10.5), facing=4))
+        self.c._trunk_targets = Mock(return_value=dict(ok=True, targets=[inlet], head=None))
+        self.c.prepare_on_patch = Mock(return_value=dict(ok=True, plan=mining_pair(250.5, 10.5, 1, resource)))
+        self.c._route_to_trunk = Mock(return_value=(dict(ok=True), dict(routes=1)))
+        self.c.prepare_connected_bank = Mock()
+        result = self.c.plan_growth(self.obs, resource, 390, 150, [bank])
+        self.assertTrue(result["connected"]["ok"])
+        self.c.prepare_connected_bank.assert_not_called()
+        self.c.prepare_on_patch.assert_called_once_with(self.obs, resource, 8, patches.return_value[0])
 
     def test_remote_patch_when_local_sites_run_out_early(self):
         from factorio_agent.outposts import NO_COMPLIANT_BANK

@@ -34,6 +34,41 @@ def _key(spec):
     return spec["name"] + ":" + str(spec["position"]["x"]) + ":" + str(spec["position"]["y"])
 
 
+def ore_belt_keepout(root, board, obs):
+    """Keep the 3x3 radar and its entire service ring. Only the outer siting margin is walkable belt space."""
+    plan = board["blocks"][BASE_BLOCK]
+    area = plan["reserved_area"]
+    if plan.get("reserved_only") or plan.get("layout_policy") != "paid-defended-base-radar-v1":
+        return area
+    path = Path(root) / "radar-network.json"
+    if not path.exists():
+        return area
+    state = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs["world_id"]
+        or not board.get("catalog_fingerprint")
+        or state.get("catalog_fingerprint") != board["catalog_fingerprint"]
+        or state.get("plan") != plan
+    ):
+        return area
+    live = {e["unit_number"]: e for e in obs["entities"] if e.get("unit_number")}
+    center = None
+    for spec in plan["entities"]:
+        actual = live.get(state.get("bindings", {}).get(_key(spec)))
+        if not actual or actual["name"] != spec["name"] or xy(actual) != xy(spec):
+            return area
+        if spec["name"] == "radar":
+            if center or actual.get("status_name") != "working":
+                return area
+            center = xy(spec)
+    if center:
+        x, y = center
+        if area == [[x - 3.5, y - 3.5], [x + 3.5, y + 3.5]]:
+            return [[x - 2.5, y - 2.5], [x + 2.5, y + 2.5]]
+    return area
+
+
 def _finite(value):
     return type(value) in (int, float) and math.isfinite(value)
 

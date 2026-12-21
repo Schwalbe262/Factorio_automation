@@ -751,8 +751,11 @@ class MiningOutposts:
             if tried.get("ok"):
                 return {"bank": candidate, "extension": tried}
         bank, extension, added = first  # no bank grows in place: a new module on a trunk
-        if resource == "coal" and extension.get("reason") == "paired_mining_reserved_columns_exhausted":
-            remote = self._depleted_coal_connection(obs, active, added)
+        if (
+            resource in ("coal", "iron-ore", "copper-ore")
+            and extension.get("reason") == "paired_mining_reserved_columns_exhausted"
+        ):
+            remote = self._depleted_connection(obs, active, added, resource)
             if remote:
                 return {"connected": remote}
         connected = {}
@@ -767,8 +770,8 @@ class MiningOutposts:
             return {"failure": {**connected, "upstream_extension_failure": extension.get("reason")}}
         return {"connected": connected}
 
-    def _depleted_coal_connection(self, obs, active, count):
-        """Survey one remote bank once, using clear inlets across proven coal trunks."""
+    def _depleted_connection(self, obs, active, count, resource):
+        """Keep scarce trunk inlets for a fresh patch when most local drills have run dry."""
         drills = {xy(q) for bank in active for q in bank["plan"]["entities"] if q["name"] == "electric-mining-drill"}
         spent = {
             xy(e)
@@ -777,7 +780,7 @@ class MiningOutposts:
         }
         if not drills or len(drills & spent) * 2 < len(drills):
             return None
-        patches = other_patches(getattr(self, "site", None), obs["world_id"], "coal")
+        patches = other_patches(getattr(self, "site", None), obs["world_id"], resource)
         remote = [p for p in patches if MAX_OTHER_PATCH_DISTANCE < p["distance"] <= MAX_CONNECTED_PATCH_DISTANCE]
         if not remote:
             return None
@@ -797,7 +800,7 @@ class MiningOutposts:
                     inlets[(x, y, port["facing"])] = row
         if not inlets:
             return None
-        extra = self.prepare_on_patch(obs, "coal", count, min(remote, key=lambda p: p["distance"]))
+        extra = self.prepare_on_patch(obs, resource, count, min(remote, key=lambda p: p["distance"]))
         if not extra.get("ok"):
             return None
         routed, tried = self._route_to_trunk(

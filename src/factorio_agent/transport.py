@@ -645,6 +645,10 @@ def _production_keepouts(
             return {"ok": False, "reason": "transport_endpoint_conflicts_with_unbuilt_external_plan"}
         for index, block in enumerate(blocks):
             area = block["reserved_area"]
+            if block["reservation_name"] == "radar_base" and source.get("item") in ("iron-ore", "copper-ore"):
+                from .radar_network import ore_belt_keepout
+
+                area = ore_belt_keepout(root, board, obs)
             allowed = {(p["x"], p["y"]) for apron in aprons if apron["owner_index"] == index for p in apron["points"]}
             for p in block.get("ports", []):
                 if (

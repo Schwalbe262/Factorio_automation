@@ -134,6 +134,35 @@ class RadarNetworkTests(unittest.TestCase):
         self.assertIsNone(self.c._reserve(self.obs, self.c._board(self.obs)))
         return self.c.state
 
+    def test_ore_crosses_only_outer_margin_of_bound_working_base(self):
+        from factorio_agent.transport import _production_keepouts
+
+        state = self.install()
+        radar = next(e for e in self.obs["entities"] if e["name"] == "radar")
+        radar["status_name"] = "working"
+
+        def blocked(item="iron-ore"):
+            start = dict(item=item, position=dict(x=-8.5, y=-8.5), direction="output", facing=4)
+            dest = dict(item=item, position=dict(x=8.5, y=8.5), direction="input", facing=4)
+            bounds = dict(min_x=-10, max_x=10, min_y=-10, max_y=10)
+            result = _production_keepouts(self.game, self.builder, self.obs, start, dest, [], bounds)
+            self.assertTrue(result["ok"], result)
+            return result["hard"]
+
+        outer = (3.5, 0.5)
+        self.assertIn(outer, blocked())
+        state["phase"] = "verified"
+        self.c._save()
+        hard = blocked()
+        self.assertNotIn(outer, hard)
+        self.assertTrue({(x + 0.5, y + 0.5) for x in range(-2, 3) for y in range(-2, 3)} <= hard)
+        self.assertIn(outer, blocked("iron-plate"))
+        self.assertEqual(self.c._board(self.obs)["blocks"]["radar_base"], state["plan"])
+        radar["status_name"] = "no_power"
+        self.assertIn(outer, blocked())
+        radar.update(status_name="working", unit_number=999)
+        self.assertIn(outer, blocked())
+
     def test_full_three_by_three_body_separate_service_and_catalog_watts(self):
         core = radar_core(self.catalog, 0.5, 0.5)
         self.assertEqual(len(self.geometry._occupied_by_plan([core["radar"]])), 9)
