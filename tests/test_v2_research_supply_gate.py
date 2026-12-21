@@ -150,6 +150,48 @@ class ReleasedTileTests(unittest.TestCase):
             self.assertFalse(planned_tap.released_belt_stands({}, released, TRUNK_BELT))
             self.assertEqual(planned_tap.released_tiles(folder, "other"), {})
 
+    def test_powered_lab_append_preserves_consumed_prefix_only_after_lane_proof(self):
+        with tempfile.TemporaryDirectory() as folder:
+            green = LogisticScience.__new__(LogisticScience)
+            green.path = Path(folder) / "logistic-science.json"
+            join = dict(name="transport-belt", position=dict(x=1.5, y=2.5), direction=12, unit_number=100)
+            labs = [
+                dict(
+                    name="lab",
+                    position=dict(x=i * 4 + 0.5, y=0.5),
+                    unit_number=i,
+                    electric_network_connected=True,
+                    energy=10,
+                    inventory={},
+                )
+                for i in range(1, 7)
+            ]
+            green.state = dict(
+                world_id="w",
+                plan=dict(entities=[]),
+                lab_join=join,
+                commissioned_lab_units=[1, 2, 3, 4],
+                requested_rate=10,
+                nominal_machine_rate=10,
+                rated_demand=dict(raw_items_per_minute={}),
+            )
+            green.science = SimpleNamespace(state=dict(stage=dict(labs=6), labs=dict(entities=labs)))
+            lane = dict(ok=True, tick=500, left={"logistic-science-pack": 1}, right={})
+            green.game = SimpleNamespace(query=lambda _: lane)
+            obs = dict(world_id="w", tick=500, entities=[join, *labs])
+            labs[-1]["inventory"] = {"logistic-science-pack": 1}
+            self.assertIsNone(green.proof(obs))
+            labs[-2]["inventory"] = labs[-1]["inventory"]
+            labs[0]["unit_number"] = 70
+            self.assertIsNone(green.proof(obs))
+            labs[0]["unit_number"] = 1
+            lane["left"] = {"iron-plate": 1}
+            self.assertIsNone(green.proof(obs))
+            self.assertEqual(green.state["commissioned_lab_units"], [1, 2, 3, 4])
+            lane["left"] = {"logistic-science-pack": 1}
+            self.assertEqual(green.proof(obs)["lab_units"], [1, 2, 3, 4, 5, 6])
+            self.assertEqual(json.loads(green.path.read_text())["commissioned_lab_units"], [1, 2, 3, 4, 5, 6])
+
     def test_an_unbuilt_tap_releases_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / planned_tap.STATE_FILE).write_text(json.dumps(bus_state(False)), encoding="utf-8")

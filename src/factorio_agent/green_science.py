@@ -1069,9 +1069,16 @@ class LogisticScience:
         if not green_stock:
             return self._fail("labs_without_green_packs", **starved_inputs(machines))
         lab_units = [e["unit_number"] for e in labs]
-        if all(e.get("inventory", {}).get("logistic-science-pack", 0) > 0 for e in labs):
-            self.state["commissioned_lab_units"] = lab_units
-        if self.state.get("commissioned_lab_units") != lab_units:
+        prior = self.state.get("commissioned_lab_units") or []
+        # A staged append preserves the exact powered prefix. Its packs can
+        # already have been consumed when the extension gets its first batch.
+        append = (
+            (self.science.state.get("stage") or {}).get("labs") == len(labs)
+            and 0 < len(prior) < len(labs)
+            and lab_units[: len(prior)] == prior
+        )
+        required = labs[len(prior) :] if append else labs
+        if prior != lab_units and not all(e.get("inventory", {}).get("logistic-science-pack", 0) > 0 for e in required):
             return self._fail("labs_changed_since_commissioning")
         turn = plan_transform(self.science.state["labs"])
         heading = turn.direction(12)
@@ -1103,9 +1110,9 @@ return result
             return self._fail(
                 "lab_lane_mixed", items=sorted(mixed | (set(lane.get(red_lane) or {}) - {"automation-science-pack"}))
             )
-        if lane[green_lane].get("logistic-science-pack", 0) > 0:
+        fresh = lane[green_lane].get("logistic-science-pack", 0) > 0
+        if fresh:
             self.state["lab_lane_evidence"] = dict(lane, receiver_unit=join["unit_number"])
-            _atomic_json(self.path, self.state)
         recent = self.state.get("lab_lane_evidence")
         if (
             not recent
@@ -1113,6 +1120,9 @@ return result
             or not 0 <= lane["tick"] - recent["tick"] <= 600
         ):
             return self._fail("no_green_on_the_lab_lane", **starved_inputs(machines))
+        if fresh or prior != lab_units:
+            self.state["commissioned_lab_units"] = lab_units
+            _atomic_json(self.path, self.state)
         greens = [e for e in machines if e.get("recipe") == "logistic-science-pack"]
         return {
             "tick": obs["tick"],
