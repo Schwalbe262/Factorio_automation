@@ -10,6 +10,7 @@ MODULES = (
     "early",
     "research",
     "mining",
+    "freight",
     "smelting_and_science",
     "bus_and_industry",
     "fluids",

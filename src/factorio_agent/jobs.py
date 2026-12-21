@@ -394,6 +394,12 @@ CAPABILITIES = {
         "requires": ["engine_production", "advanced_circuit_production", "chemical_production", "automation_science"],
         "effect": "normally build compact blue science from exact automatic engine, advanced-circuit and sulfur sources; preserve original labs and red/green feeds while adding a guarded south-side blue supply",
     },
+    "freight_track": {
+        "parameters": {"route": "fingerprint of the site-bound freight track and two stops"},
+        "requires": ["chemical_science", "defense_perimeter"],
+        "native_recipes": ["rail", "train-stop"],
+        "effect": "build a paid shuttle track and both stops and verify their positions and directions",
+    },
     "ammo_production": {
         "parameters": {},
         "requires": ["planned_main_bus"],

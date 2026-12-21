@@ -467,6 +467,14 @@ def execute(argv=None, services=None):
                     obs["trunk_return_feeds"] = feeds
             except Exception as exc:  # an estimate must never break observe
                 obs["trunk_return_feeds_error"] = f"{type(exc).__name__}: {exc}"[:200]
+            from .freight_track import receipt as freight_receipt
+
+            try:
+                track = freight_receipt(root, obs)
+                if track:
+                    obs["freight_track"] = track
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                obs["freight_track_error"] = f"{type(exc).__name__}: {exc}"[:200]
             from .defense_perimeter import growth_receipt as defense_growth_receipt
 
             try:
