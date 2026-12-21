@@ -102,6 +102,46 @@ class RailPlanTests(unittest.TestCase):
 
 
 class RailDirectionTests(unittest.TestCase):
+    def test_station_transfers_and_grid_in_every_orientation(self):
+        from factorio_agent.site.freight import _station, FORWARD
+        from factorio_agent.site.geometry import plan_rect
+        from factorio_agent.site.planzones import Zone
+
+        for side in "NESW":
+            for loading in (False, True):
+                with self.subTest(side=side, loading=loading):
+                    rect = Rect(-21, -5, 19, 7) if side in "EW" else Rect(-5, -21, 7, 19)
+                    zone = Zone("rail", "terminal", rect)
+                    plan = _station(zone, side, rect, "iron-ore", loading=loading)
+                    self.assertIsNotNone(plan)
+                    rows = plan["entities"]
+                    points = {}
+                    for row in rows:
+                        for tile in plan_rect(row).tiles():
+                            self.assertNotIn(tile, points)
+                            self.assertTrue(rect.contains(*tile))
+                            points[tile] = row["name"]
+                        if row["name"] == "straight-rail":
+                            self.assertTrue(all(v % 2 == 1 for v in row["position"].values()))
+                            self.assertEqual(row["direction"], 4 if side in "EW" else 0)
+                    self.assertEqual(plan["required_items"]["rail"], 19)
+                    self.assertEqual(plan["required_items"]["iron-chest"], 4)
+                    self.assertEqual(plan["required_items"].get("inserter", 0), 0 if loading else 2)
+                    self.assertEqual(plan["ports"][0]["direction"], "input" if loading else "output")
+                    for arm in rows:
+                        if arm["name"] not in ("inserter", "fast-inserter"):
+                            continue
+                        dx, dy = FORWARD[arm["direction"]]
+                        x, y = int(arm["position"]["x"] // 1), int(arm["position"]["y"] // 1)
+                        pickup, drop = points[x + dx, y + dy], points[x - dx, y - dy]
+                        if arm["name"] == "inserter":
+                            self.assertEqual((pickup, drop), ("transport-belt", "straight-rail"))
+                        else:
+                            order = ["transport-belt", "iron-chest", "straight-rail"]
+                            if not loading:
+                                order.reverse()
+                            self.assertEqual(order.index(drop) - order.index(pickup), 1)
+
     def test_shuttle_station_preserves_feeders_when_long_tracks_are_blocked(self):
         from factorio_agent.site.planbuild import Draft
         from factorio_agent.site.planrail import plan_unload
@@ -140,6 +180,12 @@ class RailDirectionTests(unittest.TestCase):
         self.assertEqual(len(shuttle.segments), 3)
         self.assertEqual(plan.validate(world), [])
         self.assertEqual(MasterPlan.from_json(plan.to_json()).corridor(shuttle.name), shuttle)
+        pair = plan.freight_stations()
+        self.assertEqual(pair["required_items"]["train-stop"], 2)
+        self.assertEqual(pair["required_items"]["fast-inserter"], 16)
+        self.assertEqual(pair["resource"], "coal")
+        self.assertEqual(MasterPlan.from_json(plan.to_json()).freight_stations(), pair)
+        self.assertIn("station materials", plan.summary())
         for leg in shuttle.rects:
             self.assertTrue(all(world.reserved_by(x, y) and not world.resource_at(x, y) for x, y in leg.tiles()))
 

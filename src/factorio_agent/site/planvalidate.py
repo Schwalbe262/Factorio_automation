@@ -261,6 +261,8 @@ def _check_rail(plan) -> list[str]:
             problems.append("rail shuttle enters across the loading tracks")
         else:
             problems += _check_corridor_geometry(shuttle, station.rect, target.rect)
+            if not plan.freight_stations():
+                problems.append("rail shuttle cannot fit aligned cargo and fuel transfer equipment")
     trunk = plan.corridor("rail:trunk")
     if trunk is not None:
         b = plan.bounds

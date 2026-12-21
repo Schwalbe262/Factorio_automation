@@ -81,6 +81,17 @@ class MasterPlan:
     def corridor(self, name: str) -> Corridor | None:
         return next((c for c in self.corridors if c.name == name), None)
 
+    def freight_stations(self) -> dict | None:
+        """The two site-bound terminals, excluding the line between them."""
+        from .freight import station_pair
+
+        route = self.corridor("corridor:rail:shuttle")
+        if route:
+            start, end = self.zone(route.source), self.zone(route.target)
+            if start and end and start.growth == route.from_side:
+                return station_pair(start, end, route.to_side, route.segments)
+        return None
+
     # ----- districts -------------------------------------------------------
     def allocate(
         self,
@@ -279,6 +290,10 @@ def plan_summary(plan: MasterPlan) -> str:
             f"{s.direction}{s.rect.width if s.direction in 'EW' else s.rect.height}" for s in corridor.segments
         )
         lines.append(f"{corridor.name:<28} {corridor.from_side}->{corridor.to_side} length {corridor.length} [{path}]")
+    stations = plan.freight_stations()
+    if stations:
+        bill = ", ".join(f"{n} {item}" for item, n in sorted(stations["required_items"].items()))
+        lines.append(f"shuttle {stations['resource']} station materials (excluding connecting track) {bill}")
     for a in plan.allocations:
         lines.append(
             f"block {a.name} {a.side} along {a.along0}-{a.along1} in {a.input_side} flow {a.flow} out {a.output_side}"

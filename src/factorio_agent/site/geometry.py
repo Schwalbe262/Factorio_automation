@@ -47,6 +47,8 @@ FOOTPRINTS = {
     "substation": (2, 2),
     "roboport": (4, 4),
     "splitter": (2, 1),
+    "straight-rail": (2, 2),
+    "train-stop": (2, 2),
     "offshore-pump": (1, 2),
     "rocket-silo": (9, 9),
     "gun-turret": (2, 2),
