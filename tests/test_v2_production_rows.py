@@ -206,6 +206,24 @@ class FluidRowTests(unittest.TestCase):
             self.assertIsNone(_processor_approach(blue, (x + 80.5, header[1]), band, 320))
             self.assertIsNone(_processor_approach(blue, header, None, 320))
 
+    def test_west_acid_manifold_uses_nested_northbound_circuit_belts(self):
+        from factorio_agent.production_site import _processor_approach
+
+        for x, y in ((130, -220), (-430, 320)):
+            band = (x, y, x + 28, y + 288)
+            blue = [[x + 31, y + 48], [x + 62, y + 64]]
+            header = (x - 281.5, y + 274.5)
+            p = _processor_approach(blue, header, band, 320)
+            self.assertLess(header[0], p.origin[0])
+            self.assertLess(p.origin[0], x)
+            self.assertLess(abs(p.origin[1] - header[1]), 320)
+            self.assertLess(blue[1][0], p.green_exit[0])
+            self.assertLess(p.green_exit[0], p.red_exit_x)
+            self.assertLess(p.north[1], p.green_north[1])
+            self.assertLess(p.green_north[1], y)
+            self.assertIsNone(_processor_approach(blue, header, band, 500))
+            self.assertIsNone(_processor_approach(blue, header, band, 240))
+
     def test_remote_east_acid_uses_separate_circuit_approaches(self):
         from factorio_agent.production_site import _processor_approach, _processor_leg
 

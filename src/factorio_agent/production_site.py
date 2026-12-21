@@ -270,9 +270,14 @@ def _routes(game, builder, obs, board, line, owner, product, block=None, catalog
                     game, builder, obs, found["source"], port, entities, keep_clear=[(x + i, y) for i in range(1, 6)]
                 )
         elif approach and port["item"] == "electronic-circuit":
-            y = xy(found["source"])[1]
-            via = [(approach.south_x - i, y + 40 + i, 4) for i in (0, 8)]
-            route = _processor_leg(game, builder, obs, found["source"], port, entities, via, **extra)
+            legs = dict(extra)
+            if hasattr(approach, "green_exit"):
+                via = [approach.green_exit]
+                legs["then_via"] = [approach.green_north]
+            else:
+                y = xy(found["source"])[1]
+                via = [(approach.south_x - i, y + 40 + i, 4) for i in (0, 8)]
+            route = _processor_leg(game, builder, obs, found["source"], port, entities, via, **legs)
         else:
             route = _feed_connection(game, builder, obs, found["source"], port, entities, **extra)
         if not route.get("ok"):
@@ -425,6 +430,11 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
             continue
         remote = item == "advanced-circuit" and xy(port)[1] < xy(tap["port"])[1] - 96
         if approach and item == "advanced-circuit":
+            via = [approach.north]
+            turns = {}
+            if hasattr(approach, "red_exit_x"):
+                turns["then_via"] = via
+                via = [(approach.red_exit_x, xy(tap["port"])[1] - 10, 0)]
             route = _processor_leg(
                 game,
                 builder,
@@ -432,8 +442,9 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
                 tap["port"],
                 port,
                 list(entities) + tap["entities"],
-                [approach.north],
+                via,
                 ignored_units=tap["remove_units"],
+                **turns,
             )
         else:
             with remedy.applied({"route_relax": 2}) if remote else nullcontext():
@@ -657,6 +668,24 @@ def _processor_approach(blue, header, band, limit):
     from types import SimpleNamespace
 
     x, y = header
+    if (
+        band
+        and x < band[0] < band[2] <= blue[0][0]
+        and band[1] <= y < band[3]
+        and x + limit < blue[1][0]
+        and y - band[1] < limit - 32
+        and band[0] - x > 96
+    ):
+        # Keep acid west of the bus. Send the two circuit belts around the
+        # north end on nested paths, leaving two chunks for head obstructions.
+        return SimpleNamespace(
+            origin=(x + 48, band[1] + 1.5),
+            escape=dict(x=x, y=band[1] - 12.5),
+            red_exit_x=blue[1][0] + 14.5,
+            green_exit=(blue[1][0] + 6.5, blue[0][1] - 2.5, 4),
+            north=(band[0] - 48.5, band[1] - 64.5, 12),
+            green_north=(band[0] - 48.5, band[1] - 56.5, 12),
+        )
     if band and x < band[0] and y > band[3] and blue[0][0] >= band[2] and y - (blue[1][1] + 2.5) > limit:
         # Leave room for the manifold, site survey offsets and the assembler header.
         # Red circuits clear the north end before turning south on the acid side.
@@ -891,6 +920,10 @@ def _fluid_blocks(game, obs, catalog, site, design, *, board=None, owner=None, s
             return []
         approach = _processor_approach(blue, anchor, band, limit["limit"])
         preferred = approach.origin if approach else _processing_origin(blue, anchor, band, limit["limit"])
+        if hasattr(approach, "green_exit"):
+            from .block_sites import survey_fluid_window
+
+            survey_fluid_window(site, obs, probe, preferred)
     blocks = []
     reserved = [
         block["reserved_area"]
