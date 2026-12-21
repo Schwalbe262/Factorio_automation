@@ -26,6 +26,23 @@ from .transport import xy
 STALL_TICKS = 3600  # one game minute without a finished product
 
 
+def protect_belt_feed(ex, obs):
+    """Use carried belts on the damaged source before spending them on a long extension."""
+    from .construction_supply import COLLECT_BATCH
+
+    item = "transport-belt"
+    if not obs.get("inventory", {}).get(item) or not obs.get("launch"):
+        return None
+    stock = getattr(getattr(ex, "bootstrap", None), "machine_stock", None)
+    if not callable(stock):
+        return None
+    source = stock(obs, item)
+    if not isinstance(source, dict) or source.get("stock", COLLECT_BATCH) >= COLLECT_BATCH:
+        return None
+    ex.builder._sync(obs)
+    return restore_belt_supply(ex.production_rows, obs, dict(evidence=dict(machine=source, missing=COLLECT_BATCH)))
+
+
 def restore_belt_supply(rows, obs, result):
     """Repair a damaged belt source when its stock cannot fill a collection batch."""
     from .construction_supply import COLLECT_BATCH

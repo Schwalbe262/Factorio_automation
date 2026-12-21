@@ -1664,6 +1664,12 @@ class StarterExecutors:
                     expansion = grow_circuits(self, obs, tail=True)
                     if expansion:
                         return expansion
+            if capability in ("bus_lane", "mining_outpost"):
+                from .machine_stock import protect_belt_feed
+
+                repair = protect_belt_feed(self, obs)
+                if repair:
+                    return repair
             result = handler_for(capability).step(self, obs, parameters)
             if (
                 result

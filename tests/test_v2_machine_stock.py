@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 from factorio_agent.construction_supply import HANDCRAFT_LIMIT, V2Bootstrap, validate_take_many
 from factorio_agent.core.deterministic_bootstrap import DeterministicBootstrap
-from factorio_agent.machine_stock import STALL_TICKS, MachineStock, restore_belt_supply
+from factorio_agent.machine_stock import STALL_TICKS, MachineStock, protect_belt_feed, restore_belt_supply
 from factorio_agent.production_rows import BLOCK_PREFIX, ProductionRows
 
 ITEM = "transport-belt"
@@ -78,6 +78,20 @@ class MachineStockTests(Fixture):
         self.rows.save(ITEM, dict(self.state, plan=plan, catalog_fingerprint="fp"))
         obs["entities"].pop(1)
         return obs, dict(evidence=dict(machine=self.stock(obs, ITEM)))
+
+    @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
+    def test_carried_pair_repairs_source_before_long_extension(self, check):
+        obs, _ = self.damaged_row()
+        obs["launch"] = {"rockets_launched": 0}
+        self.bootstrap.machine_stock = lambda obs, item: self.stock(obs, item)
+        ex = SimpleNamespace(bootstrap=self.bootstrap, builder=self.rows.builder, production_rows=self.rows)
+        self.rows.builder.ensure_plan.return_value = dict(BELT, type="build")
+        self.assertIsNone(protect_belt_feed(ex, obs))
+        obs["inventory"][ITEM] = 2
+        self.assertEqual(protect_belt_feed(ex, obs)["position"], BELT["position"])
+        obs["entities"].append(live(BELT, 4))
+        self.assertIsNone(protect_belt_feed(ex, obs))
+        check.assert_called_once()
 
     @patch("factorio_agent.planning.preflight", return_value=dict(ok=True))
     def test_remaining_belt_below_collection_batch_does_not_mask_damage(self, check):
