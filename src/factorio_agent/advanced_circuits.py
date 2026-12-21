@@ -1213,9 +1213,15 @@ class AdvancedCircuitProduction:
         return None
 
     def _planned_splitters(self, obs):
+        from .planned_tap import sync_science_priorities
+
+        # A later processor row can share the iron splitter. Check the published
+        # priorities without modifying the commissioned block during proof.
+        view = dict(self.state, taps=deepcopy(self.state["taps"]), plan={"entities": []})
+        sync_science_priorities(self.path.parent, view)
         live = {xy(e): e for e in obs["entities"] if e["name"] == "splitter"}
         result = {}
-        for tap in self.state["taps"]:
+        for tap in view["taps"]:
             spec = tap["splitter"]
             actual = live.get(xy(spec))
             source = self.state["tap_sources"].get(tap["item"])

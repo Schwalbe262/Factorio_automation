@@ -765,13 +765,19 @@ class ConsumerTests(unittest.TestCase):
     def test_processor_green_feed_shares_iron_only_with_live_downstream_red_circuits(self):
         self._restore_branch("production_row_electronic-circuit__belt")
 
-    def _restore_branch(self, owner):
+    def test_red_circuit_branch_shares_with_downstream_processor_and_proves_new_priority(self):
+        self._restore_branch("advanced_circuit_production", downstream="production_row_electronic-circuit__belt")
+
+    def _restore_branch(self, owner, downstream="advanced_circuit_production"):
         with TemporaryDirectory() as root:
             h = Harness(root, direction="W")
             green = self.connect(h, owner=owner, ports=(("iron-plate", 15),))["taps"][0]
             green["built"] = True
             pt.publish(h.root, "w", [green])
-            circuit = self.connect(h, owner="advanced_circuit_production", ports=(("iron-plate", 35),))["taps"][0]
+            circuit = self.connect(h, owner=downstream, ports=(("iron-plate", 35),))["taps"][0]
+            self.assertFalse(pb.shares_science_iron(green, [dict(circuit, built=True, lane=99)]))
+            self.assertFalse(pb.shares_science_iron(green, [dict(circuit, built=False)]))
+            self.assertFalse(pb.shares_science_iron(green, [dict(circuit, built=True, item="copper-plate")]))
             pt.publish(h.root, "w", [circuit])
             state = pt._read(h.root / pt.STATE_FILE)
             state["catalog_fingerprint"] = "c"
@@ -799,6 +805,18 @@ class ConsumerTests(unittest.TestCase):
             self.assertEqual(h.board()["shared_main_bus"], pb.publication(pt._read(h.root / pt.STATE_FILE)))
             live[0]["splitter_output_priority"] = "none"
             self.assertIsNone(restore())
+            if owner == "advanced_circuit_production":
+                from factorio_agent.advanced_circuits import AdvancedCircuitProduction
+
+                block = AdvancedCircuitProduction.__new__(AdvancedCircuitProduction)
+                block.path = h.root / "advanced-circuits.json"
+                block.state = dict(
+                    world_id="w", catalog_fingerprint="c", taps=[green], tap_sources={"iron-plate": green["port"]}
+                )
+                self.assertIn("iron-plate", block._planned_splitters(h.obs(live)))
+                self.assertNotEqual(green["splitter"]["splitter_output_priority"], "none")
+                live[0]["splitter_output_priority"] = green["splitter"]["splitter_output_priority"]
+                self.assertFalse(block._planned_splitters(h.obs(live)))
 
     def test_cutover_configures_each_built_tap_splitter_once(self):
         with TemporaryDirectory() as root:

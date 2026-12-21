@@ -122,6 +122,9 @@ def feed_priorities(feed: dict) -> dict:
     return branch_priorities(feed["splitter"], feed["source"]["position"])
 
 
+RED_CIRCUITS = "advanced_circuit_production"
+PROCESSOR_CIRCUITS = "production_row_electronic-circuit__belt"
+CIRCUIT_BRANCHES = {RED_CIRCUITS, PROCESSOR_CIRCUITS}
 SCIENCE_IRON_BRANCHES = {
     # Repeated construction pickups can keep these early branches drawing
     # plates even when their science and acid machines are buffered.
@@ -130,7 +133,7 @@ SCIENCE_IRON_BRANCHES = {
     "logistic_science",
     # The processor feed can consume the iron needed by the red circuit
     # line's own green assembler farther down the same trunk.
-    "production_row_electronic-circuit__belt",
+    *CIRCUIT_BRANCHES,
     "production_row_engine-unit",
     "production_row_engine-unit__belt",
     "steel_production",
@@ -138,7 +141,8 @@ SCIENCE_IRON_BRANCHES = {
 
 
 def shares_science_iron(tap, peers):
-    """Share iron with downstream red circuits once both consumers are built on the same lane."""
+    """Share iron between the two circuit lines in either order on a commissioned lane."""
+    downstream = PROCESSOR_CIRCUITS if tap.get("owner") == RED_CIRCUITS else RED_CIRCUITS
     return (
         tap.get("owner") in SCIENCE_IRON_BRANCHES
         and tap.get("item") == "iron-plate"
@@ -146,7 +150,7 @@ def shares_science_iron(tap, peers):
         and "lane" in tap
         and "along" in tap
         and any(
-            other.get("owner") == "advanced_circuit_production"
+            other.get("owner") == downstream
             and other.get("item") == "iron-plate"
             and other.get("built")
             and other.get("lane") == tap["lane"]

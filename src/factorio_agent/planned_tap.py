@@ -67,7 +67,7 @@ from pathlib import Path
 from .board import blocks_without_bus, entity, foreign_belts, surface_conflict
 from .core.deterministic_builder import _plan
 from .core.deterministic_state import _atomic_json
-from .planned_bus import branch_priorities, configure_action, splitter_side, tap_priorities
+from .planned_bus import CIRCUIT_BRANCHES, branch_priorities, configure_action, splitter_side, tap_priorities
 from .routing import VECTORS
 from .site.busframe import Bus, compass_of, right_of
 from .smelting import merge_entities
@@ -898,7 +898,7 @@ def publish(root, world_id: str, taps) -> dict | None:
                 trunk.update(length=target, tail={"x": x, "y": y})
     if changed:
         state["taps"] = list(known.values())
-    if any(t.get("owner") == "advanced_circuit_production" for t in taps):
+    if any(t.get("owner") in CIRCUIT_BRANCHES for t in taps):
         changed |= annotate_state(state)
     bus = publication(state)
     if changed:
@@ -1282,7 +1282,7 @@ def restore_science_iron(root, builder, obs, fingerprint):
         or board.get("shared_main_bus") != publication(state)
     ):
         return None
-    circuits = [t for t in standing if t.get("owner") == "advanced_circuit_production"]
+    circuits = [t for t in standing if t.get("owner") in CIRCUIT_BRANCHES]
     if publish(root, obs["world_id"], circuits) is None:
         return configure_action(builder, obs, rows)
     return None
@@ -1293,13 +1293,11 @@ def configure(builder, obs, taps, *, root=None) -> dict | None:
     from .planned_bus import SCIENCE_IRON_BRANCHES, shares_science_iron
 
     peers = []
-    if root is not None and any(
-        t.get("owner") in SCIENCE_IRON_BRANCHES or t.get("owner") == "advanced_circuit_production" for t in taps
-    ):
+    if root is not None and any(t.get("owner") in SCIENCE_IRON_BRANCHES for t in taps):
         state = _read(Path(root) / STATE_FILE)
         if state.get("world_id") == obs["world_id"]:
             peers = state.get("taps", [])
     rows = [(tap["splitter"], tap_priorities(tap, peers)) for tap in taps]
-    if any(t.get("owner") == "advanced_circuit_production" for t in taps):
+    if any(t.get("owner") in CIRCUIT_BRANCHES for t in taps):
         rows.extend((t["splitter"], tap_priorities(t, peers)) for t in peers if shares_science_iron(t, peers))
     return configure_action(builder, obs, rows)
