@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 import hashlib
 import json
 import re
@@ -263,6 +263,7 @@ class WaterGathering:
                         "refinery": self.source_key == "refinery-water",
                         "acid": self.source_key == "acid-intake" and "refinery-water" not in ports,
                         "sulfur": self.source_key == "sulfur-intake",
+                        "avoid_nests": self.source_key == "brick-water",
                     }
                 ),
             )
@@ -271,9 +272,14 @@ class WaterGathering:
             # A second overlapping shore survey reaches eight chunks out
             # without widening the bounded native scan.
             outer = dict(x=goal["x"] + (-96 if x < band[0] else 96), y=goal["y"])
-            sites = budget.game.query(
-                WATER_SITES_LUA.replace("PAYLOAD", _payload(dict(goal=outer, local_intake=True, offsets=offsets)))
-            )
+            # An exposed lake edge can be the only shore directly outboard.
+            # Try the overlapping shore toward the longer end of the bus too.
+            along = dict(x=goal["x"], y=goal["y"] + (96 if 2 * y <= band[1] + band[3] else -96))
+            for point in (outer, along):
+                args = dict(goal=point, local_intake=True, offsets=offsets, avoid_nests=True)
+                sites = budget.game.query(WATER_SITES_LUA.replace("PAYLOAD", _payload(args)))
+                if not sites.get("ok") or sites.get("sites") or budget.expired():
+                    break
         if not sites.get("ok"):
             return sites
         failures = []
@@ -386,6 +392,14 @@ class WaterGathering:
             old = plan = desired
         if plan.get("defense_scope_id") != scope:
             return {"status": "blocked", "reason": "water_reserved_defense_scope_changed"}
+        previous = self.state.get("empty_claim")
+        if previous and old == previous:
+            occupied = {(q["position"]["x"], q["position"]["y"]) for q in previous["entities"]}
+            if self.state["bindings"] or any(
+                (e["position"]["x"], e["position"]["y"]) in occupied for e in obs["entities"] if e.get("position")
+            ):
+                return {"status": "blocked", "reason": "water_previous_claim_no_longer_empty"}
+            old = None
         if old and old != plan:
             return {"status": "blocked", "reason": "water_reservation_changed"}
         if any(
@@ -398,6 +412,34 @@ class WaterGathering:
             board["blocks"][self.block_id] = plan
             _atomic_json(path, board)
         return None
+
+    def _replace_exposed_intake(self, obs, result):
+        """Relocate only an unbuilt secondary intake whose own guard was lost."""
+        if (
+            self.source_key != "brick-water"
+            or self.state.get("phase") != "build"
+            or self.state.get("bindings")
+            or self.state.get("construction_authorized")
+            or result.get("reason") != "existing_defense_post_missing_requires_explicit_repair"
+        ):
+            return result
+        scope_id = self.state["defense_scope_id"]
+        scope = self.perimeter.state["coverage_scopes"].get(scope_id)
+        post = result.get("evidence", {}).get("post")
+        if not scope or scope["commissioned"] or post not in scope["new_posts"]:
+            return result
+        report = self.perimeter.inspect(obs)
+        if not report.get("ok") or report.get("changed") or post not in report["missing"]:
+            return result
+        planner = copy(self)
+        planner.state = {}
+        replacement = planner.prepare(obs)
+        if not replacement.get("ok") or replacement["defense_scope_id"] == scope_id:
+            return result
+        replacement["empty_claim"] = self.state["plan"]
+        self.state = replacement
+        self._save()
+        return {"status": "waiting", "reason": "water_replacing_exposed_empty_intake"}
 
     def step(self, obs):
         if not self.state:
@@ -418,7 +460,7 @@ class WaterGathering:
             obs, self.state["defense_scope_id"], [self.state["core"]["reserved_area"]]
         )
         if result is not None:
-            return result
+            return self._replace_exposed_intake(obs, result)
         if not self.state.get("construction_authorized"):
             coast = self.game.query(
                 WATER_CORE_PREFLIGHT_LUA.replace(
@@ -533,6 +575,8 @@ for i=1,math.min(192,#rows)do
   local p={x=q.position.x+delta[1],y=q.position.y+delta[2]}
   if not clear or adjacent(p,1.49) or not s.can_place_entity{name="pipe",position=p,force=f}then clear=false;break end
  end
+ if clear and args.avoid_nests and s.count_entities_filtered{position=q.position,radius=48,force="enemy",
+  type={"unit-spawner","turret"},limit=1}>0 then clear=false end
  if clear then selected[#selected+1]=q;if #selected==24 then break end end
 end
 return {ok=true,sites=selected,preserved_pumps=preserved}

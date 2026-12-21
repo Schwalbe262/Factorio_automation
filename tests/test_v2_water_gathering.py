@@ -266,9 +266,41 @@ class WaterGatheringTests(unittest.TestCase):
             self.game.query.reset_mock()
             self.sites["sites"] = []
             self.assertFalse(c.prepare(self.obs)["ok"])
-            self.assertEqual(self.game.query.call_count, 2)
+            self.assertEqual(self.game.query.call_count, 3)
             self.assertIn(str(expected + (-96 if x < 0 else 96)), self.game.query.call_args_list[1].args[0])
+            self.assertIn(str(expected), self.game.query.call_args_list[2].args[0])
             self.sites["sites"] = [{"position": {"x": 10.5, "y": 10.5}, "direction": 0}]
+
+    @patch("factorio_agent.transport.bus_band", return_value=(0, 0, 20, 320))
+    def test_only_empty_brick_intake_can_relocate_after_own_guard_loss(self, band):
+        path = self.root / "pcb-board.json"
+        board = json.loads(path.read_text())
+        board["blocks"]["brick_production"] = {"reserved_area": [[26, 10], [34, 20]]}
+        path.write_text(json.dumps(board))
+        c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="brick-water")
+        c.state = c.prepare(self.obs)
+        self.assertIsNone(c._reserve(self.obs))
+        old = deepcopy(c.state)
+        scope = dict(commissioned=False, new_posts=["g"])
+        self.perimeter.state = {"coverage_scopes": {old["defense_scope_id"]: scope}}
+        self.perimeter.inspect = Mock(return_value=dict(ok=True, changed=[], missing=["g"]))
+        blocked = dict(status="blocked", reason="existing_defense_post_missing_requires_explicit_repair")
+        blocked["evidence"] = dict(post="other")
+        self.perimeter.ensure_coverage.return_value = blocked
+        self.sites["sites"][0]["position"] = dict(x=120.5, y=70.5)
+        self.assertEqual(c.step(self.obs), blocked)
+        blocked["evidence"]["post"] = "g"
+        scope["commissioned"] = True
+        self.assertEqual(c.step(self.obs), blocked)
+        scope["commissioned"] = False
+        self.assertEqual(c.step(self.obs)["reason"], "water_replacing_exposed_empty_intake")
+        c = WaterGathering(self.game, self.builder, self.cat, self.perimeter, source_key="brick-water")
+        occupied = dict(self.obs, entities=old["plan"]["entities"])
+        self.assertEqual(c._reserve(occupied)["reason"], "water_previous_claim_no_longer_empty")
+        self.assertEqual(json.loads(path.read_text())["blocks"][c.block_id], old["plan"])
+        self.assertIsNone(c._reserve(self.obs))
+        self.assertEqual(json.loads(path.read_text())["blocks"][c.block_id], c.state["plan"])
+        self.builder.ensure_plan.assert_not_called()
 
     def install(self):
         self.c.state = self.c.prepare(self.obs)
