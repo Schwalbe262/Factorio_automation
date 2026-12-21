@@ -896,6 +896,12 @@ if not s.can_place_entity{name=x.name,position=x.position,direction=x.direction 
 if inv.remove{name=item,count=1}~=1 then return failure("missing_item:"..item) end
 local e=s.create_entity{name=x.name,position=x.position,direction=x.direction or 0,force=f,type=x.belt_to_ground_type,raise_built=true,player=a.player}
 if not e then inv.insert{name=item,count=1};return failure("build_failed") end
+if x.processor_ghost and x.name=="steel-chest" then
+ local chest=e.get_inventory(defines.inventory.chest)
+ if not chest or not chest.supports_bar() or #chest<3 then return failure("processor_stock_bar_unsupported") end
+ chest.set_bar(3)
+ if chest.get_bar()~=3 then return failure("processor_stock_bar_rejected") end
+end
 if processor then
  e.set_recipe("processing-unit")
  e.direction=x.direction or 0

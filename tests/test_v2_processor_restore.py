@@ -138,6 +138,23 @@ class ProcessorRepair(TestCase):
         self.assertIsNone(self.step())
         self.ex.game.query.assert_not_called()
 
+    def test_lost_stock_chest_is_restored_before_the_row_only_from_its_exact_ghost(self):
+        chest = self.state["line"]["tail"]["chest"]
+        self.state["line"]["bar_slots"] = 2
+        self.obs["entities"][0] = dict(chest, name="entity-ghost", unit_number=93)
+        self.ex.builder.ensure_plan.return_value = dict(chest, type="build")
+        action = self.step()
+        self.assertEqual((action["name"], action["processor_ghost"]), ("steel-chest", 93))
+        self.assertEqual(self.check.call_args.kwargs["ignored_units"], [93])
+        self.ex.game.query.return_value = dict(ok=True, matched=False)
+        self.assertIsNone(self.step())
+        self.ex.game.query.return_value = dict(ok=True, matched=True)
+        self.state["line"]["bar_slots"] = 4
+        self.assertIsNone(self.step())
+        self.state["line"]["bar_slots"] = 2
+        self.obs["entities"].pop(0)
+        self.assertIsNone(self.step())
+
     def test_power_before_machine_and_no_substituted_build(self):
         pole = dict(name="small-electric-pole", position=dict(x=5.5, y=1.5), direction=0)
         self.state["plan"]["entities"].append(pole)

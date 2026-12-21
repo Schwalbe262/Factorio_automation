@@ -9,6 +9,7 @@ from .transport import xy
 ITEM = "processing-unit"
 MACHINE = "assembling-machine-2"
 ORDER = (
+    "steel-chest",
     "small-electric-pole",
     "transport-belt",
     "fast-inserter",
@@ -110,7 +111,13 @@ def restore(ex, obs):
     live = {(e["name"], xy(e)): e for e in obs["entities"] if e.get("unit_number")}
     chest = state["line"]["tail"]["chest"]
     if (chest["name"], xy(chest)) not in live:
-        return None
+        # An attack may take the output chest and its power poles together.
+        # Restore only the published tail before resuming any other repairs.
+        if chest["name"] != "steel-chest" or state["line"].get("bar_slots") != 2:
+            return None
+        missing = [q for q in missing if q == chest]
+    else:
+        missing = [q for q in missing if q["name"] != "steel-chest"]
     for q in sorted(missing, key=lambda q: ORDER.index(q["name"])):
         name = q["name"]
         ghost = ghosts[xy(q)]
