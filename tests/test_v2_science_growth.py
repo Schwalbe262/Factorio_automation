@@ -166,6 +166,11 @@ class GrowthRuleTests(unittest.TestCase):
         result = sg.growth_decision(catalog(), row, obs, FAST_QUEUE, deepcopy(AMPLE))
         self.assertGreater(result["target_machines"], 2, result["reason"])
         self.assertEqual(result["build_before_shortage"], RED)
+        extra = result["target_machines"] - 2
+        self.assertEqual(result["upcoming_entities"]["assembling-machine-1"], extra)
+        obs["entities"].append(sg.machine_slots(row["science"])[2][0])
+        partial = sg.growth_decision(catalog(), row, obs, FAST_QUEUE, deepcopy(AMPLE))
+        self.assertEqual(partial["upcoming_entities"].get("assembling-machine-1", 0), extra - 1)
         self.assertFalse(sg.growth_decision(catalog(), row, obs, FAST_QUEUE, {})["grow"])
 
     def decide(self, row, obs):
@@ -178,6 +183,8 @@ class GrowthRuleTests(unittest.TestCase):
         self.assertGreater(decision["target_labs"], 2)
         self.assertLessEqual(decision["target_labs"], 4)  # one step adds at most max_step labs
         self.assertEqual(decision["target_machines"], 2)
+        self.assertEqual(decision["upcoming_entities"]["lab"], decision["target_labs"] - 2)
+        self.assertNotIn("assembling-machine-1", decision["upcoming_entities"])
         json.dumps(decision, allow_nan=False)
 
     def test_idle_labs_never_get_more_labs(self):

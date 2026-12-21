@@ -9,7 +9,8 @@ one pair, 1.8 MW, labs/assemblers/drills ``low_power``). Rules:
    their nameplate; demand = the nameplate draw of every electric consumer that is working or
    short of power (inserters at ``INSERTER_DUTY``); brownout = the share of electric consumers
    ``low_power`` / ``no_power``; upcoming = known loads not built yet (``UPCOMING``: a queued or
-   open rocket silo, a job waiting on power headroom). Needed = demand (at least capacity + one
+   open rocket silo, selected plate and science growth, a job waiting on power headroom).
+   Needed = demand (at least capacity + one
    pair while browned out) + upcoming, x ``MARGIN``.
 2. Step: ``pairs`` = ceil((needed - capacity) / pair nameplate), at least one; one
    ``steam_expansion`` stage at a time (``{"stage": k}``, stage 1 is the roadmap's ``{}``), each
@@ -159,6 +160,33 @@ def _radar_capacity_kw(jobs, tick, engines):
     return 0
 
 
+def _expansion_loads(observation, jobs):
+    """Only selected packages. Open plate jobs suppress their own forecast via throughput_growth._settling."""
+    science = observation.get("science_growth") or {}
+    if science.get("grow") and science.get("upcoming_entities"):
+        yield "science_growth", science["upcoming_entities"]
+    for row in (observation.get("throughput_growth") or {}).get("plates", ()):
+        if not row.get("grow"):
+            continue
+        if any(
+            job.get("status") in ("blocked", "failed")
+            and job.get("capability") == stage["capability"]
+            and job.get("parameters") == stage["parameters"]
+            for stage in row.get("stages", ())
+            for job in jobs
+        ):
+            continue
+        package = row.get("package") or {}
+        # Each paired slot adds two burner furnaces with two electric arms each.
+        yield (
+            "throughput_growth",
+            {
+                "electric-mining-drill": 2 * package.get("pairs", 0),
+                "inserter": 4 * package.get("furnace_slots", 0),
+            },
+        )
+
+
 def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dict:
     """``power_growth`` receipt: capacity, demand, brownout, upcoming loads, needed pairs (pure)."""
     from .power_grid import generating
@@ -189,6 +217,14 @@ def power_receipt(observation: Mapping, catalog, jobs=(), queue_nodes=()) -> dic
             s["capability"] for s in sources
         }:
             sources.append({"capability": row.get("capability"), "kw": None, "reason": str(row.get("reason"))[:120]})
+    for capability, counts in _expansion_loads(observation, jobs or ()):
+        load = sum(
+            count * _kw(catalog, name) * (INSERTER_DUTY if "inserter" in name else 1.0)
+            for name, count in counts.items()
+        )
+        if load > 0:
+            upcoming += load
+            sources.append({"capability": capability, "kw": round(load, 1), "entities": counts})
     pair = pair_kw(catalog)
     need = max(demand, capacity + pair if brownout >= 0.1 else 0.0) + upcoming
     if any(s["kw"] is None for s in sources):

@@ -356,6 +356,27 @@ class PowerGrowthTests(unittest.TestCase):
         queued = [dict(node, status="pending")]
         self.assertEqual(pg.power_growth_nodes(done, queued, {"power_growth": receipt}, caps), [])
 
+    def test_plate_and_research_growth_request_steam_before_a_brownout(self):
+        from factorio_agent import power_growth as pg
+
+        engines = [dict(name="steam-engine", status_name="working")] * 4
+        active = [dict(name="electric-mining-drill", status_name="working", electric_network_id=1)] * 32
+        obs = dict(entities=engines + active)
+        done = [dict(capability="steam_expansion", parameters={}, status="succeeded")]
+        self.assertFalse(pg.power_receipt(obs, self.CATALOG, done)["grow"])
+        mining = dict(capability="mining_outpost", parameters=dict(resource="iron-ore", rate_per_minute=180))
+        plate = dict(grow=True, stages=[mining], package=dict(pairs=1, furnace_slots=2))
+        obs["throughput_growth"] = dict(plates=[plate, dict(plate, grow=False)])
+        obs["science_growth"] = dict(grow=True, upcoming_entities={"lab": 2, "inserter": 2})
+        result = pg.power_receipt(obs, self.CATALOG, done)
+        self.assertEqual(result["upcoming_kw"], round(180 + 120 + 10 * 14.7 * pg.INSERTER_DUTY, 1))
+        self.assertEqual(result["brownout_share"], 0)
+        self.assertEqual(result["pairs_short"], 1)
+        nodes = pg.power_growth_nodes(done, [], dict(power_growth=result), {"steam_expansion": {}})
+        self.assertEqual(nodes[0]["parameters"], {"stage": 2})
+        for status in ("blocked", "failed"):
+            self.assertFalse(pg.power_receipt(obs, self.CATALOG, done + [dict(mining, status=status)])["grow"])
+
     def test_a_queued_rocket_silo_counts_as_an_upcoming_load(self):
         from factorio_agent import power_growth as pg
 

@@ -883,6 +883,13 @@ def growth_decision(catalog, state, observation, targets, evidence, *, expected=
         row["build_before_shortage"] = RED_PACK
     if row["target_machines"] > stage["machine_slots"]:
         row["frame"]["extend_to"] = frame  # science.grow republishes the wider frame before it builds
+    if row["grow"]:
+        from collections import Counter
+
+        seen = _observed(observation)
+        groups = (lab_slots(state["labs"]) or [])[labs : row["target_labs"]]
+        groups += frame_slot_groups(state["science"], state["plan"]["entities"])[machines : row["target_machines"]]
+        row["upcoming_entities"] = dict(Counter(e["name"] for group in groups for e in group if _key(e) not in seen))
     # Declared with the decision: throughput_growth adds what exceeds the taps (undeclared_plate_draw).
     row["plate_draw_per_minute"] = plate_draw(state, row["target_machines"])
     return row
