@@ -11,6 +11,7 @@ from factorio_agent.core.deterministic_builder import _plan
 from factorio_agent.core.deterministic_state import _atomic_json
 from .board import built_keys, entity, hardware_conflicts, planned_unbuilt_hardware, unboarded_plans
 from .power_grid import plan_connection as power_connection
+from .site.freight import feeder_obstacles
 from .transport import plan_connection as belt_connection, underground_proof, xy
 from .planning import preflight
 from .site.transform import apply as apply_transform
@@ -880,13 +881,17 @@ class SmeltingDistrict:
         owned = [dict(e) for e in _unbuilt_entities(obs, unboarded) if e["name"] not in ("transport-belt",)]
         # The district -> bus head corridor stays free of the district (its plate feeds use it).
         header = bus_header_tiles(master)
-        header_keepouts = [entity(RESERVED_TILE, x, y) for x, y in sorted(header)]
+        stations, rail = feeder_obstacles(master)
+        fixed = header | stations
+        land = fixed | rail
+        header_keepouts = [entity(RESERVED_TILE, x, y) for x, y in sorted(fixed)]
+        rail_keepouts = [entity(RESERVED_TILE, x, y) for x, y in sorted(rail)]
         for candidate in planned + fallback:
             area = candidate["area"]
             growth = [e for b in candidate["banks"] for e in b.get("growth_entities", [])]
             if hardware_conflicts(self.builder, candidate["entities"] + growth, unbuilt):
                 continue
-            if header and any(area[0][0] < x < area[1][0] and area[0][1] < y < area[1][1] for x, y in header):
+            if land and any(area[0][0] < x < area[1][0] and area[0][1] < y < area[1][1] for x, y in land):
                 continue
             if any(
                 area[0][0] < b["reserved_area"][1][0]
@@ -996,6 +1001,8 @@ return {ok=true,legal=legal}
                     )
                     if ratio != ROUTE_DETOUR:
                         detour = {"max_detour_ratio": ratio}
+                if rail:
+                    detour["tunnel_under"] = rail
                 route = belt_connection(
                     game, self.builder, obs, source, destination, es + keepouts + owned, **guided(guide), **detour
                 )
@@ -1025,7 +1032,7 @@ return {ok=true,legal=legal}
                     self.builder,
                     obs,
                     pole["position"],
-                    [e for e in es if e["name"] != "small-electric-pole"] + keepouts + owned,
+                    [e for e in es if e["name"] != "small-electric-pole"] + keepouts + owned + rail_keepouts,
                 )
                 if not power.get("ok"):
                     failures.append({"stage": "power", "area": site["area"], "reason": power.get("reason")})
@@ -1061,6 +1068,9 @@ return {ok=true,legal=legal}
                 )
                 continue
             tunnels = pair_cells(p for route in routes for p in route.get("underground_pairs", []))
+            if (rail or stations) and (set().union(*boxes) & (rail | stations) or tunnels & stations):
+                failures.append({"stage": "rail", "area": site["area"], "reason": "district_blocks_freight_shuttle"})
+                continue
             if header and (set().union(*boxes) | tunnels) & header:
                 failures.append(
                     {"stage": "bus_header", "area": site["area"], "reason": "plan_entity_in_bus_header_corridor"}

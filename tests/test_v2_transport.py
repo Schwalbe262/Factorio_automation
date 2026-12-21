@@ -8,6 +8,23 @@ from factorio_agent.power_layout import V2FactoryBuilder
 
 
 class LayeredCorridorTests(unittest.TestCase):
+    def test_unbuilt_track_requires_buried_span_and_clear_mouths(self):
+        game = SimpleNamespace(query=lambda _: {"ok": True, "blocked": [], "max_span": 5})
+        geometry = V2FactoryBuilder.__new__(V2FactoryBuilder)
+        builder = SimpleNamespace(_occupied_by_plan=geometry._occupied_by_plan, can_place=lambda _: {"ok": True})
+        a = {"item": "iron-ore", "position": {"x": 0.5, "y": 0.5}, "facing": 4}
+        b = dict(a, position={"x": 16.5, "y": 0.5})
+        obs = {"world_id": "w", "entities": []}
+        rail = {(x + 0.5, y + 0.5) for x in (7, 8) for y in range(-12, 13)}
+        route = plan_connection(game, builder, obs, a, b, tunnel_under=rail)
+        self.assertTrue(route["ok"])
+        self.assertEqual(len(route["underground_pairs"]), 1)
+        pair = route["underground_pairs"][0]
+        self.assertEqual(tuple(pair["input"]), (6.5, 0.5))
+        self.assertEqual(tuple(pair["output"]), (9.5, 0.5))
+        rail.update((x + 0.5, y + 0.5) for x in (9, 10, 11) for y in range(-12, 13))
+        self.assertFalse(plan_connection(game, builder, obs, a, b, tunnel_under=rail)["ok"])
+
     def test_index_keeps_side_feed_even_when_an_aligned_belt_also_feeds_the_start(self):
         from factorio_agent.transport import _compile_crossings, _crossing_index
 

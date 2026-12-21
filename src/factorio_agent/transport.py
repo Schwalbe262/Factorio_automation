@@ -791,6 +791,7 @@ def plan_connection(
     max_detour_ratio=None,
     keep_clear=(),
     released_block=None,
+    tunnel_under=(),
 ):
     """``_plan_connection``; a post-mortem dry run notes every route attempt (``evidence_capture``).
 
@@ -808,6 +809,8 @@ def plan_connection(
     )
     if keep_clear:
         options["keep_clear"] = tuple(tuple(p) for p in keep_clear)
+    if tunnel_under:
+        options["tunnel_under"] = frozenset(tunnel_under)
     if released_block is not None:
         options["released_block"] = released_block
     result = _plan_connection(game, builder, obs, source, destination, reserved, **options)
@@ -935,6 +938,7 @@ def _plan_connection(
     max_detour_ratio=None,
     keep_clear=(),
     released_block=None,
+    tunnel_under=(),
     short_legs=False,
     skeleton_turns=6,
     corner_exit=False,
@@ -1204,6 +1208,11 @@ return {ok=true,blocked=blocked,clearable=clearable,max_span=prototypes.entity["
     hard -= ends
     surface = {xy(e) for e in foreign if e["name"] in ("transport-belt", "pipe")}
     crossing_index = _crossing_index(foreign, pipes)
+    if tunnel_under and crossing_index.get("ok"):
+        # Planned rails have no native belt direction or merge semantics.
+        # Require a verified straight underground span or a different route.
+        crossing_index["crossable"].update(tunnel_under)
+        surface.update(tunnel_under)
     rejected = 0
 
     def accepts_layers(candidate):

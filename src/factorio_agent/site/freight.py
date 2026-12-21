@@ -198,12 +198,9 @@ def _connect(base, mine, segments):
     return rows
 
 
-def extra_clearance(pair, rects):
-    """Reserve the inside of each bend beyond the rectangular route bands."""
-    from .corridors import subtract_rects
+def _track_areas(pair):
     from .geometry import Rect
 
-    extra = []
     for row in pair["track"]:
         x, y = row["position"]["x"], row["position"]["y"]
         px = py = 1
@@ -211,6 +208,31 @@ def extra_clearance(pair, rects):
             px = py = 3
         elif row["name"] == "curved-rail-a":
             px, py = (4, 2) if row["direction"] & 4 else (2, 4)
-        area = Rect(x - px, y - py, x + px, y + py)
+        yield Rect(x - px, y - py, x + px, y + py)
+
+
+def feeder_obstacles(plan):
+    """Only the line permits buried feeder crossings. Keep terminals clear."""
+    if plan is None or not plan.corridor("corridor:rail:shuttle"):
+        return set(), set()
+    pair = plan.freight_stations()
+    if not pair:
+        return set(), set()
+    stations = {
+        (x + 0.5, y + 0.5)
+        for end in ("load", "unload")
+        for row in pair[end]["entities"]
+        for x, y in plan_rect(row).tiles()
+    }
+    rail = {(x + 0.5, y + 0.5) for rect in _track_areas(pair) for x, y in rect.tiles()}
+    return stations, rail - stations
+
+
+def extra_clearance(pair, rects):
+    """Reserve the inside of each bend beyond the rectangular route bands."""
+    from .corridors import subtract_rects
+
+    extra = []
+    for area in _track_areas(pair):
         extra.extend(subtract_rects(area, [*rects, *extra]))
     return extra

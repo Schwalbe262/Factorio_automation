@@ -214,6 +214,17 @@ class RailDirectionTests(unittest.TestCase):
         self.assertEqual(len({tuple(r["position"].values()) for r in rails}), len(rails))
         self.assertEqual(sum(r["name"].startswith("curved") for r in rails), 8)
         self.assertEqual(pair["required_items"]["rail"], len(rails) + 16)
+        from factorio_agent.site.freight import feeder_obstacles
+
+        stations, track = feeder_obstacles(plan)
+        self.assertTrue(stations.isdisjoint(track))
+        self.assertTrue(track)
+        for end in ("load", "unload"):
+            for port in pair[end]["ports"]:
+                self.assertIn((port["position"]["x"], port["position"]["y"]), stations)
+        for row in pair["track"]:
+            x, y = row["position"]["x"], row["position"]["y"]
+            self.assertIn((x + 0.5, y + 0.5), track)
         self.assertEqual(MasterPlan.from_json(plan.to_json()).freight_stations(), pair)
         self.assertIn("station materials", plan.summary())
         for leg in shuttle.rects:
