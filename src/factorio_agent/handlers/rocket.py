@@ -53,7 +53,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
     missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
     if missing <= 0:
         return None
-    from ..parallel_foundation import cable_supply, extend, steel_targets, steel_batch
+    from ..parallel_foundation import cable_supply, extend, steel_batch, steel_delivery, steel_targets
 
     action, extra = extend(ex, obs, row, missing)
     if action:
@@ -62,14 +62,15 @@ def _foundation_steel(ex, obs, *, orbital=False):
     if missing <= 0:
         return None
     if candidates:
-        working, _, machine = min(candidates, key=lambda candidate: candidate[:2])
         spare = obs["inventory"].get(steel, 0) - needs.get(steel, 0)
-        if spare < 20:
+        delivery = steel_delivery(candidates, spare, missing)
+        if not delivery:
             return steel_batch(ex, obs, refuel=True) or steel_supply(ex, obs, foundation=True)
+        working, machine, count = delivery
         return dict(
             type="insert",
             item=steel,
-            count=min(spare, 50, missing * 20),
+            count=count,
             name=machine["name"],
             position=machine["position"],
             world_id=obs["world_id"],

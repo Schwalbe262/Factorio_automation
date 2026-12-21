@@ -133,6 +133,51 @@ class LaunchUpkeep(unittest.TestCase):
             chest["inventory"][item] = 25
             self.assertIsNone(_foundation_steel(ex, obs, orbital=True))
 
+    def test_partial_steel_finishes_funded_idle_cell_without_using_pad_reserve(self):
+        from factorio_agent.handlers.rocket import _foundation_steel
+
+        item, steel = "space-platform-foundation", "steel-plate"
+        chest = dict(name="steel-chest", position=dict(x=0, y=0), unit_number=1, inventory={item: 8})
+        main = dict(
+            name="assembling-machine-1",
+            position=dict(x=2, y=0),
+            unit_number=2,
+            inventory={steel: 1, "copper-cable": 40},
+            recipe=item,
+            status_name="item_ingredient_shortage",
+            electric_network_connected=True,
+        )
+        extra = dict(main, position=dict(x=6, y=0), unit_number=3, inventory={steel: 13, "copper-cable": 40})
+        ex = Mock()
+        ex.catalog.fingerprint = "c"
+        ex.production_rows.state.return_value = dict(
+            phase="verified",
+            world_id="w",
+            catalog_fingerprint="c",
+            item=item,
+            line=dict(entities=[main], tail=dict(chest=chest)),
+        )
+        obs = dict(
+            world_id="w", inventory={steel: 41}, technologies={"rocket-silo": True}, entities=[main, extra, chest]
+        )
+        with (
+            patch("factorio_agent.parallel_foundation.extend", return_value=(None, extra)),
+            patch("factorio_agent.parallel_foundation.steel_batch", return_value={"type": "take_many"}) as collect,
+        ):
+
+            def step():
+                return _foundation_steel(ex, obs, orbital={item: 45, steel: 25})
+
+            action = step()
+            self.assertEqual((action["type"], action["unit_number"], action["count"]), ("insert", 3, 7))
+            collect.assert_not_called()
+            obs["inventory"][steel] = 31
+            self.assertEqual(step()["type"], "take_many")
+            obs["inventory"][steel] = 32
+            self.assertEqual(step()["count"], 7)
+            extra["inventory"]["copper-cable"] = 19
+            self.assertEqual(step()["type"], "take_many")
+
     def test_foundation_steel_leaves_payload_reserve_and_stops_at_target(self):
         from factorio_agent.handlers.rocket import _foundation_steel
 

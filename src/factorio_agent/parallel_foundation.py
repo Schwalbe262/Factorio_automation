@@ -43,6 +43,22 @@ def steel_targets(row, extra, live, missing):
     return missing, candidates or (staging if missing >= 2 else [])
 
 
+def steel_delivery(candidates, spare, missing):
+    """Use a short remainder only when it finishes an idle, cable-fed recipe."""
+    if spare >= 20:
+        working, _, machine = min(candidates, key=lambda candidate: candidate[:2])
+        return working, machine, min(spare, 50, missing * 20)
+    ready = [
+        (plates, machine)
+        for working, plates, machine in candidates
+        if not working and plates + spare >= 20 and machine["inventory"].get("copper-cable", 0) >= 20
+    ]
+    if not ready:
+        return None
+    plates, machine = max(ready, key=lambda pair: pair[0])
+    return False, machine, 20 - plates
+
+
 def layout(line):
     main = [m for m in line["entities"] if m.get("recipe") == ITEM]
     cables = [m for m in line["entities"] if m.get("recipe") == "copper-cable"]
