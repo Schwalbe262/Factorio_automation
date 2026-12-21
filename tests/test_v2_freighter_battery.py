@@ -818,7 +818,11 @@ game={tick=200}
 f.technologies={["planet-discovery-vulcanus"]={researched=true}}
 p.damaged_tiles={}
 p.completed_trips=4
-function s.find_entities_filtered()return {}end
+ship={{name="electric-furnace"},{name="crusher"},{name="asteroid-collector"},{name="thruster"},
+ {name="assembling-machine-2",get_recipe=function()return {name="firearm-magazine"}end},{name="solar-panel"}}
+for i=1,4 do ship[#ship+1]={name="gun-turret",kills=0,damage_dealt=0,
+ get_inventory=function()return {get_item_count=function()return empty_guns and 0 or 1 end}end}end
+function s.find_entities_filtered()return ship end
 items={}
 x.launches=13
 """)
@@ -859,6 +863,9 @@ p.damaged_tiles={{}}
             self.assertTrue(self.lua.execute(BUILD).ok)
             self.assertFalse(self.lua.execute(BUILD).ok)
 
+        self.lua.execute("empty_guns=true")
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_battery_reloading")
+        self.lua.execute("empty_guns=false")
         issue(1)
         self.assertFalse(self.lua.eval("p.paused"))
         self.lua.execute("p.schedule.records[2].wait_conditions[2].condition.constant=1")
@@ -875,7 +882,16 @@ p.space_location=nil
         self.lua.execute('p.space_location={name="nauvis"}')
         self.assertEqual(self.lua.execute(SURVEY).status, "waiting")
         self.lua.execute("p.completed_trips=6;game.tick=300")
-        self.assertEqual(self.lua.execute(SURVEY).trips, 2)
+        self.lua.execute('ship[6].name="entity-ghost"')
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_repair_pending_solar-panel")
+        self.lua.execute('ship[6].name="solar-panel";ship[7].kills=12;ship[5].get_recipe=function()return nil end')
+        self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_production_incomplete")
+        self.lua.execute('ship[5].get_recipe=function()return {name="firearm-magazine"}end')
+        result = self.lua.execute(SURVEY)
+        self.assertEqual(result.trips, 2)
+        self.assertEqual((result.arrival.kills, result.ship.kills), (0, 12))
+        self.assertIsNone(result.delivery_tick)
+        self.assertFalse(result.unloading_verified)
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE

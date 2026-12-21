@@ -68,6 +68,39 @@ local function matches(schedule)
  end
  return true
 end
+local function ship_state(p)
+ local guns,loaded,kills,damage=0,0,0,0
+ local hardware={}
+ local workshop=false
+ for _,e in pairs(p.surface.find_entities_filtered{force=f})do
+  local n=e.name
+  if n=="gun-turret" then
+   local inv=e.get_inventory(defines.inventory.turret_ammo)
+   guns=guns+1
+   if inv.get_item_count{name="firearm-magazine",quality="normal"}+
+      inv.get_item_count{name="piercing-rounds-magazine",quality="normal"}>0 then loaded=loaded+1 end
+   kills=kills+e.kills
+   damage=damage+e.damage_dealt
+  elseif n=="assembling-machine-2" then
+   local recipe=e.get_recipe()
+   if recipe and recipe.name=="firearm-magazine" then workshop=true end
+  end
+  if n~="entity-ghost" and n~="tile-ghost" then hardware[n]=(hardware[n] or 0)+1 end
+ end
+ return {guns=guns,loaded=loaded,kills=kills,damage=damage,hardware=hardware,workshop=workshop,
+  damaged_tiles=#p.damaged_tiles,ammo=p.hub.get_inventory(defines.inventory.hub_main).get_item_count{name="firearm-magazine",quality="normal"}}
+end
+local function readiness(ship,baseline)
+ if ship.guns<4 or ship.loaded<4 then return "freighter_battery_reloading" end
+ if not ship.workshop or not ship.hardware["electric-furnace"] or not ship.hardware["crusher"]
+  or not ship.hardware["asteroid-collector"] or not ship.hardware.thruster then return "freighter_production_incomplete" end
+ if ship.damaged_tiles>0 then return "freighter_deck_repair_pending" end
+ if baseline then
+  for name,n in pairs(baseline.hardware)do
+   if (ship.hardware[name] or 0)<n then return "freighter_repair_pending_"..name end
+  end
+ end
+end
 local function route()
  local p=d.vulcanus_freighter and d.vulcanus_freighter.platform
  local b=d.freight_rebuild
@@ -102,6 +135,8 @@ local function route()
   for _,r in ipairs(reserves)do
    if count(r[1])<r[2] then return success{status="waiting",reason="route_stock_"..r[1]}end
   end
+  local reason=readiness(ship_state(p))
+  if reason then return success{status="waiting",reason=reason}end
   return ready(1)
  end
  if p.paused or not matches(p.schedule) then return failure("freighter_schedule_changed")end
@@ -116,8 +151,12 @@ local function route()
   return ready(2)
  end
  if row.visit and location=="nauvis" and p.completed_trips>row.visit then
-  return success{status="succeeded",reason="Vulcanus pad witnessed and freighter returned to Nauvis",
-   platform=p.index,hub=row.hub,trips=trips,delivery_tick=row.tick,return_tick=game.tick}
+  local ship=ship_state(p)
+  local reason=readiness(ship,row.departure)
+  if reason then return success{status="waiting",reason=reason,ship=ship,trips=trips}end
+  return success{status="succeeded",reason="loaded Vulcanus orbit visit and armed return to Nauvis",
+   platform=p.index,hub=row.hub,trips=trips,visit_tick=row.tick,return_tick=game.tick,
+   departure=row.departure,arrival=row.arrival,ship=ship,unloading_verified=false}
  end
  return success{status="waiting",reason=row.visit and "freighter_return" or "freighter_outbound",
   location=location,trips=trips}
@@ -138,13 +177,14 @@ if q.stage==1 then
   p.paused=true
   return failure("freighter_schedule_rejected")
  end
- d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick,reserve=minimum}
+ d.freighter_route={platform=p.index,hub=q.hub,baseline=q.index,started=game.tick,reserve=minimum,departure=ship_state(p)}
  p.paused=false
 elseif q.stage==3 then
 """
     + freighter_rebuild.ARCHIVE
     + r"""
 else
+ d.freighter_route.arrival=ship_state(p)
  d.freighter_route.visit=q.index
  d.freighter_route.tick=game.tick
 end
