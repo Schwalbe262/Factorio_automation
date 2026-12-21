@@ -300,6 +300,7 @@ class WaterDistribution:
                         "water_header_foreign_asset_obstruction",
                         "water_header_resource_obstruction",
                         "water_header_terrain_obstruction",
+                        "water_header_foreign_future_corridor",
                     ) and candidate.get("position"):
                         x, y = xy(tap)
                         dx, dy = VECTORS[facing]
@@ -360,10 +361,11 @@ class WaterDistribution:
         protected += [q["area"] for q in board.get("shared_main_bus", {}).get("reservations", []) if q.get("area")]
         if any(overlap(core["reserved_area"], p) for p in protected):
             return {"ok": False, "reason": "water_header_reserved_corridor_conflict"}
-        if any(xy(q) in soft for q in core["entities"] + core["output_access"]):
-            return {"ok": False, "reason": "water_header_foreign_future_corridor"}
-        if any((q["x"], q["y"]) in future for q in core["full_path"][1:]):
-            return {"ok": False, "reason": "water_header_foreign_future_corridor"}
+        surface = {xy(q) for q in core["entities"] + core["output_access"]}
+        blocked = (surface & soft) | ({(q["x"], q["y"]) for q in core["full_path"][1:]} & future)
+        for point in points:
+            if (point["x"], point["y"]) in blocked:
+                return {"ok": False, "reason": "water_header_foreign_future_corridor", "position": point}
         whole = preflight(self.game, self.builder, obs, core["entities"] + core["output_access"])
         if not whole.get("ok"):
             return whole

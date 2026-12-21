@@ -161,6 +161,20 @@ class WaterHeaderTests(unittest.TestCase):
         self.assertEqual(self.c.prepare(self.obs)["reason"], blocked["reason"])
         self.builder.ensure_plan.assert_not_called()
 
+    def test_obstructed_third_exit_tile_can_use_only_a_fresh_clear_short_header(self):
+        other = dict(ok=False, reason="water_header_terrain_obstruction")
+        clear = dict(ok=True, maximum_span=10, soft=[], pipes=[], assets=[])
+        edge = dict(clear, soft=[dict(x=89.5, y=-60.5)])
+        self.game.query.side_effect = [edge, other, other, other, clear]
+        ready = self.c.prepare(self.obs)
+        self.assertTrue(ready["ok"], ready.get("reason"))
+        self.assertEqual(ready["core"]["ports"][0]["position"], dict(x=89.5, y=-45.5))
+        self.assertEqual(ready["core"]["output_access"][-1]["position"], dict(x=89.5, y=-48.5))
+        blocked = dict(clear, soft=[dict(x=89.5, y=-48.5)])
+        self.game.query.side_effect = [edge, other, other, other, blocked]
+        self.assertEqual(self.c.prepare(self.obs)["reason"], "water_header_foreign_future_corridor")
+        self.builder.ensure_plan.assert_not_called()
+
     def test_normal_paid_mouths_no_resources_exemptions_and_three_clear_output_cells(self):
         ready = self.c.prepare(self.obs)
         core = ready["core"]

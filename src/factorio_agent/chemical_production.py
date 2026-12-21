@@ -842,6 +842,16 @@ PIPE_TURNS = 6  # typed pipe route caps without a remedy rung
 PIPE_DETOUR = 1.35
 
 
+def _remote_sulfur_header(sources):
+    """Apply the same routing policy to a preview and its commissioned outlet."""
+    water = sources["water"]
+    if not (water.get("prospective_unbuilt") or water.get("defense_scope_id") == "water-distribution:sulfur"):
+        return False
+    x, y = xy(water)
+    u, v = xy(sources["petroleum-gas"])
+    return max(abs(x - u), abs(y - v)) > 160
+
+
 def _plastic_crossings(obs, board, plastic, source, bounds):
     """Only the bound gas line of the published plastic plant may be crossed."""
     if (
@@ -1621,6 +1631,7 @@ end;return {ok=true,snapshots=snapshots}"""
             return {"ok": False, "reason": "chemical_board_identity_changed"}
         source = ready["sources"]["petroleum-gas"]
         sx, sy = xy(source)
+        remote_header = product == "sulfur" and _remote_sulfur_header(ready["sources"])
         anchors = [
             (sx + 10 + dx, sy + 4 + dy)
             for dx, dy in (
@@ -1824,10 +1835,19 @@ end;return {ok=true,snapshots=snapshots}"""
             handoffs = {}
             prior = []
             ports = core["fluid_ports"]
-            order = sorted(ports, key=lambda name: name != "petroleum-gas") if attempts <= len(gas_first) else ports
+            # Gas enters above water. From below, it needs the approach
+            # before the water line reserves the adjacent turn.
+            gas_below = remote_header and sy > xy(ports["water"])[1]
+            order = (
+                sorted(ports, key=lambda name: name != "petroleum-gas")
+                if attempts <= len(gas_first) or gas_below
+                else ports
+            )
             for item in order:
                 destination = ports[item]
                 kwargs = {}
+                if remote_header and item == "water":
+                    kwargs.update(remote_water=True, shore_detour=True)
                 if (
                     product == "sulfur"
                     and item == "petroleum-gas"

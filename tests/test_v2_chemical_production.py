@@ -666,6 +666,17 @@ class ChemicalApronTests(unittest.TestCase):
             (expected["max_x"] - expected["min_x"] + 1) * (expected["max_y"] - expected["min_y"] + 1), 17388
         )
 
+    def test_remote_sulfur_bend_uses_source_separation_even_for_two_short_legs(self):
+        from factorio_agent.chemical_production import _remote_sulfur_header
+
+        water = dict(position=dict(x=0.5, y=0.5))
+        for tag in (dict(prospective_unbuilt=True), dict(defense_scope_id="water-distribution:sulfur")):
+            sources = {"water": dict(water, **tag), "petroleum-gas": dict(position=dict(x=90.5, y=167.5))}
+            self.assertTrue(_remote_sulfur_header(sources))
+            self.assertFalse(_remote_sulfur_header(dict(sources, water=water)))
+            sources["petroleum-gas"]["position"]["y"] = 160.5
+            self.assertFalse(_remote_sulfur_header(sources))
+
     def test_preview_and_paid_header_require_same_three_tile_exit(self):
         from factorio_agent.chemical_production import _header_exit
 
