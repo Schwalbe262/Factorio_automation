@@ -151,6 +151,40 @@ class PowerCoalTapFlow(unittest.TestCase):
                 live.update(mine_trunk.tap_priorities(tap))
             self.obs["entities"].append(dict(live, unit_number=900 + i))
 
+    def test_severed_power_tap_recovers_spill_then_only_the_paid_splitter(self):
+        controller = self.controller()
+        controller.step(self.obs)
+        self.build_tap(controller)
+        controller.step(self.obs)
+        tap = controller.state["tap"]
+        controller.state["phase"] = "done"
+        self.builder.state["coal_plan"] = dict(template=pct.TEMPLATE, trunk=tap["trunk"])
+        spec = tap["splitter"]
+        self.obs["entities"] = [e for e in self.obs["entities"] if xy(e) != xy(spec)]
+        self.builder._recover_ground_items = Mock(return_value=dict(type="take", item="coal"))
+        with patch("factorio_agent.planning.preflight") as check:
+            check.return_value = dict(ok=False, reason="block_protected_entity_obstruction", entity="item-on-ground")
+            self.assertEqual(controller.restore_tap(self.obs)["type"], "take")
+            self.assertIsNone(controller.restore_tap(self.obs))
+            self.obs["tick"] += 20
+            check.return_value = dict(ok=True)
+            self.builder.ensure_plan.return_value = dict(type="build", name="splitter")
+            self.assertEqual(controller.restore_tap(self.obs)["type"], "build")
+            self.assertEqual(self.builder.ensure_plan.call_args.args[1]["entities"], [spec])
+            self.obs["tick"] += 20
+            self.obs["entities"].append(dict(spec, unit_number=2234))
+            self.assertIsNone(controller.restore_tap(self.obs))
+            belt = next(e for e in tap["entities"] if e["name"] == "transport-belt")
+            self.obs["entities"] = [e for e in self.obs["entities"] if xy(e) != xy(belt)]
+            self.obs["tick"] += 200
+            self.builder.ensure_plan.return_value = dict(type="build", name="transport-belt")
+            self.assertEqual(controller.restore_tap(self.obs)["name"], "transport-belt")
+            self.assertEqual(self.builder.ensure_plan.call_args.args[1]["entities"], [belt])
+            self.obs["tick"] += 200
+            (self.root / "pcb-board.json").write_text("{}")
+            self.assertIsNone(controller.restore_tap(self.obs))
+            self.assertEqual(check.call_count, 3)
+
     def test_failed_fringe_uses_direct_branch_and_keeps_hand_fuel_until_flow(self):
         from factorio_agent.handlers.early import power_coal_feed_step
         from factorio_agent.handlers.mining import electric_coal_proof

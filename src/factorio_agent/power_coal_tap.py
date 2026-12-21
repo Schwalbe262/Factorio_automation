@@ -446,6 +446,70 @@ class PowerCoalTap:
         if any(owner != "smelting_district" for owner in changed) and self.outposts is not None:
             self.outposts.state = self._mining()
 
+    def restore_tap(self, obs):
+        """Reopen a severed coal trunk without repeating the original belt cutover."""
+        from .planning import preflight
+
+        state = self.state or {}
+        tap = state.get("tap") or {}
+        spec = tap.get("splitter") or {}
+        if (
+            state.get("phase") != "done"
+            or state.get("world_id") != obs.get("world_id")
+            or state.get("catalog_fingerprint") != self.catalog.fingerprint
+            or not tap.get("built")
+            or tap.get("name") != TAP_NAME
+            or tap.get("owner") != "power"
+            or not tap.get("trunk")
+            or tap["trunk"] != state.get("trunk")
+            or spec.get("name") != "splitter"
+            or spec not in tap.get("entities", [])
+            or obs["tick"] < getattr(self, "_next_splitter_check", 0)
+        ):
+            return None
+        self._next_splitter_check = obs["tick"] + 180
+        found = _find(obs, spec)
+        if found and found.get("direction") != spec["direction"]:
+            return None
+        missing = None
+        if found and all(found.get(k) == v for k, v in mine_trunk.tap_priorities(tap).items()):
+            missing = next((e for e in tap["entities"] if e["name"] == "transport-belt" and not _find(obs, e)), None)
+            if missing is None:
+                return None
+        plan = (self.builder.state or {}).get("coal_plan") or {}
+        board = _read(self.root / "pcb-board.json")
+        block = board.get("blocks", {}).get(BOARD_BLOCK, {})
+        registered = mine_trunk.ledger(self.root, obs["world_id"])["trunks"].get(tap["trunk"], {}).get("taps", {})
+        receipt = registered.get(TAP_NAME, {})
+        if (
+            plan.get("template") != TEMPLATE
+            or plan.get("trunk") != tap["trunk"]
+            or board.get("world_id") != obs["world_id"]
+            or board.get("catalog_fingerprint") != self.catalog.fingerprint
+            or block.get("trunk") != tap["trunk"]
+            or block.get("owner") != "power"
+            or spec not in block.get("entities", [])
+            or any(receipt.get(k) != tap.get(k) for k in ("owner", "trunk", "built", "splitter", "serve"))
+        ):
+            return None
+        if missing:
+            if missing not in block["entities"] or missing not in receipt.get("entities", []):
+                return None
+            spec = missing
+        elif found:
+            return mine_trunk.configure(self.builder, obs, tap)
+        check = preflight(self.game, self.builder, obs, [spec])
+        if check.get("reason") == "block_protected_entity_obstruction" and check.get("entity") == "item-on-ground":
+            action = self.builder._recover_ground_items(obs, spec)
+        elif check.get("ok") and not check.get("clear_obstacles"):
+            action = self.builder.ensure_plan(obs, _plan([spec], []))
+        else:
+            return None
+        if action and action.get("type"):
+            self._next_splitter_check = obs["tick"] + 15
+            return action
+        return None
+
     def _boiler_fuelled(self, obs) -> bool:
         power = (self.builder.state or {}).get("power_plan") or {}
         boilers = [e for e in power.get("entities", []) if e["name"] == "boiler"]

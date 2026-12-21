@@ -1457,9 +1457,12 @@ class StarterExecutors:
         from .mine_restore import restore as restore_mine
         from .steam_restore import restart
         from .steam_bridge import recover as recover_steam_feed
+        from .power_coal_tap import PowerCoalTap
 
+        feed = getattr(self, "power_coal_tap", None)
         power = (
             emergency_coal(self, obs, capability)
+            or (feed.restore_tap(obs) if isinstance(feed, PowerCoalTap) else None)
             or restart(self, obs)
             or restore_mine(self, obs)
             or recover_steam_feed(self, obs)
