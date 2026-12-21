@@ -651,7 +651,7 @@ class ChemicalScience:
         }
 
     def _red_extension(self, obs, revisions):
-        """Only a proven in-place extension may keep the old blue belt contract."""
+        """Recognize a published extension without adopting its revision during construction."""
         from .advanced_circuits import OWNER, advanced_circuit_core
         from .block_sites import extended
         from .core.deterministic_builder import _plan
@@ -661,7 +661,7 @@ class ChemicalScience:
         if previous == revisions or {**previous, item: revisions[item]} != revisions:
             return False
         red = self.advanced.state
-        if not self._identity(obs, red) or red.get("phase") != "verified":
+        if not self._identity(obs, red) or red.get("phase") not in ("build", "verified"):
             return False
         plan = red["plan"]
         try:
@@ -670,6 +670,24 @@ class ChemicalScience:
             return False
         if not self._identity(obs, board) or board["blocks"].get(OWNER) != plan:
             return False
+        if red["phase"] == "build":
+            # Only continue an already authorized downstream build. The live
+            # belt identity and direction are checked again before any work.
+            source = self.state["sources"][item]
+            ports = [p for p in plan.get("ports", []) if p.get("item") == item and p.get("direction") == "output"]
+            return (
+                self.state.get("phase") == "build"
+                and self.state.get("construction_authorized") is True
+                and red.get("growth_revision") == dict(parent=previous[item], current=revisions[item])
+                and len(ports) == 1
+                and all(ports[0].get(k) == source[k] for k in ("position", "facing", "kind"))
+                and any(
+                    e["name"] == "transport-belt"
+                    and e["position"] == source["position"]
+                    and e.get("direction") == source["facing"]
+                    for e in plan["entities"]
+                )
+            )
         if "growth_revision" in red:
             return red["growth_revision"] == dict(parent=previous[item], current=revisions[item])
         # Older commissioned checkpoints lack the parent hash. Reverse only
@@ -1298,9 +1316,12 @@ end;return {ok=true}""")
         if not self._identity(obs, self.state):
             return {"status": "blocked", "reason": "blue_science_world_or_catalog_changed"}
         revisions = {item: _hash(plan) for item, plan in self._source_plans().items()}
+        expanding = False
         if revisions != self.state["source_plan_revisions"]:
             if not self._red_extension(obs, revisions):
                 return {"status": "blocked", "reason": "blue_bound_producer_plan_changed"}
+            expanding = self.advanced.state["phase"] == "build"
+        if revisions != self.state["source_plan_revisions"] and not expanding:
             sources = self._sources(obs)
             if not sources.get("ok"):
                 return dict(status="waiting", reason="blue_extension_waits_for_fresh_supplies", evidence=sources)
@@ -1338,6 +1359,8 @@ end;return {ok=true}""")
         result = self.builder.ensure_plan(obs, self.state["plan"])
         if result.get("status") != "succeeded":
             return result
+        if expanding:
+            return dict(status="waiting", reason="blue_extension_waits_for_fresh_supplies")
         proof = self.proof(obs)
         if not proof:
             return {

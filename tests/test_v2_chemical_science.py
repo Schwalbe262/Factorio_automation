@@ -674,6 +674,42 @@ class BlueControllerTests(unittest.TestCase):
         lab["unit_number"] += 1
         self.assertEqual(self.c.step(self.obs)["reason"], "blue_original_lab_asset_missing_or_replaced")
 
+    def test_authorized_blue_build_continues_but_cannot_finish_during_bound_red_growth(self):
+        from factorio_agent.advanced_circuits import OWNER, _hash
+
+        self.install()
+        self.c.state["construction_authorized"] = True
+        item = "advanced-circuit"
+        red = self.components[item].state
+        original = self.c.state["source_plan_revisions"][item]
+        red["phase"] = "build"
+        red["plan"] = dict(red["plan"], extended=True)
+        self.board["blocks"][OWNER] = red["plan"]
+
+        def publish():
+            red["growth_revision"] = dict(parent=original, current=_hash(red["plan"]))
+            (self.root / "pcb-board.json").write_text(json.dumps(self.board))
+
+        publish()
+        self.perim.ensure_coverage.return_value = None
+        self.builder.ensure_plan.return_value = dict(type="build_many")
+        self.assertEqual(self.c.step(self.obs).get("type"), "build_many")
+        self.builder.ensure_plan.return_value = dict(status="succeeded")
+        with patch.object(self.c, "proof") as proof:
+            self.assertEqual(self.c.step(self.obs)["reason"], "blue_extension_waits_for_fresh_supplies")
+            proof.assert_not_called()
+        self.assertEqual(self.c.state["source_plan_revisions"][item], original)
+        red["growth_revision"]["parent"] = "other"
+        self.assertEqual(self.c.step(self.obs)["reason"], "blue_bound_producer_plan_changed")
+        publish()
+        outlet = next(e for e in self.obs["entities"] if e.get("unit_number") == 101)
+        outlet["unit_number"] += 1
+        self.assertEqual(self.c.step(self.obs)["reason"], "blue_bound_ingredient_outlet_changed")
+        outlet["unit_number"] -= 1
+        red["plan"]["ports"] = [dict(red["plan"]["ports"][0], facing=8)]
+        publish()
+        self.assertEqual(self.c.step(self.obs)["reason"], "blue_bound_producer_plan_changed")
+
     def test_rebind_only_published_red_growth_with_same_proven_output(self):
         from factorio_agent.advanced_circuits import OWNER, _hash
 
