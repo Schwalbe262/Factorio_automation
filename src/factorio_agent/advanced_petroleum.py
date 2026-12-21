@@ -627,6 +627,8 @@ class AdvancedPetroleum:
                         sorted(block_sites.fluid_sites(self.site, obs, build, offset, reserved=areas), key=cost)
                     )
                 local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"]), reserved=areas))
+                if not local and not points and block_sites.survey_fluid_window(self.site, obs, build, near):
+                    local = sorted(block_sites.fluid_sites(self.site, obs, build, near, reserved=areas), key=cost)
                 points = list(dict.fromkeys(local + points))
         if not points:
             return {"ok": False, "reason": "advanced_no_site_allocation", "candidate_failures": []}

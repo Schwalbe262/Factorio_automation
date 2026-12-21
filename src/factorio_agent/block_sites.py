@@ -27,12 +27,36 @@ import math
 CANDIDATES = 6
 CANDIDATES_MAX = 12  # hard maximum of the site:more_blocks remedy rung
 KIND = "production"
+FLUID_RADIUS = 64
 
 
 def footprint(build) -> tuple[int, int, float, float]:
     """``(width, height, dx, dy)``: size of ``build``'s reserved area and the anchor's offset from its corner."""
     (x0, y0), (x1, y1) = build(0.5, 0.5)["reserved_area"]
     return int(math.ceil(x1 - x0)), int(math.ceil(y1 - y0)), 0.5 - x0, 0.5 - y0
+
+
+def survey_fluid_window(site, obs, build, preferred):
+    """Extend the site survey once when a fluid header lies outside the cached district."""
+    from .site.geometry import Rect, chunks_in
+    from .site.survey import SurveyError
+    from .site.worldmap import WorldMap
+
+    if not callable(getattr(site, "world", None)) or not callable(getattr(site, "refresh", None)):
+        return False
+    world = site.world(obs["world_id"])
+    if not isinstance(world, WorldMap):
+        return False
+    width, height, dx, dy = footprint(build)
+    x, y = math.floor(preferred[0] - dx), math.floor(preferred[1] - dy)
+    rect = Rect(x - FLUID_RADIUS, y - FLUID_RADIUS, x + width + FLUID_RADIUS, y + height + FLUID_RADIUS)
+    if world.surveyed_chunks().issuperset(chunks_in(rect)):
+        return False
+    try:
+        site.refresh(rect, obs["world_id"])
+    except SurveyError:
+        return False
+    return True
 
 
 def fluid_sites(site, obs, build, preferred, *, reserved=()):
@@ -44,7 +68,7 @@ def fluid_sites(site, obs, build, preferred, *, reserved=()):
     world = site.world(obs["world_id"])
     step = max(1, min(width, height) // 2 - 1)
     found = []
-    for radius in range(0, 65, step):
+    for radius in range(0, FLUID_RADIUS + 1, step):
         for i in range(-radius, radius + 1, step):
             j = radius - abs(i)
             for offset in (-j, j) if j else (0,):

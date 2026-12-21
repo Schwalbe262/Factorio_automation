@@ -337,6 +337,27 @@ class AdvancedControllerTests(unittest.TestCase):
             prepared = c.prepare(self.obs)
         return c, src, prepared
 
+    def test_missing_oil_district_surveys_the_input_window_only_once(self):
+        from factorio_agent.site.geometry import chunk_aligned
+        from factorio_agent.site.worldmap import WorldMap
+
+        world = WorldMap()
+        site = self.controller.site = Mock()
+        site.world.return_value = world
+
+        def refresh(rect, world_id):
+            self.assertEqual(world_id, "w")
+            world.mark_surveyed(chunk_aligned(rect))
+
+        site.refresh.side_effect = refresh
+        with patch("factorio_agent.block_sites.anchors", return_value=[]):
+            _, _, prepared = self._whole_prepare()
+            self.assertTrue(prepared["ok"], prepared.get("reason"))
+            self.assertIsNone(prepared["site_allocation"])
+            _, _, again = self._whole_prepare()
+            self.assertTrue(again["ok"], again.get("reason"))
+        site.refresh.assert_called_once()
+
     def test_full_district_uses_native_sites_for_distant_water(self):
         self.controller.site = Mock(world="w")
         with (
