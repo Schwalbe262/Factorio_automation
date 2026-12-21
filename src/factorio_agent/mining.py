@@ -147,11 +147,16 @@ class StarterCapacity:
         result = self.bootstrap._existing_cells(resource, max_age_ticks=SURVEY_LAYOUT_TICKS)
         if not result.get("ok"):
             raise RuntimeError(result.get("reason", "cell_survey_failed"))
-        return [c for c in result.get("cells", []) if c.get("receiver") and c.get("remaining", 0) > 0]
+        return [
+            c
+            for c in result.get("cells", [])
+            if (c.get("receiver") or c.get("coal_ring")) and c.get("remaining", 0) > 0
+        ]
 
-    def choose_site(self, resource: str, obs: dict | None = None, *, cells=()) -> dict:
+    def choose_site(self, resource: str, obs: dict | None = None, *, cells=(), remaining=1) -> dict:
         """The best new cell site; with ``obs`` it avoids every board block and planned-unbuilt entity."""
         from .board import KEEPOUT_LUA, starter_keepouts
+        from .coal_ring import SIZES, SURVEY, layout
 
         receiver = "stone-furnace" if resource in {"iron-ore", "copper-ore"} else "wooden-chest"
         keepouts = starter_keepouts(self.path.parent, obs) if obs is not None else {"areas": [], "tiles": []}
@@ -159,6 +164,8 @@ class StarterCapacity:
             keepouts["extensions"] = plate_extensions(cells)
         elif resource == "stone" and obs:
             keepouts["extensions"] = stone_extensions(cells, obs)
+        elif resource == "coal" and remaining >= 2 and any(c.get("receiver") for c in cells):
+            keepouts["loop"] = layout(max(n for n in SIZES if n <= remaining))
         return self.game.query(
             """
 local resource="""
@@ -169,6 +176,7 @@ local resource="""
             + json.dumps(json.dumps(keepouts, separators=(",", ":")))
             + ")"
             + KEEPOUT_LUA
+            + (SURVEY if "loop" in keepouts else "")
             + """
 local function kept_out(p,r)
  if keepout_hit(p.x-1,p.y-1,p.x+1,p.y+1) then return true end
@@ -231,6 +239,15 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
         feeds = Counter(_receiver_key(c) for c in cells) if resource == "stone" else {}
         credited = set()
         for cell in cells:
+            if cell.get("coal_ring"):
+                drill = self.matching(obs, cell["drill"])
+                if (
+                    drill
+                    and drill.get("status_name") in WORKING_DRILL
+                    and drill.get("direction") == cell["drill"]["direction"]
+                ):
+                    productive.append(dict(drill=cell["drill"], ring_size=len(cell["coal_ring"]), observed_output=0))
+                continue
             receiver = self.matching(obs, cell["receiver"])
             if not receiver:
                 continue
@@ -299,7 +316,12 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
         resource, wanted = parameters["resource"], parameters["cells"]
         # Completion has priority over unrelated starter fuel chores. Otherwise
         # a paid, productive target can loop forever replenishing other cells.
-        existing = len(self.cells(resource))
+        observed = self.cells(resource)
+        existing = len(observed)
+        loop = (self.state["pending"].get(resource) or {}).get("loop")
+        if loop and any(c.get("coal_ring") == loop for c in observed):
+            del self.state["pending"][resource]
+            _atomic_json(self.path, self.state)
         if existing >= wanted:
             proof = self.proof(obs, parameters)
             if proof:
@@ -329,15 +351,30 @@ return best or {ok=false,reason="no_clear_starter_capacity_site"}
             if chest.get("unit_number") != pending["shared_unit"] or not _can_share(chest):
                 self.state["pending"].pop(resource)
                 pending = None
-        if pending and all(self.matching(obs, p) for p in (pending["receiver"], pending["drill"])):
+        if (
+            pending
+            and not pending.get("loop")
+            and all(self.matching(obs, p) for p in (pending["receiver"], pending["drill"]))
+        ):
             self.state["pending"].pop(resource)
             pending = None
         if pending is None:
-            pending = self.choose_site(resource, obs, cells=cells)
+            pending = self.choose_site(resource, obs, cells=cells, remaining=wanted - len(cells))
             if not pending.get("ok"):
                 return {"status": "blocked", "reason": pending.get("reason", "capacity_survey_failed")}
             self.state["pending"][resource] = pending
             _atomic_json(self.path, self.state)
+        if pending.get("loop"):
+            for part in pending["loop"]:
+                actual = self.matching(obs, part)
+                if actual:
+                    if actual.get("direction") != part["direction"]:
+                        return dict(status="blocked", reason="coal_ring_direction_changed")
+                    continue
+                if not obs.get("inventory", {}).get(part["name"]):
+                    return self.bootstrap.ensure_item(obs, part["name"], 1)
+                return dict(type="build", **part, reason="extend a surveyed coal burner loop")
+            return dict(status="waiting", reason="verify_closed_coal_ring")
         for part in (pending["receiver"], pending["drill"]):
             if self.matching(obs, part):
                 continue

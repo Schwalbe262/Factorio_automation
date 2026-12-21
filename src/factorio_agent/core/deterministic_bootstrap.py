@@ -727,7 +727,12 @@ return best and {ok=true,name=best.name,position=pos(best.position)} or {ok=fals
                 entry.update(world=current[0], tick=current[1], epoch=epoch)
                 self._cell_surveys["entry"] = entry
         cells = entry["by_resource"].get(resource) or []
-        return {"ok": True, "cells": deepcopy(list(cells) if isinstance(cells, (list, tuple)) else [])}
+        rows = deepcopy(list(cells) if isinstance(cells, (list, tuple)) else [])
+        if resource == "coal":
+            from ..coal_ring import mark_rings
+
+            mark_rings(rows)
+        return {"ok": True, "cells": rows}
 
     def _fresh_survey(self, max_age_ticks: int) -> dict[str, Any] | None:
         cache = getattr(self, "_cell_surveys", None)
@@ -776,7 +781,7 @@ return best and {ok=true,name=best.name,position=pos(best.position)} or {ok=fals
             )
             return {"ok": True, "complete": True, **complete[0]}
         for cell in cells:
-            if cell["drill"].get("direction") == 0 and not cell.get("direct_belt"):
+            if cell["drill"].get("direction") == 0 and not cell.get("direct_belt") and not cell.get("coal_ring"):
                 p = cell["drill"]["position"]
                 drop = cell["drop_position"]
                 receiver = (

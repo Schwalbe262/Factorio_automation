@@ -512,7 +512,7 @@ def pending_starter_cells(root, obs) -> dict:
     for resource, cell in sorted(state["pending"].items()):
         if not isinstance(cell, dict):
             continue
-        parts = [cell.get(k) for k in ("receiver", "drill")]
+        parts = cell.get("loop") or [cell.get(k) for k in ("receiver", "drill")]
         parts = [p for p in parts if isinstance(p, dict) and isinstance(p.get("position"), dict) and p.get("name")]
         if parts:
             blocks["starter_capacity:" + str(resource)] = {"entities": parts}

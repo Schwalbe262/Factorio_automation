@@ -717,6 +717,8 @@ return success{world_id=d.world_id,tick=game.tick,surface=s.name,position=pos(a.
         validate_belt_route_replacement(action)
         validate_coal_replacement_backend(action, self.backend)
         validate_coal_transit_replacement(action)
+        if "coal_ring" in action and action.get("type") != "take":
+            raise ValueError("coal ring is a collection action")
         if action.get("type") == "build":
             underground_fields(action)
         elif "belt_to_ground_type" in action:
@@ -1052,6 +1054,10 @@ if inserted>0 then inv.remove{name=x.item,count=inserted} end
 return success{status=inserted>0 and "succeeded" or "waiting",moved=inserted}
 """
             else:
+                if "coal_ring" in action:
+                    from ..coal_ring import TAKE_GUARD
+
+                    body += TAKE_GUARD
                 body += (
                     GROUND_STACK_LUA
                     + """

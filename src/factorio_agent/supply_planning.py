@@ -162,7 +162,7 @@ def supply_options(root, game, obs, catalog, budget, rates):
             [
                 c
                 for c in report.get("cells", [])
-                if c.get("remaining", 0) > 0 and (c.get("receiver") or c.get("direct_belt"))
+                if c.get("remaining", 0) > 0 and (c.get("receiver") or c.get("direct_belt") or c.get("coal_ring"))
             ]
             if report.get("ok")
             else []
@@ -177,6 +177,7 @@ def supply_options(root, game, obs, catalog, budget, rates):
         held[item] = held[item] if _number(held[item]) else 0
         receivers = {_position_key(c["receiver"]) for c in cells[item] if c.get("receiver")}
         drills = {_position_key(c["drill"]) for c in cells[item]}
+        ring = {_position_key(c["drill"]) for c in cells[item] if c.get("coal_ring")}
         stock = 0
         full = False
         seen = set()
@@ -194,6 +195,13 @@ def supply_options(root, game, obs, catalog, budget, rates):
             relevant = _position_key(e) in receivers or e.get("recipe") == item
             if e.get("name") in ("stone-furnace", "steel-furnace", "electric-furnace"):
                 count = e.get("output_inventory", {}).get(item, 0)
+            elif item == "coal" and _position_key(e) in ring:
+                from .coal_ring import RESERVE
+                from .construction_supply import FUEL_BATCH
+
+                count = max(0, e.get("inventory", {}).get(item, 0) - RESERVE)
+                if count < FUEL_BATCH:
+                    count = 0
             elif _position_key(e) in receivers and e.get("name") in ("wooden-chest", "iron-chest", "steel-chest"):
                 count = e.get("inventory", {}).get(item, 0)
             else:

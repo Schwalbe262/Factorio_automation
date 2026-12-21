@@ -256,9 +256,12 @@ class StarterRetirement:
         cells = []
         for c in report.get("cells", []):
             drill, receiver = c.get("drill") or {}, c.get("receiver")
+            ring = c.get("coal_ring") if resource == "coal" else None
+            if ring:
+                receiver = ring[1]
             if drill.get("name") != "burner-mining-drill" or c.get("electric") or c.get("direct_belt"):
                 continue
-            if not receiver or receiver.get("name") not in RECEIVERS[resource]:
+            if not receiver or (not ring and receiver.get("name") not in RECEIVERS[resource]):
                 continue
             if _key(drill) in registered or _key(receiver) in registered:
                 continue
@@ -268,6 +271,7 @@ class StarterRetirement:
                 {
                     "drill": {"name": drill["name"], "position": dict(drill["position"])},
                     "receiver": {"name": receiver["name"], "position": dict(receiver["position"])},
+                    **({"ring": True} if ring else {}),
                 }
             )
         return cells
@@ -359,13 +363,18 @@ class StarterRetirement:
                 "reason": "starter cells collected and mined; their tiles are free",
                 "evidence": self.proof(obs, parameters),
             }
-        collect = self._collect(obs, resource, live)
+        collect = self._collect(obs, resource, [row for row in live if not row[0].get("ring")])
         if collect is not None:
             return collect
         feeding = {_key(c["receiver"]) for c in entry["cells"] if _key(c["drill"]) in by_key}
         for c, drill, receiver in live:
             target = None
-            if drill is not None:
+            if c.get("ring"):
+                # A closed circuit never cools on its own. Recover its fuel with
+                # the drill once the permanent source has taken over.
+                if drill is not None and obs.get("inventory_empty_slots", 0) >= 2:
+                    target = (c, drill)
+            elif drill is not None:
                 if _fuel(drill) == 0 and drill.get("status_name") != "working":
                     target = (c, drill)
             elif receiver is not None and _key(receiver) not in feeding and self._cold_and_empty(receiver, resource):

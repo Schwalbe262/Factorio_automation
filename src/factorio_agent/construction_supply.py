@@ -866,6 +866,7 @@ class V2Bootstrap(DeterministicBootstrap):
         entities = [e for e in observation.get("entities", []) if urgent(e)]
         if not hungry(entities):
             return None
+        whole = observation
         observation = dict(observation, entities=entities)
         survey = self._existing_cells("coal")
         if not survey.get("ok"):
@@ -880,6 +881,22 @@ class V2Bootstrap(DeterministicBootstrap):
         ]
         producers = {(c["drill"]["name"], c["drill"]["position"]["x"], c["drill"]["position"]["y"]) for c in coal_cells}
         carried = self._count(observation, "coal")
+        ring_cells = [c for c in survey.get("cells", []) if c.get("coal_ring")]
+        if ring_cells:
+            from .coal_ring import harvest
+
+            # A live neighbour supplies the next burner. Restart only a cold loop.
+            burning = {_entity_key(c["drill"]) for c in ring_cells if c.get("fuel") or c.get("burning")}
+            supplied = {
+                _entity_key(q) for c in ring_cells if _entity_key(c["drill"]) in burning for q in c["coal_ring"]
+            }
+            entities = [e for e in entities if _entity_key(e) not in supplied]
+            if not hungry(entities):
+                return None
+            if carried < FUEL_BATCH:
+                trip = harvest(whole, ring_cells, FUEL_BATCH)
+                if trip:
+                    return trip
         if carried < FUEL_BATCH and any(c.get("fuel", 0) > 0 or c.get("burning") for c in coal_cells):
             # Less than a batch in hand while coal is still being mined: top up
             # in one trip once a batch has piled up, otherwise leave the few
@@ -1041,6 +1058,18 @@ class V2Bootstrap(DeterministicBootstrap):
             chests = self.chest_fuel(observation, item, count) if item in BELT_FUELS else None
             if chests is not None and (action is None or action.get("count", 0) < chests["count"]):
                 action = chests  # every coal chest in one fetch, not one chest's few pieces
+            if item == "coal" and (not action or action.get("count", 0) < FUEL_BATCH):
+                from .coal_ring import DRILL, RESERVE, harvest
+
+                if any(
+                    e.get("name") == DRILL and (e.get("inventory") or {}).get(item, 0) >= RESERVE + FUEL_BATCH
+                    for e in observation.get("entities", [])
+                ):
+                    survey = self._existing_cells("coal")
+                    if survey.get("ok"):
+                        trip = harvest(observation, survey.get("cells", []), FUEL_BATCH)
+                        if trip:
+                            return trip
             if (
                 item in FUELS
                 and action is not None
