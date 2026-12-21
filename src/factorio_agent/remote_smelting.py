@@ -62,7 +62,7 @@ from .planning import overlap
 from .production_sources import free_board_ports
 from .smelting import BANK_DEPTH, RESERVED_TILE, growth_keepouts, merge_entities
 from .steel_production import smelting_rates
-from .transport import VECTORS, xy
+from .transport import VECTORS, underground_proof, xy
 
 PLATES = {"iron-ore": "iron-plate", "copper-ore": "copper-plate"}
 CAPABILITY = "remote_smelting"
@@ -86,6 +86,74 @@ DRILL_RATE_LUA = (
 )
 # Wait-vs-spend: actor seconds per planned entity and per tile of travel (throughput_growth's scale).
 SECONDS_PER_ENTITY = 1.5
+
+FEED_WITNESS = r"""
+local function remote_delivery(x)
+ local split=s.find_entity("splitter",x.position)
+ local branch=s.find_entity("transport-belt",x.branch)
+ if not split or not branch or split.force~=f or branch.force~=f or split.unit_number~=x.unit
+  or branch.unit_number~=x.branch_unit or branch.direction~=x.direction or split.direction~=x.direction
+  or split.splitter_input_priority~="none" or split.splitter_output_priority~=x.priority or split.splitter_filter then
+  return failure("remote_splitter_changed")
+ end
+ local outputs=split.belt_neighbours.outputs
+ local trunk=outputs[1]
+ if #outputs~=1 or not trunk or trunk.force~=f or math.abs(trunk.position.x-x.out.x)>0.51
+  or math.abs(trunk.position.y-x.out.y)>0.51 then return failure("remote_trunk_disconnected")end
+ local function count(line)
+  local n=0
+  for _,stack in pairs(line.get_contents())do
+   if stack.name~=x.product then return -1 end
+   n=n+stack.count
+  end
+  return n
+ end
+ local received=0
+ for i=1,2 do
+  local inlet=branch.get_transport_line(i)
+  local lines=inlet.output_lines
+  if #lines~=1 or lines[1].owner~=split then return failure("remote_branch_disconnected")end
+  local n=count(lines[1])
+  if n<0 or count(inlet)<0 then return failure("remote_branch_contaminated")end
+  received=received+n
+ end
+ local on_trunk=0
+ for i=1,2 do
+  local n=count(trunk.get_transport_line(i))
+  if n<0 then return failure("remote_trunk_contaminated")end
+  on_trunk=on_trunk+n
+ end
+ return success{tick=game.tick,unit=x.unit,branch=x.branch_unit,trunk=trunk.unit_number,
+  product=x.product,received=received,on_trunk=on_trunk}
+end
+"""
+
+
+def feed_witness(game, obs, feed, product):
+    """Inspect only the splitter lines fed from the remote side of the junction."""
+    splitter = feed["splitter"]
+    direction = splitter["direction"]
+    dx, dy = VECTORS[direction]
+    x, y = xy(splitter)
+    trunk = feed["remove"][0]
+    branch = (2 * x - trunk["x"] - dx, 2 * y - trunk["y"] - dy)
+    live = {(e["name"], *xy(e)): e.get("unit_number") for e in obs["entities"] if e.get("position")}
+    unit = live.get(("splitter", x, y))
+    arm = live.get(("transport-belt", *branch))
+    if not unit or not arm or not underground_proof(obs, feed):
+        return dict(ok=False, reason="remote_feed_identity_or_crossing_missing")
+    args = dict(
+        position=splitter["position"],
+        direction=direction,
+        unit=unit,
+        priority=splitter["splitter_output_priority"],
+        product=product,
+        branch=dict(x=branch[0], y=branch[1]),
+        branch_unit=arm,
+        out=dict(x=trunk["x"] + dx, y=trunk["y"] + dy),
+    )
+    payload = json.dumps(json.dumps(args, separators=(",", ":")))
+    return game.query(FEED_WITNESS + "return remote_delivery(helpers.json_to_table(" + payload + "))")
 
 
 def owner(resource: str) -> str:
@@ -774,7 +842,7 @@ class RemoteSmelting(PlannedFurnaces):
             clear_obstacles=list(obstacles.values()),
             clearance_world_id=obs["world_id"],
         )
-        feed = dict(feed, supply_per_minute=supply)
+        feed = dict(feed, supply_per_minute=supply, awaiting_delivery=True)
         return {
             "ok": True,
             "plan": plan,
@@ -889,6 +957,11 @@ class RemoteSmelting(PlannedFurnaces):
                 "reason": f"waiting for remote {self.kind.product} on the bus feed",
                 "detail": self.last_proof_failure,
             }
+        if feed.get("awaiting_delivery"):
+            blocked = planned_tap.publish(self.root, obs["world_id"], [feed], confirm_feed=True)
+            if blocked:
+                return blocked
+            feed.pop("awaiting_delivery")
         if self.state.get("phase") != "verified":
             self.state["phase"] = "verified"
             self._save()
@@ -899,10 +972,17 @@ class RemoteSmelting(PlannedFurnaces):
         }
 
     def proof(self, obs, parameters=None) -> dict | None:
-        """The furnace block's production proof, the bank powered, the coal tap and the bus feed standing."""
-        evidence = super().proof(obs)
+        """Verify local production and receipt at the remote side of the bus splitter."""
+        prior = getattr(self, "_delivery_sample", None)
+        self._delivery_sample = None
+        evidence = super().proof(obs, port_sample=getattr(self, "_port_sample", None))
+        self._port_sample = None
         if evidence is None:
             return None
+        if evidence["product_on_port_belt"] > 0:
+            port = self._live(obs).get(("transport-belt", *xy({"position": evidence["product_port"]})), {})
+            if port.get("unit_number"):
+                self._port_sample = (port["unit_number"], evidence)
         bank = self.state["mining_bank"]
         if not self.outposts.bank_powered(obs, bank["plan"]):
             self.last_proof_failure = {"reason": "remote_bank_not_powered"}
@@ -915,8 +995,27 @@ class RemoteSmelting(PlannedFurnaces):
             self.last_proof_failure = {"reason": "remote_bus_feed_not_standing"}
             return None
         feed = self.state["taps"][0]
+        sample = feed_witness(self.game, obs, feed, self.kind.product)
+        if not sample.get("ok"):
+            self.last_proof_failure = sample
+            return None
+        if sample["received"] > 0:
+            prior = sample
+        if (
+            not prior
+            or not 0 <= sample["tick"] - prior["tick"] <= 120
+            or any(sample[k] != prior[k] for k in ("unit", "branch", "trunk", "product"))
+        ):
+            self.last_proof_failure = dict(reason="remote_splitter_awaits_branch_plates", sample=sample)
+            return None
+        self._delivery_sample = prior
+        if sample["on_trunk"] <= 0:
+            self.last_proof_failure = dict(reason="remote_trunk_awaits_plates", sample=sample)
+            return None
         return dict(
             evidence,
+            splitter_receipt=prior,
+            trunk_receipt=sample,
             resource=self.resource,
             bus_feed={"name": feed["name"], "along": feed["along"], "supply_per_minute": feed.get("supply_per_minute")},
             ore_per_minute=self.state.get("ore_per_minute"),

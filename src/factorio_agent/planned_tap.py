@@ -187,7 +187,10 @@ def station(tap: dict) -> dict:
     keys = ("name", "owner", "item", "lane", "side", "along", "demand_per_minute", "port", "built")
     if tap.get("kind") == "feed":  # plates enter the bus here (``feed_layout``): a supply, no demand
         row = {k: tap.get(k) for k in keys}
-        row.update(demand_per_minute=0, supply_per_minute=tap.get("supply_per_minute", 0))
+        row.update(
+            demand_per_minute=0,
+            supply_per_minute=0 if tap.get("awaiting_delivery") else tap.get("supply_per_minute", 0),
+        )
         return {"kind": "planned_feed", **row, "splitter": tap["splitter"]["position"]}
     return {"kind": "planned_tap", **{k: tap.get(k) for k in keys}, "splitter": tap["splitter"]["position"]}
 
@@ -870,7 +873,7 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def publish(root, world_id: str, taps, *, raise_demand=False) -> dict | None:
+def publish(root, world_id: str, taps, *, raise_demand=False, confirm_feed=False) -> dict | None:
     """Record ``taps`` in the bus state and on the board (idempotent); a blocked status or None."""
     if not taps:
         return None
@@ -885,6 +888,18 @@ def publish(root, world_id: str, taps, *, raise_demand=False) -> dict | None:
     changed = False
     for tap in taps:
         old = known.get(tap["name"])
+        if confirm_feed:
+            keys = ("kind", "owner", "item", "lane", "along", "side", "splitter", "supply_per_minute")
+            if (
+                not old
+                or not old.get("built")
+                or tap.get("kind") != FEED
+                or any(old.get(k) != tap.get(k) for k in keys)
+            ):
+                return {"status": "blocked", "reason": "remote_feed_publication_changed"}
+            if old.pop("awaiting_delivery", False):
+                changed = True
+            continue
         if old is not None and (old.get("built") or old == tap):
             # A growing furnace bank keeps the installed splitter and all
             # downstream priorities. Only its demand can increase here.

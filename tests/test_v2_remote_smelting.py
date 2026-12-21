@@ -15,6 +15,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+try:
+    from lupa import LuaRuntime
+except ImportError:
+    LuaRuntime = None
+
 from factorio_agent import pipe_bridge, plan_needs, planned_tap
 from factorio_agent import remote_smelting as rs
 from factorio_agent.core.deterministic_builder import FactoryBuilder
@@ -307,6 +312,7 @@ class StepTests(unittest.TestCase):
             owner=rs.owner("iron-ore"),
             demand_per_minute=0,
             supply_per_minute=150.0,
+            awaiting_delivery=True,
             built=False,
             remove_units=[tiles[(p["x"], p["y"])]["unit_number"] for p in feed["remove"]],
         )
@@ -354,8 +360,107 @@ class StepTests(unittest.TestCase):
             ctl.builder.bootstrap.ensure_item.return_value = {"type": "craft", "item": "splitter", "count": 1}
             action = ctl.step(obs, {"resource": "iron-ore", "rate_per_minute": 150})
             self.assertEqual(action["type"], "craft")  # the feed cut-over stocks before a trunk belt is mined
+            planned_tap._mark_built(root, "w", [feed])
+
+            def supply():
+                board = json.loads((root / "pcb-board.json").read_text(encoding="utf-8"))
+                return next(s for s in board["shared_main_bus"]["stations"] if s["name"] == feed["name"])[
+                    "supply_per_minute"
+                ]
+
+            self.assertEqual(supply(), 0)
+            feed["built"] = True
+            blocked = planned_tap.publish(root, "w", [dict(feed, along=99)], confirm_feed=True)
+            self.assertEqual(blocked["reason"], "remote_feed_publication_changed")
+            self.assertEqual(supply(), 0)
+            ctl.proof = Mock(return_value={"product": "iron-plate"})
+            with unittest.mock.patch.object(planned_tap, "cutover", return_value=None):
+                self.assertEqual(ctl.step(obs, {})["status"], "succeeded")
+            self.assertEqual(supply(), 150)
+            self.assertIsNone(planned_tap.publish(root, "w", [feed], confirm_feed=True))
             obs["enabled_recipes"] = {}
             self.assertEqual(ctl.step(obs, {})["reason"], "native_furnace_recipe_locked")
+
+
+@unittest.skipUnless(LuaRuntime, "optional Lua runtime")
+class FeedWitnessTests(unittest.TestCase):
+    def test_only_remote_splitter_input_can_establish_receipt(self):
+        data = fixture()
+        feed = planned_tap.feed_layout(
+            planned_tap.BusView(data["shared_main_bus"]), "iron-plate", "right", 44, span=5, reach=1
+        )
+        feed.update(name="feed", built=True)
+        obs = dict(entities=[dict(e, unit_number=i) for i, e in enumerate(feed["entities"], 1)], tick=100)
+        belts = {rs.xy(e): e for e in obs["entities"]}
+        for pair in feed["underground_pairs"]:
+            a, b = belts[tuple(pair["input"])], belts[tuple(pair["output"])]
+            a.update(underground_pair_verified=True, underground_neighbour=dict(unit_number=b["unit_number"]))
+            b.update(underground_pair_verified=True)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.globals().helpers = lua.table_from(
+            dict(json_to_table=lambda raw: lua.table_from(json.loads(raw), recursive=True))
+        )
+        lua.execute("""
+game={tick=100};f={};s={}
+function success(t)t.ok=true;return t end
+function failure(reason)return {ok=false,reason=reason}end
+local function line(n,item)
+ return {get_contents=function()return n==0 and {} or {{name=item or "iron-plate",count=n}}end}
+end
+received=0;on_trunk=2
+trunk={unit_number=3,force=f,position={x=82.5,y=-96.5},get_transport_line=function()return line(on_trunk)end}
+split={force=f,unit_number=1,direction=0,splitter_input_priority="none",splitter_output_priority="left",
+ belt_neighbours={outputs={trunk}}}
+branch={force=f,unit_number=2,direction=0}
+function branch.get_transport_line(i)
+ local belt=line(2)
+ local joint=line(i==1 and received or 0,contamination)
+ joint.owner=wrong and trunk or split
+ belt.output_lines={joint}
+ return belt
+end
+function s.find_entity(name,p)
+ if name=="splitter" and p.x==83 and p.y==-95.5 then return split end
+ if name=="transport-belt" and p.x==83.5 and p.y==-94.5 then return branch end
+end
+""")
+        with tempfile.TemporaryDirectory() as root:
+            ctl = controller(root, data)
+            ctl.resource = "iron-ore"
+            ctl.state = dict(mining_bank=dict(plan={}), taps=[feed])
+            ctl.outposts = SimpleNamespace(bank_powered=lambda *_: True)
+            ctl.game.query = lambda code: dict(lua.execute(code))
+            proof = dict(product_on_port_belt=1, product_port=dict(x=0, y=0))
+            with unittest.mock.patch.object(rs.PlannedFurnaces, "proof", return_value=proof):
+
+                def reject(reason):
+                    self.assertIsNone(ctl.proof(obs))
+                    self.assertEqual(ctl.last_proof_failure["reason"], reason)
+
+                reject("remote_splitter_awaits_branch_plates")
+                lua.execute("received=1;on_trunk=0")
+                reject("remote_trunk_awaits_plates")
+                lua.execute("game.tick=110;received=0;on_trunk=1")
+                sample = ctl.proof(obs)
+                self.assertEqual(sample["splitter_receipt"]["tick"], 100)
+                self.assertEqual(sample["trunk_receipt"]["tick"], 110)
+                lua.execute("game.tick=221")
+                reject("remote_splitter_awaits_branch_plates")
+                lua.execute("received=1;wrong=true")
+                reject("remote_branch_disconnected")
+                lua.execute('wrong=false;contamination="copper-plate"')
+                reject("remote_branch_contaminated")
+                lua.execute("contamination=nil;split.splitter_output_priority='right'")
+                reject("remote_splitter_changed")
+                lua.execute("split.splitter_output_priority='left';trunk.position.x=83.5")
+                reject("remote_trunk_disconnected")
+                lua.execute("trunk.position.x=82.5")
+                self.assertIsNotNone(ctl.proof(obs))
+                lua.execute("received=0;trunk.unit_number=4")
+                reject("remote_splitter_awaits_branch_plates")
+                first = feed["underground_pairs"][0]
+                belts[tuple(first["input"])]["underground_pair_verified"] = False
+                reject("remote_feed_identity_or_crossing_missing")
 
 
 class SupplyTests(unittest.TestCase):
