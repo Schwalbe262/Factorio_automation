@@ -798,6 +798,31 @@ def _connect_in_order(
                 limit=ATTEMPTS,
                 verified_head=verified_head,
             )
+            if not found and rejected.get("tap_window_taken") and item in view.items:
+                # A crowded district can still draw from the paid trunk beyond
+                # its neighbours. Keep the normal route budget and unit checks.
+                tail = view.lengths[view.items[item]] - WINDOW_ROWS - EXTEND_MARGIN
+                for start, end in (
+                    (hi + 1, min(hi + 4 * SEARCH_MARGIN, tail)),
+                    (lo - 4 * SEARCH_MARGIN, min(lo - 1, tail)),
+                ):
+                    if start > end:
+                        continue
+                    found, reasons = candidates(
+                        view,
+                        item,
+                        allocation.side,
+                        prefer,
+                        start,
+                        end,
+                        span=span,
+                        foreign=observed,
+                        accept=lambda row: not row.get("extension") and all(type(u) is int for u in units_of(row)),
+                        limit=ATTEMPTS,
+                    )
+                    rejected = dict(Counter(rejected) + Counter(reasons))
+                    if found:
+                        break
             attempts = []
             for row in found:
                 row = _pipe_approach(row, live)

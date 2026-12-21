@@ -169,7 +169,7 @@ def bus_step(ex, obs, *, commissioning=False):
             root = getattr(rows, "root", None)
             path = root / "ammo-search.json" if isinstance(root, Path) else None
             key = _probe_key(obs, board, params)
-            identity = json.dumps(["feeder-sites-v1", board.get("catalog_fingerprint"), key], sort_keys=True)
+            identity = json.dumps(["feeder-sites-v2", board.get("catalog_fingerprint"), key], sort_keys=True)
             prior, index, until = getattr(ex, "ammo_probe", (None, 0, 0))
             if prior is None and path:
                 saved = _read(path)

@@ -412,6 +412,29 @@ def _processor_leg(game, builder, obs, source, port, entities, via, **extra):
         )
 
 
+def _steel_sites(obs, board, source, port, name):
+    """Prefer a branch that can leave the existing steel run toward its consumer."""
+    from .production_sources import ROUTE_TAP_SITES
+    from .routing import VECTORS
+
+    sites = route_tap_sites(obs, source, item="steel-plate", name=name, limit=512)
+    areas = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+    x, y = xy(port)
+
+    def rank(tap):
+        a, b = xy(tap["port"])
+        dx, dy = VECTORS[tap["port"]["facing"]]
+        blocked = any(
+            left <= a + i * dx < right and top <= b + i * dy < bottom
+            for (left, top), (right, bottom) in areas
+            for i in range(4)
+        )
+        toward = (x - a) * dx + (y - b) * dy
+        return blocked, toward <= 0, abs(x - a) + abs(y - b)
+
+    return sorted(sites, key=rank)[:ROUTE_TAP_SITES]
+
+
 def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, board=None, *, approach=None) -> dict:
     """A splitter tap on the taken port's route and the belt from its branch to ``port``.
 
@@ -426,6 +449,8 @@ def _route_tap(game, builder, obs, owner, found, port, entities, catalog, line, 
             # Rank by the northbound escape, not the distant receiver south of the bus.
             target = dict(port, position=approach.escape, facing=4)
         sites = _circuit_sites(obs, board, found["source"], target, f"{owner}:{item}")
+    elif board and item == "steel-plate" and line["spec"]["product"] == PIERCING:
+        sites = _steel_sites(obs, board, found["source"], port, f"{owner}:{item}")
     else:
         sites = route_tap_sites(obs, found["source"], item=item, name=f"{owner}:{item}")
     occupied = {xy(e) for e in entities}
@@ -1182,6 +1207,10 @@ def _place_one(game, builder, obs, catalog, site, board, design: dict, *, owner:
     for block in blocks:
         wants = block_wants(block, lambda plan: plan["inputs"], lambda plan: [_output_facing(plan)])
         placements = orientations(build, size, block.rect, wants, allowed=lambda t: t.mirror is None)[:2]
+        if product == PIERCING and block.name is None:
+            view = planned_tap.BusView(board["shared_main_bus"])
+            outward = planned_tap._outward(view.bus, 1 if block.side == "right" else -1)
+            placements = sorted(placements, key=lambda p: sum(q["facing"] != outward for q in p.plan["inputs"]))
         if product == "processing-unit":
             placements = sorted(
                 placements,

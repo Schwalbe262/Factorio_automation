@@ -5,6 +5,22 @@ from factorio_agent.magazine_logistics import RETIRE, YELLOW, RED, bus_step
 
 
 class NetworkTests(unittest.TestCase):
+    def test_long_steel_run_favours_clear_branch_toward_magazine_row(self):
+        from factorio_agent import production_site as ps
+        from factorio_agent.production_sources import ROUTE_TAP_SITES
+
+        def site(y, facing):
+            return dict(port=dict(position=dict(x=0.5, y=y), facing=facing))
+
+        board = dict(blocks={"plant": dict(reserved_area=[[1, 10], [4, 14]])})
+        port = dict(position=dict(x=20.5, y=12.5))
+        crowded = [site(12.5, 4)] * ROUTE_TAP_SITES
+        clear = site(14.5, 4)
+        with patch.object(ps, "route_tap_sites", return_value=crowded + [site(12.5, 12), site(23.5, 4), clear]):
+            ranked = ps._steel_sites({}, board, {}, port, "branch")
+        self.assertEqual(len(ranked), ROUTE_TAP_SITES)
+        self.assertIs(ranked[0], clear)
+
     def test_interrupted_search_advances_without_repeating_first_site(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory

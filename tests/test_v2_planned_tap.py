@@ -597,6 +597,25 @@ class ConsumerTests(unittest.TestCase):
             route=self.route,
         )
 
+    def test_crowded_strip_uses_only_observed_remote_trunk_in_all_rotations(self):
+        for direction in ("N", "E", "S", "W"):
+            with self.subTest(direction=direction), TemporaryDirectory() as root:
+                h = Harness(root, direction)
+                board = h.board()
+                bus = board["shared_main_bus"]
+                bus["stations"] = [dict(name=str(i), along=i) for i in range(2, 43, 5)]
+                (h.root / "pcb-board.json").write_text(json.dumps(board), encoding="utf-8")
+                args = dict(ports=(("copper-plate", 22),), bounds=(20, 26))
+                result = self.connect(h, **args)
+                self.assertTrue(result["ok"], result.get("reason"))
+                (tap,) = result["taps"]
+                self.assertGreater(tap["along"], 26 + pt.SEARCH_MARGIN)
+                self.assertFalse(tap["extension"])
+                self.assertTrue(tap["remove_units"])
+                view = pt.BusView(bus)
+                h.entities = [e for e in h.entities if view.along_of(e["position"]) < 43]
+                self.assertFalse(self.connect(h, **args)["ok"])
+
     def test_two_distant_taps_at_bus_end_never_mine_a_planned_extension(self):
         for direction in ("N", "E", "S", "W"):
             with self.subTest(direction=direction), TemporaryDirectory() as root:
