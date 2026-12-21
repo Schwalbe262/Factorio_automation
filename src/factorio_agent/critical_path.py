@@ -275,7 +275,9 @@ def _active(job: Mapping) -> bool:
     return job.get("status") in ACTIVE
 
 
-def critical_jobs(jobs_by_key: Mapping[str, Mapping], path: CriticalPath, *, roadmap=None, known_items=()) -> list[str]:
+def critical_jobs(
+    jobs_by_key: Mapping[str, Mapping], path: CriticalPath, *, roadmap=None, known_items=(), observation=None
+) -> list[str]:
     """Keys of active jobs on the critical path, then of their slack suppliers (module docstring)."""
     if roadmap is None:
         from .progression import ROADMAP as roadmap
@@ -283,6 +285,24 @@ def critical_jobs(jobs_by_key: Mapping[str, Mapping], path: CriticalPath, *, roa
 
     steps = [s for s in roadmap if s.id in set(path.steps)]
     keys = [k for k, job in jobs_by_key.items() if _active(job) and any(_same(job, s) for s in steps)]
+    # Let the first coal expansion spend plates when several starter drills
+    # have already stopped. A boiler or lab claiming every plate can otherwise
+    # leave a single coal drill supplying the entire expanded furnace bank.
+    coal = [
+        k
+        for k, job in jobs_by_key.items()
+        if job.get("capability") == "starter_capacity"
+        and job.get("parameters") == {"resource": "coal", "cells": 2}
+        and _active(job)
+        and k not in keys
+    ]
+    if keys and observation and coal:
+        dry = sum(
+            e.get("name") == "burner-mining-drill" and e.get("status_name") == "no_fuel"
+            for e in observation.get("entities", ())
+        )
+        if dry >= 2:
+            keys.extend(coal)
     for _ in range(3):  # suppliers of suppliers, bounded
         wanted = set()
         for key in keys:
@@ -418,5 +438,5 @@ def allocation(
 ) -> Allocation:
     path = critical_path(jobs_by_key.values(), observation, capabilities, catalog=catalog)
     known = known_items(catalog, observation)
-    keys = critical_jobs(jobs_by_key, path, known_items=known)
+    keys = critical_jobs(jobs_by_key, path, known_items=known, observation=observation)
     return Allocation(path, tuple(keys), critical_claims(jobs_by_key, keys, known))

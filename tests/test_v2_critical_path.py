@@ -134,6 +134,21 @@ class AllocationTests(unittest.TestCase):
         jobs["k_a"]["evidence"] = {"item": "iron-plate", "need": 5}
         self.assertEqual(critical_jobs(jobs, path([]), roadmap=ROADMAP, known_items=CATALOG["items"]), ["k_a"])
 
+    def test_first_coal_expansion_can_spend_plates_during_burner_starvation(self):
+        jobs = self.jobs()
+        jobs["coal"] = dict(capability="starter_capacity", parameters=dict(resource="coal", cells=2), status="waiting")
+        dry = dict(name="burner-mining-drill", status_name="no_fuel")
+
+        def select(count):
+            return critical_jobs(jobs, path([]), roadmap=ROADMAP, observation={"entities": [dry] * count})
+
+        self.assertNotIn("coal", select(1))
+        self.assertIn("coal", select(2))
+        jobs["coal"]["parameters"]["cells"] = 4
+        self.assertNotIn("coal", select(3))
+        jobs["coal"].update(status="succeeded", parameters=dict(resource="coal", cells=2))
+        self.assertNotIn("coal", select(3))
+
     def test_plate_capacity_of_a_claimed_plate_becomes_critical(self):
         # s2-1114: red science claimed iron while the iron bank and furnace growth it waited for
         # starved as slack; the third starter iron cell waited for power in every run.

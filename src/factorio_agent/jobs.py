@@ -1596,7 +1596,7 @@ def _critical_split(ledger: Ledger, obs: dict, executors, order: list[str]):
     try:
         path = cp.critical_path(jobs.values(), obs, CAPABILITIES, catalog=catalog)
         known = cp.known_items(catalog, obs)
-        critical = set(cp.critical_jobs({k: jobs[k] for k in order}, path, known_items=known))
+        critical = set(cp.critical_jobs({k: jobs[k] for k in order}, path, known_items=known, observation=obs))
         critical = _without_early(critical, jobs, obs)
     except PLANNER_FAULTS:
         return set(), lambda key: (None, None)
