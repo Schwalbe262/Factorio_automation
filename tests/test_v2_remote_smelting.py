@@ -210,6 +210,34 @@ class BranchPowerTests(unittest.TestCase):
 
 
 class PatchRuleTests(unittest.TestCase):
+    def test_bank_faces_rank_installed_drills_before_expansion_and_keep_a_route_fallback(self):
+        ctl = rs.RemoteSmelting.__new__(rs.RemoteSmelting)
+        ctl.resource = "iron-ore"
+        calls = []
+
+        def prepare(obs, resource, count, patch, *, accept):
+            calls.append(count)
+            for built, slots in patch[count]:
+                plan = dict(entities=[dict(name="electric-mining-drill")] * built, pair_slots=slots)
+                bank = dict(ok=True, plan=plan, reserved_pair_slots=slots)
+                if accept(bank):
+                    return bank
+            return dict(ok=False, reason="no_site")
+
+        ctl.outposts = SimpleNamespace(prepare_on_patch=prepare)
+
+        def sizes(patch):
+            calls.clear()
+            return [(len(b["plan"]["entities"]), b["reserved_pair_slots"]) for b in ctl._banks_on({}, patch, 8)]
+
+        self.assertEqual(sizes({8: [(2, 6), (8, 4), (8, 5)]}), [(8, 5), (8, 4)])
+        self.assertEqual(calls, [8])
+        self.assertEqual(sizes({8: [(2, 3), (8, 5)], 6: [(6, 4)]}), [(8, 5), (6, 4)])
+        self.assertEqual(calls, [8, 6])
+        self.assertEqual(sizes({8: [(2, 3)], 6: [(6, 3)], 4: [(4, 4)]}), [(6, 3), (4, 4)])
+        self.assertEqual(calls, [8, 6, 4])
+        self.assertEqual(list(ctl._banks_on({}, {8: [], 6: [], 4: []}, 8)), [dict(ok=False, reason="no_site")])
+
     def test_prepare_rejects_stranded_feed_before_planning_drills(self):
         data = fixture()
         bus = data["shared_main_bus"]
@@ -222,14 +250,14 @@ class PatchRuleTests(unittest.TestCase):
             ctl._board = Mock(return_value={"shared_main_bus": bus})
             ctl.game.query.return_value = {"ok": True, "max_span": 5, "rate": 30}
             ctl._feeds = Mock(return_value=[dict(item="iron-plate", side="right", lane=0, along=70)])
-            ctl._bank_on = Mock()
+            ctl._banks_on = Mock()
             with unittest.mock.patch(
                 "factorio_agent.mining_site.other_patches", return_value=data["iron_patches"]["others"]
             ):
                 result = ctl.prepare(dict(world_id=data["world_id"]), dict(rate_per_minute=79))
             self.assertEqual(result["reason"], "remote_feed_beyond_plate_consumers")
             self.assertEqual(result["plan_needs"]["kind"], "route")
-            ctl._bank_on.assert_not_called()
+            ctl._banks_on.assert_not_called()
 
     def test_farther_patch_with_an_upstream_inlet_beats_an_unusable_close_feed(self):
         bus = fixture()["shared_main_bus"]

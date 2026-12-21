@@ -465,14 +465,14 @@ class RemoteSmelting(PlannedFurnaces):
         feeds = useful
         failures = []
         for patch in accepted[:MAX_PATCHES]:
-            bank = self._bank_on(obs, patch, drills)
-            if not bank.get("ok"):
-                failures.append({"patch": [round(c, 1) for c in patch["centroid"]], "reason": bank.get("reason")})
-                continue
-            planned = self._block_for_bank(obs, board, bus, bank, per_drill, feeds, blocked, patch, failures)
-            if planned is not None:
-                planned["patches"] = patch_rows
-                return planned
+            for bank in self._banks_on(obs, patch, drills):
+                if not bank.get("ok"):
+                    failures.append({"patch": [round(c, 1) for c in patch["centroid"]], "reason": bank.get("reason")})
+                    continue
+                planned = self._block_for_bank(obs, board, bus, bank, per_drill, feeds, blocked, patch, failures)
+                if planned is not None:
+                    planned["patches"] = patch_rows
+                    return planned
         distinct = [f for i, f in enumerate(failures) if f not in failures[:i]][:8]
         return self._fail(
             "no_remote_smelting_block_with_complete_connections",
@@ -481,28 +481,39 @@ class RemoteSmelting(PlannedFurnaces):
             plan_needs=failure_needs(failures, self.resource, kind.product),
         )
 
-    def _bank_on(self, obs, patch, drills: int) -> dict:
-        """The bank with the most drills up to ``drills`` on ``patch`` (``BANK_COUNTS_TRIED`` counts, pairs).
-
-        A small patch may hold no frame for the full count; the policy planner then falls back to a
-        smaller frame (eval-1575138435: 8 drills asked on the 115-tile patch gave 2 built, 6 asked
-        gave 6), so fewer pairs are asked for until the built count reaches the ask."""
-        best = None
+    def _banks_on(self, obs, patch, drills: int):
+        """Prefer installed drills, then expansion room. Try at most two complete routings per patch."""
+        candidates = []
+        failure = None
+        attempts = 0
         count = drills + drills % 2
+
+        def consider(bank):
+            built = sum(e["name"] == "electric-mining-drill" for e in bank["plan"]["entities"])
+            slots = bank.get("reserved_pair_slots", built // 2)
+            if not any(row[2]["plan"] == bank["plan"] for row in candidates):
+                candidates.append((built, slots, bank))
+            # A policy fallback on the first face can fit just one pair even
+            # when another face fits the entire request (3371980627).
+            return built >= count and slots >= max(MAX_DRILLS // 2, count // 2 + 1)
+
         for _ in range(BANK_COUNTS_TRIED):
-            bank = self.outposts.prepare_on_patch(obs, self.resource, count, patch)
-            if bank.get("ok"):
-                built = sum(e["name"] == "electric-mining-drill" for e in bank["plan"]["entities"])
-                if best is None or built > best[0]:
-                    best = (built, bank)
-                if built >= count:
-                    break
-            elif best is None:
-                best = (0, bank)
+            result = self.outposts.prepare_on_patch(obs, self.resource, count, patch, accept=consider)
+            if failure is None and not result.get("ok"):
+                failure = result
+            candidates.sort(key=lambda row: row[:2], reverse=True)
+            while candidates and candidates[0][0] >= count:
+                yield candidates.pop(0)[2]
+                attempts += 1
+                if attempts == 2:
+                    return
             count -= 2
             if count < 2:
                 break
-        return best[1]
+        if candidates:
+            yield candidates[0][2]
+        elif not attempts:
+            yield failure
 
     def _sites(self, obs, port, avoid):
         """Free rects for the block in both turns, nearest ``port`` first, off every reserved area."""
