@@ -45,6 +45,42 @@ def controller(root, data):
 
 
 class JointRouteTests(unittest.TestCase):
+    def test_remote_coal_uses_two_bounded_surveys_and_preserves_both_legs(self):
+        from factorio_agent.plan_sweep import _payload
+        from factorio_agent.transport import CORRIDOR_SURVEY_TILES
+
+        surveys = []
+
+        def query(body):
+            args = _payload(body)
+            b = args["bounds"]
+            size = (b["max_x"] - b["min_x"] + 1) * (b["max_y"] - b["min_y"] + 1)
+            self.assertLessEqual(size, CORRIDOR_SURVEY_TILES)
+            self.assertEqual(args["ignored"], [55])
+            surveys.append(size)
+            return dict(ok=True, blocked=[], max_span=5)
+
+        builder = SimpleNamespace(_occupied_by_plan=GEOMETRY._occupied_by_plan, can_place=lambda _: dict(ok=True))
+        source = dict(item="coal", position=dict(x=1.5, y=61.5), facing=8, direction="output")
+        destination = dict(item="coal", position=dict(x=-228.5, y=-194.5), facing=0, direction="input")
+
+        def connect(a, b):
+            return rs.remote_connection(
+                SimpleNamespace(query=query), builder, dict(world_id="w", entities=[]), a, b, [], ignored_units=(55,)
+            )
+
+        result = connect(source, destination)
+        self.assertTrue(result["ok"], result.get("reason"))
+        self.assertEqual(len(surveys), 2)
+        points = [rs.xy(e) for e in result["entities"]]
+        self.assertEqual((points[0], points[-1]), (rs.xy(source), rs.xy(destination)))
+        self.assertEqual(len(set(points)), len(points))
+        self.assertEqual(result["route_metrics"]["length"], len(points) - 1)
+        for e, p, q in zip(result["entities"], points, points[1:]):
+            self.assertEqual((q[0] - p[0], q[1] - p[1]), rs.VECTORS[e["direction"]])
+        self.assertFalse(connect(dict(source, item="iron-ore"), dict(destination, item="iron-ore"))["ok"])
+        self.assertEqual(len(surveys), 2)
+
     def test_plate_inlet_must_leave_a_coal_approach_and_its_source_free(self):
         from factorio_agent.transport import plan_connection
 

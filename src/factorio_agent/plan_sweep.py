@@ -213,7 +213,9 @@ class OfflineGame:
                     hard = self.ore(tx, ty) is not None or self._in_zones(tx, ty, zones)
                 other = occupied.get((tx + 0.5, ty + 0.5))
                 if not hard and other is not None and other.get("unit_number") not in ignored:
-                    hard = other["name"] not in BELTS and other["name"] != "pipe"
+                    # Only ordinary belts enter the crossing compiler. A saved
+                    # pipe has no native reciprocal witness in this survey.
+                    hard = other["name"] != "transport-belt"
                 if hard:
                     blocked.append({"x": x, "y": y})
                 else:

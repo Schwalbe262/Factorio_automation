@@ -25,6 +25,25 @@ def rows():
     return _ROWS
 
 
+class RouteSurveyTests(unittest.TestCase):
+    def test_only_surface_belts_cross_without_a_pipe_witness(self):
+        from factorio_agent.board import entity
+        from factorio_agent.site.worldmap import WorldMap, Rect
+
+        world = WorldMap()
+        world.mark_surveyed(Rect(0, 0, 32, 32))
+        game = ps.OfflineGame(".", world, ps._builder())
+        names = ["transport-belt", "underground-belt", "pipe", "splitter"]
+        game.set_entities([dict(entity(name, x + 0.5, 0.5, 4), unit_number=x) for x, name in enumerate(names, 1)])
+        args = dict(
+            bounds=dict(min_x=0.5, max_x=5.5, min_y=0.5, max_y=0.5),
+            source=dict(position=dict(x=0.5, y=0.5)),
+            destination=dict(position=dict(x=5.5, y=0.5)),
+        )
+        self.assertEqual([p["x"] for p in game._route_survey(args)["blocked"]], [2.5, 3.5, 4.5])
+        self.assertEqual([p["x"] for p in game._route_survey(dict(args, ignored=[2]))["blocked"]], [3.5, 4.5])
+
+
 class PoleSurveyTests(unittest.TestCase):
     def test_power_hops_avoid_water_ore_reservations_and_unseen_land(self):
         from factorio_agent.board import entity

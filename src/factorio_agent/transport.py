@@ -894,7 +894,8 @@ def waypoint_connection(
         span = abs(destination["position"]["x"] - source["position"]["x"]) + abs(
             destination["position"]["y"] - source["position"]["y"]
         )
-        length = a["length"] + b["length"]
+        # The first leg ends at the waypoint and the second starts one tile beyond it.
+        length = a["length"] + 1 + b["length"]
         clear = {(e["name"], *xy(e)): e for e in first.get("clear_obstacles", []) + second.get("clear_obstacles", [])}
         return dict(
             second,

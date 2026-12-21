@@ -327,6 +327,35 @@ def feed_capacity(rates, ore_rate):
     return round(min(output, ore_rate * output / rates["raw_per_minute"]), 3)
 
 
+def remote_connection(game, builder, obs, source, destination, reserved, **options):
+    """Split oversized fuel surveys across the diagonal without raising the per-query cap."""
+    from .routing import LONG_ROUTE_TURNS
+    from .transport import plan_connection, waypoint_connection
+
+    direct = plan_connection(game, builder, obs, source, destination, reserved, **options)
+    if direct.get("reason") != "belt_corridor_survey_budget_exceeded" or source.get("item") != "coal":
+        return direct
+    x, y = xy(source)
+    dx, dy = xy(destination)[0] - x, xy(destination)[1] - y
+    # Move most of the way across the destination's approach axis first.
+    # The two narrow rectangles then cover much less than a diagonal box.
+    via = []
+    vertical = destination["facing"] in (0, 8)
+    for north_south in (vertical, not vertical):
+        if not (dy if north_south else dx):
+            continue
+        fx, fy = (0.75, 0.25) if north_south else (0.25, 0.75)
+        facing = (8 if dy > 0 else 0) if north_south else (4 if dx > 0 else 12)
+        via.append((math.floor(x + fx * dx) + 0.5, math.floor(y + fy * dy) + 0.5, facing))
+    for point in via:
+        route = waypoint_connection(game, builder, obs, source, destination, reserved, via=[point], **options)
+        if route.get("ok"):
+            metrics = route["route_metrics"]
+            if metrics["turns"] <= LONG_ROUTE_TURNS and metrics["detour_ratio"] <= 1.35:
+                return route
+    return dict(direct, waypoints_tried=len(via))
+
+
 class RemoteSmelting(PlannedFurnaces):
     """One remote smelting block of ``resource``'s plate (module doc)."""
 
@@ -341,9 +370,8 @@ class RemoteSmelting(PlannedFurnaces):
         self.state = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         from .power_grid import plan_connection as power_connection
         from .planning import preflight
-        from .transport import plan_connection
 
-        self.route = route or plan_connection
+        self.route = route or remote_connection
         self.power = power or power_connection
         self.check = check or preflight
         self.last_proof_failure = None
