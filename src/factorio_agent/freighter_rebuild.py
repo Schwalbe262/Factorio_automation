@@ -27,7 +27,7 @@ for _,key in ipairs({"vulcanus_freighter","freighter_guard_kit","freighter_batte
  "freighter_deck","freighter_resources","freighter_intake","crusher_deck","freighter_mills",
  "freighter_chemistry","freighter_water","water_bridge","water_rim","water_bypass","water_inner","water_inner_row","water_rim_row",
  "freighter_wings","freighter_propellant","solar_cargo","solar_fill","freighter_solar","freighter_workshop",
- "freighter_payload","freighter_spares","freighter_route"})do
+ "freighter_payload","freighter_tank_cargo","freighter_buffers","freighter_spares","freighter_route"})do
  old[key]=d[key]
  d[key]=nil
 end

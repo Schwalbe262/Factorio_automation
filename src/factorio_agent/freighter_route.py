@@ -1,17 +1,18 @@
 """Commission a native two-stop schedule and witness a loaded round trip."""
 
 from . import freighter_rebuild
-from .freighter_payload import _CHECK
+from . import freighter_buffers
 from .freighter_resources import shipment
 from .crusher_deck import deliver
 from .platform_install import proposal
 
 SPARES = {"space-platform-foundation": 45, "repair-pack": 10}
 _SPARES, SEND = shipment(
-    _CHECK
+    freighter_buffers._PLAN
     + """
-local pad=payload_delivery()
-if not pad.ok or pad.status~="succeeded" then return failure("outbound_pad_required")end
+local storage=buffers()
+if not storage.ok then return storage end
+if storage.status~="succeeded" then return success{status="buffers",reason=storage.reason or "install_tanks"}end
 """,
     "freighter_spares",
     SPARES,
@@ -220,6 +221,8 @@ def step(ex, obs, parameters):
     result = proposal(ex, obs, SURVEY, "freighter_route", "commission and verify the native Vulcanus freight route")
     if result.get("status") == "rebuilding":
         return freighter_rebuild.step(ex, obs, result["evidence"])
+    if result.get("status") == "buffers":
+        return freighter_buffers.step(ex, obs)
     if result.get("status") == "supply":
         return deliver(
             ex, obs, SPARES_SURVEY, SPARES, "freighter_spares", "freighter replacement tiles and repair packs"

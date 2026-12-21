@@ -810,6 +810,54 @@ p.paused=false
         self.assertEqual(self.lua.execute(SURVEY).status, "succeeded")
         self.check_route()
 
+    def check_tanks(self, route):
+        from factorio_agent.freighter_buffers import BUILD, KIT, SEND, SURVEY
+
+        self.lua.execute("cargo_action=x")
+        self.assertEqual(self.lua.execute(route).reason, "tank_delivery_required")
+        for name, count in KIT.items():
+            self.lua.globals().held[name] = count
+            self.assertEqual(self.lua.execute(SEND).item, name)
+        self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
+        self.lua.execute("f.rockets_launched=14")
+        self.assertEqual(self.lua.execute(route).reason, "tank_delivery_required")
+        for name, count in KIT.items():
+            stock = self.lua.globals().stock
+            stock[name] = (stock[name] or 0) + count
+        for stage, count in ((1, 18), (2, 2), (3, 0)):
+            q = self.lua.execute(SURVEY)
+            self.assertEqual(q.stage, stage, q.reason)
+            q.world_id = "w"
+            self.lua.globals().x = q
+            result = self.lua.execute(BUILD)
+            self.assertTrue(result.ok, result.reason)
+            self.assertEqual(self.lua.eval("#queued"), count)
+            self.assertFalse(self.lua.execute(BUILD).ok)
+            self.lua.execute("finish_intake()")
+            if stage == 2:
+                self.lua.execute("""
+levels={0,0}
+segments={41,42}
+for i,x in ipairs({-4.5,4.5})do
+ local t=aft(x,10.5)
+ local pipe=aft(x-1,8.5)
+ assert(t.name=="storage-tank" and pipe.name=="pipe")
+ function pipe.has_fluid_segment()return true end
+ function pipe.get_fluid_segment_id()return 40+i end
+ function t.has_fluid_segment()return true end
+ function t.get_fluid_segment_id()return segments[i]end
+ function t.get_fluid()return {name=wrong or engine.fluidbox[i].name,amount=levels[i]}end
+end
+""")
+        self.assertEqual(self.lua.execute(route).reason, "tank_filling_thruster-fuel")
+        self.lua.execute("levels[1]=1000")
+        self.assertEqual(self.lua.execute(route).reason, "tank_filling_thruster-oxidizer")
+        self.lua.execute('levels[2]=1000;wrong="water"')
+        self.assertEqual(self.lua.execute(route).reason, "tank_propellant_mismatch")
+        self.lua.execute("wrong=nil;segments[2]=41")
+        self.assertEqual(self.lua.execute(route).reason, "tank_header_disconnected")
+        self.lua.execute("segments[2]=42;items={};x=cargo_action;x.launches=14")
+
     def check_route(self):
         from factorio_agent.freighter_route import BUILD, SEND, SPARES, SURVEY
 
@@ -830,13 +878,14 @@ x.launches=13
         self.lua.execute('f.technologies["physical-projectile-damage-5"]={researched=true}')
         self.assertEqual(self.lua.execute(SURVEY).reason, "route_research_weapon-shooting-speed-4")
         self.lua.execute('f.technologies["weapon-shooting-speed-4"]={researched=true}')
+        self.check_tanks(SURVEY)
         self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_spares_required")
         for name, count in SPARES.items():
             self.lua.globals().held[name] = count
             self.assertEqual(self.lua.execute(SEND).item, name)
         self.assertEqual(self.lua.execute(SEND).reason, "orbital_launch_ordered")
         self.assertFalse(self.lua.execute(SEND).ok)
-        self.lua.execute("f.rockets_launched=14")
+        self.lua.execute("f.rockets_launched=15")
         self.assertEqual(self.lua.execute(SURVEY).reason, "freighter_spares_required")
         for name, count in SPARES.items():
             stock = self.lua.globals().stock
