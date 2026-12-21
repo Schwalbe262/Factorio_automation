@@ -968,6 +968,7 @@ def plan_typed_fluid_connection(
     *,
     owned_prior=None,
     remote_acid=False,
+    iron_approach=5,
     refinery_outlet=False,
     refinery_feed=False,
     lubricant_crossing=False,
@@ -1200,7 +1201,7 @@ for _,c in pairs(b.pipe_connections)do if c.connection_type=="underground"then s
     if remote_acid:
         # Keep the west-facing iron approach free of either input pipe.
         px, py = xy(core["iron_port"])
-        hard.update((px - i, py) for i in range(1, 6))
+        hard.update((px - i, py) for i in range(1, iron_approach + 1))
     if refinery_water and not prior_groups:
         # Leave the west-facing crude port and its approach clear for the second route.
         px, py = xy(core["inputs"]["crude-oil"])

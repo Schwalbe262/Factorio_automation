@@ -465,6 +465,23 @@ class FluidProductControllerTests(unittest.TestCase):
             self.assertTrue(allocation.shore_detour)
             self.assertEqual((allocation.along0, allocation.along1), (1, 50))
             self.assertEqual(anchor[0], -174.5)
+            # Southbound ore bus, both headers east, with the intake
+            # downstream of the congested refinery district.
+            frame.direction = "S"
+            frame.local_tile = lambda x, y: (253, -156) if x == 85 else (56, -148)
+            with (
+                patch.object(block_sites, "footprint", return_value=(23, 12, 6.5, 7.5)),
+                patch.object(block_sites, "survey_fluid_window") as survey,
+            ):
+                _, [(near, shore), (fallback, original)] = plan()
+                self.assertEqual(near, (221.5, -46.5))
+                self.assertEqual((shore.along0, shore.along1, shore.iron_approach), (187, 256, 25))
+                survey.assert_called_once_with(self.controller.site, self.obs, None, near)
+                self.assertEqual(fallback, (88.5, -81.5))
+                self.assertFalse(hasattr(original, "iron_approach"))
+                frame.local_tile = lambda x, y: (253, 156) if x == 85 else (56, 148)
+                _, opposite = plan()
+                self.assertEqual(len(opposite), 1)
             ports["acid-intake"]["world_id"] = "other"
             self.write("fluid-sources.json", self.registry)
             self.assertIsNone(plan())

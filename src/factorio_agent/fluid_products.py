@@ -561,6 +561,25 @@ class FluidProducts:
                 shore_detour=before_bus,
             )
             sites = [(a, allocation) for a in anchors]
+            # On a southbound bus the left district faces the west-facing
+            # iron input. A downstream shore can avoid the refinery's taps.
+            if (
+                getattr(frame, "direction", None) == "S"
+                and not distant
+                and 0 <= along < shore - 3 * step
+                and shore < frame.length
+                and max(lateral, shore_side) < edge - step
+                and side == "left"
+            ):
+                station = shore - step
+                near = frame.local_point(station + 0.5, edge - step + 0.5)
+                block_sites.survey_fluid_window(self.site, obs, build, near)
+                options = block_sites.fluid_sites(self.site, obs, build, near)[:4]
+                width, _, _, _ = block_sites.footprint(build)
+                shore_slot = SimpleNamespace(**vars(allocation), iron_approach=width + 2)
+                shore_slot.along0 = max(1, station - 34)
+                shore_slot.along1 = min(frame.length - 1, station + 35)
+                sites = [(a, shore_slot) for a in options] + [(a, b) for a, b in sites if a not in options]
             if not before_bus:
                 preferred = _facing_header_site(gas, sources["sources"]["water"], build)
                 if preferred:
@@ -807,6 +826,8 @@ class FluidProducts:
                     options = {"remote_acid": True} if remote else {}
                     if remote and getattr(blocks.get((x, y)), "local_intake", False):
                         options["remote_water"] = True
+                        if approach := getattr(blocks[(x, y)], "iron_approach", None):
+                            options["iron_approach"] = approach
                         if fluid == "water" and getattr(blocks[(x, y)], "corner_water", False):
                             options["corner_water"] = True
                         if fluid == "water" and getattr(blocks[(x, y)], "shore_detour", False):
