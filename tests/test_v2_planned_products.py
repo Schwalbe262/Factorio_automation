@@ -381,6 +381,9 @@ class SteelGrowthTests(unittest.TestCase):
         other = dict(feed("foreign", 4, 99, main), item="copper-plate")
         rows = [second, branch, branch, main, orphan, other]
         self.assertAlmostEqual(_port_demand(rows, "steel-plate", main["source"]), 11.3)
+        self.assertEqual(_port_demand(rows, "steel-plate", main["source"], floors={"blue": 9, "old": 99}), 17)
+        self.assertAlmostEqual(_port_demand(rows, "steel-plate", main["source"], floors={"blue": 2}), 11.3)
+        self.assertEqual(_port_demand([second, branch], "steel-plate", main["source"], floors={"blue": 9}), 0)
         self.assertEqual(_port_demand([second, main], "steel-plate", main["source"]), 6)
         self.assertEqual(_port_demand([second, branch], "steel-plate", main["source"]), 0)
 

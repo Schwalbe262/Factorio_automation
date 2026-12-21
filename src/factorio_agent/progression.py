@@ -22,6 +22,7 @@ Rules:
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -1881,7 +1882,8 @@ def steel_capacity_nodes(jobs, queue_nodes, observation, capabilities) -> list[d
             continue
         # Declared port claims miss downstream starvation. Allow one step after a
         # full fresh observation window at capacity, even with low declared demand.
-        demand = claimed
+        planned = row.get("planned_port_demand_per_minute")
+        demand = max(claimed, planned) if type(planned) in (int, float) and math.isfinite(planned) else claimed
         audit = observation.get("bottlenecks")
         for b in (audit.get("bottlenecks") or ()) if isinstance(audit, Mapping) else ():
             if (b.get("block"), b.get("item"), b.get("kind")) != ("steel_production", "steel-plate", "at_capacity"):

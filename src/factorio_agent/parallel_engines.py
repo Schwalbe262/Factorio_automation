@@ -19,6 +19,35 @@ BLUE_OWNER = "chemical_science_production"
 ITEM = "engine-unit"
 
 
+def planned_steel_draw(board, catalog):
+    """Steel/min for the belt row and published extensions sharing its steel inlet."""
+    if catalog is None or board.get("catalog_fingerprint") != catalog.fingerprint:
+        return 0.0
+    blocks = board.get("blocks", {})
+    base = [e for e in blocks.get(OWNER, {}).get("entities", ()) if e.get("recipe") == ITEM]
+    if len(base) != 1:
+        return 0.0
+    machines = {xy(base[0]): base[0]["name"]}
+    for key in (NAME, OUTLET, MIRROR):
+        plan = blocks.get(key) or {}
+        if (
+            plan.get("layout_policy") != key
+            or plan.get("clearance_world_id") != board.get("world_id")
+            or plan.get("source") != base[0]
+            or not plan.get("interface_units")
+        ):
+            continue
+        for e in plan.get("entities", ()):
+            if e.get("recipe") == ITEM and e["name"] == MACHINE:
+                machines[xy(e)] = MACHINE
+    if len(machines) < 2:
+        return 0.0
+    recipe = catalog.recipes[ITEM]
+    steel = sum(i["amount"] for i in recipe["ingredients"] if i["name"] == "steel-plate")
+    speed = sum(catalog.entities[name]["crafting_speed"] for name in machines.values())
+    return 60 * speed * steel / recipe["energy"]
+
+
 def layout(main, *, outlet=False, mirror=False, legacy=False):
     if main.get("layout_policy") != "recipe-row-main-bus-v1" or main.get("count") != 1:
         return None

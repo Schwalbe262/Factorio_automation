@@ -296,7 +296,7 @@ def per_row_for(state: dict, rate: float) -> int:
     return max(1, math.ceil(rate / (2 * furnace_rate(state)) - 1e-9))
 
 
-def _port_demand(connections, product, out):
+def _port_demand(connections, product, out, *, floors=None):
     """Count each feed once, following splitter references back to this product outlet."""
 
     def point(p):
@@ -322,11 +322,16 @@ def _port_demand(connections, product, out):
     while True:
         children = {k for k, row in feeds.items() if key(row.get("tapped_connection")) in linked} - linked
         if not children:
-            return sum(float(row.get("demand_per_minute") or 0) for k, row in feeds.items() if k in linked)
+            totals = {}
+            for k, row in feeds.items():
+                if k in linked:
+                    owner = row.get("owner") if isinstance(row.get("owner"), str) else None
+                    totals[owner] = totals.get(owner, 0.0) + float(row.get("demand_per_minute") or 0)
+            return sum(max(amount, (floors or {}).get(owner, 0)) for owner, amount in totals.items())
         linked.update(children)
 
 
-def furnace_block_claims(root, obs) -> dict:
+def furnace_block_claims(root, obs, catalog=None) -> dict:
     """Observe receipt ``furnace_block_claims``: per verified furnace block, nameplate built and
     full (every reserved slot) rate and the demand consumers declared on its product port
     (board ``connections`` rows with ``demand_per_minute``, written by ``produce`` routes)."""
@@ -348,6 +353,13 @@ def furnace_block_claims(root, obs) -> dict:
         bank, per = state["bank"], furnace_rate(state)
         out = bank["ports"][2]["position"]
         claimed = _port_demand(board.get("connections", []), kind.product, out)
+        planned = claimed
+        if kind.name == "steel" and catalog is not None:
+            from .parallel_engines import OWNER, planned_steel_draw
+
+            draw = planned_steel_draw(board, catalog)
+            if draw:
+                planned = _port_demand(board.get("connections", []), kind.product, out, floors={OWNER: draw})
         rows.append(
             {
                 "kind": kind.name,
@@ -359,9 +371,13 @@ def furnace_block_claims(root, obs) -> dict:
                 "nominal_capacity_per_minute": 2 * bank["per_side_count"] * per,
                 "full_block_capacity_per_minute": 2 * bank["capacity_slots"] * per,
                 "claimed_port_demand_per_minute": round(claimed, 3),
+                **({"planned_port_demand_per_minute": round(planned, 3)} if planned > claimed else {}),
             }
         )
-    return {"blocks": rows, "scope": "nameplate furnace rates and declared consumer demand; not measured"}
+    return {
+        "blocks": rows,
+        "scope": "nameplate furnace rates, declared demand and parallel engine forecast; not measured",
+    }
 
 
 class PlannedFurnaces:

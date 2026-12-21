@@ -109,6 +109,22 @@ class AutopilotTests(unittest.TestCase):
             jobs.append(dict(capability=name, status="succeeded"))
         self.assertFalse(pg.radar_nodes(jobs, [], obs, CAPABILITIES))
 
+    def test_parallel_engine_forecast_can_trigger_steel_before_starvation(self):
+        jobs = [dict(capability="steel_production", status="succeeded")]
+        row = dict(
+            kind="steel",
+            nominal_capacity_per_minute=30,
+            full_block_capacity_per_minute=45,
+            claimed_port_demand_per_minute=21.3,
+            planned_port_demand_per_minute=27,
+        )
+        obs = dict(furnace_block_claims=dict(blocks=[row]))
+        nodes = pg.steel_capacity_nodes(jobs, [], obs, CAPABILITIES)
+        self.assertEqual(nodes[0]["parameters"]["rate_per_minute"], 33.8)
+        self.assertFalse(pg.steel_capacity_nodes(jobs, nodes, obs, CAPABILITIES))
+        row["planned_port_demand_per_minute"] = float("nan")
+        self.assertFalse(pg.steel_capacity_nodes(jobs, [], obs, CAPABILITIES))
+
     def test_saturated_steel_with_starved_consumers_outweighs_low_claims(self):
         jobs = [dict(capability="steel_production", status="succeeded")]
         row = dict(

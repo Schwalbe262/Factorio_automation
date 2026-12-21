@@ -267,7 +267,7 @@ def execute(argv=None, services=None):
             from .planned_furnaces import furnace_block_claims
 
             try:
-                obs["furnace_block_claims"] = furnace_block_claims(root, obs)
+                obs["furnace_block_claims"] = furnace_block_claims(root, obs, services.catalog(root, game))
             except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError) as exc:
                 obs["furnace_block_claims"] = {"blocks": [], "error": f"{type(exc).__name__}: {exc}"[:200]}
             from .bandwidth_audit import receipt as bandwidth_receipt

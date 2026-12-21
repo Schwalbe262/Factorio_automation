@@ -25,6 +25,32 @@ def main(d):
 
 
 class EngineGrowth(unittest.TestCase):
+    def test_shared_steel_inlet_prices_each_published_machine_once(self):
+        catalog = SimpleNamespace(
+            fingerprint="f",
+            entities={pe.MACHINE: dict(crafting_speed=0.75)},
+            recipes={pe.ITEM: dict(energy=10, ingredients=[dict(name="steel-plate", amount=1)])},
+        )
+        for d in pe.VECTORS:
+            m = main(d)
+            blocks = {pe.OWNER: m}
+            board = dict(world_id="w", catalog_fingerprint="f", blocks=blocks)
+            self.assertEqual(pe.planned_steel_draw(board, catalog), 0)
+            for key, kwargs, draw in (
+                (pe.NAME, {}, 9),
+                (pe.OUTLET, dict(outlet=True), 13.5),
+                (pe.MIRROR, dict(mirror=True), 18),
+            ):
+                plan = pe.layout(m, **kwargs)
+                blocks[key] = dict(plan, interface_units={"pin": 51}, clearance_world_id="w")
+                self.assertEqual(pe.planned_steel_draw(board, catalog), draw)
+            blocks[pe.MIRROR]["clearance_world_id"] = "old"
+            self.assertEqual(pe.planned_steel_draw(board, catalog), 13.5)
+            blocks[pe.OUTLET]["source"] = {}
+            self.assertEqual(pe.planned_steel_draw(board, catalog), 9)
+            blocks[pe.NAME]["interface_units"] = {}
+            self.assertEqual(pe.planned_steel_draw(board, catalog), 0)
+
     @patch.object(pe, "preflight", return_value=dict(ok=True, clear_obstacles=[]))
     def test_inlet_reuses_only_its_own_powered_pole(self, check):
         for d in pe.VECTORS:
