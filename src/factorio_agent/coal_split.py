@@ -61,7 +61,7 @@ def _share_power(ex, obs):
         return None
     taps = mine_trunk.ledger(power.root, obs["world_id"])["trunks"].get(tap["trunk"], {}).get("taps", {})
     downstream = any(
-        (name.startswith("steam:coal:") or name == block_name("coal"))
+        (name.startswith("steam:coal:") or name in (block_name("coal"), "dedicated_materials:coal"))
         and row.get("built")
         and row.get("along", -1) > tap["along"]
         and mine_trunk.tap_standing(obs, row)
@@ -98,6 +98,82 @@ def _share_power(ex, obs):
     return None
 
 
+def _target(ex, obs, lane, tap):
+    state = lane.state
+    # Start sharing above seven full loads, restore trunk priority below four.
+    target = tap["serve"]
+    if any(e["name"] == "boiler" and e.get("status_name") == "no_fuel" for e in obs["entities"]):
+        target = "after"
+    elif target == "balanced":
+        if not tapped_surplus(ex, obs):
+            target = "after"
+    elif state["phase"] == "build":
+        # Proof must still witness real coal at the tail. Open the branch
+        # when the complete lane is waiting only for that first delivery.
+        lane.proof(obs)
+        if (lane.last_proof_failure or {}).get("reason") == "bus_lane_tail_without_item" and tapped_surplus(
+            ex, obs, plastic=True
+        ):
+            target = "balanced"
+    elif _dry_plant(ex, obs) and tapped_surplus(ex, obs, plastic=True):
+        target = "balanced"
+    return target
+
+
+def _materials(ex, obs, lane):
+    """The lane may use the second port of the brick coal hub instead of its own tap."""
+    supply = getattr(ex, "material_supply", None)
+    state = getattr(supply, "state", None) or {}
+    entry = state.get("supplies", {}).get("coal", {})
+    tap = entry.get("tap") or {}
+    world = obs["world_id"]
+    if (
+        not entry
+        or entry.get("mode") != "trunk_tap"
+        or entry.get("phase") != "verified"
+        or any(
+            q.get("world_id") != world or q.get("catalog_fingerprint") != ex.catalog.fingerprint for q in (state, entry)
+        )
+        or not supply._entry_valid(entry, world, "coal")
+        or not entry.get("ports", {}).get("coal")
+        or entry["ports"]["coal"] != lane.state["source"].get("port")
+        or tap.get("name") != "dedicated_materials:coal"
+        or tap.get("owner") != "dedicated_materials"
+        or tap.get("trunk") != ex.power_coal_tap.state["trunk"]
+        or not tap.get("built")
+        or tap.get("serve") not in ("after", "balanced")
+    ):
+        return None
+    units = {(q["name"], xy(q)): q["unit_number"] for q in entry["entity_units"]}
+    live = {(e["name"], xy(e)): e.get("unit_number") for e in obs["entities"]}
+    if any(
+        not units.get(k) or units[k] != live.get(k) for k in ((q["name"], xy(q)) for q in supply._trunk_hardware(entry))
+    ):
+        return None
+    desired = _variant(tap, _target(ex, obs, lane, tap))
+    other = _variant(tap, "after" if desired["serve"] == "balanced" else "balanced")
+    variants = (desired, other)
+    name, block = supply._trunk_block(dict(entry, tap=desired))
+    board = _read(lane.root / "pcb-board.json")
+    blocks = board.get("blocks", {})
+    recorded = mine_trunk.ledger(lane.root, world)["trunks"].get(tap["trunk"], {}).get("taps", {}).get(tap["name"])
+    if (
+        board.get("world_id") != world
+        or board.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or blocks.get(block_name("coal")) != lane.state["plan"]
+        or blocks.get(name) not in (block, supply._trunk_block(dict(entry, tap=other))[1])
+        or recorded not in [{k: v for k, v in t.items() if k != "frame"} for t in variants]
+        or not any(mine_trunk.tap_standing(obs, t) for t in variants)
+    ):
+        return None
+    if desired != tap:
+        entry["tap"] = desired
+        supply._save()
+    if mine_trunk.record_tap(lane.root, world, desired, block=(name, block)) is None:
+        return mine_trunk.configure(ex.builder, obs, desired)
+    return None
+
+
 def balance(ex, obs):
     power = getattr(getattr(ex, "power_coal_tap", None), "state", None)
     if not isinstance(power, dict) or power.get("phase") != "done" or ex.game.backend != "assisted":
@@ -117,30 +193,19 @@ def balance(ex, obs):
         state.get("world_id") != obs["world_id"]
         or state.get("catalog_fingerprint") != ex.catalog.fingerprint
         or state.get("phase") not in ("build", "verified")
-        or source.get("kind") != "mine_trunk_tap"
+    ):
+        return None
+    if source.get("kind") == "board_port":
+        return _materials(ex, obs, lane)
+    if (
+        source.get("kind") != "mine_trunk_tap"
         or tap.get("name") != name
         or tap.get("trunk") != power.get("trunk")
         or tap.get("serve") not in ("after", "balanced")
         or not tap.get("built")
     ):
         return None
-    # Start sharing above seven full loads, restore trunk priority below four.
-    target = tap["serve"]
-    if any(e["name"] == "boiler" and e.get("status_name") == "no_fuel" for e in obs["entities"]):
-        target = "after"
-    elif target == "balanced":
-        if not tapped_surplus(ex, obs):
-            target = "after"
-    elif state["phase"] == "build":
-        # Proof must still witness real coal at the tail. Open the branch
-        # when the complete lane is waiting only for that first delivery.
-        lane.proof(obs)
-        if (lane.last_proof_failure or {}).get("reason") == "bus_lane_tail_without_item" and tapped_surplus(
-            ex, obs, plastic=True
-        ):
-            target = "balanced"
-    elif _dry_plant(ex, obs) and tapped_surplus(ex, obs, plastic=True):
-        target = "balanced"
+    target = _target(ex, obs, lane, tap)
     if target == tap["serve"] and mine_trunk.tap_standing(obs, tap):
         return None
     desired = _variant(tap, target)

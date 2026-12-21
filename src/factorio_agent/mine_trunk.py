@@ -341,7 +341,10 @@ def tap_priorities(tap: dict) -> dict:
     """
     if tap.get("kind") == "lane" or (
         tap.get("serve") == "balanced"
-        and (tap.get("kind") == "route_tap" or tap.get("name") in ("bus_lane:coal", "power:coal"))
+        and (
+            tap.get("kind") == "route_tap"
+            or tap.get("name") in ("bus_lane:coal", "power:coal", "dedicated_materials:coal")
+        )
     ):
         return {"splitter_input_priority": "none", "splitter_output_priority": "none"}
     wanted = branch_priorities(tap["splitter"], tap["port"]["position"])

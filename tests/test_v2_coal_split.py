@@ -118,6 +118,52 @@ class CoalSplit(TestCase):
         self.power_branch("bus_lane:coal", along=1)
         self.assertIsNone(self.step())
 
+    def test_brick_hub_port_shares_only_its_bound_splitter_and_restores_for_power(self):
+        from factorio_agent.material_supply import DedicatedMaterials
+
+        supply = self.ex.material_supply = DedicatedMaterials(self.ex.game, self.ex.builder, self.ex.catalog, None)
+        tap = dict(self.lane.state["source"]["tap"], name="dedicated_materials:coal", owner="dedicated_materials")
+        port = tap["port"]
+        meta = dict(world_id="w", catalog_fingerprint="c")
+        entry = dict(
+            **meta,
+            mode="trunk_tap",
+            resource="coal",
+            purpose=None,
+            phase="verified",
+            trunk="coal",
+            material_supply_id=supply._supply_id("w", "coal"),
+            tap=tap,
+            ports={"coal": port},
+            bank=dict(plan=dict(resource="coal")),
+            reserved_area=[[0, 0], [6, 6]],
+            entity_units=[],
+        )
+        supply.state = dict(**meta, supplies={"coal": entry})
+        self.assertIsNone(supply._bind(self.obs, entry))
+        tail = entity("transport-belt", 6.5, 1.5, 4)
+        self.lane.state.update(
+            source=dict(kind="board_port", port=port),
+            phase="build",
+            trunk=dict(tail=tail["position"], lane=3),
+            plan=dict(entities=[tail]),
+        )
+        self.lane._publish(self.obs)
+        mine_trunk.record_tap(self.root, "w", tap, block=supply._trunk_block(entry))
+        self.assertIsNone(self.step())
+        self.obs["entities"].append(dict(tail, unit_number=25, belt_inventory={}))
+        self.splitter["unit_number"] = 99
+        self.assertIsNone(self.step())
+        self.splitter["unit_number"] = 12
+        action = self.step()
+        self.assertEqual((action["output_priority"], action["expected_splitter_unit"]), ("none", 12))
+        self.assertEqual(self.step(), action)
+        self.splitter["splitter_output_priority"] = "none"
+        self.assertIsNone(self.step())
+        self.assertIsNone(self.lane.proof(self.obs))
+        self.obs["entities"].append(dict(name="boiler", status_name="no_fuel", position=dict(x=20, y=40)))
+        self.assertEqual(self.step()["output_priority"], tap["splitter"]["splitter_output_priority"])
+
     def test_share_only_after_complete_lane_then_require_real_coal(self):
         tail = entity("transport-belt", 6.5, 1.5, 4)
         self.lane.state.update(phase="build", trunk=dict(tail=tail["position"], lane=3), plan=dict(entities=[tail]))
