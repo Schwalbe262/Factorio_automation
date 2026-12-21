@@ -155,6 +155,35 @@ class FurnaceUpgradeTests(unittest.TestCase):
         self.assertFalse(autopilot_nodes(jobs, [], dict(obs, technologies={}), caps))
         self.assertFalse(autopilot_nodes(jobs, [dict(rows[0], status="running")], obs, caps))
 
+    def test_copper_waiting_on_a_mine_does_not_hold_the_iron_retrofit(self):
+        from factorio_agent.jobs import _admission_error
+        from factorio_agent.progression import autopilot_nodes
+
+        jobs = [dict(capability="smelting_district", status="succeeded", parameters={})]
+        obs = dict(
+            self.obs, smelting_throughput_bounds=dict(banks=[dict(resource="iron-ore", steel_upgrade_rate=487.5)])
+        )
+        copper = dict(
+            capability="smelting_capacity",
+            status="pending",
+            parameters={"resource": "copper-ore"},
+            missing_dependencies=["copper_mine"],
+            submitted=False,
+        )
+        proposal = autopilot_nodes(jobs, [copper], obs, {"furnace_upgrade"})
+        self.assertEqual(proposal[0]["parameters"], {"resource": "iron-ore", "rate_per_minute": 487.5})
+        for change in (
+            dict(status="ready"),
+            dict(submitted=True),
+            dict(parameters={"resource": "iron-ore"}),
+            dict(missing_dependencies=[]),
+            dict(status="blocked"),
+        ):
+            self.assertFalse(autopilot_nodes(jobs, [dict(copper, **change)], obs, {"furnace_upgrade"}))
+        running = dict(proposal[0], status="running")
+        self.assertTrue(_admission_error({"upgrade": running}, "smelting_capacity", parameters=copper["parameters"]))
+        self.assertTrue(_admission_error({"upgrade": running}, "paired_smelting"))
+
     def test_prepare_is_readonly_and_requires_natural_research_and_connected_ore_capacity(self):
         obs = dict(self.obs, technologies={})
         self.assertEqual(

@@ -904,6 +904,10 @@ def slots_added(used: set, capability: str) -> int:
 
 def admission_lane(capability: str, parameters) -> str:
     """The exclusivity key of a job: its capability, plus the resource for per-resource capabilities."""
+    # These writers publish revisions of the same smelting district. A mine
+    # dependency can clear while a paid replacement is still in progress.
+    if capability in ("furnace_upgrade", "paired_smelting"):
+        return "smelting_capacity"
     if capability in PER_RESOURCE_CAPABILITIES and isinstance(parameters, dict) and parameters.get("resource"):
         return f"{capability}:{parameters['resource']}"
     return capability

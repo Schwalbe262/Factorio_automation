@@ -819,17 +819,27 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
         and "smelting_district" in succeeded
         and "advanced-material-processing" in _names(observation.get("technologies"))
         and "steel-furnace" in _names(observation.get("enabled_recipes"))
-        and not any(
-            q.get("capability") in ("smelting_capacity", "furnace_upgrade", "paired_smelting")
-            and q.get("status") in ("pending", "waiting", "running", "blocked")
-            for q in (*jobs, *queue_nodes)
-        )
     ):
         for bank in (observation.get("smelting_throughput_bounds") or {}).get("banks", []):
             rate = bank.get("steel_upgrade_rate")
             if not rate:
                 continue
             resource = bank["resource"]
+            # An unsubmitted expansion awaiting another ore supply owns no
+            # district revision. Active writers still share one admission lane.
+            if any(
+                q.get("capability") in ("smelting_capacity", "furnace_upgrade", "paired_smelting")
+                and q.get("status") in ("pending", "ready", "waiting", "running", "blocked")
+                and not (
+                    q.get("capability") == "smelting_capacity"
+                    and q.get("status") == "pending"
+                    and not q.get("submitted")
+                    and q.get("missing_dependencies")
+                    and (q.get("parameters") or {}).get("resource") in {"iron-ore", "copper-ore"} - {resource}
+                )
+                for q in (*jobs, *queue_nodes)
+            ):
+                continue
             key = f"auto_upgrade_{resource}_{round(rate * 100)}"
             if key not in queued_ids:
                 proposed.append(
