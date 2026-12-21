@@ -1644,6 +1644,8 @@ end;return {ok=true,snapshots=snapshots}"""
         sited = None if found is None else [(anchor, block.name) for anchor, block in found]
         blocks_at = dict(found or ())  # anchor -> allocation (side and along range of a bus tap)
         allocations = dict(sited or ())
+        reservations = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
+        reservations += [r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")]
         bus = block_sites.planned_bus(self.path.parent, obs)
         coal_rate = chemical_rates(self.catalog, product)["inputs_per_minute"].get("coal", 0)
         if sited is not None:
@@ -1680,6 +1682,26 @@ end;return {ok=true,snapshots=snapshots}"""
                         if prior:
                             local = [prior] + local
                     anchors = list(dict.fromkeys(local + anchors))
+                elif hasattr(self.site, "world"):
+                    # With no commissioned branch, try the original water outlet.
+                    # Run most of the long axis beside water, leaving the last
+                    # quarter to approach the more crowded refinery header.
+                    wx, wy = xy(ready["sources"]["water"])
+                    dx, dy = sx - wx, sy - wy
+                    if max(abs(dx), abs(dy)) > 160:
+                        bend = (
+                            (wx + round(dx * 0.75), wy + max(-6, min(6, dy)))
+                            if abs(dx) >= abs(dy)
+                            else (wx + max(-6, min(6, dx)), wy + round(dy * 0.75))
+                        )
+                        local = block_sites.fluid_sites(
+                            self.site,
+                            obs,
+                            lambda ax, ay: chemical_core(self.catalog, product, ax, ay),
+                            bend,
+                            reserved=reservations,
+                        )
+                        anchors = list(dict.fromkeys(anchors + local))
             if not anchors:
                 return {
                     "ok": False,
@@ -1687,8 +1709,6 @@ end;return {ok=true,snapshots=snapshots}"""
                     "product": product,
                     "candidate_failures": [],
                 }
-        reservations = [b["reserved_area"] for b in board["blocks"].values() if b.get("reserved_area")]
-        reservations += [r["area"] for r in board.get("shared_main_bus", {}).get("reservations", []) if r.get("area")]
         if product == "sulfur" and _prospective_water is not None and _preview_site is not None:
             # With widely separated sources, place the bend at the plant so each
             # pipe survey stays narrow. Do not claim a district during preview.

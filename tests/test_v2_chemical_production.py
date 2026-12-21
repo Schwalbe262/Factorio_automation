@@ -991,6 +991,19 @@ class ChemicalControllerTests(unittest.TestCase):
             (needs["kind"], needs["reason"], needs["item"], needs["side"]), ("route", ACROSS_BAND, "coal", "right")
         )
 
+    def test_direct_sulfur_bend_uses_remote_sources_and_still_checks_land(self):
+        self.c.site = SimpleNamespace(world=Mock(), allocate_candidates=lambda *a, **k: [], keep_only=Mock())
+        self.survey.return_value = dict(ok=True, legal=[])
+        for dx, dy, bend in ((-66, 212, (-5.5, 159.5)), (212, -66, (159.5, -5.5))):
+            water = dict(self.gas, item="water", position=dict(x=0.5, y=0.5))
+            gas = dict(self.gas, position=dict(x=0.5 + dx, y=0.5 + dy))
+            self.sources.return_value = dict(ok=True, sources={"water": water, "petroleum-gas": gas})
+            with patch("factorio_agent.block_sites.fluid_sites", return_value=[bend]) as sites:
+                result = self.c.prepare(self.obs, dict(product="sulfur"))
+                self.assertEqual(sites.call_args.args[3], bend)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["failures"][0]["stage"], "core_land")
+
     def test_reserved_bus_sites_fall_back_to_surveyed_gas_site_with_dedicated_coal(self):
         from factorio_agent.chemical_production import BUS_TAP
 
