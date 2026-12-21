@@ -255,7 +255,7 @@ class AdvancedControllerTests(unittest.TestCase):
         )
         self.assertEqual(self.controller._sources(self.obs)["sources"]["water"]["unit_number"], 2)
 
-    def _whole_prepare(self, inverted=False, remote=False, wide=False, separation=284):
+    def _whole_prepare(self, inverted=False, remote=False, wide=False, separation=284, local=False):
         c = self.controller
         self.write(
             "pcb-board.json",
@@ -284,6 +284,8 @@ class AdvancedControllerTests(unittest.TestCase):
             src["water"]["position"]["y"] = 166.5 if remote else 9.5
         if wide:
             src["water"]["position"]["x"] -= separation
+        if local:
+            src["water"]["position"]["x"] -= 104
         c._sources = Mock(
             return_value=dict(
                 ok=True,
@@ -336,6 +338,45 @@ class AdvancedControllerTests(unittest.TestCase):
         ):
             prepared = c.prepare(self.obs)
         return c, src, prepared
+
+    def test_local_headers_also_use_land_between_them(self):
+        self.controller.site = Mock(world="w")
+        with (
+            patch("factorio_agent.block_sites.anchors", return_value=[]),
+            patch("factorio_agent.block_sites.fluid_sites", side_effect=[[], [], [(80.5, -39.5)]]) as sites,
+        ):
+            _, _, prepared = self._whole_prepare(local=True)
+        self.assertTrue(prepared["ok"], prepared.get("reason"))
+        self.assertEqual(sites.call_args_list[2].args[-1], (-19.5, 5.5))
+
+    def test_refinery_search_resumes_after_four_failures_and_resets_on_source_change(self):
+        c, src, _ = self._whole_prepare()
+        points = [((80.5 + 50 * i, -39.5), str(i)) for i in range(6)]
+        seen = []
+
+        def reject(game, builder, obs, source, dest, core, prior, **options):
+            seen.append(core["anchor"]["x"])
+            return dict(ok=False, reason="blocked")
+
+        with (
+            patch("factorio_agent.block_sites.anchors", return_value=points),
+            patch("factorio_agent.advanced_petroleum.unbuilt_external_keepouts", return_value=set()),
+            patch(
+                "factorio_agent.advanced_petroleum.survey_slots", return_value=dict(ok=True, legal=list(range(1, 7)))
+            ),
+            patch("factorio_agent.advanced_petroleum.plan_typed_fluid_connection", side_effect=reject),
+        ):
+            self.assertEqual(c.prepare(self.obs)["search"]["offset"], 4)
+            self.assertFalse(c.search_path.exists())
+            seen.clear()
+            self.assertEqual(c.step(self.obs)["status"], "waiting")
+            self.assertFalse(c.path.exists())
+            self.assertEqual(c.step(self.obs)["status"], "blocked")
+            self.assertEqual(seen, [p[0][0] for p in points])
+            self.assertEqual(c.step(self.obs)["status"], "waiting")
+            src["water"]["unit_number"] += 1
+            self.assertEqual(c.step(self.obs)["status"], "waiting")
+            self.assertEqual(seen[-4:], seen[:4])
 
     def test_missing_oil_district_surveys_the_input_window_only_once(self):
         from factorio_agent.site.geometry import chunk_aligned

@@ -447,6 +447,7 @@ class AdvancedPetroleum:
         self.game, self.builder, self.catalog, self.perimeter = game, builder, catalog, perimeter
         self.site = site  # planned world: anchors from the master plan (block_sites)
         self.path = Path(game.cfg.runtime_dir) / "advanced-petroleum.json"
+        self.search_path = self.path.with_name("advanced-refinery-search.json")
         self.sources_path = self.path.parent / "fluid-sources.json"
         self.state = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         self.last_proof_failure = None
@@ -627,6 +628,11 @@ class AdvancedPetroleum:
                         sorted(block_sites.fluid_sites(self.site, obs, build, offset, reserved=areas), key=cost)
                     )
                 local.extend(block_sites.fluid_sites(self.site, obs, build, (crude["x"], crude["y"]), reserved=areas))
+                if not remote_supply and distance > width:
+                    # Two local sources can straddle different surveyed districts.
+                    center = tuple(math.floor((crude[k] + water[k]) / 2) + 0.5 for k in ("x", "y"))
+                    local.extend(block_sites.fluid_sites(self.site, obs, build, center, reserved=areas))
+                    local.sort(key=cost)
                 if not local and not points and block_sites.survey_fluid_window(self.site, obs, build, near):
                     local = sorted(block_sites.fluid_sites(self.site, obs, build, near, reserved=areas), key=cost)
                 points = list(dict.fromkeys(local + points))
@@ -648,9 +654,24 @@ class AdvancedPetroleum:
         if not land.get("ok"):
             return land
         failures = []
-        for i in land.get("legal", [])[:4]:
+        legal = land.get("legal") or []
+        signature = _digest(
+            [
+                obs["world_id"],
+                self.catalog.fingerprint,
+                sources["sources"],
+                [candidates[i - 1]["anchor"] for i in legal],
+            ]
+        )
+        saved = json.loads(self.search_path.read_text(encoding="utf-8")) if self.search_path.exists() else {}
+        start = saved.get("offset", 0) if saved.get("signature") == signature else 0
+        if type(start) is not int or not 0 <= start < len(legal):
+            start = 0
+        end = start
+        for i in legal[start : start + 4]:
             if budget.expired():
-                return budget.failure(failures=failures[-4:])
+                break
+            end += 1
             core = candidates[i - 1]
             routes = {}
             prior = []
@@ -824,7 +845,13 @@ end;return {ok=true}"""
                 prepared_tick=obs.get("tick"),
                 site_allocation=getattr(self, "_allocations", {}).get((core["anchor"]["x"], core["anchor"]["y"])),
             )
-        return budget.failure("advanced_no_whole_native_refinery_site", failures=failures[-4:])
+        reason = (
+            "industrial_planning_budget_exhausted" if budget.expired() else "advanced_no_whole_native_refinery_site"
+        )
+        result = budget.failure(reason, failures=failures[-4:], sites_checked=end, sites_available=len(legal))
+        if end > start and (start or end < len(legal)):
+            result["search"] = dict(signature=signature, offset=end if end < len(legal) else 0)
+        return result
 
     def _cold_pipe_repair(self, obs):
         """Reopen only missing plain input pipes before the first fluid handoff."""
@@ -944,6 +971,15 @@ return {ok=true}"""
             prepared = self.prepare(obs)
             if not prepared.get("ok"):
                 block_sites.keep(self.site, obs, OWNER, None)
+                search = prepared.pop("search", None)
+                if search:
+                    _atomic_json(self.search_path, search)
+                    if search["offset"]:
+                        return dict(
+                            status="waiting",
+                            reason="checking next advanced refinery site",
+                            evidence=dict(checked=search["offset"], available=prepared["sites_available"]),
+                        )
                 return {"status": "blocked", **prepared}
             self.state = prepared
             self._save()
