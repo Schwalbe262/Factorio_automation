@@ -1412,6 +1412,7 @@ def receipt(
                                 "freighter_repeat",
                                 "vulcanus_drop",
                                 "vulcanus_receiver",
+                                "vulcanus_supply",
                             ):
                                 if stage not in capabilities:
                                     break

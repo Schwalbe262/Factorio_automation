@@ -1270,6 +1270,10 @@ return success{status="running"}
             from ..freighter_route import SEND
 
             body += SEND
+        elif kind == "vulcanus_supply":
+            from ..vulcanus_supply import ACT
+
+            body += ACT
         elif kind == "vulcanus_receiver":
             from ..vulcanus_receiver import BUILD
 

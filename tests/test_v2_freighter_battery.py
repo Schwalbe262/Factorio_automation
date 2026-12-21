@@ -1185,8 +1185,91 @@ a={valid=true,get_main_inventory=function()return {} end}
         self.assertEqual(self.lua.eval("landed"), 0)
         self.assertFalse(game.act(action)["ok"])
         self.assertEqual(receiver.proof(ex, obs, {}, {})["unit"], 505)
+        self._supply(ex, obs)
         self.lua.execute("installed.valid=false")
         self.assertIsNone(receiver.proof(ex, obs, {}, {}))
+
+    def _supply(self, ex, obs):
+        from types import SimpleNamespace
+        from factorio_agent import vulcanus_supply as supply
+
+        def query(code):
+            q = dict(self.lua.execute(code))
+            if "loaded" in q:
+                q["loaded"] = dict(q["loaded"])
+            return q
+
+        ex.game.query = query
+        self.lua.execute("""
+items={}
+defines.cargo_destination.station=1
+function a.get_main_inventory()return inv end
+ground={}
+function installed.get_inventory(k)
+ assert(k==73)
+ return {get_item_count=function(q)return ground[q.name] or 0 end}
+end
+sections={sections_count=0}
+function installed.get_logistic_sections()return sections end
+function sections.add_section()
+ sections.sections_count=sections.sections_count+1
+ local z={index=sections.sections_count,filters_count=0,active=true,is_manual=true}
+ function z.set_slot(i,q) z[i]=q;z.filters_count=i end
+ function z.get_slot(i)return z[i] end
+ sections[z.index]=z
+ return z
+end
+function sections.get_section(i)return sections[i] end
+""")
+        silo = dict(unit_number=4, position=dict(x=1, y=2), rocket_silo_status="rocket_ready")
+        ex._rocket_silo = lambda: SimpleNamespace(silo=lambda o: (silo, None))
+        obs.update(inventory=dict(supply.LOAD), launch=dict(silo_unit_number=4))
+        g = self.lua.globals()
+        for name, count in supply.LOAD.items():
+            g.held[name] = count
+            g.stock[name] = 0
+
+        def step():
+            return supply.step(ex, obs, {})
+
+        self.assertEqual(sum(supply.LOAD.values()), 44)
+        action = step()
+        self.lua.execute("p.space_location=nil")
+        self.assertEqual(step()["reason"], "supply_waiting_for_nauvis")
+        obs["inventory"]["steel-chest"] = 0
+        obs["crafting_queue"] = [{"recipe": "steel-chest"}]
+        self.assertEqual(step()["reason"], "guard_equipment_crafting")
+        obs["inventory"]["steel-chest"] = supply.LOAD["steel-chest"]
+        obs["crafting_queue"] = []
+        self.assertFalse(ex.game.act(action)["ok"])
+        self.lua.execute('p.space_location={name="nauvis"}')
+        for name in supply.LOAD:
+            self.assertEqual(ex.game.act(step())["item"], name)
+            self.assertEqual(g.held[name], 0)
+        launch = step()
+        self.assertEqual(ex.game.act(launch)["reason"], "orbital_launch_ordered")
+        self.assertFalse(ex.game.act(launch)["ok"])
+        self.lua.execute("f.rockets_launched=f.rockets_launched+1")
+        self.assertEqual(step()["reason"], "supply_rocket_in_transit")
+        for name, count in supply.LOAD.items():
+            g.stock[name] = count
+        request = step()
+        self.assertFalse(ex.game.act(dict(request, unit=999))["ok"])
+        self.assertEqual(ex.game.act(request)["reason"], "supply_request_installed")
+        self.assertFalse(ex.game.act(request)["ok"])
+        self.assertEqual(g.sections.sections_count, 1)
+        self.assertEqual(step()["reason"], "supply_pad_in_transit")
+        for name, count in supply.KIT.items():
+            g.ground[name] = count
+        self.assertIsNone(supply.proof(ex, obs, {}, {}))
+        for name, count in supply.KIT.items():
+            g.stock[name] -= count
+        self.assertEqual(step()["reason"], "supply_vulcanus_trip_pending")
+        self.lua.execute('p.completed_trips=15;p.space_location={name="vulcanus"};p.schedule.current=2')
+        self.assertEqual(supply.proof(ex, obs, {}, {})["section"], 1)
+        self.lua.execute("sections[1][1].min=1")
+        self.assertEqual(step()["reason"], "supply_request_changed")
+        self.lua.execute('p.completed_trips=16;p.space_location={name="nauvis"};p.schedule.current=1')
 
     def test_replacement(self):
         from factorio_agent.freighter_route import BUILD, SURVEY, _ROUTE
