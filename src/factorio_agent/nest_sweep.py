@@ -297,6 +297,12 @@ def wave_candidates(targets, rears, *, maximum=256):
         }
 
     separated = _distance(rears[0]["position"], rears[1]["position"]) > 32
+    # A wide pair can be aligned with the attack. Starting twelve tiles
+    # forward of its midpoint would then skip the trailing gun entirely.
+    if not separated and _distance(rears[0]["position"], rears[1]["position"]) >= 16:
+        for forward in (-4, -2, 0, 2, 4):
+            for lateral in (-8, -5, -2, 2, 5, 8):
+                add(rear["x"] + forward * ux - lateral * uy, rear["y"] + forward * uy + lateral * ux)
     if separated:
         for post in rears[:2]:
             pt = post["position"]

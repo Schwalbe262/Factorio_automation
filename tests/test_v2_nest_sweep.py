@@ -263,6 +263,29 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
         self.assertTrue(candidates)
         self.assertLessEqual(len(candidates), 256)
 
+    def test_collinear_rears_keep_a_bridge_to_the_trailing_gun(self):
+        from factorio_agent.supervisor import _replannable
+
+        self.assertTrue(_replannable("no_concentrated_ten_gun_wave_with_native_land_and_whole_support"))
+        self.assertTrue(_replannable("sweep_two_current_armed_rear_anchors_required"))
+        for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+
+            def point(u, v):
+                return dict(position=dict(x=u * dx - v * dy, y=u * dy + v * dx))
+
+            rears = [point(0, 0), point(27, 1)]
+            targets = [point(30, 2), point(29, 9), point(36, 2), point(38, -4), point(42, 5)]
+            candidates, _ = wave_candidates(targets, rears)
+            self.assertLessEqual(len(candidates), 256)
+            legal = [
+                q
+                for q in candidates
+                if all(max(abs(q["position"][k] - p["position"][k]) for k in ("x", "y")) >= 3 for p in targets + rears)
+            ]
+            chosen = choose_wave(legal, rears, targets)
+            self.assertIsNotNone(chosen)
+            self.assertTrue(wave_graph([q["position"] for q in chosen], rears, targets))
+
     def test_distant_rears_get_independent_support_paths_in_one_wave(self):
         rears = [dict(position=dict(x=0, y=y)) for y in (-21, 21)]
         targets = [dict(position=dict(x=46, y=y)) for y in (-4, 4)]

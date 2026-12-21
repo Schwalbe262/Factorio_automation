@@ -83,6 +83,8 @@ SUPPLY_RETRY_REASONS = frozenset(
 # sources, site plan, researched technologies), also while other jobs run (eval-4177156614:
 # brick_production was retried once, then stayed blocked 20+ minutes).
 SITE_RETRY_MARKERS = (
+    "no_concentrated_ten_gun_wave_with_native_land_and_whole_support",
+    "sweep_two_current_armed_rear_anchors_required",
     "_with_complete_connections",
     # The final site-search reasons of the later planners (native/typed/material connections, owned
     # lab connection): planning failures that are re-planned once facts change, not dead after 3 retries.
