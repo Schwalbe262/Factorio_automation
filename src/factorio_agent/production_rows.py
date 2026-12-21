@@ -605,6 +605,8 @@ class ProductionRows:
                 state["refit"] = change
                 self.save(key, state)
                 return row_refit.advance(self, obs, state)
+            if key == "engine-unit__belt" and rate == 9:
+                return {"status": "blocked", "reason": "engine_refit_no_longer_safe"}
             chosen = row_growth.choose(rows_)
             if chosen is None or chosen["kind"] != "sibling" or key.endswith(row_growth.SIBLING_SUFFIX):
                 return self._frame_need(state, extra, remaining, rows_)

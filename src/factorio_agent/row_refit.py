@@ -41,7 +41,7 @@ def prepare(rows, obs, state, target, needs, options):
     genome = line.get("genome")
     if (
         not genome
-        or is_belt_output(line)
+        or (is_belt_output(line) and state["item"] != "engine-unit")
         or state.get("sibling")
         or state.get("phase") != "verified"
         or state["plan"].get("assisted_inputs")
@@ -50,8 +50,17 @@ def prepare(rows, obs, state, target, needs, options):
     ):
         return None
     live = {(e["name"], xy(e)): e for e in obs["entities"]}
-    chest = line["tail"]["chest"]
-    buffer = live.get((chest["name"], xy(chest)), {}).get("inventory", {}).get(state["item"], 0)
+    belt = is_belt_output(line)
+    if belt:
+        if (rows.root / "chemical-science.json").exists() or line["main"]["count"] < 2:
+            return None
+        chest_name = line["spec"]["chest"]
+        end = live.get(("transport-belt", xy(line["output"])), {})
+        buffer = end.get("belt_inventory", {}).get(state["item"], 0)
+    else:
+        chest = line["tail"]["chest"]
+        chest_name = chest["name"]
+        buffer = live.get((chest_name, xy(chest)), {}).get("inventory", {}).get(state["item"], 0)
     if not buffer:
         return None
     inputs = {p["item"] for p in line["inputs"]}
@@ -63,7 +72,8 @@ def prepare(rows, obs, state, target, needs, options):
                 product=state["item"],
                 rate=target,
                 inserter=needs["inserter"],
-                chest=chest["name"],
+                chest=chest_name,
+                output="belt" if belt else "stock_chest",
                 enabled=needs["enabled"],
                 sourced=inputs.__contains__,
                 genome=dict(genome, machine=machine),
@@ -76,7 +86,7 @@ def prepare(rows, obs, state, target, needs, options):
         if world["stock_rate_per_minute"] + 1e-6 < target or audit(rows.catalog, world):
             continue
         changes = _changes(line, world, live)
-        if not changes:
+        if not changes or (belt and any(c["new"].get("recipe") != "engine-unit" for c in changes)):
             continue
         seconds = 2 * len(changes) * SECONDS_PER_ENTITY + TRIP_SECONDS
         lost = max(0.0, seconds - buffer * 60 / target)
@@ -92,6 +102,28 @@ def prepare(rows, obs, state, target, needs, options):
             alternatives=options,
             rate=target,
         )
+    return None
+
+
+def engine_upgrade(rows, obs):
+    """Price a two-machine retrofit before blue science binds the output port."""
+    from .row_growth import options
+
+    state = rows.state("engine-unit__belt")
+    if (
+        state.get("phase") != "verified"
+        or state.get("world_id") != obs.get("world_id")
+        or state.get("catalog_fingerprint") != rows.catalog.fingerprint
+        or state.get("refit")
+        or state.get("requested_rate", 0) >= 9
+        or not is_belt_output(state["line"])
+        or state["line"]["main"]["count"] != 2
+        or (rows.root / "chemical-science.json").exists()
+    ):
+        return None
+    needs = rows._requirements(obs, "engine-unit")
+    if needs["ok"] and prepare(rows, obs, state, 9, needs, options(state, 9)):
+        return 9
     return None
 
 

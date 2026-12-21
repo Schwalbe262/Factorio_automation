@@ -996,12 +996,31 @@ def autopilot_nodes(jobs, queue_nodes, observation, capabilities, *, limit=3) ->
                 reason="extend the existing circuit row for four chemical science assemblers",
             )
         )
+    engine_id = "auto_refit_blue_engines"
+    if (
+        observation.get("engine_upgrade") == 9
+        and len(proposed) < limit
+        and PRODUCE_CAPABILITY in capabilities
+        and engine_id not in queued_ids
+        and not any(q.get("capability") == "chemical_science" for q in (*jobs, *queue_nodes))
+    ):
+        proposed.append(
+            dict(
+                id=engine_id,
+                capability=PRODUCE_CAPABILITY,
+                parameters=dict(item="engine-unit", output="belt", rate_per_minute=9),
+                priority=20,
+                depends_on=[],
+                reason="upgrade two buffered engine assemblers in place before blue science connects",
+            )
+        )
     for index, step in enumerate(roadmap):
         if len(proposed) >= limit:
             break
         node_id = NODE_PREFIX + step.id
         if step.capability == "chemical_science" and any(
-            q.get("id") == "auto_grow_advanced_for_blue" and q.get("status") not in ("completed", "blocked", "failed")
+            q.get("id") in ("auto_grow_advanced_for_blue", engine_id)
+            and q.get("status") not in ("completed", "blocked", "failed")
             for q in (*queue_nodes, *proposed)
         ):
             continue

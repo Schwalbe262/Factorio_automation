@@ -172,6 +172,48 @@ class LineDesignTests(unittest.TestCase):
 
 @unittest.skipIf(real_catalog() is None, "real eval-780299489 catalog not available")
 class RealLineTests(unittest.TestCase):
+    def test_buffered_engine_refit_preserves_belt_ports_before_science(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+
+        from factorio_agent import row_refit
+
+        c = real_catalog()
+        enabled = sorted(c.recipes)
+        genome = dict(form="row", machine=AM1, spare="none", modules={}, beacons=[])
+        line = design_line(
+            c,
+            "engine-unit",
+            3.3,
+            inserter="fast-inserter",
+            enabled=enabled,
+            sourced=PLATES.__contains__,
+            chest="steel-chest",
+            genome=genome,
+            output="belt",
+        )
+        state = dict(
+            item="engine-unit",
+            phase="verified",
+            line=line,
+            canonical=line,
+            plan={},
+            transform=dict(origin=[0, 0], rotation=0, mirror=None),
+        )
+        obs = dict(entities=[dict(e, unit_number=i) for i, e in enumerate(line["entities"], 1)])
+        end = next(e for e in obs["entities"] if e["position"] == line["output"]["position"])
+        needs = dict(inserter="fast-inserter", enabled=enabled)
+        with TemporaryDirectory() as folder:
+            rows = SimpleNamespace(catalog=c, root=Path(folder))
+            self.assertIsNone(row_refit.prepare(rows, obs, state, 9, needs, []))
+            end["belt_inventory"] = {"engine-unit": 4}
+            result = row_refit.prepare(rows, obs, state, 9, needs, [])
+            self.assertEqual(result["materials"], {"assembling-machine-2": 2})
+            self.assertEqual(result["world"]["output"], line["output"])
+            (rows.root / "chemical-science.json").touch()
+            self.assertIsNone(row_refit.prepare(rows, obs, state, 9, needs, []))
+
     def test_construction_lines_audit_clean(self):
         c = real_catalog()
         for product, rate in (("transport-belt", 60), ("electronic-circuit", 60), ("iron-gear-wheel", 120)):
