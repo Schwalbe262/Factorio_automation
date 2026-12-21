@@ -19,6 +19,7 @@ from typing import Any
 import uuid
 
 from .config import AppConfig, load_config
+from .placement import RAIL_COST, rail_bounds
 from ..actor_client import TRIGGER_CRAFT_BEFORE_LUA, TRIGGER_CRAFT_RECORD_LUA
 from .factorio import (
     build_create_no_mod_save_command,
@@ -853,10 +854,18 @@ end
 local proto=prototypes.entity[x.name]
 if not proto then return failure("unknown_entity") end
 local item=x.item or x.name
-local valid_item=false
-for _,cost in pairs(proto.items_to_place_this or {}) do if cost.name==item then valid_item=true end end
-if not valid_item then return failure("invalid_placement_item") end
-if inv.get_item_count(item)<1 then return failure("missing_item:"..item) end
+local price=nil
+for _,cost in pairs(proto.items_to_place_this or {}) do if cost.name==item then price=cost.count or 1 end end
+if not price or price<1 then return failure("invalid_placement_item") end
+if inv.get_item_count(item)<price then return failure("missing_item:"..item) end
+"""
+            if action["name"] in RAIL_COST:
+                x0, y0, x1, y1 = rail_bounds(action)
+                area = json.dumps([[x0, y0], [x1, y1]], allow_nan=False)
+                body += f"""
+if item~="rail" or price~={RAIL_COST[action["name"]]} then return failure("rail_placement_price_changed") end
+local rail_area=helpers.json_to_table({json.dumps(area)})
+if s.count_entities_filtered{{area=rail_area,type="resource"}}>0 then return failure("rail_over_resource") end
 """
             if "load_replacement" in action:
                 body += """
@@ -893,9 +902,13 @@ if available<10 then return failure("replacement_magazines_changed") end
                 body += PICKUP
             body += """
 if not s.can_place_entity{name=x.name,position=x.position,direction=x.direction or 0,force=f,type=x.belt_to_ground_type} then return failure("placement_blocked") end
-if inv.remove{name=item,count=1}~=1 then return failure("missing_item:"..item) end
+local paid=inv.remove{name=item,count=price}
+if paid~=price then
+ if paid>0 then inv.insert{name=item,count=paid} end
+ return failure("missing_item:"..item)
+end
 local e=s.create_entity{name=x.name,position=x.position,direction=x.direction or 0,force=f,type=x.belt_to_ground_type,raise_built=true,player=a.player}
-if not e then inv.insert{name=item,count=1};return failure("build_failed") end
+if not e then inv.insert{name=item,count=price};return failure("build_failed") end
 if x.processor_ghost and x.name=="steel-chest" then
  local chest=e.get_inventory(defines.inventory.chest)
  if not chest or not chest.supports_bar() or #chest<3 then return failure("processor_stock_bar_unsupported") end

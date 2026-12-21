@@ -66,6 +66,60 @@ class BuildAheadTests(unittest.TestCase):
     def plan(self, *entities):
         return {"ok": True, "entities": list(entities)}
 
+    def test_rail_plan_prices_curves_and_never_builds_one_with_two_items(self):
+        from factorio_agent.core.deterministic_builder import _plan
+
+        builder = self.builder()
+        curve = dict(entity("curved-rail-a", 1, 2), count=1)
+        plan = _plan([curve, curve, entity("curved-rail-b", 3, 7), entity("straight-rail", 1, -1)], [])
+        self.assertEqual(plan["required_items"], {"rail": 7})
+        builder.ensure_plan(self.obs({"rail": 2}), plan)
+        self.assertEqual(self.bootstrap.calls, [("rail", 7)])
+        self.assertIsNone(builder._build_ahead(self.obs({"rail": 2}), plan, [curve], lambda _: None))
+        action = builder.ensure_plan(self.obs({"rail": 3}), plan)
+        self.assertEqual((action["type"], action["name"], action["item"]), ("build", "curved-rail-a", "rail"))
+
+    def test_rail_action_charges_native_cost_or_preserves_inventory(self):
+        from factorio_agent.core.deterministic_game import DeterministicGame
+
+        try:
+            from lupa import LuaRuntime
+        except ImportError:
+            self.skipTest("Lua runtime unavailable")
+        game = DeterministicGame(None)
+        game.query = lambda body: body
+        game._record_action = lambda action, result: result
+        lua = LuaRuntime()
+        setup = """
+local inv={get_item_count=function() return stock end,
+ remove=function(q) local n=math.min(limit,q.count) stock=stock-n return n end,
+ insert=function(q) stock=stock+q.count return q.count end}
+local a={valid=true,get_main_inventory=function() return inv end}
+local prototypes={entity={[action.name]={items_to_place_this={{name="rail",count=price}}}}}
+local helpers={json_to_table=function(t) if t:sub(1,1)=="[" then return t end return action end}
+local function target() return nil end
+local built=0
+local s={count_entities_filtered=function(q) assert(q.type=="resource") return ore end,
+ can_place_entity=function() return true end,
+ create_entity=function() if create then built=built+1 return {unit_number=4} end end}
+local function failure(q) return q end
+local function success(q) return q.status end
+local function run()
+"""
+        for name, price in (("straight-rail", 1), ("curved-rail-a", 3), ("curved-rail-b", 3)):
+            action = dict(entity(name, 1, 2), type="build", item="rail", count=1)
+            body = game.act(action)
+            run = lua.eval(
+                "function(action,stock,price,limit,ore,create) " + setup + body + " end return run(),stock,built end"
+            )
+            row = lua.table_from(action, recursive=True)
+            self.assertEqual(run(row, 5, price, 5, 0, True), ("succeeded", 5 - price, 1))
+            self.assertEqual(run(row, 5, price, 5, 0, False), ("build_failed", 5, 0))
+            self.assertEqual(run(row, 5, price, 5, 1, True), ("rail_over_resource", 5, 0))
+            self.assertEqual(run(row, 5, price + 1, 5, 0, True), ("rail_placement_price_changed", 5, 0))
+            self.assertEqual(run(row, 5, price, price - 1, 0, True), ("missing_item:rail", 5, 0))
+            self.assertEqual(run(row, 0, price, 5, 0, True), ("missing_item:rail", 0, 0))
+
     def test_remote_iron_can_fund_one_tunnel_pair_without_the_whole_route(self):
         item = "underground-belt"
         plan = self.plan(

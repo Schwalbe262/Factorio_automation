@@ -17,6 +17,7 @@ from .deterministic_game import BUILD_BATCH_LIMIT, BUILD_BATCH_NAMES, GROUND_STA
 from .deterministic_state import _atomic_json, stop_requested
 from .factory_templates import COAL_ENTRIES, DIRECTIONS, build_template, coal_entry_detour, route_orthogonal
 from .deterministic_underground import underground_fields
+from .placement import RAIL_COST, placement_bill, placement_count
 
 
 def _report(status: str, reason: str, **evidence: Any) -> dict[str, Any]:
@@ -298,7 +299,7 @@ def _plan(entities: list[dict], ports: list[dict], **extra: Any) -> dict:
         "reason": "",
         "entities": entities,
         "ports": ports,
-        "required_items": dict(Counter(e.get("item") or e["name"] for e in entities)),
+        "required_items": placement_bill(entities),
         **extra,
     }
 
@@ -348,6 +349,8 @@ class FactoryBuilder:
         _atomic_json(self.path, self.state)
 
     def _placement_item(self, name: str) -> str:
+        if name in RAIL_COST:
+            return "rail"
         rows = getattr(self.catalog, "entities", {}).get(name, {}).get("items_to_place_this") or []
         return str(rows[0]["name"]) if rows else name
 
@@ -415,9 +418,10 @@ class FactoryBuilder:
             item = entity.get("item") or self._placement_item(entity["name"])
             if defer is not None and self._deferred(observation, entity, item, defer, deferred):
                 continue
-            if int(observation.get("inventory", {}).get(item, 0)) < 1:
+            if int(observation.get("inventory", {}).get(item, 0)) < placement_count(entity):
                 entity_type = self.catalog.entities.get(entity["name"], {}).get("type", entity["name"])
                 infrastructure = {
+                    *RAIL_COST,
                     "transport-belt",
                     "underground-belt",
                     "splitter",
@@ -436,13 +440,13 @@ class FactoryBuilder:
                     if entity_type in {"container", "logistic-container"}
                     else 2
                 )
-                missing = set()
+                missing = {}
                 for wanted in plan["entities"]:
                     placement_item = wanted.get("item") or self._placement_item(wanted["name"])
                     if placement_item == item and find(wanted) is None:
                         p = wanted["position"]
-                        missing.add((wanted["name"], p["x"], p["y"]))
-                wanted_count = min(cap, len(missing))
+                        missing[wanted["name"], p["x"], p["y"]] = placement_count(wanted)
+                wanted_count = min(cap, sum(missing.values()))
                 result = self.bootstrap.ensure_item(observation, item, wanted_count)
                 if (
                     observation.get("connecting_remote_iron")
@@ -584,7 +588,7 @@ return {ok=true,only_actor=own_actor and not other and terrain}
                     if find(entity) is None:
                         item = entity.get("item") or self._placement_item(entity["name"])
                         if item in locked:
-                            needs[item] += 1
+                            needs[item] += placement_count(entity)
                 action = precraft(observation, dict(needs))
                 if action is not None:
                     return action
@@ -615,7 +619,7 @@ return {ok=true,only_actor=own_actor and not other and terrain}
         if deferred and entity_type in BUILD_AHEAD_KEEP_ORDER:
             deferred[item] = KEEP_ORDER_REASON
             return True
-        if int(observation.get("inventory", {}).get(item, 0)) >= 1:
+        if int(observation.get("inventory", {}).get(item, 0)) >= placement_count(entity):
             return False
         why = defer.before(item)
         if why:
@@ -798,7 +802,7 @@ return {ok=true,world_id=d and d.world_id,ground=ground}
             if entity_type in BUILD_AHEAD_KEEP_ORDER or find(entity) is not None:
                 continue
             item = entity.get("item") or self._placement_item(entity["name"])
-            if int(inventory.get(item, 0)) < 1:
+            if int(inventory.get(item, 0)) < placement_count(entity):
                 continue
             if checks >= BUILD_AHEAD_CHECKS:
                 return None
@@ -878,12 +882,12 @@ return {ok=true,world_id=d and d.world_id,ground=ground}
                 or entity.get("recipe")
                 or entity.get("belt_to_ground_type")
                 or item in skipped
-                or stock[item] < 1
+                or stock[item] < placement_count(entity)
                 or (passed and entity_type in BUILD_AHEAD_KEEP_ORDER)
             ):
                 passed = True
                 continue
-            stock[item] -= 1
+            stock[item] -= placement_count(entity)
             seen[key] = entity.get("direction", 0)
             rows.append(
                 {

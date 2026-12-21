@@ -6,6 +6,8 @@ independent route checks before construction.
 
 from collections import Counter
 
+from ..core.placement import RAIL_COST, placement_bill, rail_bounds
+
 from .geometry import plan_rect
 from .orientation import edge_range
 
@@ -113,7 +115,7 @@ def station_pair(unload, load, side, segments):
     if track is None:
         return None
     bill = Counter(base["required_items"]) + Counter(mine["required_items"])
-    bill["rail"] += sum(row.get("count", 1) for row in track)
+    bill.update(placement_bill(track))
     return dict(
         resource=resource,
         unload=base,
@@ -136,7 +138,7 @@ def _turn(x, y, incoming, outgoing):
             position=dict(x=x - a * dx + b * ux, y=y - a * dy + b * uy),
             direction=direction,
             item="rail",
-            count=3,
+            count=RAIL_COST["curved-rail-" + kind],
         )
 
 
@@ -202,13 +204,7 @@ def _track_areas(pair):
     from .geometry import Rect
 
     for row in pair["track"]:
-        x, y = row["position"]["x"], row["position"]["y"]
-        px = py = 1
-        if row["name"] == "curved-rail-b":
-            px = py = 3
-        elif row["name"] == "curved-rail-a":
-            px, py = (4, 2) if row["direction"] & 4 else (2, 4)
-        yield Rect(x - px, y - py, x + px, y + py)
+        yield Rect(*rail_bounds(row))
 
 
 def feeder_obstacles(plan):
