@@ -4,6 +4,8 @@ import importlib.util
 import json
 from pathlib import Path
 import random
+import os
+import sys
 import tempfile
 import unittest
 
@@ -54,6 +56,14 @@ def fixture_run(root, seed, *, ends, blocked=(), errors=0, tick=None):
 
 
 class PureTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "Linux process accounting")
+    def test_linux_cost_bound_to_process_start(self):
+        pid = os.getpid()
+        record = dict(pid=pid, creation_time=fleet._identity(pid))
+        self.assertGreater(fleet.process_cost(record)["mb"], 0)
+        self.assertGreater(fleet.machine()["free_mb"], 0)
+        self.assertIsNone(fleet.process_cost(dict(record, creation_time=record["creation_time"] + 1)))
+
     def test_ports_skip_registered_and_busy_pairs(self):
         busy = {(34401, 27401)}
         pairs = fleet.allocate_ports(3, {34400}, probe=lambda u, t: (u, t) not in busy)

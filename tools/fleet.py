@@ -883,6 +883,20 @@ class _Counters(ctypes.Structure):
 
 def process_cost(record):
     """Working set MB, CPU seconds and age, for an exact pid + creation time."""
+    if sys.platform == "linux" and alive(record):
+        try:
+            stat = Path(f"/proc/{record['pid']}/stat").read_bytes().rsplit(b") ", 1)[1].split()
+            hz = os.sysconf("SC_CLK_TCK")
+            uptime = float(Path("/proc/uptime").read_text().split()[0])
+            if not alive(record):
+                return None
+            return dict(
+                mb=round(int(stat[21]) * os.sysconf("SC_PAGE_SIZE") / 2**20),
+                cpu=(int(stat[11]) + int(stat[12])) / hz,
+                seconds=round(max(1, uptime - int(stat[19]) / hz)),
+            )
+        except (OSError, IndexError, ValueError):
+            return None
     if os.name != "nt" or not alive(record):
         return None
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -931,6 +945,13 @@ class _Memory(ctypes.Structure):
 def machine():
     """Free/total physical MB and logical processors."""
     cores = os.cpu_count() or 1
+    if sys.platform == "linux":
+        info = {
+            k: int(v.split()[0])
+            for k, v in (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
+            if k in ("MemTotal", "MemAvailable")
+        }
+        return dict(free_mb=info["MemAvailable"] // 1024, total_mb=info["MemTotal"] // 1024, cores=cores)
     if os.name != "nt":
         return dict(free_mb=0, total_mb=0, cores=cores)
     memory = _Memory()

@@ -44,6 +44,30 @@ Cost: the headless server alone measured 367 MB and 0.13 cores (fresh map,
 zero players); the hidden client is ~690 MB and a GPU context
 ([README.md](README.md) "Fleet runs").
 
+## Linux and WSL test fleets
+
+Use the official Linux x86-64 headless distribution pinned by
+`runtime.start` (2.1.20 with Space Age). Extract it outside the checkout.
+Run these commands in the checkout from WSL or Linux with Python 3.12.
+The server, supervisor and watcher run on Linux. Steam remains available
+for a separate Windows game.
+
+```bash
+export FACTORIO_AI_EXE="$HOME/.local/share/factorio-auto/2.1.20/factorio/bin/x64/factorio"
+base="$HOME/.local/share/factorio-auto/runtime"
+python3 -B tools/fleet.py --base "$base" start --client none --name smoke --count 1 --seeds 905273681 --minutes 4 --keep-problem 0
+python3 -B tools/fleet.py --base "$base" report --name smoke
+```
+
+Keep the same executable and base for report, stop and branch commands.
+Use a fresh name for each run. To end a run early, use
+`python3 -B tools/fleet.py --base "$base" stop --name smoke` before shutting
+down WSL. The Linux process registry uses the kernel boot ID and process
+start ticks. The capacity lock is per base, so count other bases and Windows
+workers separately toward the shared limit of five. An always-client
+checkpoint requires a matching client. Fresh client-free runs and their
+branches remain test runs.
+
 ## Client modes (implemented, `factorio_agent.actor_client`)
 
 `actor-client.json` in the runtime folder: `{"client": "always" | "none" |

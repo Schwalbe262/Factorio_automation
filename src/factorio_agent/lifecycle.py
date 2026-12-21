@@ -78,6 +78,20 @@ class Processes:
         created = _identity(pid)
         if created is None:
             return None
+        if sys.platform == "linux":
+            proc = Path("/proc") / str(pid)
+            try:
+                executable = os.readlink(proc / "exe")
+                raw = (proc / "cmdline").read_bytes().removesuffix(b"\0")
+            except FileNotFoundError:
+                if _identity(pid) != created:
+                    return None
+                raise
+            if _identity(pid) != created:
+                return None
+            return dict(
+                pid=pid, creation_time=created, executable=executable, argv=[os.fsdecode(q) for q in raw.split(b"\0")]
+            )
         if os.name != "nt":
             raise RuntimeError("Windows process inspection required")
         script = (
@@ -115,6 +129,18 @@ class Processes:
 
     def terminate(self, record):
         """Close an exact process handle only, after its creation time is checked again."""
+        if sys.platform == "linux":
+            import signal
+
+            fd = os.pidfd_open(record["pid"])
+            try:
+                created = _identity(record["pid"])
+                if created is None or created != record["creation_time"]:
+                    raise RuntimeError("process identity changed before close")
+                signal.pidfd_send_signal(fd, signal.SIGTERM)
+            finally:
+                os.close(fd)
+            return
         if os.name != "nt":
             raise RuntimeError("Windows process close required")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)

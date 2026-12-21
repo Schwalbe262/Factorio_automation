@@ -16,6 +16,24 @@ from factorio_agent.lifecycle import Lifecycle, Processes, matches, command_argv
 
 
 class NativeInspectionTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "linux", "Linux process inspection")
+    def test_linux_exact_child_and_reused_pid_guard(self):
+        processes = Processes()
+        with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(15)", "argument with spaces"]) as child:
+            try:
+                record = processes.inspect(child.pid)
+                self.assertEqual(record["argv"][-1], "argument with spaces")
+                self.assertEqual(Path(record["executable"]).resolve(), Path(sys.executable).resolve())
+                with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                    processes.terminate(dict(record, creation_time=record["creation_time"] + 1))
+                self.assertIsNone(child.poll())
+                processes.terminate(record)
+                child.wait(timeout=4)
+                self.assertIsNone(processes.inspect(child.pid))
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+
     @unittest.skipUnless(os.name == "nt", "Windows process inspection")
     def test_exit_during_cim_inspection_is_normal_and_live_missing_identity_is_preserved(self):
         empty = SimpleNamespace(stdout="")

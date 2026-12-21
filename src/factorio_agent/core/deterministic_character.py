@@ -12,6 +12,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import os
+import sys
 from pathlib import Path
 from .process_launch import spawn_console_independent
 import time
@@ -77,6 +78,16 @@ return {status="ready",player_name=p.name,player_index=p.index,connected=p.conne
 
 def _identity(pid: int) -> int | None:
     """Process creation time prevents a reused PID from identifying our client."""
+    if sys.platform == "linux":
+        try:
+            # comm in /proc/<pid>/stat may contain spaces and closing parentheses.
+            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b") ", 1)[1].split()
+            if fields[0] in (b"Z", b"X"):
+                return None
+            boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+            return (int(boot.replace("-", ""), 16) << 64) | int(fields[19])
+        except (OSError, IndexError, ValueError):
+            return None
     if os.name != "nt":
         return None
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
