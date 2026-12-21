@@ -987,3 +987,31 @@ f={technologies={["research-speed-5"]=five},get_item_production_statistics=funct
             self.assertTrue(all(ps.xy(q)[0] > 6 for q in plan["entities"]))
             check.return_value = dict(ok=False)
             self.assertIsNone(ps.prepare(self.ex.game, builder, dict(self.obs, entities=poles), board))
+
+    def test_industry_reuses_purple_bank_and_keeps_one_research_owner(self):
+        self.assertIn("industrial_research", RESEARCH_CAPABILITIES)
+        self.ex.game.query.return_value = dict(ok=True, done=False, pending=list(ps.INDUSTRIAL))
+        action = ps.industrial_turn(self.ex, {}, {}, {}, [])
+        self.assertEqual(action["technologies"], list(ps.INDUSTRIAL))
+        obs = dict(research=ps.INDUSTRIAL[0], research_queue=list(ps.INDUSTRIAL))
+        with (
+            patch.object(ps, "plastic_fuel", return_value=None),
+            patch("factorio_agent.science_steel.support", return_value=None),
+            patch.object(ps, "_labs", return_value=[]),
+            patch.object(ps, "feed", return_value={"type": "science_round"}) as feed,
+        ):
+            self.assertEqual(ps.industrial_turn(self.ex, obs, {}, {}, [])["type"], "science_round")
+            feed.assert_called_once()
+
+    def test_industry_requires_evidence(self):
+        self.ex.game.query.return_value = dict(ok=True, done=True)
+        with patch.object(ps, "industrial_evidence", return_value=None):
+            self.assertEqual(ps.industrial_turn(self.ex, {}, {}, {}, [])["status"], "blocked")
+
+    def test_industrial_queue_respects_levels_and_locks(self):
+        for survey in (dict(ok=False), dict(ok=True, done=True)):
+            self.ex.game.query.return_value = survey
+            self.assertEqual(ps.industrial_turn(self.ex, {}, {}, {}, [])["status"], "blocked")
+        pending = list(ps.INDUSTRIAL[1:])
+        self.ex.game.query.return_value = dict(ok=True, done=False, pending=pending)
+        self.assertEqual(ps.industrial_turn(self.ex, {}, {}, {}, [])["technologies"], pending)

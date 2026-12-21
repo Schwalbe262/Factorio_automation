@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from .industrial_targets import PURPLE_RESEARCH
 from . import mine_trunk
 from .bus_lane import route_tap_tiles
 from .production_rows import BLOCK_PREFIX
@@ -40,7 +41,7 @@ def _commissioned_feed(rows, obs, *, first_craft=False):
 
 def processor_crafts_to_reserve(state, obs):
     """Credit stocked processors toward the ten-craft science buffer, keeping one craft ready."""
-    if obs.get("research") not in ("research-speed-5", "research-speed-6"):
+    if obs.get("research") not in PURPLE_RESEARCH:
         return 10
     output = state.get("line", {}).get("output") or {}
     if (

@@ -556,6 +556,11 @@ CAPABILITIES = {
         "requires": ["freighter_wings"],
         "effect": "supply the thruster with onboard fuel and oxidizer from crushed asteroids",
     },
+    "industrial_research": {
+        "parameters": {},
+        "requires": ["production_science", "orbital_logistics"],
+        "effect": "raise mining and steel productivity and unlock faster Nauvis production equipment",
+    },
     "freighter_weapons": {
         "parameters": {},
         "requires": ["orbital_logistics"],
@@ -856,6 +861,7 @@ RESEARCH_CAPABILITIES = frozenset(
         "discover_vulcanus",
         "military_science",
         "freighter_weapons",
+        "industrial_research",
         "orbital_logistics",
     }
 )

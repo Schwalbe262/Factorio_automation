@@ -1414,6 +1414,19 @@ def receipt(
                                     break
                                 rows.append(dict(id=stage, capability=stage, parameters={}, after=[previous]))
                                 previous = stage
+    if (
+        "industrial_research" in capabilities
+        and {"production_science", "orbital_logistics"}.issubset(r["id"] for r in rows)
+        and {"physical-projectile-damage-5", "weapon-shooting-speed-4"}.issubset(researched)
+    ):
+        rows.append(
+            dict(
+                id="industrial_research",
+                capability="industrial_research",
+                parameters={},
+                after=["production_science", "orbital_logistics"],
+            )
+        )
     result = {
         "minutes": bill["minutes"],
         "parts_per_rocket": bill["parts_per_rocket"],

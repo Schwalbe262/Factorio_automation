@@ -582,9 +582,9 @@ def _coal_guard(perimeter, obs, bank, area, scope):
 
 def post_launch_coal(ex, obs, capability):
     """Recover the boiler feed before ammo waits can stall resupply."""
-    if capability in ("orbital_resupply", "production_science", "utility_science") and (obs.get("launch") or {}).get(
-        "rockets_launched"
-    ):
+    if capability in ("orbital_resupply", "production_science", "utility_science", "industrial_research") and (
+        obs.get("launch") or {}
+    ).get("rockets_launched"):
         return restore(ex, obs, coal_only=True)
     return None
 

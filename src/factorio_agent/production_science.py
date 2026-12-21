@@ -5,6 +5,7 @@ from .board import entity
 from .core.deterministic_builder import _plan
 from .core.deterministic_state import _atomic_json
 from .gas_link_build import _read
+from .industrial_targets import INDUSTRIAL, PURPLE_RESEARCH
 from .industry import SCIENCE_COURIER_BATCH
 from .orbital_research import _labs
 from .parallel_science import MACHINE
@@ -323,7 +324,7 @@ def _finish_furnaces(ex, obs, machines):
 def parallel_lab_batch(obs, labs, item, available):
     """One lab per pack, filling idle labs before assigning a second matched pack."""
     batch = SCIENCE_COURIER_BATCH
-    purple_only = obs.get("research") == TECH and item == PACK
+    purple_only = obs.get("research") in (TECH, *INDUSTRIAL) and item == PACK
     if (not purple_only and obs.get("research") != "research-speed-6") or available < batch:
         return []
     yellow = "utility-science-pack"
@@ -797,7 +798,7 @@ def feed(ex, obs, machines, labs):
     held = obs["inventory"]
     # The dedicated green line needs iron even while the pack machines are
     # busy with a previous batch. Cover the trip before the next red shortage.
-    active = obs.get("research") in (TECH, "research-speed-6")
+    active = obs.get("research") in PURPLE_RESEARCH
     missing = {}
     paired = obs.get("research") == "research-speed-6"
     if active and not paired:
@@ -1040,6 +1041,56 @@ def service_bank(ex, obs, path, state, board, bank, run=None):
         state["verified_tick"] = obs["tick"]
         _atomic_json(path, state)
     return run(ex, obs, state, board, machines) if run else None
+
+
+# Infinite technologies advance their level and never report researched.
+INDUSTRIAL_SURVEY = (
+    """
+local pending={}
+for _,name in ipairs({"""
+    + ",".join(f'"{name}"' for name in INDUSTRIAL)
+    + """})do
+ local t=f.technologies[name]
+ if not t or not t.enabled then return failure("industrial_technology_missing")end
+ if not t.researched and t.level<=t.prototype.level then
+  for _,p in pairs(t.prerequisites)do
+   if not p.researched then return failure("industrial_prerequisite_missing")end
+  end
+  pending[#pending+1]=name
+ end
+end
+return success{tick=game.tick,done=#pending==0,pending=pending,
+ consumed=f.get_item_production_statistics(s).get_output_count("production-science-pack")}
+"""
+)
+
+
+def industrial_evidence(ex, obs, result=None, parameters=None):
+    return proof(ex, obs, survey=INDUSTRIAL_SURVEY, tech=INDUSTRIAL[-1])
+
+
+def industrial_step(ex, obs, parameters):
+    from .handlers.upkeep import defense_upkeep_while_waiting
+
+    result = run_bank(ex, obs, OWNER, BANK, INDUSTRIAL_SURVEY, ex.site.production_science, industrial_turn)
+    return defense_upkeep_while_waiting(ex, obs, result)
+
+
+def industrial_turn(ex, obs, state, board, machines):
+    from .science_steel import support
+
+    now = ex.game.query(INDUSTRIAL_SURVEY)
+    if not now.get("ok"):
+        return dict(status="blocked", reason=now.get("reason", "industrial_survey_failed"))
+    if now["done"]:
+        evidence = industrial_evidence(ex, obs)
+        if evidence:
+            return dict(status="succeeded", reason="Nauvis industrial upgrades complete", evidence=evidence)
+        return dict(status="blocked", reason="industrial_evidence_missing")
+    queue = queue_action(obs, now["pending"], reason="increase Nauvis productivity and unlock faster equipment")
+    if queue:
+        return queue
+    return plastic_fuel(ex, obs) or support(ex, obs, board) or feed(ex, obs, machines, _labs(ex, obs))
 
 
 def operate(ex, obs, state, board, machines):

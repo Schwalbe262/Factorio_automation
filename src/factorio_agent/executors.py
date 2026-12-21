@@ -1621,13 +1621,15 @@ class StarterExecutors:
                     expansion = grow(self, obs)
                     if expansion:
                         return expansion
-            if capability in ("research", "production_science", "utility_science") and obs.get("launch"):
+            if capability in ("research", "production_science", "utility_science", "industrial_research") and obs.get(
+                "launch"
+            ):
                 from .parallel_labs import grow_red
 
                 expansion = grow_red(self, obs)
                 if expansion:
                     return expansion
-                if capability in ("production_science", "utility_science"):
+                if capability in ("production_science", "utility_science", "industrial_research"):
                     from .parallel_circuits import grow as grow_circuits
 
                     expansion = grow_circuits(self, obs, tail=True)

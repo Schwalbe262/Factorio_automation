@@ -1,5 +1,6 @@
 """Additional steel smelting on a backed-up, published sulfuric acid iron feed."""
 
+from .industrial_targets import PURPLE_RESEARCH
 from .advanced_circuits import _key
 from .board import entity
 from .core.deterministic_builder import _plan
@@ -141,7 +142,7 @@ def restart_iron(ex, obs, board):
 
     district = board["blocks"].get("smelting_district", {})
     if (
-        obs.get("research") not in ("research-speed-5", "research-speed-6")
+        obs.get("research") not in PURPLE_RESEARCH
         or board.get("world_id") != obs["world_id"]
         or board.get("catalog_fingerprint") != ex.catalog.fingerprint
         or district.get("clearance_world_id") != obs["world_id"]

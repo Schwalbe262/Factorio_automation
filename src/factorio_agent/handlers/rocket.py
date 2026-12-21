@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..production_science import industrial_step, industrial_evidence
 from ..capability_registry import register
 from ..oil_speed import fuel_upgrade
 from ..transport import xy
@@ -359,6 +360,7 @@ def production_proof(ex, obs, result, parameters):
     return proof(ex, obs)
 
 
+register("industrial_research", step=industrial_step, proof=industrial_evidence, validate=_no_parameters)
 register("production_science", step=production_step, proof=production_proof, validate=_no_parameters)
 
 

@@ -1,5 +1,6 @@
 """Supplement a starved blue row from the separate commissioned engine stock row."""
 
+from .industrial_targets import PURPLE_RESEARCH
 from .construction_supply import COLLECT_BATCH, PLATE_BATCH
 
 ENGINE = "engine-unit"
@@ -25,7 +26,7 @@ def _circuit_surplus(ex, obs, e):
 
     if (
         not obs.get("production_science_iron")
-        or obs.get("research") not in ("research-speed-5", "research-speed-6")
+        or obs.get("research") not in PURPLE_RESEARCH
         or e.get("recipe") != "electronic-circuit"
         or obs["tick"] < getattr(ex, "next_circuit_surplus", 0)
     ):
