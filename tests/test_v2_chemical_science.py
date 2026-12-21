@@ -18,6 +18,7 @@ from factorio_agent.chemical_science import (
     audit_chemical_science_core,
     blue_lab_extension,
     _bus_turn,
+    _lab_return_turns,
     _corner_routes,
     _engine_crossing_side,
     _outer_turns,
@@ -247,6 +248,16 @@ class BlueCoreTests(unittest.TestCase):
         self.assertTrue(band[0] < x < band[2] and y < band[1])
         self.assertEqual(direction, 4)
         self.assertGreater(_bus_turn(band, dict(west, facing=8), east)[1], band[3])
+
+    def test_blue_return_uses_both_ends_only_when_horizontal_bus_divides_survey(self):
+        band = (-20, 8, 284, 36)
+        outlet = port(PRODUCT, 199.5, 1.5, 12)
+        lab = port(PRODUCT, 8.5, 46.5, 8)
+        turns = _lab_return_turns(band, outlet, lab)
+        self.assertEqual(turns, [(286.5, 22.5, 8), (-23.5, 22.5, 8)])
+        self.assertFalse(_lab_return_turns(band, outlet, outlet))
+        self.assertFalse(_lab_return_turns(band, dict(outlet, item="sulfur"), lab))
+        self.assertFalse(_lab_return_turns(band, port(PRODUCT, 280.5, 1.5, 12), lab))
 
     def test_opposite_flows_route_on_distinct_rows_beyond_the_bus_end(self):
         band = (-30, 0, -10, 150)

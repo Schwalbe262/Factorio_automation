@@ -289,6 +289,21 @@ def _bus_turn(band, source, destination):
     return ((left + right) // 2 + 0.5, top - gap if north else bottom + gap, 4 if east else 12)
 
 
+def _lab_return_turns(band, source, destination):
+    """Cross a horizontal bus outside its ends when the direct survey cannot reach either end."""
+    if not band or source["item"] != PRODUCT:
+        return []
+    left, top, right, bottom = band
+    x, y = xy(source)
+    a, b = xy(destination)
+    if not (
+        right - left > bottom - top and y < top and b >= bottom and left + 16 <= min(x, a) and max(x, a) + 16 < right
+    ):
+        return []
+    middle = (top + bottom) // 2 + 0.5
+    return [(right + 2.5, middle, 8), (left - 3.5, middle, 8)]
+
+
 def _corner_routes(band, sources, outlet, lab, entities):
     """Reserve the narrow lab return before the engine feed when sulfur exits beside a pole."""
     sulfur = sources["sulfur"]
@@ -1044,16 +1059,25 @@ end;return {ok=true}""")
 
                 if source["item"] in corners:
                     options = corners[source["item"]]
-                with remedy.applied({"route_relax": 2}) if outer_site or source["item"] in corners else nullcontext():
-                    route = (waypoint_connection if "via" in options else plan_connection)(
-                        budget.game,
-                        adapter,
-                        obs,
-                        source,
-                        destination,
-                        reserved + merge_entities(*(r["entities"] for r in groups)),
-                        **options,
-                    )
+                turns = _lab_return_turns(band, source, destination) if not options else []
+                if turns:
+                    options = dict(via=turns, max_detour_ratio=2.5, short_legs=True)
+                args = (
+                    budget.game,
+                    adapter,
+                    obs,
+                    source,
+                    destination,
+                    reserved + merge_entities(*(r["entities"] for r in groups)),
+                )
+                relax = outer_site or source["item"] in corners or turns
+                with remedy.applied({"route_relax": 2}) if relax else nullcontext():
+                    route = (waypoint_connection if "via" in options else plan_connection)(*args, **options)
+                    if route.get("reason") == "belt_corridor_survey_budget_exceeded" and not budget.expired():
+                        from .outposts import _elbows
+
+                        if elbows := _elbows(source, destination):
+                            route = waypoint_connection(*args, via=elbows, max_detour_ratio=1.6, short_legs=True)
                 attempts += 1
                 if not route.get("ok"):
                     failures.append(_candidate_failure("route", route, item=source["item"], anchor=core["anchor"]))
@@ -1086,6 +1110,14 @@ end;return {ok=true}""")
                 failures.append(_candidate_failure("future_preflight", growth))
                 continue
             coverage = self.perimeter.prepare_coverage(obs, SCOPE_ID, [core["reserved_area"]])
+            guard_space = None
+            if not coverage.get("ok") and coverage.get("reason") == "no_clear_accessible_complete_defense_coverage":
+                from .defense_perimeter import tile_rectangles
+
+                guard_space = tile_rectangles(self.builder._occupied_by_plan(es + future["entities"]))
+                coverage = self.perimeter.prepare_coverage(
+                    obs, SCOPE_ID, [core["reserved_area"]], interior=(OWNER, guard_space)
+                )
             if not coverage.get("ok"):
                 return {"ok": False, "reason": "blue_science_defense_preflight_failed", "evidence": coverage}
             plan = _plan(
@@ -1120,6 +1152,7 @@ end;return {ok=true}""")
                 ],
                 "route_attempts": attempts,
                 "defense_preview": coverage,
+                "guard_space": guard_space,
                 "prepared_tick": obs.get("tick"),
                 "site_allocation": getattr(self, "_allocations", {}).get(xy({"position": core["anchor"]})),
             }
@@ -1363,7 +1396,8 @@ end;return {ok=true}""")
             action = isolate_end(self, obs)
             if action:
                 return action
-        result = self.perimeter.ensure_coverage(obs, SCOPE_ID, [self.state["core"]["reserved_area"]])
+        options = {"interior": (OWNER, self.state["guard_space"])} if self.state.get("guard_space") else {}
+        result = self.perimeter.ensure_coverage(obs, SCOPE_ID, [self.state["core"]["reserved_area"]], **options)
         if result is not None:
             return result
         if not self.state.get("construction_authorized"):
