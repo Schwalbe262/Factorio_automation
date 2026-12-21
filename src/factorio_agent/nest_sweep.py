@@ -693,6 +693,36 @@ class NestSweep(NestAssault):
         )
         return {"ok": True, "wave": wave, "surveyed_candidates": len(raw), "native_legal_candidates": len(legal)}
 
+    def _flank(self, obs, targets, scope):
+        """Preview two new anchors away from a repeatedly destroyed approach."""
+        old = self.perimeter.state["coverage_scopes"][f"pollution:{self.polluted_spawner}"]
+        names = set(old.get("covering_posts", ())) | set(old["new_posts"])
+        posts = [q for q in self.perimeter.state["posts"] if q["name"] in names]
+        if not posts:
+            return None
+        center = {k: sum(t["position"][k] for t in targets) / len(targets) for k in ("x", "y")}
+        rear = max(posts, key=lambda p: _distance(p["position"], center))["position"]
+        angle = math.atan2(rear["y"] - center["y"], rear["x"] - center["x"])
+        for turn in (45, -45, 70, -70):
+            theta = angle + math.radians(turn)
+            x, y = round(center["x"] + 42 * math.cos(theta)), round(center["y"] + 42 * math.sin(theta))
+            areas = [[[x - 11, y - 6], [x + 11, y + 6]]]
+            plan = self.perimeter.prepare_coverage(obs, scope, areas)
+            pair = plan.get("new_posts", [])
+            if not plan.get("ok") or len(pair) != 2:
+                continue
+            if any(
+                _distance(q["position"], t["position"]) <= max(25, t.get("reviewed_range") or 0) + 2
+                for q in pair
+                for t in targets
+            ):
+                continue
+            if any(_distance(q["position"], p["position"]) < 8 for q in pair for p in posts):
+                continue
+            if self._wave_from_rears(obs, targets, pair, None).get("ok"):
+                return areas
+        return None
+
     def _preview_rear(self, obs, targets, rear, center, scope_id):
         """A final replacement must support the whole formation before buying another exposed pair."""
         old = [
@@ -808,6 +838,18 @@ class NestSweep(NestAssault):
         operation = _hash(["single-sweep", obs["world_id"], self.catalog.fingerprint, targets, report["tick"]])
         selected = self._choose_wave(obs, report, targets, operation, fully_stocked_rears=False)
         if not selected.get("ok"):
+            if (
+                requested
+                and getattr(self, "alternate_rear", False)
+                and not getattr(self, "review_rear", None)
+                and selected.get("reason")
+                in (
+                    "sweep_two_current_armed_rear_anchors_required",
+                    "no_concentrated_ten_gun_wave_with_native_land_and_whole_support",
+                )
+            ):
+                selected["staging_areas"] = self._flank(obs, targets, f"pollution:{requested}:reserve")
+                return selected
             if (
                 requested
                 and not selected.get("rear_witnesses")
@@ -982,6 +1024,14 @@ class NestSweep(NestAssault):
                     for p in self.perimeter.state["posts"]
                 )
             )
+            if prior and not self.alternate_rear:
+                # Two losses next to the nest and repeated loss of the shared
+                # rear mean that neither side can hold for the launch.
+                losses = {p["name"]: len(set(p.get("lost_unit_numbers", []))) for p in self.perimeter.state["posts"]}
+                shared = set(prior.get("covering_posts", ())) - set(prior["new_posts"])
+                self.alternate_rear = any(losses.get(k, 0) >= 2 for k in prior["new_posts"]) and any(
+                    losses.get(k, 0) >= 3 for k in shared
+                )
             exhausted = prior if self.alternate_rear else None
             self.review_rear = None
             if self.alternate_rear:

@@ -243,6 +243,32 @@ helpers={json_to_table=function()return {operation_id="op",world_id="w",actor=1,
         self.perimeter.ensure_coverage.return_value["evidence"]["post"] = "unrelated"
         self.assertEqual(self.op.pollution_step(self.obs, 14)["status"], "blocked")
 
+    def test_fallen_shared_and_new_anchors_require_previewed_flank(self):
+        self.op.state = {}
+        self.op.polluted_spawner = 14
+        scope = dict(new_posts=["rear"], covering_posts=["rear", "oil"], areas=[])
+        self.perimeter.state = dict(
+            coverage_scopes={"pollution:14": scope},
+            posts=[
+                dict(name="oil", position=dict(x=0, y=0), lost_unit_numbers=[1, 2, 3]),
+                dict(name="rear", position=dict(x=30, y=1), lost_unit_numbers=[4, 5]),
+            ],
+        )
+        self.op.prepare = Mock(return_value=dict(ok=False, reason="no_wave"))
+        self.assertEqual(self.op.pollution_step(self.obs, 14)["reason"], "no_wave")
+        self.assertTrue(self.op.alternate_rear)
+
+        def anchors(x, y):
+            return dict(ok=True, new_posts=[dict(position=dict(x=x, y=y + i)) for i in (0, 8)])
+
+        self.perimeter.prepare_coverage.side_effect = [anchors(35, 2), anchors(12, 25), anchors(12, -34)]
+        with patch.object(self.op, "_wave_from_rears", side_effect=[dict(ok=False), dict(ok=True)]) as preview:
+            areas = self.op._flank(self.obs, [self.target], "pollution:14:reserve")
+            self.assertTrue(areas)
+            self.assertEqual(preview.call_count, 2)
+            self.assertIsNone(preview.call_args.args[-1])
+        self.perimeter.ensure_coverage.assert_not_called()
+
     def test_reviewed_rear_needs_distinct_sites_and_complete_native_preview(self):
         self.op.polluted_spawner = 14
         rear = dict(x=0, y=0)
