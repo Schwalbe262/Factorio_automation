@@ -555,9 +555,33 @@ function oldghost.destroy()return true end
             self.lua.globals().x = q
             self.assertTrue(self.lua.execute(BUILD).ok)
             self.assertEqual(self.lua.eval("#queued"), count)
+            if stage == 5:
+                self.lua.execute("""
+held_gap=table.remove(queued,4)
+finish_intake()
+stock["space-platform-foundation"]=1
+""")
+                self.assertEqual(self.lua.execute(water).reason, "platform_ghost_pending")
+                self.lua.execute('stock["space-platform-foundation"]=2')
+                fill = self.lua.execute(water)
+                self.assertEqual(fill.stage, 9)
+                fill.world_id = "w"
+                self.lua.globals().x = fill
+                fill.ghost = 999
+                self.assertFalse(self.lua.execute(BUILD).ok)
+                fill.ghost = 87
+                self.assertTrue(self.lua.execute(BUILD).ok)
+                self.assertFalse(self.lua.execute(BUILD).ok)
+                self.assertEqual(self.lua.execute(water).reason, "platform_ghost_pending")
+                self.lua.execute("""
+assert(#queued==1 and queued[1].position.x==h.position.x-7.5 and queued[1].position.y==h.position.y-6.5)
+table.insert(queued,1,held_gap)
+""")
             self.lua.execute("finish_intake()")
         self.lua.execute("""
 local a=d.water_inner_row.orders[2]
+assert(d.water_inner_row.fill.complete)
+stock["space-platform-foundation"]=20
 assert(a[8].name=="pipe-to-ground" and a[8].dir==0 and a[9].dir==8)
 assert(a[8].x==h.position.x-6.5 and a[9].x==a[8].x and a[9].y-a[8].y==10)
 """)

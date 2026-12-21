@@ -144,7 +144,26 @@ local function header()
  if ticket.status~="succeeded" then return success{status="shipment",reason="cross_collector_deck"}end
  local p=d.vulcanus_freighter.platform
  if row and (row.hub~=q.hub or row.platform~=q.platform)then return failure("bridge_hub_changed")end
- local result,units=inspect_rows(row,bypass(p.hub),p.hub,p.surface)
+ local groups=bypass(p.hub)
+ local result,units=inspect_rows(row,groups,p.hub,p.surface)
+ if row and not d.water_bypass and row.orders[1] and #row.orders[1]==12 then
+  local fill={name=tile,position={x=p.hub.position.x-7.5,y=p.hub.position.y-6.5},direction=0}
+  if row.fill then
+   local pending=inspect_rows(row.fill,{{fill}},p.hub,p.surface)
+   if pending then return pending end
+  elseif result and result.reason=="platform_ghost_pending" and not row.orders[2] then
+   for i,v in ipairs(groups[1])do
+    if i~=4 and p.surface.get_tile(v.position).name~=tile then return result end
+   end
+   local gap=groups[1][4].position
+   local ghosts=p.surface.find_entities_filtered{position=gap,type="tile-ghost",force=f}
+   if #ghosts==1 and ghosts[1].ghost_name==tile and ghosts[1].quality.name=="normal" and ghosts[1].unit_number
+    and p.surface.get_tile(gap).name=="empty-space" and p.surface.get_tile(fill.position).name=="empty-space"
+    and p.hub.get_inventory(defines.inventory.hub_main).get_item_count{name=tile,quality="normal"}>=2 then
+    return success{status="ready",stage=9,index=4,hub=q.hub,platform=q.platform,ghost=ghosts[1].unit_number},fill
+   end
+  end
+ end
  if result then
   if result.status=="ready" then
    result.stage=result.stage+4
@@ -170,6 +189,14 @@ local q,built=header()
 if not q.ok or q.status~="ready" or x.world_id~=d.world_id or q.platform~=x.platform or q.hub~=x.hub
  or q.stage~=x.stage or q.index~=x.index then return failure("water_order_changed")end
 local p=d.vulcanus_freighter.platform
+if q.stage==9 then
+ if x.ghost~=q.ghost then return failure("bridge_ghost_changed")end
+ local fill={orders={}}
+ local ordered=order_rows(fill,{built},{stage=1,index=1},p.hub,p.surface)
+ if not ordered.ok then return ordered end
+ d.water_inner_row.fill=fill
+ return success{status="running",reason="fill_water_bridge_hole"}
+end
 if q.stage==8 then
  if x.ghost~=q.ghost or not built.destroy() then return failure("rim_ghost_changed")end
  d.water_rim_row.cancelled=q.ghost
@@ -179,6 +206,7 @@ if q.stage>=5 then
  local bridge=d.water_inner_row or {hub=q.hub,platform=q.platform,orders={}}
  if q.stage==7 then
   bind_rows(bridge,built)
+  if bridge.fill then bridge.fill.complete=true end
  else
   q.stage=q.stage-4
   local result=order_rows(bridge,bypass(p.hub)[q.stage],q,p.hub,p.surface)
