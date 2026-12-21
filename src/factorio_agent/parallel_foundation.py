@@ -181,6 +181,14 @@ def cable_supply(ex, obs, row, missing):
     return None
 
 
+def steel_batch(ex, obs):
+    from .science_steel import foundation_surplus
+
+    return foundation_surplus(ex, obs) or ex.bootstrap._take_output(
+        dict(obs, feeding_foundation=True), "steel-plate", 50
+    )
+
+
 def _extension_supply(ex, obs, row):
     """A belt-fed original can share its cable machine if a second steel batch is available."""
     steel = "steel-plate"
@@ -199,7 +207,7 @@ def _extension_supply(ex, obs, row):
         for e in obs["entities"]
     ):
         return False
-    haul = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
+    haul = steel_batch(ex, obs)
     return bool(haul and haul.get("type") == "take_many" and haul.get("item") == steel and haul.get("count") == 50)
 
 

@@ -53,7 +53,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
     missing = needs.get(item, 0) - chest["inventory"].get(item, 0) - obs["inventory"].get(item, 0)
     if missing <= 0:
         return None
-    from ..parallel_foundation import cable_supply, extend, steel_targets
+    from ..parallel_foundation import cable_supply, extend, steel_targets, steel_batch
 
     action, extra = extend(ex, obs, row, missing)
     if action:
@@ -65,7 +65,7 @@ def _foundation_steel(ex, obs, *, orbital=False):
         working, _, machine = min(candidates, key=lambda candidate: candidate[:2])
         spare = obs["inventory"].get(steel, 0) - needs.get(steel, 0)
         if spare < 20:
-            action = ex.bootstrap._take_output(dict(obs, feeding_foundation=True), steel, 50)
+            action = steel_batch(ex, obs)
             if action and action.get("type") == "take_many" and action["count"] == 50:
                 return action
             return steel_supply(ex, obs, foundation=True)

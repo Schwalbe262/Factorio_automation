@@ -190,6 +190,51 @@ def restart_iron(ex, obs, board):
     )
 
 
+def foundation_surplus(ex, obs):
+    """Free a full output stack without consuming the science bank's last half."""
+    from pathlib import Path
+    from .construction_supply import MAX_ITEMS
+    from .gas_link_build import _read
+
+    root = getattr(ex.production_rows, "root", None)
+    if not isinstance(root, Path):
+        return None
+    state = _read(root / "science-steel.json")
+    plan = state.get("plan")
+    if (
+        not plan
+        or state.get("world_id") != obs.get("world_id")
+        or state.get("catalog_fingerprint") != ex.catalog.fingerprint
+        or not state.get("verified_tick")
+        or state["verified_tick"] > obs["tick"]
+        or (ex.production_rows._board(obs) or {}).get("blocks", {}).get(OWNER) != plan
+    ):
+        return None
+    live = {_key(e): e for e in obs["entities"] if e.get("unit_number")}
+    bindings = state["bindings"]
+    if set(bindings) != {_key(e) for e in plan["entities"]} or any(
+        live.get(k, {}).get("unit_number") != unit for k, unit in {**plan["interface_units"], **bindings}.items()
+    ):
+        return None
+    furnaces = [live[_key(q)] for q in plan["entities"] if q["name"] == FURNACE]
+    if len(furnaces) != COUNT:
+        return None
+    amounts = [(e.get("output_inventory") or {}).get(STEEL, 0) for e in furnaces]
+    if sum(amounts) < (COUNT + 1) * MAX_ITEMS:
+        return None
+    for e, n in zip(furnaces, amounts):
+        if n >= 2 * MAX_ITEMS and e.get("status_name") == "full_output":
+            return dict(
+                type="take_many",
+                world_id=obs["world_id"],
+                item=STEEL,
+                count=MAX_ITEMS,
+                sources=[dict(kind="output", name=FURNACE, position=e["position"], unit_number=e["unit_number"])],
+                reason="free a full science furnace for platform foundations",
+            )
+    return None
+
+
 def support(ex, obs, board):
     """Build during ongoing research. A lack of expansion space must not stall the lab bank."""
     from .construction_supply import FUEL_BATCH, MAX_ITEMS

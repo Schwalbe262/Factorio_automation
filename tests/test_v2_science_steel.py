@@ -133,6 +133,35 @@ class ScienceSteel(unittest.TestCase):
         self.obs["entities"][-1]["unit_number"] += 1
         self.assertIsNone(self.step())
 
+    def test_platform_stock_uses_full_verified_output_and_leaves_half_bank(self):
+        self.step()
+        self.ex.production_rows._board = lambda obs: self.board
+        for i, q in enumerate(self.plan["entities"]):
+            self.obs["entities"].append(
+                dict(
+                    q,
+                    unit_number=100 + i,
+                    electric_network_connected=True,
+                    status_name="full_output",
+                    inventory={},
+                    products_finished=100,
+                    output_inventory={ss.STEEL: 100},
+                )
+            )
+        self.step()
+        furnaces = [e for e in self.obs["entities"] if e["name"] == ss.FURNACE]
+        for e in furnaces[4:]:
+            e["output_inventory"][ss.STEEL] = 0
+        self.assertIsNone(ss.foundation_surplus(self.ex, self.obs))
+        furnaces[-1]["output_inventory"][ss.STEEL] = 50
+        take = ss.foundation_surplus(self.ex, self.obs)
+        validate_take_many(take)
+        self.assertEqual(take["count"], 50)
+        self.assertEqual(take["sources"][0]["unit_number"], furnaces[0]["unit_number"])
+        self.assertIsNone(ss.foundation_surplus(self.ex, dict(self.obs, world_id="other")))
+        furnaces[-1]["unit_number"] += 1
+        self.assertIsNone(ss.foundation_surplus(self.ex, self.obs))
+
     @patch("factorio_agent.iron_recovery._district_coal")
     def test_cold_tail_before_topups_and_only_use_overflow_after_power(self, overflow):
         self.step()
