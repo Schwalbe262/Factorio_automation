@@ -170,8 +170,10 @@ def state_file(resource: str) -> str:
 
 
 def validate_parameters(parameters) -> None:
-    if not isinstance(parameters, dict) or set(parameters) - {"resource", "rate_per_minute"}:
-        raise ValueError("remote_smelting takes resource and rate_per_minute")
+    if not isinstance(parameters, dict) or set(parameters) - {"resource", "rate_per_minute", "retrofit"}:
+        raise ValueError("remote_smelting takes resource, rate_per_minute and optional retrofit")
+    if "retrofit" in parameters and parameters["retrofit"] is not True:
+        raise ValueError("remote furnace retrofit must be true")
     if parameters.get("resource") not in PLATES:
         raise ValueError("remote_smelting resource must be one of " + ", ".join(sorted(PLATES)))
     rate = parameters.get("rate_per_minute")
@@ -1044,7 +1046,13 @@ class RemoteSmelting(PlannedFurnaces):
         parameters = parameters or {}
         if not (obs.get("enabled_recipes") or {}).get(self.kind.product):
             return {"status": "blocked", "reason": "native_furnace_recipe_locked", "recipe": self.kind.product}
+        if parameters.get("retrofit") and not self.state:
+            return dict(status="blocked", reason="remote_upgrade_missing_bank")
         blocked = self._ensure(obs, parameters)
+        if blocked is None and (parameters.get("retrofit") or self.state.get("remote_replacement")):
+            from .remote_upgrade import RemoteReplacement
+
+            blocked = RemoteReplacement(self).step(obs)
         if blocked is None:
             blocked = self._publish(obs)
         if blocked is not None:
@@ -1102,6 +1110,8 @@ class RemoteSmelting(PlannedFurnaces):
 
     def proof(self, obs, parameters=None) -> dict | None:
         """Verify local production and receipt at the remote side of the bus splitter."""
+        if (parameters or {}).get("retrofit") and not self.state.get("remote_upgrade_receipt"):
+            return None
         prior = getattr(self, "_delivery_sample", None)
         self._delivery_sample = None
         evidence = super().proof(obs, port_sample=getattr(self, "_port_sample", None))
@@ -1148,6 +1158,7 @@ class RemoteSmelting(PlannedFurnaces):
             resource=self.resource,
             bus_feed={"name": feed["name"], "along": feed["along"], "supply_per_minute": feed.get("supply_per_minute")},
             ore_per_minute=self.state.get("ore_per_minute"),
+            remote_upgrade_receipt=self.state.get("remote_upgrade_receipt"),
             scope="remote furnace block commissioning onto the planned bus; nameplate is not a measured rate",
         )
 
@@ -1207,15 +1218,42 @@ def remote_smelting_nodes(jobs, queue_nodes, observation, capabilities) -> list[
                 or (j.get("evidence") or {}).get("upstream_extension_failure") in HOME_EXHAUSTED
             )
         ]
-        if not blocked and forecast <= 0:
-            continue
 
         def mine(row, resource=resource):
             return row.get("capability") == CAPABILITY and (row.get("parameters") or {}).get("resource") == resource
 
         if any(mine(n) and n.get("status", "pending") in OPEN for n in queue_nodes):
             continue
-        if any(mine(j) for j in jobs):
+        owned = [j for j in jobs if mine(j)]
+        if owned:
+            prior = owned[-1]
+            proof = prior.get("evidence") or {}
+            supply = (proof.get("bus_feed") or {}).get("supply_per_minute") or 0
+            ore = proof.get("ore_per_minute") or 0
+            key = f"{NODE_PREFIX}{resource}_steel"
+            enabled = observation.get("enabled_recipes") or ()
+            unlocked = enabled.get("steel-furnace") if isinstance(enabled, dict) else "steel-furnace" in enabled
+            if (
+                prior.get("status") == "succeeded"
+                and 0 < supply < ore <= MAX_RATE
+                and not proof.get("remote_upgrade_receipt")
+                and (proof.get("rated") or {}).get("furnace_name", "stone-furnace") == "stone-furnace"
+                and not any((j.get("parameters") or {}).get("retrofit") for j in owned)
+                and not any(n.get("id") == key for n in queue_nodes)
+                and unlocked
+            ):
+                nodes.append(
+                    dict(
+                        id=key,
+                        capability=CAPABILITY,
+                        parameters=dict(resource=resource, rate_per_minute=ore, retrofit=True),
+                        priority=NODE_PRIORITY,
+                        depends_on=[],
+                        reason="replace one saturated remote furnace with paid steel",
+                    )
+                )
+            continue
+        if not blocked and forecast <= 0:
             continue
         need = forecast
         reason = (

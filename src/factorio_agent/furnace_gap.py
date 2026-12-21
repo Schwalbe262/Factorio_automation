@@ -16,6 +16,7 @@ def execute_gap_build(game, action, *, dry_run=False):
         "expected_old_unit",
         "expected_actor_unit",
         "expected_world_id",
+        "remote",
         "reason",
     }
     p = action.get("position")
@@ -37,11 +38,16 @@ def execute_gap_build(game, action, *, dry_run=False):
         raise ValueError("gap build must target the bound world")
     if game.backend != "assisted":
         raise ValueError("atomic furnace gap construction requires the assisted backend")
-    path = Path(game.cfg.runtime_dir) / "furnace-upgrade.json"
+    remote = action.get("remote", False)
+    if type(remote) is not bool:
+        raise ValueError("invalid furnace gap owner")
+    path = Path(game.cfg.runtime_dir) / (
+        "remote-smelting-%s.json" % action["resource"] if remote else "furnace-upgrade.json"
+    )
     state = json.loads(path.read_text(encoding="utf-8"))
-    pending = state.get("pending", {})
+    pending = state.get("remote_replacement" if remote else "pending", {})
     if (
-        state.get("phase") != "upgrade"
+        state.get("phase") != ("remote_upgrade" if remote else "upgrade")
         or state.get("world_id") != action["expected_world_id"]
         or state.get("resource") != action["resource"]
         or pending.get("position") != p

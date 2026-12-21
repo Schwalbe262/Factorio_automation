@@ -514,6 +514,96 @@ class PipeBridgeTests(unittest.TestCase):
 
 
 class StepTests(unittest.TestCase):
+    def test_paid_retrofit_survives_reload_and_waits_for_delivery(self):
+        from factorio_agent.plan_sweep import load_catalog
+        from factorio_agent.remote_upgrade import RemoteReplacement
+
+        with tempfile.TemporaryDirectory() as root:
+            ctl = controller(root, fixture())
+            ctl.path = Path(root) / rs.state_file("iron-ore")
+            ctl.catalog = load_catalog()
+            ctl.resource = "iron-ore"
+            bank = rs.furnace_block(ctl.kind, 0, 0, 6, "split")
+            feed = dict(built=True, supply_per_minute=225)
+            ctl.state = dict(
+                world_id="w",
+                resource=ctl.resource,
+                phase="verified",
+                plan=bank,
+                bank=bank,
+                taps=[feed],
+                ore_per_minute=240,
+            )
+            units = [
+                dict(
+                    e,
+                    direction=0,
+                    unit_number=i,
+                    products_finished=3,
+                    status_name="working",
+                    remaining_burning_fuel=9,
+                    inventory={"iron-ore": 2},
+                )
+                for i, e in enumerate(bank["entities"], 1)
+                if e["name"] == "stone-furnace"
+            ]
+            obs = dict(world_id="w", enabled_recipes={"steel-furnace": True}, entities=units)
+            ctl.builder = Mock()
+            ctl.check = Mock(return_value=dict(ok=True))
+            ctl.proof = Mock(return_value=dict(product="iron-plate"))
+            ctl._publish = Mock(return_value=None)
+            ctl._board = Mock(return_value={"blocks": {ctl.kind.owner: dict(bank, owner=rs.CAPABILITY)}})
+            ctl.game.query.return_value = {"count": 0}
+            ctl.builder.bootstrap.ensure_item.return_value = dict(type="craft", item="steel-furnace")
+            run = RemoteReplacement(ctl).step
+            self.assertEqual(run(obs)["type"], "craft")
+            ctl._publish.assert_not_called()
+            ctl.game.query.return_value = {"count": 1}
+            mine = run(obs)
+            self.assertEqual(mine["type"], "mine")
+            ctl._publish.assert_called_once()
+            ctl.state = json.loads(ctl.path.read_text())
+            run = RemoteReplacement(ctl).step
+            self.assertEqual(ctl.state["plan"]["required_items"]["steel-furnace"], 1)
+            old = next(e for e in units if e["unit_number"] == mine["expected_entity_unit"])
+            old["unit_number"] += 1000
+            self.assertEqual(run(obs)["status"], "blocked")
+            units.remove(old)
+            ctl.builder.can_place.return_value = dict(ok=True)
+            self.assertEqual(run(obs)["type"], "build")
+            units.append(dict(old, name="steel-furnace", products_finished=0))
+            self.assertEqual(run(obs)["status"], "waiting")
+            units[-1]["products_finished"] = 1
+            self.assertEqual(run(obs)["status"], "waiting")
+            ctl.proof.return_value = None
+            self.assertEqual(run(obs)["reason"], "remote_replacement_awaits_delivery")
+            self.assertEqual(ctl.state["taps"][0]["supply_per_minute"], 225)
+            ctl.proof.return_value = dict(product="iron-plate")
+            with unittest.mock.patch.object(planned_tap, "publish", return_value=None) as publish:
+                self.assertIsNone(run(obs))
+                self.assertIsNone(run(obs))
+                publish.assert_called_once()
+            self.assertEqual(ctl.state["taps"][0]["supply_per_minute"], 240)
+            self.assertEqual(ctl.state["rated"]["product_per_minute"], 243.75)
+
+    def test_commissioned_feed_can_request_one_retrofit(self):
+        job = dict(
+            capability=rs.CAPABILITY,
+            status="succeeded",
+            parameters=dict(resource="iron-ore", rate_per_minute=240),
+            evidence=dict(
+                bus_feed=dict(supply_per_minute=225), ore_per_minute=240, rated=dict(furnace_name="stone-furnace")
+            ),
+        )
+        caps = {rs.CAPABILITY: {}}
+        self.assertFalse(rs.remote_smelting_nodes([job], [], {}, caps))
+        obs = dict(enabled_recipes={"steel-furnace": True})
+        (node,) = rs.remote_smelting_nodes([job], [], obs, caps)
+        rs.validate_parameters(node["parameters"])
+        self.assertTrue(node["parameters"]["retrofit"])
+        self.assertFalse(rs.remote_smelting_nodes([job], [node], obs, caps))
+        self.assertFalse(rs.remote_smelting_nodes([job, dict(node, status="blocked")], [], obs, caps))
+
     def test_publish_first_then_bank_block_and_the_feed_last(self):
         from test_v2_planned_tap import bus_state
 
@@ -597,6 +687,11 @@ class StepTests(unittest.TestCase):
                 self.assertEqual(ctl.step(obs, {})["status"], "succeeded")
             self.assertEqual(supply(), 150)
             self.assertIsNone(planned_tap.publish(root, "w", [feed], confirm_feed=True))
+            raised = dict(feed, supply_per_minute=165)
+            self.assertTrue(planned_tap.publish(root, "w", [raised], confirm_feed=True, previous_supply=125))
+            self.assertEqual(supply(), 150)
+            self.assertIsNone(planned_tap.publish(root, "w", [raised], confirm_feed=True, previous_supply=150))
+            self.assertEqual(supply(), 165)
             obs["enabled_recipes"] = {}
             self.assertEqual(ctl.step(obs, {})["reason"], "native_furnace_recipe_locked")
 

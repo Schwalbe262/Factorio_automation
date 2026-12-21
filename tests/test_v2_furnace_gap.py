@@ -95,6 +95,18 @@ s.create_entity=function(q)assert(not ground.valid);assert(stock["steel-furnace"
             )
         )
 
+    def test_remote_gap_requires_its_own_committed_unit_and_pays_for_the_build(self):
+        remote = dict(action(), remote=True)
+        state = dict(self.state, phase="remote_upgrade", remote_replacement=self.state.pop("pending"))
+        path = self.root / "remote-smelting-iron-ore.json"
+        path.write_text(json.dumps(state))
+        with self.assertRaises(ValueError):
+            execute_gap_build(self.game, dict(remote, expected_old_unit=1))
+        self.game.query.assert_not_called()
+        self.assertTrue(execute_gap_build(self.game, remote)["ok"])
+        self.assertEqual(self.lua.eval('stock["steel-furnace"]'), 0)
+        self.assertEqual(self.lua.eval("built_count"), 1)
+
     def test_one_command_conserves_spill_and_pays_exactly_one_furnace(self):
         self.assertEqual(execute_gap_build(self.game, action(), dry_run=True)["status"], "ready")
         self.assertEqual(self.lua.eval("stock.coal"), 3)

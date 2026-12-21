@@ -874,7 +874,7 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def publish(root, world_id: str, taps, *, raise_demand=False, confirm_feed=False) -> dict | None:
+def publish(root, world_id: str, taps, *, raise_demand=False, confirm_feed=False, previous_supply=None) -> dict | None:
     """Record ``taps`` in the bus state and on the board (idempotent); a blocked status or None."""
     if not taps:
         return None
@@ -890,7 +890,7 @@ def publish(root, world_id: str, taps, *, raise_demand=False, confirm_feed=False
     for tap in taps:
         old = known.get(tap["name"])
         if confirm_feed:
-            keys = ("kind", "owner", "item", "lane", "along", "side", "splitter", "supply_per_minute")
+            keys = ("kind", "owner", "item", "lane", "along", "side", "splitter")
             if (
                 not old
                 or not old.get("built")
@@ -898,6 +898,17 @@ def publish(root, world_id: str, taps, *, raise_demand=False, confirm_feed=False
                 or any(old.get(k) != tap.get(k) for k in keys)
             ):
                 return {"status": "blocked", "reason": "remote_feed_publication_changed"}
+            if old.get("supply_per_minute") != tap.get("supply_per_minute"):
+                if (
+                    previous_supply is None
+                    or old.get("supply_per_minute") != previous_supply
+                    or old.get("awaiting_delivery")
+                    or not tap.get("built")
+                    or not previous_supply < tap.get("supply_per_minute", 0)
+                ):
+                    return {"status": "blocked", "reason": "remote_feed_publication_changed"}
+                old["supply_per_minute"] = tap["supply_per_minute"]
+                changed = True
             if old.pop("awaiting_delivery", False):
                 changed = True
             continue

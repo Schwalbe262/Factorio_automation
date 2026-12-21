@@ -68,7 +68,77 @@ def _replan(plan, positions):
     return _plan(changed["entities"], changed["ports"], **extra)
 
 
-class FurnaceUpgrade:
+class PaidFurnaceReplacement:
+    """Shared stock, guarded mining and gap recovery for one prepaid furnace."""
+
+    def _recover_gap_spill(self, obs, pending):
+        """Recover a normal raw/fuel stack dropped into this committed gap."""
+        args = {"position": pending["position"], "world_id": obs["world_id"], "resource": self.state["resource"]}
+        payload = json.dumps(json.dumps(args, separators=(",", ":")))
+        result = self.game.query(
+            """local q=helpers.json_to_table("""
+            + payload
+            + """)
+if not d or d.world_id~=q.world_id or target(q.position,"stone-furnace") or target(q.position,"steel-furnace") then return {ok=false} end
+if not s.can_place_entity{name="steel-furnace",position=q.position,force=f,
+ build_check_type=defines.build_check_type.manual_ghost,forced=true} then return {ok=false} end
+local box=prototypes.entity["steel-furnace"].collision_box;local ground={}
+local area={{q.position.x+box.left_top.x,q.position.y+box.left_top.y},
+ {q.position.x+box.right_bottom.x,q.position.y+box.right_bottom.y}}
+for _,e in pairs(s.find_entities_filtered{area=area})do
+ if e~=a and e.type~="resource"then
+  if e.type~="item-entity"then return {ok=false}end
+  local st=e.stack
+  if not st.valid_for_read or st.prototype.type~="item"or st.quality.name~="normal"
+   or(st.name~=q.resource and st.name~="coal")then return {ok=false}end
+  ground[#ground+1]={name=e.name,position=pos(e.position),item=st.name,count=math.min(50,st.count)}
+ end
+end
+return {ok=#ground>0,ground=ground}"""
+        )
+        if not result.get("ok") or not isinstance(result.get("ground"), list):
+            return None
+        ground = sorted(result["ground"], key=lambda e: (e["position"]["x"], e["position"]["y"], e["item"]))
+        if not ground:
+            return None
+        move = self.builder._move(obs, pending["position"])
+        return move or dict(
+            type="build_furnace_gap",
+            position=pending["position"],
+            direction=0,
+            resource=self.state["resource"],
+            expected_old_unit=pending["unit_number"],
+            expected_actor_unit=obs["actor_unit_number"],
+            expected_world_id=obs["world_id"],
+            reason="atomically recover normally spilled raw material and build the prepaid furnace in the exact committed gap",
+        )
+
+    def _normal_stock(self):
+        result = self.game.query("""
+if not a or not a.valid then return {count=0} end
+return {count=a.get_main_inventory().get_item_count{name="steel-furnace",quality="normal"}}
+""")
+        return result.get("count", 0) >= 1
+
+    def _acquire_replacement(self, obs):
+        normal = dict(obs, inventory=dict(obs.get("inventory", {})))
+        normal["inventory"]["steel-furnace"] = 0
+        return self.builder.bootstrap.ensure_item(normal, "steel-furnace", 1)
+
+    @staticmethod
+    def _mine(target, world):
+        return {
+            "type": "mine",
+            "name": "stone-furnace",
+            "position": target["position"],
+            "count": 1,
+            "expected_entity_unit": target["unit_number"],
+            "expected_entity_world_id": world,
+            "reason": "normally recover one exact owned stone furnace after stocking its paid steel replacement",
+        }
+
+
+class FurnaceUpgrade(PaidFurnaceReplacement):
     def __init__(self, game, builder, catalog, smelting, paired, *, outposts=None):
         self.game, self.builder, self.catalog = game, builder, catalog
         self.smelting, self.paired = smelting, paired
@@ -464,72 +534,6 @@ class FurnaceUpgrade:
             "status": "succeeded",
             "reason": "furnace bank meets requested catalog capacity after paid replacement",
             "evidence": proof,
-        }
-
-    def _recover_gap_spill(self, obs, pending):
-        """Recover a normal raw/fuel stack dropped into this committed gap."""
-        args = {"position": pending["position"], "world_id": obs["world_id"], "resource": self.state["resource"]}
-        payload = json.dumps(json.dumps(args, separators=(",", ":")))
-        result = self.game.query(
-            """local q=helpers.json_to_table("""
-            + payload
-            + """)
-if not d or d.world_id~=q.world_id or target(q.position,"stone-furnace") or target(q.position,"steel-furnace") then return {ok=false} end
-if not s.can_place_entity{name="steel-furnace",position=q.position,force=f,
- build_check_type=defines.build_check_type.manual_ghost,forced=true} then return {ok=false} end
-local box=prototypes.entity["steel-furnace"].collision_box;local ground={}
-local area={{q.position.x+box.left_top.x,q.position.y+box.left_top.y},
- {q.position.x+box.right_bottom.x,q.position.y+box.right_bottom.y}}
-for _,e in pairs(s.find_entities_filtered{area=area})do
- if e~=a and e.type~="resource"then
-  if e.type~="item-entity"then return {ok=false}end
-  local st=e.stack
-  if not st.valid_for_read or st.prototype.type~="item"or st.quality.name~="normal"
-   or(st.name~=q.resource and st.name~="coal")then return {ok=false}end
-  ground[#ground+1]={name=e.name,position=pos(e.position),item=st.name,count=math.min(50,st.count)}
- end
-end
-return {ok=#ground>0,ground=ground}"""
-        )
-        if not result.get("ok") or not isinstance(result.get("ground"), list):
-            return None
-        ground = sorted(result["ground"], key=lambda e: (e["position"]["x"], e["position"]["y"], e["item"]))
-        if not ground:
-            return None
-        move = self.builder._move(obs, pending["position"])
-        return move or dict(
-            type="build_furnace_gap",
-            position=pending["position"],
-            direction=0,
-            resource=self.state["resource"],
-            expected_old_unit=pending["unit_number"],
-            expected_actor_unit=obs["actor_unit_number"],
-            expected_world_id=obs["world_id"],
-            reason="atomically recover normally spilled raw material and build the prepaid furnace in the exact committed gap",
-        )
-
-    def _normal_stock(self):
-        result = self.game.query("""
-if not a or not a.valid then return {count=0} end
-return {count=a.get_main_inventory().get_item_count{name="steel-furnace",quality="normal"}}
-""")
-        return result.get("count", 0) >= 1
-
-    def _acquire_replacement(self, obs):
-        normal = dict(obs, inventory=dict(obs.get("inventory", {})))
-        normal["inventory"]["steel-furnace"] = 0
-        return self.builder.bootstrap.ensure_item(normal, "steel-furnace", 1)
-
-    @staticmethod
-    def _mine(target, world):
-        return {
-            "type": "mine",
-            "name": "stone-furnace",
-            "position": target["position"],
-            "count": 1,
-            "expected_entity_unit": target["unit_number"],
-            "expected_entity_world_id": world,
-            "reason": "normally recover one exact owned stone furnace after stocking its paid steel replacement",
         }
 
     def proof(self, obs):
